@@ -113,6 +113,9 @@ class DeploymentCapabilities(BaseModel):
     """声明当前部署是否具备候选观察内容。"""
 
     candidates: bool
+    public_sections: list[Literal["observation", "performance", "releases"]] | None = (
+        None
+    )
 
 
 class DeploymentStatus(BaseModel):

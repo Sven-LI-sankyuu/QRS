@@ -226,6 +226,14 @@ def _events(panel, calendar, dates, scores, digests, retirement):
 
 def run_stage3_cases(settings, *, include_lightgbm=True):
     """先冻结四项实验，再执行滚动预测和PIT组合；全部事实通过现有目录核验。"""
+    from qrs.config import settings_scope
+
+    with settings_scope(settings):
+        return _run_stage3_cases(settings, include_lightgbm)
+
+
+def _run_stage3_cases(settings, include_lightgbm):
+    """按当前研究工作区发布样本、冻结登记、执行并核对模型工件。"""
     metadata = seed_demo(settings)
     calendar = xcals.get_calendar("XNYS", start="2022-12-20", end="2025-01-10")
     dates = calendar.sessions_in_range("2024-06-17", "2024-07-12")

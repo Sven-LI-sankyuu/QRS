@@ -22,7 +22,7 @@ export function checkBuildInputs() {
     }
   }
   const docs = existsSync(resolve(root, 'release/docs-navigation.json')) ? 'docs' : 'docs/manual'
-  for (const name of ['frontend/src', 'frontend/server', 'frontend/public', docs, 'release/licenses']) {
+  for (const name of ['frontend/src', 'frontend/server', 'frontend/public', 'frontend/vendor/next-shadcn-dashboard-starter/src', docs, 'release/licenses']) {
     const path = resolve(root, name)
     if (existsSync(path)) inspect(path)
   }

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from functools import cache
@@ -69,6 +70,19 @@ def docker_rules():
     """Docker 仅发送公开清单中构建会读取的文件，目录下新增文件默认排除。"""
     files = json.loads((PLATFORM / "release/public-manifest.yaml").read_text())["files"]
     names = {"release/docs-navigation.json"}
+    manual = PLATFORM / "docs/manual/manifest.json"
+    if manual.is_file():
+        check_path(manual)
+        names.add("docs/manual/manifest.json")
+        for chapter in json.loads(manual.read_text()):
+            slug = chapter["slug"]
+            if not re.fullmatch(r"[a-z0-9-]+", slug):
+                raise ValueError("手册章节名称无效")
+            source = manual.with_name(slug + ".md")
+            check_path(source)
+            if not source.is_file() or source.resolve() != source:
+                raise ValueError(f"手册章节缺失或含链接：{slug}")
+            names.add(source.relative_to(PLATFORM).as_posix())
     for name in files:
         if name.startswith(
             (
@@ -85,7 +99,10 @@ def docker_rules():
             "README.md",
             "THIRD_PARTY_NOTICES.md",
         }:
-            if not name.startswith(("frontend/vendor/", "backend/tests/")):
+            if (
+                not name.startswith("backend/tests/")
+                and name != "frontend/vendor/README.md"
+            ):
                 check_path(PLATFORM / name)
                 names.add(name)
     return (

@@ -79,3 +79,5 @@ jobs:
         working-directory: frontend
       - run: pnpm build
         working-directory: frontend
+      - name: Build frontend image with the shipped Docker context
+        run: docker build --target frontend -t qrs-frontend:ci .

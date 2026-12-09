@@ -5,7 +5,9 @@ import re
 from pathlib import Path
 
 from fastapi.responses import JSONResponse
+from pydantic import Field, TypeAdapter
 
+from qrs.contracts import StrictModel
 from qrs.io import read_json
 from qrs.storage.atomic import atomic_json
 
@@ -21,6 +23,39 @@ PRIVATE = re.compile(
     r"account_(id|digest|key)|password|secret|credential|token|(^|_)(path|directory|env_file)$|^(broker|execution_policy|source_config|logs|source_code)$",
     re.I,
 )
+
+
+class PublicRelease(StrictModel):
+    """公开发布只列出审阅过的版本、时间、内容摘要与来源实验。"""
+
+    release_id: str = Field(min_length=1)
+    created_at: str
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source_experiment_id: str | None = None
+
+
+def deployment_sections(row):
+    """使用同一份公开目录记录生成状态、可用分区与已批准的绩效摘要。"""
+    summary = row["summary"]
+    sections = {}
+    if "detail" in row:
+        sections["observation"] = row["detail"]
+    if any(
+        summary[key] is not None
+        for key in ("initial_equity", "latest_equity", "change_percent")
+    ):
+        sections["performance"] = {
+            "deployment_id": summary["deployment_id"],
+            "currency": summary["currency"],
+            "initial_equity": summary["initial_equity"],
+            "equity": summary["latest_equity"],
+            "change_percent": summary["change_percent"],
+            "return_verified": summary["return_verified"],
+            "as_of": summary["latest_fact_at"],
+        }
+    if "releases" in row:
+        sections["releases"] = row["releases"]
+    return sections
 
 
 def validate_public_view(objects):
@@ -109,10 +144,22 @@ def validate_public_view(objects):
                 or identity in {".", ".."}
                 or not isinstance(row, dict)
                 or "summary" not in row
-                or row.keys() - {"summary", "detail"}
+                or row.keys()
+                - (
+                    {"summary", "detail", "releases"}
+                    if domain == "deployments"
+                    else {"summary", "detail"}
+                )
             ):
                 raise ValueError("公开对象身份或字段无效")
             for kind, body in row.items():
+                if kind == "releases":
+                    verify(body)
+                    parsed = TypeAdapter(list[PublicRelease]).validate_python(body)
+                    if len({release.release_id for release in parsed}) != len(parsed):
+                        raise ValueError("公开发布版本重复")
+                    row[kind] = [release.model_dump(mode="json") for release in parsed]
+                    continue
                 model = schemas[domain][kind == "detail"]
                 if not isinstance(body, dict) or set(body) - set(model.model_fields):
                     raise ValueError("公开响应包含领域合同以外的字段")
@@ -120,8 +167,21 @@ def validate_public_view(objects):
                     raise ValueError("公开对象与响应身份不一致")
                 verify(body)
                 validated = model.model_validate(body)
-                if kind == "summary":
+                if kind == "summary" or domain == "deployments":
                     row[kind] = validated.model_dump(mode="json")
+            if domain == "deployments":
+                summary = row["summary"]
+                status = summary["status"]
+                for body in (status, row.get("detail")):
+                    if body is not None and any(
+                        body[key] != summary[key]
+                        for key in ("deployment_id", "strategy_id", "environment")
+                    ):
+                        raise ValueError("公开部署摘要、状态和观察的身份必须一致")
+                status["capabilities"] = {
+                    "candidates": False,
+                    "public_sections": list(deployment_sections(row)),
+                }
     return objects
 
 
@@ -239,11 +299,33 @@ def public_response(request, settings):
         )
         return JSONResponse(overview.model_dump(mode="json"))
     parts = path.strip("/").split("/")
+    if (
+        len(parts) == 4
+        and parts[:2] == ["api", "deployments"]
+        and parts[3] in {"status", "performance", "releases"}
+    ):
+        row = objects.get("deployments", {}).get(parts[2])
+        if row:
+            status = row["summary"]["status"]
+            if parts[3] == "status":
+                return JSONResponse(status)
+            if parts[3] in status["capabilities"]["public_sections"]:
+                revision = request.query_params.get("revision")
+                if revision and revision not in {
+                    str(status["revision"]),
+                    status["data_revision"],
+                }:
+                    return JSONResponse(
+                        {"detail": "已公开的部署版本发生变化"}, status_code=409
+                    )
+                return JSONResponse(deployment_sections(row)[parts[3]])
     if len(parts) in {2, 3} and parts[0] == "api" and parts[1] in DOMAINS:
         domain = parts[1]
         records = objects.get(domain, {})
         if len(parts) == 2:
             rows = [row["summary"] for row in records.values()]
+            if domain == "deployments" and (env := request.query_params.get("env")):
+                rows = [r for r in rows if r["environment"] == env]
             for key in ("strategy_id", "experiment_id", "mode", "status"):
                 if value := request.query_params.get(key):
                     rows = [r for r in rows if r.get(key) == value]

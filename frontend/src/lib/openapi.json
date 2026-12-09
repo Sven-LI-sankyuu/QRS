@@ -347,6 +347,25 @@
           "candidates": {
             "title": "Candidates",
             "type": "boolean"
+          },
+          "public_sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "observation",
+                    "performance",
+                    "releases"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Sections"
           }
         },
         "required": [

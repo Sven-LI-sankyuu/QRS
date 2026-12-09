@@ -56,9 +56,9 @@ const columns: ColumnDef<DeploymentSummary>[] = [
     accessorKey: 'venue_kind',
     header: '执行端／账户',
     cell: ({ row }) => (
-      <span title={String(row.original.account.account_digest)} className="block whitespace-nowrap">
+      <span title={String(row.original.account.account_digest ?? "")} className="block whitespace-nowrap">
         {humanLabel(row.original.venue_kind)}
-        <code className="block">{String(row.original.account.account_digest).slice(0, 8)}</code>
+        <code className="block">{String(row.original.account.account_digest ?? "").slice(0, 8) || "—"}</code>
       </span>
     ),
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
@@ -74,11 +74,11 @@ const columns: ColumnDef<DeploymentSummary>[] = [
   },
   {
     id: 'account',
-    accessorFn: (row) => String(row.account.account_digest),
+    accessorFn: (row) => String(row.account.account_digest ?? ""),
     header: '账户摘要',
     cell: ({ row }) => (
-      <code title={String(row.original.account.account_digest)}>
-        {String(row.original.account.account_digest).slice(0, 8)}
+      <code title={String(row.original.account.account_digest ?? "")}>
+        {String(row.original.account.account_digest ?? "").slice(0, 8) || "—"}
       </code>
     ),
   },

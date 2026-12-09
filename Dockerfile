@@ -19,7 +19,7 @@ RUN cd frontend && pnpm install --frozen-lockfile
 COPY frontend /app/frontend
 COPY docs /app/docs
 COPY release /app/release
-COPY THIRD_PARTY_NOTICES.md LICENSE COMMERCIAL.md /app/
+COPY README.md THIRD_PARTY_NOTICES.md LICENSE COMMERCIAL.md /app/
 RUN cd frontend && pnpm build
 
 FROM node:24-slim AS frontend

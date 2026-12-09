@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -83,6 +85,19 @@ class Settings:
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
 
 
+_active_settings = ContextVar[Settings | None]("qrs_active_settings", default=None)
+
+
+@contextmanager
+def settings_scope(settings: Settings):
+    """让同一研究调用链中的注册表与参数校验使用调用者指定的工作区。"""
+    token = _active_settings.set(settings)
+    try:
+        yield
+    finally:
+        _active_settings.reset(token)
+
+
 def default_workspace_path() -> Path:
     """源码开发与独立安装使用各自固定的位置，显式工作区优先。"""
     if configured := os.environ.get("QRS_WORKSPACE"):
@@ -108,6 +123,8 @@ def default_workspace_path() -> Path:
 
 def get_settings(*, for_init: bool = False) -> Settings:
     """从固定默认值和环境变量构造路径配置。"""
+    if not for_init and (active := _active_settings.get()) is not None:
+        return active
     if not for_init:
         for key in (
             "QRS_WORKSPACE",

@@ -255,6 +255,21 @@ export const api = {
       ),
       signal,
     ),
+  publishedObservation: (id: string, signal?: AbortSignal) =>
+    request(`/api/deployments/${encodeURIComponent(id)}`, brokerViewSchema.pick({
+      deployment_id: true, view_id: true, generated_at: true, as_of: true, session_date: true,
+    }), signal),
+  publishedPerformance: (id: string, revision: string, signal?: AbortSignal) =>
+    request(`/api/deployments/${encodeURIComponent(id)}/performance?revision=${encodeURIComponent(revision)}`,
+      z.object({
+        currency: z.string(), initial_equity: z.number().nullable(), equity: z.number().nullable(),
+        change_percent: z.number().nullable(), return_verified: z.boolean(), as_of: z.string().nullable(),
+      }), signal),
+  publishedReleases: (id: string, signal?: AbortSignal) =>
+    request(`/api/deployments/${encodeURIComponent(id)}/releases`, z.array(z.object({
+      release_id: z.string(), created_at: z.string(), sha256: z.string(),
+      source_experiment_id: z.string().nullable(),
+    })), signal),
   deploymentView: (id: string, signal?: AbortSignal) =>
     request(`/api/deployments/${encodeURIComponent(id)}`, brokerViewSchema, signal),
   deploymentStatus: (id: string, signal?: AbortSignal) =>

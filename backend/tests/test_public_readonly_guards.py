@@ -111,3 +111,91 @@ def test_empty_workspace_normal_startup_and_safe_health(tmp_path):
         assert "storage_root" not in response.text
         assert str(tmp_path) not in response.text
         assert client.get("/api/deployments").json() == []
+
+
+def test_published_deployment_sections(workspace, tmp_path, monkeypatch):
+    """公开详情只读取显式发布的观察、绩效摘要及版本，未选中的内容保持不可见。"""
+    from dataclasses import replace
+
+    from qrs.api.public_view import publish_public_view
+    from qrs.io import write_json
+    from qrs.workspace import initialize_workspace
+
+    settings, digest = workspace
+    root = tmp_path / "public-view"
+    initialize_workspace(root)
+    with TestClient(create_app(settings)) as local:
+        summary = next(
+            r
+            for r in local.get("/api/deployments").json()
+            if r["deployment_id"] == "first"
+        )
+    stamp = "2026-12-10T00:00:00Z"
+    summary.update(
+        account={},
+        metadata={},
+        latest_equity=836,
+        initial_equity=1000,
+        latest_fact_at=stamp,
+    )
+    summary["status"].update(revision=1, data_revision="published-1")
+    detail = dict(
+        deployment_id="first",
+        view_id="review-1",
+        run_id=None,
+        strategy_id=None,
+        environment="paper",
+        account_key="",
+        account_digest="",
+        created_at=stamp,
+        generated_at=stamp,
+        as_of=stamp,
+        source_sequence=1,
+        source_digest=None,
+        health={},
+        account={},
+        strategy={},
+        positions=[],
+        candidates=[],
+        decisions=[],
+        orders=[],
+        executions=[],
+    )
+    row = {"summary": summary, "detail": detail}
+    path = root / "selected.json"
+    write_json(path, {"deployments": {"first": row}})
+    public = replace(settings, workspace_root=root)
+    publish_public_view(public, path)
+    monkeypatch.setenv("QRS_PUBLIC_WORKSPACE", str(root))
+    monkeypatch.setenv("QRS_ACCESS_MODE", "public_readonly")
+    with TestClient(create_app(settings)) as reader:
+        base = "/api/deployments/first"
+        status = reader.get(base + "/status").json()
+        assert status["capabilities"]["public_sections"] == [
+            "observation",
+            "performance",
+        ]
+        assert reader.get(base).json()["view_id"] == "review-1"
+        assert reader.get(base + "/performance").json()["equity"] == 836
+        assert reader.get(base + "/performance?revision=old").status_code == 409
+        assert reader.get("/api/deployments?env=live").json() == []
+        assert digest not in reader.get("/api/deployments").text
+        for suffix in ("releases", "history", "control", "snapshot", "diagnostics"):
+            assert reader.get(base + "/" + suffix).status_code == 404
+        for suffix in ("", "/status", "/performance", "/releases"):
+            assert reader.get("/api/deployments/second" + suffix).status_code == 404
+        row["releases"] = [
+            {"release_id": "paper-v1", "created_at": stamp, "sha256": "a" * 64}
+        ]
+        write_json(path, {"deployments": {"first": row}})
+        publish_public_view(public, path)
+        assert reader.get(base + "/releases").json()[0]["release_id"] == "paper-v1"
+        assert (
+            "releases"
+            in reader.get(base + "/status").json()["capabilities"]["public_sections"]
+        )
+        row["releases"][0]["source_experiment_id"] = "unpublished"
+        write_json(path, {"deployments": {"first": row}})
+        with pytest.raises(ValueError, match="未公开"):
+            publish_public_view(public, path)
+        assert reader.get(base + "/releases").json()[0]["source_experiment_id"] is None

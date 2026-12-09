@@ -1411,6 +1411,8 @@ export interface components {
         DeploymentCapabilities: {
             /** Candidates */
             candidates: boolean;
+            /** Public Sections */
+            public_sections?: ("observation" | "performance" | "releases")[] | null;
         };
         /**
          * DeploymentDirectoryEntry

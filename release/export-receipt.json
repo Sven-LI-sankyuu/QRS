@@ -226,7 +226,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "826dd030d563429866959bbdd04f0dc6b22fd6ddaf1ad299accf4bd35ec34ac0"
+      "sha256": "90c3de8323f334ef9904b02c7b40564aa97148a53f35d84d17023b1c37dab5d7"
     },
     {
       "path": ".githooks/pre-commit",
@@ -234,7 +234,7 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "ba004f50d9cafb2fd68f0ab6411729838d54699abd022b9cc53cc51535ab4d7e"
+      "sha256": "45acae20d785cbfd1a2681ff08a04f227d48bf37298265acf1780887d0bad7c0"
     },
     {
       "path": ".gitignore",
@@ -250,7 +250,7 @@
     },
     {
       "path": "Dockerfile",
-      "sha256": "52fc505cb12196174d134e5916d7d62c91f1e720c6227c270652a355f9b254a1"
+      "sha256": "4043af7b150a996a89dea13a6e4ea87906734a5ace6211fb06d6be339043d6d5"
     },
     {
       "path": "LICENSE",
@@ -270,7 +270,7 @@
     },
     {
       "path": "backend/hatch_build.py",
-      "sha256": "1a0d417cb55aea9103c5d8bb647e96bd27cd7f3ce448d5e123ce970b6973cb30"
+      "sha256": "b7a8772ffc37edd9633ecf1c8241d21a0af388dd2da7839a45a20c8babe03d85"
     },
     {
       "path": "backend/pyproject.toml",
@@ -310,7 +310,7 @@
     },
     {
       "path": "backend/src/qrs/api/deployment_schemas.py",
-      "sha256": "7ac942f221380a5d9a70fec292f6f2c26e79bf3588694732119663fc6a62723b"
+      "sha256": "cb4531c05baa120eb1a6470a0db12c3ec061efe8cd24406798bece1daf16b3bc"
     },
     {
       "path": "backend/src/qrs/api/distribution.py",
@@ -318,7 +318,7 @@
     },
     {
       "path": "backend/src/qrs/api/public_view.py",
-      "sha256": "676490878f9acf12dc9e1e6c61fc8624a2f2c6aaa01a146bb9baf6aca6f97b80"
+      "sha256": "6b5eed5b7c040e0eb5370ee152c1bb45cdfa1410fd16593c109734c14d163080"
     },
     {
       "path": "backend/src/qrs/api/queries/__init__.py",
@@ -598,7 +598,7 @@
     },
     {
       "path": "backend/src/qrs/config.py",
-      "sha256": "d125d44171c70ca6126ee2be3756a03a3ce9ae417094e19828333a5b62f462ae"
+      "sha256": "343f2c22b32da67d7ee5c8db769c1e18e33e8710141975831c8c5d5ddb2d0ff5"
     },
     {
       "path": "backend/src/qrs/contracts.py",
@@ -1386,7 +1386,7 @@
     },
     {
       "path": "backend/src/qrs/experiment/research/portfolio_cases.py",
-      "sha256": "5689885c771d2f4648281f43b3a56fe12ef6adedec2e917072e2f45099a156d7"
+      "sha256": "3014cd08abaa33e7eda1e1d4a53a0e66de8e1afbc6807b272f81565135ff1a72"
     },
     {
       "path": "backend/src/qrs/experiment/research/workflow.py",
@@ -1998,7 +1998,7 @@
     },
     {
       "path": "backend/tests/test_public_readonly_guards.py",
-      "sha256": "8fa6ef6c3836f4809f05f18f1b5400e0c7c6067c01b9851ea42ae3de5e4a0daf"
+      "sha256": "3598397e3e4d73e1d759aef7392ab8349a584d7b290b381a15b964fd233ffba6"
     },
     {
       "path": "backend/tests/test_qrs_init.py",
@@ -2054,7 +2054,7 @@
     },
     {
       "path": "docs/design/BrokerDeployment.md",
-      "sha256": "431e338ba5230f7084289e09fb9bfda9a66207c8e9fd60100e905a32a104417c"
+      "sha256": "6fcdf199908f8bbd44e65d30439cd2e391d1d5149e7e93b7230a125a21ad4884"
     },
     {
       "path": "docs/design/DataFeed.md",
@@ -2138,7 +2138,7 @@
     },
     {
       "path": "frontend/server/check-build-inputs.mjs",
-      "sha256": "cc5c048038c409e710bc4031106dc4d108f3fd9ef6655e3e6503489e67505cdd"
+      "sha256": "48d61f75564f744a810be08cdb8691b3bc98fbd088f0906f2cd591ba7b8520fb"
     },
     {
       "path": "frontend/server/serve.mjs",
@@ -2246,7 +2246,7 @@
     },
     {
       "path": "frontend/src/components/deployment-table.tsx",
-      "sha256": "6dbbc13ba8bf133d8294bc89b03d64649f94517e5d1ac829a276f3a570f95127"
+      "sha256": "03a3343a504a5b123a2d61f8ba572a0025a4f480f4898d6d82996e5b3e078d5e"
     },
     {
       "path": "frontend/src/components/distribution-about.tsx",
@@ -2498,7 +2498,7 @@
     },
     {
       "path": "frontend/src/deployment-detail-page.tsx",
-      "sha256": "230db4ea87b2dac2be89f0a7527fe2f74fe4ba25da47d4e149e2b73d7cb6076a"
+      "sha256": "bdb89e631915ee876e4a7f5fe0c6ea91329b0d8ff555fe69d9af837303255d69"
     },
     {
       "path": "frontend/src/deployments-page.tsx",
@@ -2534,11 +2534,11 @@
     },
     {
       "path": "frontend/src/lib/api-types.generated.ts",
-      "sha256": "e5a1bafd26abedfe642a837415f6fc449413e0dd034cc70125f8a0b4b978ee01"
+      "sha256": "02d95dfb1d4ae98d26a02274b7d9c8392d023419b0934c15b5879482d85c2c04"
     },
     {
       "path": "frontend/src/lib/api.ts",
-      "sha256": "7f488c58e7d903800e25ffd1edcca5293767609f047e46a99180097a876a7354"
+      "sha256": "b7962a8c7b5f575ac0b886c93ce0ad401e506ed88ddafadc0d404c5c0ac9e36c"
     },
     {
       "path": "frontend/src/lib/chart-sync.ts",
@@ -2606,7 +2606,7 @@
     },
     {
       "path": "frontend/src/lib/openapi.json",
-      "sha256": "4f76c947ce11adf9fd5b17c9aa234f329749a7afa86c3e2f52b097f734391779"
+      "sha256": "86a32c0e23e7062d3bcb04fd3b8821456dcf7c142cc6ccefb5ad52e85f4cd032"
     },
     {
       "path": "frontend/src/lib/public-return.ts",
