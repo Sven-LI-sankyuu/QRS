@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "backtest-ingest-tools"
+version = "1.1.0"
+description = "核对外部回测标准包，并转换 MT5 策略测试器证据"
+requires-python = ">=3.13,<3.14"
+dependencies = ["qrs-sven==0.1.0"]
+
+[tool.setuptools]
+packages = ["backtest_ingest_tools"]
+package-dir = {backtest_ingest_tools = "scripts"}

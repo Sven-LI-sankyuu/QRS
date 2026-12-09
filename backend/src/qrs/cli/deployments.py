@@ -1,0 +1,308 @@
+"""提供 Deployment 的显式创建、归属、生命周期及只读观察命令。"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Literal
+
+import typer
+
+from qrs.config import get_settings
+from qrs.io import read_yaml
+
+
+def output(value: object) -> None:
+    """输出脱敏、严格 JSON。"""
+    typer.echo(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+
+
+def register_commands(app: typer.Typer) -> None:
+    """注册实例控制面，生命周期操作始终不会调用券商。"""
+
+    @app.command("shadow-diff")
+    def shadow_diff(
+        deployment_id: str,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        as_json: bool = typer.Option(False, "--json"),
+    ) -> None:
+        """读取该部署已冻结的受控重放归因；缺少反事实证据明确不可判定。"""
+        from qrs.deployment.observation.shadow_diff import deployment_shadow_report
+
+        report = deployment_shadow_report(
+            get_settings(), deployment_id, start=start, end=end
+        )
+        if as_json:
+            output(report)
+        else:
+            typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+
+    @app.command("halt")
+    def halt(
+        deployment_id: str,
+        reason: Annotated[str, typer.Option()],
+        cancel_open_orders: bool = False,
+        manifest: Annotated[Path | None, typer.Option()] = None,
+    ) -> None:
+        """先持久停单；可选撤单须显式提供同身份清单。"""
+        import getpass
+
+        from qrs.deployment.controls.kill_switch import deployment_kill_switch
+
+        settings = get_settings()
+        switch = deployment_kill_switch(settings, deployment_id)
+        state = switch.halt(reason, operator=getpass.getuser())
+        output(state.model_dump(mode="json"))
+        if cancel_open_orders:
+            from qrs.deployment.definition.manifest import (
+                find_deployment_manifest,
+                load_deployment_manifest,
+            )
+            from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+
+            config = load_deployment_manifest(
+                manifest or find_deployment_manifest(settings, deployment_id)
+            )
+            if config.deployment_id != deployment_id:
+                raise typer.BadParameter("撤单清单与部署身份不符；停单保持锁定")
+            session = BrokerDeploymentSession(settings, config)
+            try:
+                session.connect()
+                for order in session.broker.open_orders():
+                    session.cancel_order(order.order_id)
+            finally:
+                session.disconnect()
+
+    @app.command("resume")
+    def resume(deployment_id: str, confirm: bool = False) -> None:
+        """人工清除账户停单锁，运行器仍须独立授权。"""
+        import getpass
+
+        from qrs.deployment.controls.kill_switch import deployment_kill_switch
+
+        if not confirm:
+            raise typer.BadParameter("恢复账户停单锁必须指定 --confirm")
+        output(
+            deployment_kill_switch(get_settings(), deployment_id)
+            .resume(confirm=True, operator=getpass.getuser())
+            .model_dump(mode="json")
+        )
+
+    @app.command("kill-switch-status")
+    def kill_switch_status(deployment_id: str) -> None:
+        """读取跨运行版本持久化的账户停单状态。"""
+        from qrs.deployment.controls.kill_switch import deployment_kill_switch
+
+        output(
+            deployment_kill_switch(get_settings(), deployment_id)
+            .status()
+            .model_dump(mode="json")
+        )
+
+    @app.command("validate-manifest")
+    def validate_manifest(path: Path) -> None:
+        """校验统一清单，输出身份和券商类型，凭据参数不进入输出。"""
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+
+        manifest = load_deployment_manifest(path)
+        output(
+            dict(
+                deployment_id=manifest.deployment_id,
+                strategy_id=manifest.strategy_id,
+                release_id=manifest.release_id,
+                broker_kind=manifest.broker.kind,
+                environment=manifest.environment,
+                observation_only=manifest.observation_only,
+            )
+        )
+
+    @app.command("observe-broker")
+    def observe_broker(path: Path, once: bool = False) -> None:
+        """在同一部署进程读取标准券商事实，轮询周期来自统一清单。"""
+        import time
+
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+
+        config = load_deployment_manifest(path)
+        session = BrokerDeploymentSession(get_settings(), config)
+        try:
+            deadline = time.monotonic() + 120
+            while True:
+                try:
+                    session.connect()
+                    break
+                except ConnectionError as error:
+                    if (
+                        config.broker.headless is None
+                        or getattr(error, "outcome_unknown", False)
+                        or time.monotonic() >= deadline
+                    ):
+                        raise
+                    time.sleep(1)
+            while True:
+                output(session.observe(publish=True))
+                if once:
+                    return
+                time.sleep(config.observation.poll_seconds)
+        finally:
+            session.disconnect()
+
+    @app.command("register-manifest")
+    def register_manifest(
+        path: Path,
+        name: Annotated[str, typer.Option()],
+        calendar: str = "XNYS",
+        timezone: str = "America/New_York",
+    ) -> None:
+        """只读核验券商并登记真实期初，初始暂停且禁止下单。"""
+        import hashlib
+
+        from qrs.deployment.definition.deployment_registry import (
+            Deployment,
+            Deployments,
+        )
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+
+        settings = get_settings()
+        config = load_deployment_manifest(path)
+        broker = config.create_broker(settings)
+        session = None
+        try:
+            broker.connect()
+            snapshot = broker.account_snapshot()
+            digest = (
+                snapshot.account_id
+                if broker.adapter_id == "ibkr"
+                else hashlib.sha256(snapshot.account_id.encode()).hexdigest()[:20]
+            )
+            if digest != config.account_digest:
+                raise ValueError("券商账户摘要与清单不符")
+            deployment = Deployment(
+                deployment_id=config.deployment_id,
+                name=name,
+                strategy_id=config.strategy_id,
+                environment=config.environment,
+                account_digest=digest,
+                currency=snapshot.currency,
+                started_at=snapshot.observed_at,
+                baseline_at=snapshot.observed_at,
+                calendar=calendar,
+                timezone=timezone,
+                metadata={
+                    "broker_manifest": str(path.resolve()),
+                    "broker_kind": config.broker.kind,
+                    "observation_source": "execution",
+                },
+            )
+            Deployments(settings).create(deployment)
+            session = BrokerDeploymentSession(settings, config, broker=broker)
+            session.observe(snapshot=snapshot, publish=True)
+            output(
+                dict(
+                    deployment_id=config.deployment_id,
+                    lifecycle="paused",
+                    baseline_at=snapshot.observed_at.isoformat(),
+                    currency=snapshot.currency,
+                )
+            )
+        finally:
+            if session is not None:
+                session.disconnect()
+            else:
+                broker.disconnect()
+
+    @app.command("create")
+    def create(config: Annotated[Path, typer.Option()]) -> None:
+        """显式创建暂停状态的 Deployment。"""
+        from qrs.deployment.definition.deployment_registry import (
+            Deployment,
+            Deployments,
+        )
+
+        value = Deployments(get_settings()).create(
+            Deployment.model_validate(read_yaml(config))
+        )
+        output(value.model_dump(mode="json"))
+
+    @app.command("publish-inputs")
+    def publish_inputs(request_file: Path, directory: Path) -> None:
+        """归档外部数据流程生成的具名表，并发布顺序输入版本。"""
+        from datetime import datetime
+
+        from qrs.deployment.releases.input_revisions import (
+            publish_input_revision,
+        )
+
+        raw = json.loads(request_file.read_text())
+        if set(raw) != {
+            "strategy_id",
+            "source_revision",
+            "available_at",
+            "symbols",
+            "inputs",
+        }:
+            raise typer.BadParameter("发布请求字段不完整或包含未知字段")
+        raw["available_at"] = datetime.fromisoformat(raw["available_at"])
+        raw["inputs"] = {
+            name: (request_file.parent / path).resolve()
+            for name, path in raw["inputs"].items()
+        }
+        output(
+            publish_input_revision(directory.resolve(), **raw).model_dump(mode="json")
+        )
+
+    @app.command("prepare-release")
+    def prepare_release(path: Path, destination: Path) -> None:
+        """将部署清单、代码及用户插件原子冻结，返回独立校验摘要。"""
+        from qrs.deployment.releases.releases import prepare_release as freeze
+
+        output(freeze(get_settings(), path, destination))
+
+    @app.command("observe-release")
+    def observe_release(directory: Path, sha256: str, once: bool = False) -> None:
+        """从已核验的新发布启动账户观察。"""
+        from qrs.deployment.releases.releases import start_release
+
+        start_release(get_settings(), directory, sha256, once=once)
+
+    @app.command("run-release")
+    def run_release(directory: Path, sha256: str, confirm: bool = False) -> None:
+        """从标准输入逐行读取事件，显式启用冻结策略及账户下单门禁。"""
+        from qrs.deployment.releases.releases import start_release
+
+        if not confirm:
+            raise typer.BadParameter("实际启动策略需要 --confirm")
+        start_release(get_settings(), directory, sha256, execute=True)
+
+    @app.command("set-state")
+    def set_state(
+        deployment_id: str,
+        state: Literal["active", "paused", "ended"],
+        reason: Annotated[str, typer.Option()],
+    ) -> None:
+        """记录启停安排；active 仍需独立的券商下单授权。"""
+        from qrs.deployment.definition.deployment_registry import Deployments
+
+        output(Deployments(get_settings()).transition(deployment_id, state, reason))
+
+    @app.command("list")
+    def list_deployments() -> None:
+        """列出用户创建的 Deployment。"""
+        from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
+
+        output(DeploymentHistoryQuery(get_settings()).list_deployments())
+
+    @app.command("view")
+    def view(deployment_id: str) -> None:
+        """读取与网页完全相同的公开实例视图。"""
+        from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
+
+        output(
+            DeploymentHistoryQuery(get_settings())
+            .view(deployment_id)
+            .model_dump(mode="json")
+        )

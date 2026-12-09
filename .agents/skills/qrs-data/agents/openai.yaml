@@ -1,0 +1,4 @@
+interface:
+  display_name: "QRS 数据治理与接入规程"
+  short_description: "数据治理合规规程：DataFeed 三层模型、自有数据与外部供应商接入、动态 PIT 标的池、PITDataPanel 与 data doctor 排查"
+  default_prompt: "使用 $qrs-data 遵守 QRS 数据治理与接入合规规程，完成标准数据源建库、自有数据或历史成分表导入、防泄漏读取与数据故障体检。"

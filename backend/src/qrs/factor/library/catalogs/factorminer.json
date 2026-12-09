@@ -1,0 +1,1913 @@
+{
+  "schema_version": "1.0",
+  "source": "factorminer",
+  "version": "2602.14670v1",
+  "url": "https://arxiv.org/html/2602.14670v1#A16",
+  "license": "CC-BY-4.0",
+  "attribution": "Yanlong Wang, Jian Xu, Hongkang Zhang, Shao-Lun Huang, Danny Dongning Sun, Xiao-Ping Zhang (2026)",
+  "frequency": "10m",
+  "reference": "paper_formula_implementation; author_engine_not_verified",
+  "entries": [
+    {
+      "original_id": "001",
+      "name": "Intraday Range Position",
+      "original_formula": "Neg(CsRank(Div(Sub($close, Min($close, 48)), Add(Sub(Max($close, 48), Min($close, 48)), 1e-8))))",
+      "expression": "Neg(CsRank(Div(Sub($close, Min($close, 48)), Add(Sub(Max($close, 48), Min($close, 48)), 1e-8))))",
+      "corrections": [],
+      "factor_id": "factorminer_001",
+      "order": 0,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 47,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "ac9db0862edcb589021d860dddbe2f5af9c61c67877d170c16b70a20b7b1d59e"
+    },
+    {
+      "original_id": "002",
+      "name": "EMA Deviation",
+      "original_formula": "Neg(Div(Sub($close, EMA($close, 10)), EMA($close, 10)))",
+      "expression": "Neg(Div(Sub($close, EMA($close, 10)), EMA($close, 10)))",
+      "corrections": [],
+      "factor_id": "factorminer_002",
+      "order": 1,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "fb0d8a358cc442f674a87c50e9fd8590d49992c06522f8d1fd753542aa63bccc"
+    },
+    {
+      "original_id": "003",
+      "name": "Vol-VWAP Divergence",
+      "original_formula": "Sub(CsRank(Delta($volume, 1)), CsRank(Div(Sub($close, $vwap), $vwap)))",
+      "expression": "Sub(CsRank(Delta($volume, 1)), CsRank(Div(Sub($close, $vwap), $vwap)))",
+      "corrections": [],
+      "factor_id": "factorminer_003",
+      "order": 2,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 1,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "1e88d0f52b9314aab1e0dcbe862dfcfc555de6d20360d1fad5fd4f4da747662e"
+    },
+    {
+      "original_id": "004",
+      "name": "High-Volume Relative Weakness",
+      "original_formula": "Mul(CsRank(Div($volume, Mean($volume, 24))), CsRank(Neg($returns)))",
+      "expression": "Mul(CsRank(Div($volume, Mean($volume, 24))), CsRank(Neg($returns)))",
+      "corrections": [],
+      "factor_id": "factorminer_004",
+      "order": 3,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "27478dc24e8d816b690405d89d3cad47525cd8614b6527fd6d23db638f5c8267"
+    },
+    {
+      "original_id": "005",
+      "name": "Range-Position Vol-Volume Cov Reversal",
+      "original_formula": "Neg(Mul(TsRank(Div(Sub($close, TsMin($close, 12)), Add(Sub(TsMax($close, 12), TsMin($close, 12)), 1e-6)), 12), CsRank(Abs(Cov($returns, $volume, 12)))))",
+      "expression": "Neg(Mul(TsRank(Div(Sub($close, TsMin($close, 12)), Add(Sub(TsMax($close, 12), TsMin($close, 12)), 1e-6)), 12), CsRank(Abs(Cov($returns, $volume, 12)))))",
+      "corrections": [],
+      "factor_id": "factorminer_005",
+      "order": 4,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 22,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "1ac82031b45257be063abb24f88b85a722c9dd74bfa70e9a4ce2055bbdeb4caa"
+    },
+    {
+      "original_id": "006",
+      "name": "VWAP Deviation",
+      "original_formula": "Neg(Div(Sub($close, $vwap), $vwap))",
+      "expression": "Neg(Div(Sub($close, $vwap), $vwap))",
+      "corrections": [],
+      "factor_id": "factorminer_006",
+      "order": 5,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "d3b60a0b5ac7761bb8cb08d47e41d61cc0f96695b9b222ee122798998e40c35f"
+    },
+    {
+      "original_id": "007",
+      "name": "Price-Volume Mean Reversal",
+      "original_formula": "Neg(Sub(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001))), CsRank(Delta(EMA($volume, 5), 5))))",
+      "expression": "Neg(Sub(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001))), CsRank(Delta(EMA($volume, 5), 5))))",
+      "corrections": [],
+      "factor_id": "factorminer_007",
+      "order": 6,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "9efe97f22d7dade5401bd0c647676ef4a7abf3d66ec02b87b351ef5984845a98"
+    },
+    {
+      "original_id": "008",
+      "name": "Normalized Money Strength Reversal",
+      "original_formula": "Neg(Mul(CsRank(Div($returns, Add(Std($returns, 12), 0.0001))), CsRank(Div($volume, Mean($volume, 12)))))",
+      "expression": "Neg(Mul(CsRank(Div($returns, Add(Std($returns, 12), 0.0001))), CsRank(Div($volume, Mean($volume, 12)))))",
+      "corrections": [],
+      "factor_id": "factorminer_008",
+      "order": 7,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 12,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "fb64929a487172c1563a85f15dd71201b153e97009b09c9bf6f363c7feed848d"
+    },
+    {
+      "original_id": "009",
+      "name": "Volatility-Filtered Return Reversal",
+      "original_formula": "Neg(Mul(CsRank($returns), CsRank(Std($returns, 12))))",
+      "expression": "Neg(Mul(CsRank($returns), CsRank(Std($returns, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_009",
+      "order": 8,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 12,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "0f6fa7cbc3f0ba6353a1bdc149558146c0ebca1ae92767af18789e7b73ba4072"
+    },
+    {
+      "original_id": "010",
+      "name": "Price-Volume Divergence Reversal",
+      "original_formula": "Neg(CsRank(Sub(CsRank(Div($close, Delay($close, 5))), CsRank(Div($volume, Delay($volume, 5))))))",
+      "expression": "Neg(CsRank(Sub(CsRank(Div($close, Delay($close, 5))), CsRank(Div($volume, Delay($volume, 5))))))",
+      "corrections": [],
+      "factor_id": "factorminer_010",
+      "order": 9,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "d7a35d7e0af08bf3bfbae6ea5889388464a4fb24331810b1a369d6621bdb778e"
+    },
+    {
+      "original_id": "011",
+      "name": "Price-VWAP Momentum Overextension",
+      "original_formula": "Neg(Sub(CsRank(Delta($close, 6)), CsRank(Delta($vwap, 6))))",
+      "expression": "Neg(Sub(CsRank(Delta($close, 6)), CsRank(Delta($vwap, 6))))",
+      "corrections": [],
+      "factor_id": "factorminer_011",
+      "order": 10,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 6,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "e3c64cd5a78ea736b83b8df74c54200b4dfa3f9200f939c1d1d3bb8da6219df1"
+    },
+    {
+      "original_id": "012",
+      "name": "Volume-Augmented VWAP Reversal",
+      "original_formula": "Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12))))",
+      "expression": "Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_012",
+      "order": 11,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 11,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "af7fb484fcb907f30ecb8dfd9129da17c5fcfb7f1e3411d7adef1baeabd51e2a"
+    },
+    {
+      "original_id": "013",
+      "name": "Illiquidity-Augmented VWAP Reversal",
+      "original_formula": "Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), Sub(1, CsRank($volume)))",
+      "expression": "Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), Sub(1, CsRank($volume)))",
+      "corrections": [],
+      "factor_id": "factorminer_013",
+      "order": 12,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "7661adc6fb429b8bd1dfe127dd9a8bd101c9314e70877c5dabb067031f1f5bb2"
+    },
+    {
+      "original_id": "014",
+      "name": "Resilience-Momentum Blend Reversal",
+      "original_formula": "Mul(Add(Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), 0.6), Mul(CsRank(Delta(Neg(Div(Sub($close, $vwap), $vwap)), 3)), 0.4)), CsRank(Delta(Div(Mean(Div(Abs($returns), Add($volume, 1)), 24), Add(Div(Abs($returns), Add($volume, 1)), 1e-6)), 3)))",
+      "expression": "Mul(Add(Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), 0.6), Mul(CsRank(Delta(Neg(Div(Sub($close, $vwap), $vwap)), 3)), 0.4)), CsRank(Delta(Div(Mean(Div(Abs($returns), Add($volume, 1)), 24), Add(Div(Abs($returns), Add($volume, 1)), 1e-6)), 3)))",
+      "corrections": [],
+      "factor_id": "factorminer_014",
+      "order": 13,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 27,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4dff634d3321ff078a01c490fdba2fada0e70883a9d29f6920e31a98ccc6153f"
+    },
+    {
+      "original_id": "015",
+      "name": "Volatility-Balanced Momentum Reversal",
+      "original_formula": "Mul(CsRank(Neg(Delta($returns, 3))), Mul(Sub(1, CsRank(Std($returns, 12))), CsRank(Std($returns, 12))))",
+      "expression": "Mul(CsRank(Neg(Delta($returns, 3))), Mul(Sub(1, CsRank(Std($returns, 12))), CsRank(Std($returns, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_015",
+      "order": 14,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 12,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "a88f4041d51ff430487e80209287a0553726d58424b995abd534ff5018b9f2ac"
+    },
+    {
+      "original_id": "016",
+      "name": "VWAP-Deviation Acceleration Reversal",
+      "original_formula": "Neg(Mul(CsRank(Delta(Div(Sub($close, $vwap), $vwap), 3)), CsRank(Div($volume, EMA($volume, 12)))))",
+      "expression": "Neg(Mul(CsRank(Delta(Div(Sub($close, $vwap), $vwap), 3)), CsRank(Div($volume, EMA($volume, 12)))))",
+      "corrections": [],
+      "factor_id": "factorminer_016",
+      "order": 15,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 11,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "2a7778f7c6c1e13e92ed19f42f806e4041bfbb2f5895fbf9a71eaa37fc871018"
+    },
+    {
+      "original_id": "017",
+      "name": "VWAP-Acceleration Volatility Reversal",
+      "original_formula": "Neg(Mul(TsRank(Delta(Div(Sub($close, $vwap), $vwap), 3), 12), TsRank(Std($returns, 12), 12)))",
+      "expression": "Neg(Mul(TsRank(Delta(Div(Sub($close, $vwap), $vwap), 3), 12), TsRank(Std($returns, 12), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_017",
+      "order": 16,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "023f0c4a6cd5485eab4cf0c1e52af7438fc5e6f5820fac65cdbf7ac60d52b04b"
+    },
+    {
+      "original_id": "018",
+      "name": "Range-Position Volume Regime Reversal",
+      "original_formula": "Neg(Mul(TsRank(Div(Sub($close, TsMin($close, 12)), Add(Sub(TsMax($close, 12), TsMin($close, 12)), 1e-6)), 12), TsRank(Div($volume, EMA($volume, 12)), 12)))",
+      "expression": "Neg(Mul(TsRank(Div(Sub($close, TsMin($close, 12)), Add(Sub(TsMax($close, 12), TsMin($close, 12)), 1e-6)), 12), TsRank(Div($volume, EMA($volume, 12)), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_018",
+      "order": 17,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 22,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "40842553dfb03989ecba3ae53687a4d6ddf016ba9f1d29d56bbd3475f64c548d"
+    },
+    {
+      "original_id": "019",
+      "name": "VWAP-Gap Regime Range Reversal",
+      "original_formula": "IfElse(Greater(Abs(Div(Sub($close, $vwap), $vwap)), 0.01), Neg(CsRank(Sub($close, TsMax($close, 12)))), Neg(CsRank(Sub($close, TsMin($close, 12)))))",
+      "expression": "IfElse(Greater(Abs(Div(Sub($close, $vwap), $vwap)), 0.01), Neg(CsRank(Sub($close, TsMax($close, 12)))), Neg(CsRank(Sub($close, TsMin($close, 12)))))",
+      "corrections": [],
+      "factor_id": "factorminer_019",
+      "order": 18,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4582d3dfc1d7cb90791da8137926d4d7b23ef7d35b2cf93efbae1bb0dc7fc991"
+    },
+    {
+      "original_id": "020",
+      "name": "Volume-Price Delta Divergence TsRank",
+      "original_formula": "TsRank(Sub(CsRank(Delta($volume, 3)), CsRank(Delta($close, 3))), 18)",
+      "expression": "TsRank(Sub(CsRank(Delta($volume, 3)), CsRank(Delta($close, 3))), 18)",
+      "corrections": [],
+      "factor_id": "factorminer_020",
+      "order": 19,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "98cf5c90255d5931d213848b789c43218018f98ba23d6d67ddf654a94decd944"
+    },
+    {
+      "original_id": "021",
+      "name": "Volume-Shock VWAP-Momentum Reversal",
+      "original_formula": "Neg(Mul(TsRank(Delta(Div($volume, EMA($volume, 12)), 3), 12), TsRank(Delta(Div(Sub($close, $vwap), $vwap), 3), 12)))",
+      "expression": "Neg(Mul(TsRank(Delta(Div($volume, EMA($volume, 12)), 3), 12), TsRank(Delta(Div(Sub($close, $vwap), $vwap), 3), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_021",
+      "order": 20,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 25,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "f7d2cacbe2ba73bb860e1071491342eaa4ffb4d5fce9014ce2ecaa79eedb98dc"
+    },
+    {
+      "original_id": "022",
+      "name": "Lower-Shadow Ratio Reversal",
+      "original_formula": "Neg(CsRank(Div(Sub(Min2($open, $close), $low), Add(Sub($high, $low), 0.0001))))",
+      "expression": "Neg(CsRank(Div(Sub(Min2($open, $close), $low), Add(Sub($high, $low), 0.0001))))",
+      "corrections": [],
+      "factor_id": "factorminer_022",
+      "order": 21,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "22a9abd26a825cafd2501df61a05ea3df9b019e34e641ba916841fcc6ed6bac7"
+    },
+    {
+      "original_id": "023",
+      "name": "Normalized-Momentum TsRank Reversal",
+      "original_formula": "Neg(TsRank(Div(Delta($close, 3), Mean(Abs(Delta($close, 3)), 12)), 12))",
+      "expression": "Neg(TsRank(Div(Delta($close, 3), Mean(Abs(Delta($close, 3)), 12)), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_023",
+      "order": 22,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 25,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "9f7d95853892ce4457c89139cd33be3f1e838837b26b53427dfa2cbb716b74e6"
+    },
+    {
+      "original_id": "024",
+      "name": "Open-Close Momentum Divergence",
+      "original_formula": "Sub(TsRank(Delta($open, 6), 12), TsRank(Delta($close, 6), 12))",
+      "expression": "Sub(TsRank(Delta($open, 6), 12), TsRank(Delta($close, 6), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_024",
+      "order": 23,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 17,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "0b8b38efe0ca248eab32b6b795fb35c8886f04aa6b4d99be0507239bef9bf38b"
+    },
+    {
+      "original_id": "025",
+      "name": "Open-Close Momentum Divergence V2",
+      "original_formula": "Sub(TsRank(Delta($open, 9), 18), TsRank(Delta($close, 9), 18))",
+      "expression": "Sub(TsRank(Delta($open, 9), 18), TsRank(Delta($close, 9), 18))",
+      "corrections": [],
+      "factor_id": "factorminer_025",
+      "order": 24,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 26,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "502ddc499e0f09a318513085602f186be74bdac2ea4d61c9f25c7ea204b2434b"
+    },
+    {
+      "original_id": "026",
+      "name": "Price-Volume Covariance Position Long",
+      "original_formula": "Neg(Mul(TsRank(Cov(TsRank($close, 18), TsRank($volume, 18), 10), 18), TsRank(Div(Sub($close, $low), Sub($high, $low)), 18)))",
+      "expression": "Neg(Mul(TsRank(Cov(TsRank($close, 18), TsRank($volume, 18), 10), 18), TsRank(Div(Sub($close, $low), Sub($high, $low)), 18)))",
+      "corrections": [],
+      "factor_id": "factorminer_026",
+      "order": 25,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 43,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "98c147fd4a3ce5b5cfb3009a07caaf23fb9544cb48f7c20b45fb4c91fbc50603"
+    },
+    {
+      "original_id": "027",
+      "name": "Open-Volume Covariance Position",
+      "original_formula": "Neg(Mul(TsRank(Cov(TsRank($open, 12), TsRank($volume, 12), 5), 12), TsRank(Div(Sub($close, $low), Sub($high, $low)), 12)))",
+      "expression": "Neg(Mul(TsRank(Cov(TsRank($open, 12), TsRank($volume, 12), 5), 12), TsRank(Div(Sub($close, $low), Sub($high, $low)), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_027",
+      "order": 26,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open",
+        "volume"
+      ],
+      "history_bars": 26,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "52b867989145254b3f66345c11c6fb8fabe5287605ccd9627d44b267cf6d7f7d"
+    },
+    {
+      "original_id": "028",
+      "name": "Close-Low × Volume Ratio",
+      "original_formula": "Neg(Mul(Sub($close, $low), Div($volume, Mean($volume, 12))))",
+      "expression": "Neg(Mul(Sub($close, $low), Div($volume, Mean($volume, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_028",
+      "order": 27,
+      "fields": [
+        "close",
+        "low",
+        "volume"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4bf4666458c29f824bd352bf01b752f72ccd133866bc0d55810fa487285e3eb9"
+    },
+    {
+      "original_id": "029",
+      "name": "High-Close × Volume Ratio",
+      "original_formula": "Mul(Sub($high, $close), Div($volume, Mean($volume, 12)))",
+      "expression": "Mul(Sub($high, $close), Div($volume, Mean($volume, 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_029",
+      "order": 28,
+      "fields": [
+        "close",
+        "high",
+        "volume"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "e15c5dbed27321263a064872d5a6c9e96c41de1bac7b0c40ccd947bd701c35eb"
+    },
+    {
+      "original_id": "030",
+      "name": "Delta(High-Close)3 × Volume Ratio",
+      "original_formula": "Mul(Delta(Sub($high, $close), 3), Div($volume, Mean($volume, 12)))",
+      "expression": "Mul(Delta(Sub($high, $close), 3), Div($volume, Mean($volume, 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_030",
+      "order": 29,
+      "fields": [
+        "close",
+        "high",
+        "volume"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "431e1f923976c9beabb22dcd04f4527b8cd03edb92949e345de80d98b0a7f526"
+    },
+    {
+      "original_id": "031",
+      "name": "Price Trend Conditional Strategy",
+      "original_formula": "IfElse(Greater(Delta($close, 1), 0), Neg(TsRank(Delta($close, 3), 12)), TsRank(Delta($close, 3), 12))",
+      "expression": "IfElse(Greater(Delta($close, 1), 0), Neg(TsRank(Delta($close, 3), 12)), TsRank(Delta($close, 3), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_031",
+      "order": 30,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 14,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "bbe964d4706cb10c06b23c98d0314d93d6db391e32645c15b781d28c86225a3d"
+    },
+    {
+      "original_id": "032",
+      "name": "Returns-Volume Delta Divergence",
+      "original_formula": "Neg(TsRank(Sub(CsRank(Delta($returns, 2)), CsRank(Delta($volume, 2))), 12))",
+      "expression": "Neg(TsRank(Sub(CsRank(Delta($returns, 2)), CsRank(Delta($volume, 2))), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_032",
+      "order": 31,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 14,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "876df3e34843aa2d33c73399dbb1d4cf0eeffdc07b62b04d576b8d1d4adbf999"
+    },
+    {
+      "original_id": "033",
+      "name": "Volume-Range Correlation Shock",
+      "original_formula": "Neg(Mul(TsRank(Corr(TsRank(Div($volume, Mean($volume, 24)), 12), TsRank(Sub($high, $low), 12), 12), 24), CsRank(Delta($close, 2))))",
+      "expression": "Neg(Mul(TsRank(Corr(TsRank(Div($volume, Mean($volume, 24)), 12), TsRank(Sub($high, $low), 12), 12), 24), CsRank(Delta($close, 2))))",
+      "corrections": [],
+      "factor_id": "factorminer_033",
+      "order": 32,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 68,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "6a5190071e7f2d33675ffb19eeb0d5149feeff6fda670b61c4cdc44cc2ae4c91"
+    },
+    {
+      "original_id": "034",
+      "name": "Price Trend Conditional Momentum V2",
+      "original_formula": "IfElse(Greater(Delta($close, 2), 0), Neg(TsRank(Delta($close, 5), 15)), TsRank(Delta($close, 5), 15))",
+      "expression": "IfElse(Greater(Delta($close, 2), 0), Neg(TsRank(Delta($close, 5), 15)), TsRank(Delta($close, 5), 15))",
+      "corrections": [],
+      "factor_id": "factorminer_034",
+      "order": 33,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4748410941c4719ccd7f753e63e902f28f88d2bfc9624d8ab97650ae4d58ef5a"
+    },
+    {
+      "original_id": "035",
+      "name": "High-Low Expansion vs Close Accel",
+      "original_formula": "Neg(Mul(TsRank(Delta(Sub($high, $low), 2), 12), CsRank(Delta($close, 2))))",
+      "expression": "Neg(Mul(TsRank(Delta(Sub($high, $low), 2), 12), CsRank(Delta($close, 2))))",
+      "corrections": [],
+      "factor_id": "factorminer_035",
+      "order": 34,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 13,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "6ae824eca80a6ee5f378003a1fa26c375381ab9c615d78f58e271359aef27bc3"
+    },
+    {
+      "original_id": "036",
+      "name": "Volatility Switch Candle Reversal",
+      "original_formula": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(CsRank(Div(Sub(Min2($open, $close), $low), Add(Sub($high, $low), 0.0001)))), Neg(CsRank($returns)))",
+      "expression": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(CsRank(Div(Sub(Min2($open, $close), $low), Add(Sub($high, $low), 0.0001)))), Neg(CsRank($returns)))",
+      "corrections": [],
+      "factor_id": "factorminer_036",
+      "order": 35,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "c962360251fd806930ced25f7e000102b3e86a7afe9760f1bc65c8adc8d45046"
+    },
+    {
+      "original_id": "037",
+      "name": "Price-Volume Momentum Synchrony",
+      "original_formula": "Neg(TsRank(Mul(CsRank(Delta($close, 3)), CsRank(Delta($volume, 3))), 18))",
+      "expression": "Neg(TsRank(Mul(CsRank(Delta($close, 3)), CsRank(Delta($volume, 3))), 18))",
+      "corrections": [],
+      "factor_id": "factorminer_037",
+      "order": 36,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "5d982ec19ee3d3cf930adc55c094f36d76e3f4fac6fc55c6dc5a3f936149eebb"
+    },
+    {
+      "original_id": "038",
+      "name": "Vol-Regime Conditional Divergence V2",
+      "original_formula": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(TsRank(Sub(CsRank(Delta($volume, 3)), CsRank(Delta($close, 3))), 18)), Neg(TsRank(Div(Sub($close, $vwap), Add(Std($returns, 24), 0.0001)), 12)))",
+      "expression": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(TsRank(Sub(CsRank(Delta($volume, 3)), CsRank(Delta($close, 3))), 18)), Neg(TsRank(Div(Sub($close, $vwap), Add(Std($returns, 24), 0.0001)), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_038",
+      "order": 37,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "670b0f2172e5b5177d3ddbbecb9e8de996dc3105b3fcc58e5f96be2067a6b0e9"
+    },
+    {
+      "original_id": "039",
+      "name": "Kurtosis-Filtered Momentum",
+      "original_formula": "Neg(Mul(CsRank(Delta($close, 5)), CsRank(Kurt($returns, 24))))",
+      "expression": "Neg(Mul(CsRank(Delta($close, 5)), CsRank(Kurt($returns, 24))))",
+      "corrections": [],
+      "factor_id": "factorminer_039",
+      "order": 38,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "9302ffbc72e2ab95615e56fdc6bceb0e16f6a2234b780494bd36c34ddc48caab"
+    },
+    {
+      "original_id": "040",
+      "name": "Price Intensity Skewness Blend",
+      "original_formula": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001))), CsRank(Skew($returns, 24))))",
+      "expression": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001))), CsRank(Skew($returns, 24))))",
+      "corrections": [],
+      "factor_id": "factorminer_040",
+      "order": 39,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "61ff04a898771bdcfbf0adf1219d8b622c39f6e8dc658a8ba36c9f8beea99042"
+    },
+    {
+      "original_id": "041",
+      "name": "Price Range Skewness Interaction",
+      "original_formula": "Mul(CsRank(Div(Sub($high, $close), Add(Sub($high, $low), 1e-8))), CsRank(Neg(Skew($returns, 24))))",
+      "expression": "Mul(CsRank(Div(Sub($high, $close), Add(Sub($high, $low), 1e-8))), CsRank(Neg(Skew($returns, 24))))",
+      "corrections": [],
+      "factor_id": "factorminer_041",
+      "order": 40,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "82d4b7c1d353618babe421309bb65740587a437607bde971288e636de53c9ea1"
+    },
+    {
+      "original_id": "042",
+      "name": "Regime-Switching Skew Factor",
+      "original_formula": "IfElse(Greater(Abs(Skew($returns, 24)), 1.0), Neg(CsRank($returns)), Neg(CsRank(Skew($returns, 24))))",
+      "expression": "IfElse(Greater(Abs(Skew($returns, 24)), 1.0), Neg(CsRank($returns)), Neg(CsRank(Skew($returns, 24))))",
+      "corrections": [],
+      "factor_id": "factorminer_042",
+      "order": 41,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "6ad2be33aa8ac7494cd5ef8e58c8df5d12d1780c6a2314e629efb008d4bec207"
+    },
+    {
+      "original_id": "043",
+      "name": "Skewed Volume Momentum",
+      "original_formula": "Neg(TsRank(Mul(CsRank(Skew($volume, 24)), CsRank(Delta($close, 3))), 12))",
+      "expression": "Neg(TsRank(Mul(CsRank(Skew($volume, 24)), CsRank(Delta($close, 3))), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_043",
+      "order": 42,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 34,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "6ebc2e77fae2be4bfbb291f5ecd1f740fa4125ce3371d218cd513d9b18d92178"
+    },
+    {
+      "original_id": "044",
+      "name": "Kurtotic Volume Intensity",
+      "original_formula": "Neg(Mul(CsRank(Kurt($volume, 24)), CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001)))))",
+      "expression": "Neg(Mul(CsRank(Kurt($volume, 24)), CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001)))))",
+      "corrections": [],
+      "factor_id": "factorminer_044",
+      "order": 43,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "477fb1bdc602b540ad1ff5072dbdc2ecf3236ec33d1786d65dc7688f120dc4de"
+    },
+    {
+      "original_id": "045",
+      "name": "Kurtosis-Regime Range Reversal",
+      "original_formula": "IfElse(Greater(Kurt($returns, 24), 3.0), Neg(CsRank(Div(Sub($high, $close), Add(Sub($high, $low), 0.0001)))), Neg(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001)))))",
+      "expression": "IfElse(Greater(Kurt($returns, 24), 3.0), Neg(CsRank(Div(Sub($high, $close), Add(Sub($high, $low), 0.0001)))), Neg(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001)))))",
+      "corrections": [],
+      "factor_id": "factorminer_045",
+      "order": 44,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "cb7bb5a8b561397d04930291fb7d0fc561b7ac8ec1f5b45bce20fe440ff7db51"
+    },
+    {
+      "original_id": "046",
+      "name": "Volatility-Regime Reversal Divergence",
+      "original_formula": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(CsRank(Delta($close, 3))), Neg(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001)))))",
+      "expression": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(CsRank(Delta($close, 3))), Neg(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001)))))",
+      "corrections": [],
+      "factor_id": "factorminer_046",
+      "order": 45,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "287ddbd68c3811eba5c94935966200f2e2ebdd85edc2a8549bdd3ab233f0c4d8"
+    },
+    {
+      "original_id": "047",
+      "name": "Volume-weighted Alpha101-1 variant V2",
+      "original_formula": "Neg(Mul(CsRank(TsRank(Delta(Log(Add($volume, 1)), 3), 6)), CsRank(Div(Delta($close, 6), $close))))",
+      "expression": "Neg(Mul(CsRank(TsRank(Delta(Log(Add($volume, 1)), 3), 6)), CsRank(Div(Delta($close, 6), $close))))",
+      "corrections": [],
+      "factor_id": "factorminer_047",
+      "order": 46,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 8,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4a17d7d42a8e1292c297272f24716b3d1e7788e558e60fa2a1a3b91c1b16c925"
+    },
+    {
+      "original_id": "048",
+      "name": "Volatility-Price Rank Divergence TsRank V2",
+      "original_formula": "TsRank(Sub(CsRank(Std($returns, 12)), CsRank(Delta($close, 6))), 18)",
+      "expression": "TsRank(Sub(CsRank(Std($returns, 12)), CsRank(Delta($close, 6))), 18)",
+      "corrections": [],
+      "factor_id": "factorminer_048",
+      "order": 47,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4dc20b85e6a38b6809872bbdf4d19f4b2ecf713d1631ff99404859d58685929e"
+    },
+    {
+      "original_id": "049",
+      "name": "Regime_C0_F10_F21",
+      "original_formula": "IfElse(Greater(Skew($returns, 24), 0.5), CsRank(Delta($volume, 3)), Neg(CsRank(Std($returns, 12))))",
+      "expression": "IfElse(Greater(Skew($returns, 24), 0.5), CsRank(Delta($volume, 3)), Neg(CsRank(Std($returns, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_049",
+      "order": 48,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "c6c5e008766d6b60d2d4ffd431ed045201ae95abd1fbe61c103a579234393b6b"
+    },
+    {
+      "original_id": "050",
+      "name": "Regime_C0_F11_F20",
+      "original_formula": "IfElse(Greater(Skew($returns, 24), 0.5), Neg(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6)))), Neg(CsRank(Delta($close, 6))))",
+      "expression": "IfElse(Greater(Skew($returns, 24), 0.5), Neg(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6)))), Neg(CsRank(Delta($close, 6))))",
+      "corrections": [],
+      "factor_id": "factorminer_050",
+      "order": 49,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "a4a8448bd46f6aae6ac3b26ffb0d6a88c8c7ea7a4c499abf548a70b0bcd19669"
+    },
+    {
+      "original_id": "051",
+      "name": "Regime_C1_F11_F21",
+      "original_formula": "IfElse(Less(Skew($returns, 24), -0.5), CsRank(Delta($close, 5)), Neg(CsRank(Std($returns, 12))))",
+      "expression": "IfElse(Less(Skew($returns, 24), -0.5), CsRank(Delta($close, 5)), Neg(CsRank(Std($returns, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_051",
+      "order": 50,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "b3393974992f7a3034366e4921b560fd71c3dad9b9be4b5ad2c86cb0274ecf83"
+    },
+    {
+      "original_id": "052",
+      "name": "Regime_C1_F12_F20",
+      "original_formula": "IfElse(Less(Skew($returns, 24), -0.5), Neg(TsRank($returns, 12)), Neg(CsRank(Delta($close, 6))))",
+      "expression": "IfElse(Less(Skew($returns, 24), -0.5), Neg(TsRank($returns, 12)), Neg(CsRank(Delta($close, 6))))",
+      "corrections": [],
+      "factor_id": "factorminer_052",
+      "order": 51,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "c20b8eb8acff881fee720be2d2882c6a2b9b3aa33d4c24358ff8e05521c16474"
+    },
+    {
+      "original_id": "053",
+      "name": "Alpha101_1_V",
+      "original_formula": "Neg(CsRank(TsArgMax(SignedPower(IfElse(Less($returns, 0), Std($returns, 20), $close), 2), 5)))",
+      "expression": "Neg(CsRank(TsArgMax(SignedPower(IfElse(Less($returns, 0), Std($returns, 20), $close), 2), 5)))",
+      "corrections": [],
+      "factor_id": "factorminer_053",
+      "order": 52,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "aff32a2d5bcb753c6a1c4a1a71baac656f79f767f3cf0bb6b1975926fc270462"
+    },
+    {
+      "original_id": "054",
+      "name": "Amount_Regime_Reversal",
+      "original_formula": "IfElse(Greater($amt, Mean($amt, 24)), CsRank(Delta($close, 3)), Neg(CsRank(Div(Sub($close, $vwap), $vwap))))",
+      "expression": "IfElse(Greater($amt, Mean($amt, 24)), CsRank(Delta($close, 3)), Neg(CsRank(Div(Sub($close, $vwap), $vwap))))",
+      "corrections": [],
+      "factor_id": "factorminer_054",
+      "order": 53,
+      "fields": [
+        "amt",
+        "close",
+        "vwap"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "d5a93b3a9b151a3bca5787f1596b0db81e7af7eb22425aed8062c928ce68e46c"
+    },
+    {
+      "original_id": "055",
+      "name": "Return_Correlation_Regime",
+      "original_formula": "IfElse(Greater(Corr($close, $volume, 12), 0.5), Neg(CsRank($returns)), CsRank(Delta($volume, 3)))",
+      "expression": "IfElse(Greater(Corr($close, $volume, 12), 0.5), Neg(CsRank($returns)), CsRank(Delta($volume, 3)))",
+      "corrections": [],
+      "factor_id": "factorminer_055",
+      "order": 54,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "cab64579b72bfa1cacc50b4575ba666e5681604c7bb496ce6eef7f16951a1c4a"
+    },
+    {
+      "original_id": "056",
+      "name": "Kurtosis_Regime_Amount_Efficiency",
+      "original_formula": "IfElse(Greater(Kurt($returns, 24), 3.0), Neg(CsRank(Div($amt, Add($volume, 1e-6)))), Neg(CsRank(Delta($close, 3))))",
+      "expression": "IfElse(Greater(Kurt($returns, 24), 3.0), Neg(CsRank(Div($amt, Add($volume, 1e-6)))), Neg(CsRank(Delta($close, 3))))",
+      "corrections": [],
+      "factor_id": "factorminer_056",
+      "order": 55,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "41723079958d45e9abe8f89816ef38779ca93d81e2ab300a5ecc2998a4131079"
+    },
+    {
+      "original_id": "057",
+      "name": "TsRank_Price_Volume_Momentum_Divergence",
+      "original_formula": "Neg(Sub(TsRank(Delta($close, 6), 24), TsRank(Delta($volume, 6), 24)))",
+      "expression": "Neg(Sub(TsRank(Delta($close, 6), 24), TsRank(Delta($volume, 6), 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_057",
+      "order": 56,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "02929d86c2c15e20b273dc21330915c1892a161efed3a3832c5795f73f7f84a2"
+    },
+    {
+      "original_id": "058",
+      "name": "Regime_Amt_Efficiency_Switch_V2",
+      "original_formula": "IfElse(Greater($amt, Mean($amt, 48)), Neg(CsRank(Div($amt, Add($volume, 1e-6)))), Neg(TsRank($returns, 12)))",
+      "expression": "IfElse(Greater($amt, Mean($amt, 48)), Neg(CsRank(Div($amt, Add($volume, 1e-6)))), Neg(TsRank($returns, 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_058",
+      "order": 57,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 47,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "40111617b5966b74be991edd92e4ce0304d6fce4350354b42a3bf14aca406277"
+    },
+    {
+      "original_id": "059",
+      "name": "Regime_Triple_Vol_Amt_Skew",
+      "original_formula": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 24)), Neg(CsRank(Skew($amt, 12))), Neg(CsRank(Delta($close, 3))))",
+      "expression": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 24)), Neg(CsRank(Skew($amt, 12))), Neg(CsRank(Delta($close, 3))))",
+      "corrections": [],
+      "factor_id": "factorminer_059",
+      "order": 58,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 35,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "5b3747e36d65944bf9515d3fb2df56c6292d9948587285264892083e31c4abdb"
+    },
+    {
+      "original_id": "060",
+      "name": "Regime_Amt_Vol_Divergence_Switch",
+      "original_formula": "IfElse(Greater(Div($amt, Mean($amt, 24)), 1.2), Sub(CsRank($close), CsRank($volume)), Neg(CsRank(Delta($close, 3))))",
+      "expression": "IfElse(Greater(Div($amt, Mean($amt, 24)), 1.2), Sub(CsRank($close), CsRank($volume)), Neg(CsRank(Delta($close, 3))))",
+      "corrections": [],
+      "factor_id": "factorminer_060",
+      "order": 59,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4ca4fad206caeaa12a207792b3164266fadee494b39f7e4eb86a3037ab0355c7"
+    },
+    {
+      "original_id": "061",
+      "name": "Alpha101_12_Modern",
+      "original_formula": "Neg(Mul(TsRank(Delta($volume, 1), 12), TsRank(Delta($close, 1), 12)))",
+      "expression": "Neg(Mul(TsRank(Delta($volume, 1), 12), TsRank(Delta($close, 1), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_061",
+      "order": 60,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 12,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "bba7c6cfd4ce2944f0cb875ffec4ac48f0dee5a07285228b9cc607034c81fb56"
+    },
+    {
+      "original_id": "062",
+      "name": "Amount_Stability_Adjusted_Returns",
+      "original_formula": "Neg(Div(CsRank($returns), Add(Std($amt, 12), 1e-6)))",
+      "expression": "Neg(Div(CsRank($returns), Add(Std($amt, 12), 1e-6)))",
+      "corrections": [],
+      "factor_id": "factorminer_062",
+      "order": 61,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "d5ff9b0b1144bc4703582d390e24eae58b248f42fb53c2acba6d189120607a14"
+    },
+    {
+      "original_id": "063",
+      "name": "Triple_Rank_Synchrony_V8",
+      "original_formula": "Neg(TsRank(Add(Add(CsRank(Delta($returns, 3)), CsRank(Delta($amt, 3))), CsRank(Kurt($volume, 12))), 12))",
+      "expression": "Neg(TsRank(Add(Add(CsRank(Delta($returns, 3)), CsRank(Delta($amt, 3))), CsRank(Kurt($volume, 12))), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_063",
+      "order": 62,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 22,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "2758cfdd4db83d167af128371632bf7c5c46e7d57539a76430f6a6bad0dcb7ee"
+    },
+    {
+      "original_id": "064",
+      "name": "Regime_Price_Volume_Corr_Switch_V3",
+      "original_formula": "IfElse(Less(Corr($close, $volume, 12), -0.5), CsRank($returns), Neg(CsRank(Delta($close, 3))))",
+      "expression": "IfElse(Less(Corr($close, $volume, 12), -0.5), CsRank($returns), Neg(CsRank(Delta($close, 3))))",
+      "corrections": [],
+      "factor_id": "factorminer_064",
+      "order": 63,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "082c36107c3b33eeebca955ec13c0e27f7d760e7ee842a456bed0f9d3209d2ae"
+    },
+    {
+      "original_id": "065",
+      "name": "Regime_Volatility_Regime_Switch_V2",
+      "original_formula": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(CsRank(Delta($amt, 6))), Neg(CsRank(Delta($close, 1))))",
+      "expression": "IfElse(Greater(Std($returns, 12), Mean(Std($returns, 12), 48)), Neg(CsRank(Delta($amt, 6))), Neg(CsRank(Delta($close, 1))))",
+      "corrections": [],
+      "factor_id": "factorminer_065",
+      "order": 64,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "8317fbc4d82e710902f025efc5ae9fa802a56e4b025867b863d0937c13af7a54"
+    },
+    {
+      "original_id": "066",
+      "name": "Regime_Kurt_Amt_Flow_Switch",
+      "original_formula": "IfElse(Greater(Kurt($volume, 24), 3), Neg(CsRank(Delta($amt, 3))), Neg(CsRank($returns)))",
+      "expression": "IfElse(Greater(Kurt($volume, 24), 3), Neg(CsRank(Delta($amt, 3))), Neg(CsRank($returns)))",
+      "corrections": [],
+      "factor_id": "factorminer_066",
+      "order": 65,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "e95b99547a6ed1a6b4f3d35469412f0fdad98f588ebccbf02479579b543a4f3d"
+    },
+    {
+      "original_id": "067",
+      "name": "Alpha101_54_Amt_Divergence",
+      "original_formula": "Neg(Mul(CsRank(Div(Sub($low, $close), Add(Sub($low, $high), 1e-6))), CsRank(Delta($amt, 6))))",
+      "expression": "Neg(Mul(CsRank(Div(Sub($low, $close), Add(Sub($low, $high), 1e-6))), CsRank(Delta($amt, 6))))",
+      "corrections": [],
+      "factor_id": "factorminer_067",
+      "order": 66,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 6,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "47b4bc589c9474e5a8145807ecc9fc199cce6d016749f4cad1cf012f5f62331d"
+    },
+    {
+      "original_id": "068",
+      "name": "Skewness_Regime_PV_Divergence_Fixed",
+      "original_formula": "Neg(IfElse(Less(Skew($returns, 24), -0.5), Neg(Sub(TsRank($close, 12), TsRank($volume, 12))), CsRank(Delta($returns, 3))))",
+      "expression": "Neg(IfElse(Less(Skew($returns, 24), -0.5), Neg(Sub(TsRank($close, 12), TsRank($volume, 12))), CsRank(Delta($returns, 3))))",
+      "corrections": [],
+      "factor_id": "factorminer_068",
+      "order": 67,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "2856c7b6d95a417337f05f54d0421d664e2502617614db1c171defd8c683816c"
+    },
+    {
+      "original_id": "069",
+      "name": "Regime_Kurt_Volatility_Switch_Fixed",
+      "original_formula": "Neg(IfElse(Greater(Kurt($returns, 12), 3.0), Neg(CsRank(Std($returns, 6))), CsRank(Delta($returns, 3))))",
+      "expression": "Neg(IfElse(Greater(Kurt($returns, 12), 3.0), Neg(CsRank(Std($returns, 6))), CsRank(Delta($returns, 3))))",
+      "corrections": [],
+      "factor_id": "factorminer_069",
+      "order": 68,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 12,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "63232141e73c4c36c96b53947714414b4d7d6a0d0f066cd8da8dc747882d8ba2"
+    },
+    {
+      "original_id": "070",
+      "name": "Price_Pos_Vol_Interaction",
+      "original_formula": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001))), TsRank(Std($returns, 24), 24)))",
+      "expression": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 0.0001))), TsRank(Std($returns, 24), 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_070",
+      "order": 69,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 47,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "160a6a9f7130c9f40fe8b14a0d7f7d6f9c21b3f46e71bc6df22b9abad8cbcdc5"
+    },
+    {
+      "original_id": "071",
+      "name": "Range_Position_Vol_Stability_Interaction_Fixed",
+      "original_formula": "Mul(CsRank(Div(Sub($high, $close), Add(Sub($high, $low), 1e-6))), TsRank(Std($volume, 12), 12))",
+      "expression": "Mul(CsRank(Div(Sub($high, $close), Add(Sub($high, $low), 1e-6))), TsRank(Std($volume, 12), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_071",
+      "order": 70,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 22,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "dd2789db749d732ff37c3cf6d0a844321ae8a07b7812e2e8843d9fffdd4d2aae"
+    },
+    {
+      "original_id": "072",
+      "name": "Kurt_Regime_PV_Corr_Switch",
+      "original_formula": "IfElse(Greater(Kurt($volume, 24), 3.0), Neg(Corr($close, $volume, 12)), Neg(TsRank($returns, 24)))",
+      "expression": "IfElse(Greater(Kurt($volume, 24), 3.0), Neg(Corr($close, $volume, 12)), Neg(TsRank($returns, 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_072",
+      "order": 71,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "e88b954bd3a88759984b5d73fb8fdaf6d0a0baeb5e328a4eec14716bc88e8667"
+    },
+    {
+      "original_id": "073",
+      "name": "Amt_Velocity_Regime_Switch_V2",
+      "original_formula": "IfElse(Greater($amt, EMA($amt, 12)), Neg(TsRank(Delta($volume, 3), 12)), Neg(CsRank($returns)))",
+      "expression": "IfElse(Greater($amt, EMA($amt, 12)), Neg(TsRank(Delta($volume, 3), 12)), Neg(CsRank($returns)))",
+      "corrections": [],
+      "factor_id": "factorminer_073",
+      "order": 72,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 14,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "bca4d5ca89f1e20a34638ca0662e1a103f524d17287c6a749aee4521731effb3"
+    },
+    {
+      "original_id": "074",
+      "name": "Range_Pos_Vol_Skew_Interaction_Fixed",
+      "original_formula": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6))), TsRank(Skew($volume, 24), 12)))",
+      "expression": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6))), TsRank(Skew($volume, 24), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_074",
+      "order": 73,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 34,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "28bbed95c249ca688726e0b84981235f4efa7b825dec8a31dbcdde1491ff3ef8"
+    },
+    {
+      "original_id": "075",
+      "name": "Amt_Efficiency_Rank_Interaction",
+      "original_formula": "Neg(Mul(CsRank(Div($returns, $amt)), TsRank(Std($volume, 20), 20)))",
+      "expression": "Neg(Mul(CsRank(Div($returns, $amt)), TsRank(Std($volume, 20), 20)))",
+      "corrections": [],
+      "factor_id": "factorminer_075",
+      "order": 74,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 38,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "c149e948df33b5a05db6dcf6e292fb04427ff8a822bd032db8c992322a78bb37"
+    },
+    {
+      "original_id": "076",
+      "name": "Amt_Velocity_Volatility_Reversal",
+      "original_formula": "Neg(IfElse(Greater(Div($amt, Mean($amt, 24)), 2.0), Neg(Delta($close, 1)), SMA($returns, 6)))",
+      "expression": "Neg(IfElse(Greater(Div($amt, Mean($amt, 24)), 2.0), Neg(Delta($close, 1)), SMA($returns, 6)))",
+      "corrections": [],
+      "factor_id": "factorminer_076",
+      "order": 75,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "2f8183b339f1d6017303f49772b03e77219b77c71a31d79279f705ad9371c224"
+    },
+    {
+      "original_id": "077",
+      "name": "Vol_of_Volume_Price_Reversal",
+      "original_formula": "Neg(Mul(TsRank(Std(Div($volume, Mean($volume, 24)), 24), 24), TsRank($returns, 12)))",
+      "expression": "Neg(Mul(TsRank(Std(Div($volume, Mean($volume, 24)), 24), 24), TsRank($returns, 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_077",
+      "order": 76,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 69,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "fa88c6ce2b193506258b1adabfa86b25c3335fa07045c13db9e7b53dad1e5be8"
+    },
+    {
+      "original_id": "078",
+      "name": "Amt_Efficiency_Kurtosis_Interaction",
+      "original_formula": "Neg(Mul(CsRank(Div($returns, $amt)), TsRank(Kurt($volume, 20), 20)))",
+      "expression": "Neg(Mul(CsRank(Div($returns, $amt)), TsRank(Kurt($volume, 20), 20)))",
+      "corrections": [],
+      "factor_id": "factorminer_078",
+      "order": 77,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 38,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "3bddb27b2c4a8a83b057d2e0cfc7f8aa06135796a8dfc4c16394a78aeaece477"
+    },
+    {
+      "original_id": "079",
+      "name": "Regime_Vol_Range_Pos_Switch_Fixed",
+      "original_formula": "IfElse(Greater(Std($returns, 12), EMA(Std($returns, 12), 48)), Neg(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6))), Div(Sub($high, $close), Add(Sub($high, $low), 1e-6)))",
+      "expression": "IfElse(Greater(Std($returns, 12), EMA(Std($returns, 12), 48)), Neg(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6))), Div(Sub($high, $close), Add(Sub($high, $low), 1e-6)))",
+      "corrections": [],
+      "factor_id": "factorminer_079",
+      "order": 78,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 59,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "66de252523c75943c6d802155ce4c120b191595a947459842d4fad8e76f0662f"
+    },
+    {
+      "original_id": "080",
+      "name": "Rsquare_Resi_Adaptive",
+      "original_formula": "IfElse(Greater(Rsquare($close, 24), 0.7), Neg(CsRank(Slope($close, 24))), Neg(CsRank(Resi($close, 12))))",
+      "expression": "IfElse(Greater(Rsquare($close, 24), 0.7), Neg(CsRank(Slope($close, 24))), Neg(CsRank(Resi($close, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_080",
+      "order": 79,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "f7ad50d939c1fcd48e15ee58eb0599cd42b7eef10732c63793bc713d252f7d52"
+    },
+    {
+      "original_id": "081",
+      "name": "Regime_Trend_Vol_Corrected",
+      "original_formula": "IfElse(And(Greater(Rsquare($close, 24), 0.6), Greater(Std($returns, 12), Mean(Std($returns, 12), 48))), Slope($close, 12), Neg(SMA($returns, 6)))",
+      "expression": "IfElse(And(Greater(Rsquare($close, 24), 0.6), Greater(Std($returns, 12), Mean(Std($returns, 12), 48))), Slope($close, 12), Neg(SMA($returns, 6)))",
+      "corrections": [],
+      "factor_id": "factorminer_081",
+      "order": 80,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "196019fc39130ada5a86c1d09b25454d5f5d74f05de81e70534f2a3e3c4061eb"
+    },
+    {
+      "original_id": "082",
+      "name": "Regime_Logical_Shadow_Slope_Follow",
+      "original_formula": "IfElse(Or(Greater(Div(Sub($high, Max2($open, $close)), Add(Sub($high, $low), 1e-6)), 0.6), Greater(Div(Sub(Min2($open, $close), $low), Add(Sub($high, $low), 1e-6)), 0.6)), Slope($close, 12), Neg(SMA($returns, 6)))",
+      "expression": "IfElse(Or(Greater(Div(Sub($high, Max2($open, $close)), Add(Sub($high, $low), 1e-6)), 0.6), Greater(Div(Sub(Min2($open, $close), $low), Add(Sub($high, $low), 1e-6)), 0.6)), Slope($close, 12), Neg(SMA($returns, 6)))",
+      "corrections": [],
+      "factor_id": "factorminer_082",
+      "order": 81,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "6bfd33f380529a9f00795d2c1abc9de0fdc22b568cf9957bd6ef3e764e0bbdb9"
+    },
+    {
+      "original_id": "083",
+      "name": "Rsquare_Stability_Filtered_Momentum",
+      "original_formula": "IfElse(And(Greater(Rsquare($close, 24), 0.5), Less(Std($returns, 12), Mean(Std($returns, 12), 48))), Slope($close, 12), Neg($returns))",
+      "expression": "IfElse(And(Greater(Rsquare($close, 24), 0.5), Less(Std($returns, 12), Mean(Std($returns, 12), 48))), Slope($close, 12), Neg($returns))",
+      "corrections": [],
+      "factor_id": "factorminer_083",
+      "order": 82,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "016e4f47bac00109187de7027d8ee42410a7ea26ca69ec39339255db1f73603f"
+    },
+    {
+      "original_id": "084",
+      "name": "Volatility_Sign_Agreement_Resi_Switch",
+      "original_formula": "IfElse(Eq(Sign(Delta(Std($returns, 12), 1)), Sign(Delta($returns, 1))), Neg(Resi($close, 12)), Neg(Slope($close, 24)))",
+      "expression": "IfElse(Eq(Sign(Delta(Std($returns, 12), 1)), Sign(Delta($returns, 1))), Neg(Resi($close, 12)), Neg(Slope($close, 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_084",
+      "order": 83,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "4a89e6da72b6db31d592e7333c024dccc21292ad8ea4d7f4756ccd0bf872c1d6"
+    },
+    {
+      "original_id": "085",
+      "name": "Rsquare_Stability_Resi_Interaction",
+      "original_formula": "Neg(Mul(CsRank(Rsquare($close, 24)), CsRank(Resi($close, 12))))",
+      "expression": "Neg(Mul(CsRank(Rsquare($close, 24)), CsRank(Resi($close, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_085",
+      "order": 84,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "e141b7380fb15f2c8d7d6c51a62029faa7a776c0ba4637d9beaa1711350fb2d8"
+    },
+    {
+      "original_id": "086",
+      "name": "Resi_Acceleration_Sign_Logic_Fixed",
+      "original_formula": "IfElse(Eq(Sign(Delta(Resi($close, 12), 1)), Sign(Resi($close, 12))), Neg(Resi($close, 6)), Neg(Slope($close, 12)))",
+      "expression": "IfElse(Eq(Sign(Delta(Resi($close, 12), 1)), Sign(Resi($close, 12))), Neg(Resi($close, 6)), Neg(Slope($close, 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_086",
+      "order": 85,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 12,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "5412bbb1ba907dd783fbab575d05f2cf884ef35c4861c20ff956ad84f15f567e"
+    },
+    {
+      "original_id": "087",
+      "name": "Kurt_Regime_Resi_Momentum",
+      "original_formula": "IfElse(Greater(Kurt($returns, 24), 3.0), Neg(Resi($close, 6)), Neg(Resi($close, 24)))",
+      "expression": "IfElse(Greater(Kurt($returns, 24), 3.0), Neg(Resi($close, 6)), Neg(Resi($close, 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_087",
+      "order": 86,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "58be530480a8696f567db209fccbca95b4ec8299c5d8a0c3b438516145cfbc53"
+    },
+    {
+      "original_id": "088",
+      "name": "Amt_Efficiency_Skew_Interaction",
+      "original_formula": "Neg(Mul(CsRank(Div($returns, Add($amt, 1e-6))), TsRank(Skew($returns, 24), 24)))",
+      "expression": "Neg(Mul(CsRank(Div($returns, Add($amt, 1e-6))), TsRank(Skew($returns, 24), 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_088",
+      "order": 87,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 47,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "e66171423e43cc246451b289cb61220db2d06cb3945aefb0fbf32f24119a8aae"
+    },
+    {
+      "original_id": "089",
+      "name": "Extreme_Divergence_Or_Logic",
+      "original_formula": "IfElse(Or(Greater($volume, Mean($volume, 24)), Greater(Abs($returns), Std($returns, 24))), Neg(Resi($close, 6)), Neg(Slope($close, 12)))",
+      "expression": "IfElse(Or(Greater($volume, Mean($volume, 24)), Greater(Abs($returns), Std($returns, 24))), Neg(Resi($close, 6)), Neg(Slope($close, 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_089",
+      "order": 88,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "8984c158e895ad542ca52f4c8c4b5ca218831f45d652fe23286c4c9c65480f66"
+    },
+    {
+      "original_id": "090",
+      "name": "Trend_Reliability_Switch_Logic_V2",
+      "original_formula": "IfElse(Greater(Rsquare($close, 24), 0.75), Neg(Slope($close, 12)), Neg(TsRank($returns, 12)))",
+      "expression": "IfElse(Greater(Rsquare($close, 24), 0.75), Neg(Slope($close, 12)), Neg(TsRank($returns, 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_090",
+      "order": 89,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "11bf395bb2c5a1bbe19273bc1b178117bf915ffe1401b8e2b18dec76a429c394"
+    },
+    {
+      "original_id": "091",
+      "name": "Amt_Efficiency_TsRank_Kurt_Interaction",
+      "original_formula": "Neg(Mul(TsRank(Div($returns, Add($amt, 1e-6)), 24), TsRank(Kurt($returns, 24), 24)))",
+      "expression": "Neg(Mul(TsRank(Div($returns, Add($amt, 1e-6)), 24), TsRank(Kurt($returns, 24), 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_091",
+      "order": 90,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 47,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "8825a555a09bc12bed0745e510dce14830b92457c043146ab1e22690bc752831"
+    },
+    {
+      "original_id": "092",
+      "name": "Amt_Efficiency_EMA_Smooth_Rank",
+      "original_formula": "Neg(CsRank(EMA(Div($returns, Add($amt, 1e-6)), 6)))",
+      "expression": "Neg(CsRank(EMA(Div($returns, Add($amt, 1e-6)), 6)))",
+      "corrections": [],
+      "factor_id": "factorminer_092",
+      "order": 91,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 6,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "9d23fa366dadda26f5c833512275e49a5774b8e6c11ce9ba63904a9c8edd9e8a"
+    },
+    {
+      "original_id": "093",
+      "name": "Amt_Efficiency_Delta_TsRank",
+      "original_formula": "Neg(TsRank(Delta(Div($returns, Add($amt, 1e-6)), 3), 24))",
+      "expression": "Neg(TsRank(Delta(Div($returns, Add($amt, 1e-6)), 3), 24))",
+      "corrections": [],
+      "factor_id": "factorminer_093",
+      "order": 92,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 27,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "7861c7999a92f6530f77ac664318d27291daecd4d6eb8a6193a11b752ccd28f3"
+    },
+    {
+      "original_id": "094",
+      "name": "And_HighVol_LowKurt_Switch",
+      "original_formula": "IfElse(And(Greater(Std($returns, 12), Mean(Std($returns, 12), 60)), Less(Kurt($returns, 24), 2)), Neg(Delta($close, 3)), Neg(TsRank($returns, 24)))",
+      "expression": "IfElse(And(Greater(Std($returns, 12), Mean(Std($returns, 12), 60)), Less(Kurt($returns, 24), 2)), Neg(Delta($close, 3)), Neg(TsRank($returns, 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_094",
+      "order": 93,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 71,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "cc4473affa583281b58f8820494715e9f1e2fa84d936fd924f9336435ea4ac73"
+    },
+    {
+      "original_id": "095",
+      "name": "Higher_Moment_Regime_Switch",
+      "original_formula": "IfElse(Or(Greater(Abs(Skew($returns, 24)), 1.5), Greater(Kurt($returns, 24), 4.0)), Neg(Resi($close, 6)), Neg(TsRank($returns, 24)))",
+      "expression": "IfElse(Or(Greater(Abs(Skew($returns, 24)), 1.5), Greater(Kurt($returns, 24), 4.0)), Neg(Resi($close, 6)), Neg(TsRank($returns, 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_095",
+      "order": 94,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "8d596d4178d1052db68a9da822fa8383553d047af5b79fbc4cdbf0dfbeefb57e"
+    },
+    {
+      "original_id": "096",
+      "name": "Amt_Efficiency_PV_Corr_Interaction",
+      "original_formula": "Neg(Mul(TsRank(WMA(Div($returns, Add($amt, 1e-6)), 6), 24), TsRank(Corr($close, $volume, 24), 24)))",
+      "expression": "Neg(Mul(TsRank(WMA(Div($returns, Add($amt, 1e-6)), 6), 24), TsRank(Corr($close, $volume, 24), 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_096",
+      "order": 95,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 46,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "219cbb8fd52850f553aa62519346da235b2dc399a1ab299e6c2ceb2000bc7e12"
+    },
+    {
+      "original_id": "097",
+      "name": "Amt_Efficiency_Med_Smooth_Rank",
+      "original_formula": "Neg(CsRank(Med(Div($returns, Add($amt, 1e-6)), 6)))",
+      "expression": "Neg(CsRank(Med(Div($returns, Add($amt, 1e-6)), 6)))",
+      "corrections": [],
+      "factor_id": "factorminer_097",
+      "order": 96,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 6,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "14521698903bc4769c9c66921b417e5844d53d1a66c2f457836572c25a492bed"
+    },
+    {
+      "original_id": "098",
+      "name": "Smoothed_Efficiency_Acceleration",
+      "original_formula": "Neg(CsRank(Delta(WMA(Div($returns, Add($amt, 1e-6)), 6), 3)))",
+      "expression": "Neg(CsRank(Delta(WMA(Div($returns, Add($amt, 1e-6)), 6), 3)))",
+      "corrections": [],
+      "factor_id": "factorminer_098",
+      "order": 97,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "50b009be12fcab511d0444dfa35329ca7a14a80c39847df17110616907cb6bd9"
+    },
+    {
+      "original_id": "099",
+      "name": "Amt_Efficiency_Double_EMA_Cross",
+      "original_formula": "Neg(Sub(EMA(Div($returns, Add($amt, 1e-6)), 6), EMA(Div($returns, Add($amt, 1e-6)), 24)))",
+      "expression": "Neg(Sub(EMA(Div($returns, Add($amt, 1e-6)), 6), EMA(Div($returns, Add($amt, 1e-6)), 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_099",
+      "order": 98,
+      "fields": [
+        "amt",
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "f9795197f386b21b652ea90c833d038ae3f840f3667b6be9ad05568a5812a5c8"
+    },
+    {
+      "original_id": "100",
+      "name": "Residual_of_Residual_Acceleration",
+      "original_formula": "Neg(Resi(Delta(Resi($close, 24), 3), 12))",
+      "expression": "Neg(Resi(Delta(Resi($close, 24), 3), 12))",
+      "corrections": [],
+      "factor_id": "factorminer_100",
+      "order": 99,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 37,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "8df5ca9b3a4a1efbe554bbd467f80d6637d5014b0208f81b5e01693baa3567d7"
+    },
+    {
+      "original_id": "101",
+      "name": "Median_Returns_Switch",
+      "original_formula": "Neg(IfElse(Greater(Abs(Skew($returns, 24)), 1.0), TsRank(Div(Sub($returns, Med($returns, 24)), Add(Std($returns, 24), 1e-6)), 24), CsRank(Resi($close, 12))))",
+      "expression": "Neg(IfElse(Greater(Abs(Skew($returns, 24)), 1.0), TsRank(Div(Sub($returns, Med($returns, 24)), Add(Std($returns, 24), 1e-6)), 24), CsRank(Resi($close, 12))))",
+      "corrections": [],
+      "factor_id": "factorminer_101",
+      "order": 100,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 47,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "b29d8f81b2cb813c47b567294e01423fddce172c3e40e241e03bcebe04fd42e0"
+    },
+    {
+      "original_id": "102",
+      "name": "High_Log_Resi_Divergence",
+      "original_formula": "IfElse(Greater(Skew($high, 24), 0), TsRank(Log(Div($high, Add($close, 1e-6))), 24), CsRank(Resi($low, 24)))",
+      "expression": "IfElse(Greater(Skew($high, 24), 0), TsRank(Log(Div($high, Add($close, 1e-6))), 24), CsRank(Resi($low, 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_102",
+      "order": 101,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "6ce46e643a3f8ad90b4c36af27d622fd5377236a80a704df6713218e8872306b"
+    },
+    {
+      "original_id": "103",
+      "name": "Open_Resi_Skew_Hybrid",
+      "original_formula": "Neg(IfElse(Greater(Skew($open, 24), 0), TsRank(Resi($open, 24), 24), CsRank(SignedPower($returns, 0.5))))",
+      "expression": "Neg(IfElse(Greater(Skew($open, 24), 0), TsRank(Resi($open, 24), 24), CsRank(SignedPower($returns, 0.5))))",
+      "corrections": [],
+      "factor_id": "factorminer_103",
+      "order": 102,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 46,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "ea08155c98577fd7e89323c457d6f732876699079807d80369c2036039f66932"
+    },
+    {
+      "original_id": "104",
+      "name": "Median_LogSwap",
+      "original_formula": "Neg(IfElse(Greater(Med($returns, 24), 0), TsRank(Log(Div($close, Add($open, 1e-6))), 24), CsRank(Sign(Resi($close, 24)))))",
+      "expression": "Neg(IfElse(Greater(Med($returns, 24), 0), TsRank(Log(Div($close, Add($open, 1e-6))), 24), CsRank(Sign(Resi($close, 24)))))",
+      "corrections": [],
+      "factor_id": "factorminer_104",
+      "order": 103,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "21914263bcaa7fb2a0aa93faa0dab1592ceab683641fd1658b091839996b4edd"
+    },
+    {
+      "original_id": "105",
+      "name": "Median_Skew_Open",
+      "original_formula": "Neg(IfElse(Greater(Skew($returns,24),0.4), CsRank(Sign(Resi($open,24))), TsRank(SignedPower($returns,0.6),24)))",
+      "expression": "Neg(IfElse(Greater(Skew($returns,24),0.4), CsRank(Sign(Resi($open,24))), TsRank(SignedPower($returns,0.6),24)))",
+      "corrections": [],
+      "factor_id": "factorminer_105",
+      "order": 104,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "3b063fef65be7b03964af2d400b6128bcb169fb52aa25627696f72048d57ce3e"
+    },
+    {
+      "original_id": "106",
+      "name": "Median_Volatility_Extreme",
+      "original_formula": "Neg(IfElse(Greater(Std($volume,24),Mean(Std($volume,24),48)), CsRank(Div($amt, Add($volume,1e-6))), TsRank(Div($returns, Add(Std($returns,24),1e-6)),24)))",
+      "expression": "Neg(IfElse(Greater(Std($volume,24),Mean(Std($volume,24),48)), CsRank(Div($amt, Add($volume,1e-6))), TsRank(Div($returns, Add(Std($returns,24),1e-6)),24)))",
+      "corrections": [],
+      "factor_id": "factorminer_106",
+      "order": 105,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 70,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "356ee3cae28e9f7646ea207f6f3572b767b4f2a706fcc55c7651e31cd75f27a8"
+    },
+    {
+      "original_id": "107",
+      "name": "VWAP_Vol_HighVol_Switch",
+      "original_formula": "IfElse(Greater(Std($returns, 12), Med(Std($returns, 12), 48)), Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12)))), Neg(TsRank(Div(Sub($close, $vwap), $vwap), 24)))",
+      "expression": "IfElse(Greater(Std($returns, 12), Med(Std($returns, 12), 48)), Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12)))), Neg(TsRank(Div(Sub($close, $vwap), $vwap), 24)))",
+      "corrections": [],
+      "factor_id": "factorminer_107",
+      "order": 106,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 59,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "da4f97ce269ef097d025f6a681c664617517e56ccae9cd2106d4a2d40cc3efbd"
+    },
+    {
+      "original_id": "108",
+      "name": "VWAP_Vol_Skew_Switch",
+      "original_formula": "Neg(IfElse(Less(Skew($returns, 24), -0.3), Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12)))), TsRank(Div(Sub($close, $vwap), $vwap), 12)))",
+      "expression": "Neg(IfElse(Less(Skew($returns, 24), -0.3), Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12)))), TsRank(Div(Sub($close, $vwap), $vwap), 12)))",
+      "corrections": [],
+      "factor_id": "factorminer_108",
+      "order": 107,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 24,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "c8c4d187b8896ddd9c875dd219e49bcf14d12910a3d8fd32ba76cac557f036e5"
+    },
+    {
+      "original_id": "109",
+      "name": "VWAP_Vol_Rsquare_Switch",
+      "original_formula": "IfElse(Greater(Rsquare($close, 24), 0.6), Neg(CsRank(Slope($close, 24))), Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12)))))",
+      "expression": "IfElse(Greater(Rsquare($close, 24), 0.6), Neg(CsRank(Slope($close, 24))), Mul(CsRank(Neg(Div(Sub($close, $vwap), $vwap))), CsRank(Div($volume, EMA($volume, 12)))))",
+      "corrections": [],
+      "factor_id": "factorminer_109",
+      "order": 108,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 23,
+      "recursive": true,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "bd030f6339b7ea18bbc25b48afcae3f8163c9766c22fdd0fba136a3d817b12bd"
+    },
+    {
+      "original_id": "110",
+      "name": "PricePos_Skew_Slope",
+      "original_formula": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6))), CsRank(Mul(Skew($returns, 24), Slope($close, 12)))))",
+      "expression": "Neg(Mul(CsRank(Div(Sub($close, $low), Add(Sub($high, $low), 1e-6))), CsRank(Mul(Skew($returns, 24), Slope($close, 12)))))",
+      "corrections": [],
+      "factor_id": "factorminer_110",
+      "order": 109,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "factorminer-2602.14670v1-paper-v2",
+      "canonical_hash": "d5d11b507ce43e1885a5c2978afffa7f73b474b1a92c2d3db088c4c3267e06f8"
+    }
+  ]
+}

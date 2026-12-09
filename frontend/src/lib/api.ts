@@ -1,0 +1,644 @@
+import { runtimeConfig } from '@/lib/runtime-config'
+import type { MarketColorConvention } from '@/lib/market-colors'
+import { dataPipelinesSchema, dataRunsSchema } from '@/lib/data-operations-schemas'
+import { dataFeedSchema, dataFeedDetailSchema } from '@/lib/data-feed-schemas'
+import { deploymentSummarySchema } from '@/lib/deployment-schemas'
+import {
+  type WatchMarket,
+  dataMaintenanceSchema,
+  marketSessionsSchema,
+  marketWatchSchema,
+} from '@/lib/market-watch-schemas'
+import { z } from 'zod'
+import type { components } from '@/lib/api-types.generated'
+import {
+  deploymentStatusSchema,
+  deploymentAllocationsSchema,
+  deploymentRiskDiagnosticsSchema,
+  deploymentSnapshotSchema,
+  deploymentPerformanceSchema,
+  brokerEventsSchema,
+  brokerHistorySchema,
+  brokerViewSchema,
+  brokerCandidateSchema,
+  brokerMarketSchema,
+  deliverySchema,
+  deploymentReportSchema,
+} from '@/lib/deployment-schemas'
+import { goToPublicLogin } from '@/lib/public-return'
+import {
+  benchmarkOverlaySchema,
+  accountDiagnosticsSchema,
+  comparisonSchema,
+  datasetSchema,
+  datasetDetailSchema,
+  dataJobSchema,
+  datasetSampleSchema,
+  ingestionSchema,
+  diagnosticsSchema,
+  equityPointSchema,
+  experimentDetailSchema,
+  experimentPageSchema,
+  factorRunSchema,
+  factorRunViewSchema,
+  factorDetailSchema,
+  factorSchema,
+  overviewSchema,
+  runDetailSchema,
+  riskDiagnosticsSchema,
+  sourceSchema,
+  strategyDetailSchema,
+  strategySummarySchema,
+  tradePerformanceDiagnosticsSchema,
+  tradeReviewDiagnosticsSchema,
+  universeSchema,
+  weightSchema,
+} from '@/lib/schemas'
+
+/** 保存服务状态与错误说明，供展示和重试规则共同使用。 */
+export class ApiError extends Error {
+  readonly status: number
+  readonly warmArtifact?: { run_id: string; missing_artifacts: string[] }
+
+  /** 保留后端返回的真实原因。 */
+  constructor(
+    status: number,
+    message: string,
+    warmArtifact?: { run_id: string; missing_artifacts: string[] },
+  ) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.warmArtifact = warmArtifact
+  }
+}
+
+/** 为进程退避与启动保留三次短重试，权限和数据错误立即暴露。 */
+export function shouldRetryQuery(failureCount: number, error: Error): boolean {
+  if (failureCount >= 3) return false
+  if (error instanceof ApiError)
+    return error.status >= 500 || error.status === 408 || error.status === 429
+  return error instanceof TypeError
+}
+
+/** 统一读取普通查询、可选工件和写入响应的错误正文。 */
+async function responseError(response: Response, path: string): Promise<ApiError> {
+  const payload: unknown = await response.json().catch(() => null)
+  const detail =
+    payload && typeof payload === 'object' && 'detail' in payload ? payload.detail : null
+  const warm = z
+    .object({
+      status: z.literal('warm_rehydratable'),
+      run_id: z.string(),
+      missing_artifacts: z.array(z.string()),
+    })
+    .safeParse(payload)
+  return new ApiError(
+    response.status,
+    typeof detail === 'string' && detail.trim() ? detail : `请求失败：${response.status} ${path}`,
+    response.status === 409 && warm.success ? warm.data : undefined,
+  )
+}
+
+async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, { signal })
+  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly')
+    goToPublicLogin()
+  if (!response.ok) throw await responseError(response, path)
+  const payload: unknown = await response.json()
+  const warm = z
+    .object({
+      status: z.literal('warm_rehydratable'),
+      run_id: z.string(),
+      missing_artifacts: z.array(z.string()),
+    })
+    .safeParse(payload)
+  if (warm.success) throw new ApiError(response.status, '重明细已归档为温态', warm.data)
+  return parseResponse(path, schema, payload)
+}
+
+/** 在接口合同错误中保留字段位置与未识别的枚举原值。 */
+function parseResponse<T>(path: string, schema: z.ZodType<T>, payload: unknown): T {
+  const parsed = schema.safeParse(payload)
+  if (parsed.success) return parsed.data
+  const issue = parsed.error.issues[0]
+  const value = issue.path.reduce<unknown>(
+    (current, key) =>
+      current != null && typeof current === 'object'
+        ? (current as Record<PropertyKey, unknown>)[key]
+        : undefined,
+    payload,
+  )
+  const raw =
+    issue.code === 'invalid_value' && typeof value === 'string'
+      ? `，原值 ${JSON.stringify(value.slice(0, 100))}`
+      : ''
+  throw new Error(
+    `接口合同错误 ${path.split('?')[0]} · ${issue.path.join('.') || '响应正文'} · ${issue.message}${raw}`,
+  )
+}
+
+async function optionalRequest<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  signal?: AbortSignal,
+): Promise<T | null> {
+  const response = await fetch(path, { signal })
+  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly')
+    goToPublicLogin()
+  if (response.status === 404) return null
+  if (!response.ok) throw await responseError(response, path)
+  return parseResponse(path, schema, await response.json())
+}
+
+async function post<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    ...(body === undefined
+      ? {}
+      : {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+  })
+  if (!response.ok) throw await responseError(response, path)
+  return schema.parse(await response.json())
+}
+
+const accountControlBoundary = z.custom<components['schemas']['AccountControl']>((value) =>
+  z.object({
+    account_digest: z.string().regex(/^[0-9a-f]{20}$/), environment: z.string(),
+    affected_deployments: z.array(z.object({ deployment_id: z.string(), name: z.string() })),
+    kill_switch: z.object({
+      state: z.enum(['armed', 'halted']), reason: z.string().nullable(),
+      operator: z.string().nullable(), triggered_at: z.string().nullable(),
+      resumed_at: z.string().nullable(),
+    }), scope: z.literal('account'), action: z.literal('stop_new_orders'),
+  }).safeParse(value).success,
+)
+
+export const api = {
+  distribution: (signal?: AbortSignal) => request(
+    '/api/distribution', z.custom<components['schemas']['DistributionInfo']>((value) =>
+      z.object({ name: z.string(), version: z.string(), repository: z.string().url(),
+        code_license: z.string(), documentation_license: z.string(), contact: z.string().url(),
+      }).safeParse(value).success), signal,
+  ),
+  accountControl: (id: string, signal?: AbortSignal) => request(
+    `/api/deployments/${encodeURIComponent(id)}/control`,
+    accountControlBoundary, signal,
+  ),
+  haltDeployment: (id: string, reason: string) => post(
+    `/api/deployments/${encodeURIComponent(id)}/halt`,
+    accountControlBoundary, { reason },
+  ),
+  resumeDeployment: (id: string, accountDigest: string) => post(
+    `/api/deployments/${encodeURIComponent(id)}/resume`,
+    accountControlBoundary,
+    { confirm: true, account_digest: accountDigest },
+  ),
+  shadowDiff: (id: string, signal?: AbortSignal) => request(
+    `/api/deployments/${encodeURIComponent(id)}/shadow-diff`,
+    z.object({
+      status: z.enum(['determined', 'undeterminable']), reason: z.string().optional(),
+      total_difference: z.string().optional(),
+      components: z.record(z.string(), z.string()).optional(),
+    }), signal,
+  ),
+  dataHealth: (signal?: AbortSignal) => request('/api/data-health', z.object({
+    status: z.string(),
+    scheduler: z.object({ healthy: z.boolean(), heartbeat_at: z.string().nullable() }),
+    credentials: z.record(z.string(), z.string()),
+    waiting_dependencies: z.array(z.object({
+      pipeline_id: z.string(), target_date: z.string(), state: z.string(),
+      missing: z.array(z.string()),
+    })),
+    network_proxies: z.object({
+      enabled: z.boolean().nullable(), status: z.string(),
+      profiles: z.array(z.object({
+        name: z.string(), mode: z.string(), connected: z.boolean().nullable(),
+        providers: z.array(z.string()),
+      })),
+    }),
+    issues: z.array(z.object({ code: z.string(), feed_id: z.string().optional() })),
+  }), signal),
+  savePreferences: (convention: MarketColorConvention) =>
+    post(
+      '/api/preferences',
+      z.object({
+        market_color_convention: z.enum(['green_up', 'red_up']),
+        updated_at: z.string().nullable(),
+      }),
+      { market_color_convention: convention },
+    ),
+  deploymentInstances: (signal?: AbortSignal, env?: 'paper' | 'live', strategyId?: string) => {
+    const query = new URLSearchParams({
+      ...(env ? { env } : {}),
+      ...(strategyId ? { strategy_id: strategyId } : {}),
+    })
+    return request('/api/deployments?' + query, z.array(deploymentSummarySchema), signal)
+  },
+  deploymentReleases: (id: string, signal?: AbortSignal) =>
+    request(
+      '/api/deployments/' + encodeURIComponent(id) + '/releases',
+      z.array(
+        z.object({
+          release_id: z.string(),
+          source_experiment_id: z.string().nullable(),
+          execution_policy: z.record(z.string(), z.boolean()),
+          deployment_hook: z.string().nullable(),
+          created_at: z.string(),
+          sha256: z.string(),
+        }),
+      ),
+      signal,
+    ),
+  deploymentView: (id: string, signal?: AbortSignal) =>
+    request(`/api/deployments/${encodeURIComponent(id)}`, brokerViewSchema, signal),
+  deploymentStatus: (id: string, signal?: AbortSignal) =>
+    request(
+      '/api/deployments/' + encodeURIComponent(id) + '/status',
+      deploymentStatusSchema,
+      signal,
+    ),
+  deploymentPerformance: (
+    id: string,
+    signal?: AbortSignal,
+    revision?: string | number,
+    basis = 'auto',
+    benchmarkIds: string[] = [],
+  ) => {
+    const query = new URLSearchParams({
+      daily_only: 'true',
+      basis,
+      ...(revision == null ? {} : { revision: String(revision) }),
+      ...(benchmarkIds.length ? { benchmark_ids: benchmarkIds.join(',') } : {}),
+    })
+    return request(
+      '/api/deployments/' + encodeURIComponent(id) + '/performance?' + query,
+      deploymentPerformanceSchema,
+      signal,
+    )
+  },
+  deploymentAllocations: (id: string, revision: number, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/allocations?revision=${revision}`,
+      deploymentAllocationsSchema,
+      signal,
+    ),
+  deploymentAccountDiagnostics: (id: string, revision: number, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/diagnostics?view=account&revision=${revision}`,
+      accountDiagnosticsSchema,
+      signal,
+    ),
+  deploymentTradePerformance: (id: string, revision: number, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/diagnostics?view=trade-performance&revision=${revision}`,
+      tradePerformanceDiagnosticsSchema,
+      signal,
+    ),
+  deploymentRisk: (id: string, revision: number, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/diagnostics?view=risk&revision=${revision}`,
+      deploymentRiskDiagnosticsSchema,
+      signal,
+    ),
+  tradingTrades: (id: string, revision: number, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/diagnostics?view=trades&revision=${revision}`,
+      tradeReviewDiagnosticsSchema,
+      signal,
+    ),
+  deploymentCandidates: (id: string, revision: string | number, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/candidates?revision=${revision}`,
+      z.object({
+        revision: z.number(),
+        market: brokerMarketSchema.nullable(),
+        rows: z.array(brokerCandidateSchema),
+      }),
+      signal,
+    ),
+  deploymentBenchmarks: (id: string, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/benchmarks`,
+      z.array(benchmarkOverlaySchema),
+      signal,
+    ),
+  deploymentSnapshot: (
+    id: string,
+    day: string,
+    at: string,
+    revision: number,
+    signal?: AbortSignal,
+  ) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/snapshot?${new URLSearchParams({ day, at, revision: String(revision) })}`,
+      deploymentSnapshotSchema,
+      signal,
+    ),
+  tradingEvents: (
+    id: string,
+    day: string | undefined,
+    cursor: number,
+    revision: number,
+    signal?: AbortSignal,
+  ) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/history?${new URLSearchParams({ kind: 'events', ...(day ? { start: day, end: day } : {}), cursor: String(cursor), revision: String(revision), limit: '100', include_execution: 'true' })}`,
+      brokerEventsSchema,
+      signal,
+    ),
+  tradingPrices: (
+    id: string,
+    day: string,
+    instrumentId: string,
+    revision: number,
+    signal?: AbortSignal,
+  ) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/history?${new URLSearchParams({ kind: 'prices', start: day, end: day, instrument_id: instrumentId, revision: String(revision), cursor: '0', limit: '50000' })}`,
+      brokerHistorySchema,
+      signal,
+    ),
+  deploymentReportPreview: (id: string, revision: number, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/report-preview?revision=${revision}`,
+      deploymentReportSchema,
+      signal,
+    ),
+  deploymentReports: (id: string, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/reports`,
+      z.array(deploymentReportSchema),
+      signal,
+    ),
+  marketSessions: (market: WatchMarket, signal?: AbortSignal) =>
+    request(`/api/market-watch/sessions?market=${market}`, marketSessionsSchema, signal),
+  marketWatch: (market: WatchMarket, day: string, signal?: AbortSignal) =>
+    request(
+      `/api/market-watch/${market}?session=${encodeURIComponent(day)}`,
+      marketWatchSchema,
+      signal,
+    ),
+  notifications: (
+    signal?: AbortSignal,
+    cursor = 0,
+    deploymentId?: string | null,
+    runId?: string,
+    healthOnly = false,
+  ) =>
+    request(
+      `/api/notifications?${new URLSearchParams({ cursor: String(cursor), ...(deploymentId ? { deployment_id: deploymentId } : runId ? { run_id: runId } : {}), ...(healthOnly ? { health_only: 'true' } : {}) })}`,
+      z.object({
+        total: z.number(),
+        counts: z.record(z.string(), z.number()),
+        rows: z.array(deliverySchema),
+        next_cursor: z.number().nullable(),
+        service: z.record(z.string(), z.unknown()).nullable(),
+        health_probe: z.object({ state: z.string(), updated_at: z.string() }).nullable(),
+      }),
+      signal,
+    ),
+  overview: (signal?: AbortSignal) => request('/api/overview', overviewSchema, signal),
+  sources: (signal?: AbortSignal) => request('/api/sources', z.array(sourceSchema), signal),
+  universes: (signal?: AbortSignal) => request('/api/universes', z.array(universeSchema), signal),
+  datasets: (signal?: AbortSignal, allVersions = false) =>
+    request('/api/datasets?all_versions=' + allVersions, z.array(datasetSchema), signal),
+  datasetDetail: (source: string, dataset: string, revision: string, signal?: AbortSignal) =>
+    request(
+      '/api/datasets/' + [source, dataset, revision].map(encodeURIComponent).join('/'),
+      datasetDetailSchema,
+      signal,
+    ),
+  dataCatalog: (signal?: AbortSignal) =>
+    request(
+      '/api/data-catalog',
+      z.object({ sources: z.array(sourceSchema), universes: z.array(universeSchema) }),
+      signal,
+    ),
+  dataPipelines: (signal?: AbortSignal) =>
+    request('/api/data-pipelines', dataPipelinesSchema, signal),
+  dataFeeds: (signal?: AbortSignal) => request('/api/data-feeds', z.array(dataFeedSchema), signal),
+  dataFeedDetail: (
+    feedId: string,
+    filters: Record<string, string | number>,
+    signal?: AbortSignal,
+  ) => {
+    const search = new URLSearchParams(
+      Object.entries(filters).map(([key, value]) => [key, String(value)]),
+    )
+    return request(
+      `/api/data-feeds/${encodeURIComponent(feedId)}?${search}`,
+      dataFeedDetailSchema,
+      signal,
+    )
+  },
+  dataRuns: (filters: Record<string, string | number | boolean>, signal?: AbortSignal) => {
+    const search = new URLSearchParams(
+      Object.entries(filters).map(([key, value]) => [key, String(value)]),
+    )
+    return request(`/api/data-runs?${search}`, dataRunsSchema, signal)
+  },
+  dataJobs: (signal?: AbortSignal) => request('/api/data-jobs', z.array(dataJobSchema), signal),
+  dataIngestions: (signal?: AbortSignal) =>
+    request('/api/data-ingestions', z.array(ingestionSchema), signal),
+  dataMaintenance: (signal?: AbortSignal) =>
+    request('/api/data-maintenance', dataMaintenanceSchema, signal),
+  datasetSample: (source: string, dataset: string, revision: string, signal?: AbortSignal) =>
+    request(
+      `/api/datasets/${[source, dataset, revision].map(encodeURIComponent).join('/')}/sample`,
+      datasetSampleSchema,
+      signal,
+    ),
+  strategies: (signal?: AbortSignal) =>
+    request('/api/strategies', z.array(strategySummarySchema), signal),
+  strategy: (strategyId: string, signal?: AbortSignal) =>
+    request(`/api/strategies/${encodeURIComponent(strategyId)}`, strategyDetailSchema, signal),
+  factors: (signal?: AbortSignal) => request('/api/factors', z.array(factorSchema), signal),
+  factor: (factorId: string, signal?: AbortSignal) =>
+    request(`/api/factors/${encodeURIComponent(factorId)}`, factorDetailSchema, signal),
+  experiments: (
+    signal?: AbortSignal,
+    mode?: 'research' | 'backtest',
+    filters: Record<string, string | number> = {},
+  ) => {
+    const query = new URLSearchParams(mode ? { mode } : {})
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== '') query.set(key, String(value))
+    })
+    return request(`/api/experiments?${query}`, experimentPageSchema, signal)
+  },
+  experiment: (experimentId: string, signal?: AbortSignal) =>
+    request(`/api/experiments/${encodeURIComponent(experimentId)}`, experimentDetailSchema, signal),
+  comparison: (experimentIds: string[], signal?: AbortSignal) => {
+    const query = new URLSearchParams()
+    experimentIds.forEach((id) => query.append('experiment_id', id))
+    return request(`/api/results/compare?${query.toString()}`, comparisonSchema, signal)
+  },
+  run: (runId: string, signal?: AbortSignal) =>
+    request(`/api/runs/${encodeURIComponent(runId)}`, runDetailSchema, signal),
+  logs: (runId: string, signal?: AbortSignal) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/logs`,
+      z.object({ run_id: z.string(), text: z.string(), truncated: z.boolean() }),
+      signal,
+    ),
+  rehydrateRun: (runId: string) =>
+    post(
+      `/api/runs/${encodeURIComponent(runId)}/rehydrate`,
+      z.object({
+        run_id: z.string(),
+        state: z.string(),
+        rehydrate_requested_at: z.string().nullable().optional(),
+        rehydrate_started_at: z.string().nullable().optional(),
+      }),
+    ),
+  equity: (runId: string, signal?: AbortSignal) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/equity?limit=50000`,
+      z.array(equityPointSchema),
+      signal,
+    ),
+  accountDiagnostics: (runId: string, signal?: AbortSignal) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/diagnostics?view=account`,
+      accountDiagnosticsSchema,
+      signal,
+    ),
+  tradePerformanceDiagnostics: (runId: string, signal?: AbortSignal) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/diagnostics?view=trade-performance`,
+      tradePerformanceDiagnosticsSchema,
+      signal,
+    ),
+  riskDiagnostics: (runId: string, signal?: AbortSignal) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/diagnostics?view=risk`,
+      riskDiagnosticsSchema,
+      signal,
+    ),
+  tradeReviewDiagnostics: (runId: string, signal?: AbortSignal, offset = 0) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/diagnostics?view=trades&offset=${offset}&limit=100`,
+      tradeReviewDiagnosticsSchema,
+      signal,
+    ),
+  benchmarks: (runId: string, signal?: AbortSignal) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/benchmarks`,
+      z.array(benchmarkOverlaySchema),
+      signal,
+    ),
+  factorsForRun: (runId: string, signal?: AbortSignal) =>
+    optionalRequest(`/api/runs/${encodeURIComponent(runId)}/factors`, factorRunSchema, signal),
+  factorView: (
+    runId: string,
+    view: string,
+    options: {
+      outputKey?: string
+      stage?: string
+      label?: string
+      segment?: string
+      method?: string
+      start?: string
+      end?: string
+      instrumentId?: string
+      leftOutputKey?: string
+      rightOutputKey?: string
+      offset?: number
+      limit?: number
+    } = {},
+    signal?: AbortSignal,
+    scope?: { experimentId: string; variant?: string },
+  ) => {
+    const query = new URLSearchParams({
+      view,
+      ...(scope?.variant ? { variant: scope.variant } : {}),
+    })
+    if (options.outputKey) query.set('output_key', options.outputKey)
+    if (options.stage) query.set('stage', options.stage)
+    if (options.label) query.set('label_key', options.label)
+    if (options.segment) query.set('segment', options.segment)
+    if (options.method) query.set('method', options.method)
+    if (options.start) query.set('start', options.start)
+    if (options.end) query.set('end', options.end)
+    if (options.instrumentId) query.set('instrument_id', options.instrumentId)
+    if (options.leftOutputKey) query.set('left_output_key', options.leftOutputKey)
+    if (options.rightOutputKey) query.set('right_output_key', options.rightOutputKey)
+    if (options.offset !== undefined) query.set('offset', String(options.offset))
+    if (options.limit !== undefined) query.set('limit', String(options.limit))
+    return request(
+      `${scope ? '/api/experiments/' + encodeURIComponent(scope.experimentId) : '/api/runs/' + encodeURIComponent(runId)}/factors?${query.toString()}`,
+      factorRunViewSchema,
+      signal,
+    )
+  },
+  weights: async (runId: string, signal?: AbortSignal) => {
+    const rows: z.infer<typeof weightSchema>[] = []
+    const limit = 50_000
+    for (let offset = 0; ; offset += limit) {
+      const page = await request(
+        `/api/runs/${encodeURIComponent(runId)}/weights?limit=${limit}&offset=${offset}`,
+        z.array(weightSchema),
+        signal,
+      )
+      rows.push(...page)
+      if (page.length < limit) return rows
+    }
+  },
+  optimizerDiagnostics: (runId: string, signal?: AbortSignal) =>
+    optionalRequest(
+      `/api/runs/${encodeURIComponent(runId)}/optimizer-diagnostics`,
+      diagnosticsSchema,
+      signal,
+    ),
+}
+
+/** 实验方案只决定所属成功结果，所有计算仍使用统一诊断服务。 */
+export function experimentResults(experimentId: string, variant?: string) {
+  const base = '/api/experiments/' + encodeURIComponent(experimentId)
+  const path = (kind: string, extra: Record<string, string> = {}) =>
+    base + '/' + kind + '?' + new URLSearchParams({ ...extra, ...(variant ? { variant } : {}) })
+  return {
+    account: (signal?: AbortSignal) =>
+      request(path('diagnostics', { view: 'account' }), accountDiagnosticsSchema, signal),
+    tradePerformance: (signal?: AbortSignal) =>
+      request(
+        path('diagnostics', { view: 'trade-performance' }),
+        tradePerformanceDiagnosticsSchema,
+        signal,
+      ),
+    risk: (signal?: AbortSignal) =>
+      request(path('diagnostics', { view: 'risk' }), riskDiagnosticsSchema, signal),
+    trades: (signal?: AbortSignal, offset = 0) =>
+      request(
+        path('diagnostics', { view: 'trades', offset: String(offset), limit: '100' }),
+        tradeReviewDiagnosticsSchema,
+        signal,
+      ),
+    benchmarks: (signal?: AbortSignal) =>
+      request(path('benchmarks'), z.array(benchmarkOverlaySchema), signal),
+    logs: (signal?: AbortSignal) =>
+      request(
+        path('logs'),
+        z.object({ run_id: z.string(), text: z.string(), truncated: z.boolean() }),
+        signal,
+      ),
+    rehydrate: () => post(path('rehydrate'), z.object({ run_id: z.string(), state: z.string() })),
+    weights: async (signal?: AbortSignal) => {
+      const rows: z.infer<typeof weightSchema>[] = []
+      const limit = 50000
+      for (let offset = 0; ; offset += limit) {
+        const page = await request(
+          path('weights', { offset: String(offset), limit: String(limit) }),
+          z.array(weightSchema),
+          signal,
+        )
+        rows.push(...page)
+        if (page.length < limit) return rows
+      }
+    },
+  }
+}

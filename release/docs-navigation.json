@@ -1,0 +1,50 @@
+[
+  {
+    "slug": "tldr",
+    "title": "快速上手",
+    "volume": null,
+    "file": "README.md"
+  },
+  {
+    "slug": "Principle",
+    "title": "QRS 核心原则",
+    "volume": "设计",
+    "file": "docs/Principle.md"
+  },
+  {
+    "slug": "Architecture",
+    "title": "QRS 系统架构",
+    "volume": "设计",
+    "file": "docs/Architecture.md"
+  },
+  {
+    "slug": "DataFeed",
+    "title": "标准数据源（DataFeed）与同源校验合并设计",
+    "volume": "设计",
+    "file": "docs/design/DataFeed.md"
+  },
+  {
+    "slug": "BacktestEngineCanonical",
+    "title": "多引擎回测统一存储、兼容与误差检验设计",
+    "volume": "设计",
+    "file": "docs/design/BacktestEngineCanonical.md"
+  },
+  {
+    "slug": "StrategyCoreParity",
+    "title": "统一策略核心、事件回放与滚动预测",
+    "volume": "设计",
+    "file": "docs/design/StrategyCoreParity.md"
+  },
+  {
+    "slug": "FactorResearch",
+    "title": "因子研究系统设计",
+    "volume": "设计",
+    "file": "docs/design/FactorResearch.md"
+  },
+  {
+    "slug": "BrokerDeployment",
+    "title": "券商适配与部署清单",
+    "volume": "设计",
+    "file": "docs/design/BrokerDeployment.md"
+  }
+]

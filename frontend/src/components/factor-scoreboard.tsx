@@ -1,0 +1,208 @@
+/** 多因子成绩单按验证排序相关强度排列，单因子并列展示样本段。 */
+import type { ColumnDef } from '@tanstack/react-table'
+import { DataTable, DataTableColumnHeader } from '@/components/data-table'
+import { Badge } from '@/components/ui/badge'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  factorName,
+  segmentLabels,
+  stageLabels,
+  type DeclaredFactorReport,
+  type FactorScore,
+  type FactorSelection,
+} from '@/lib/factor-report'
+import { formatNumber, formatPercent } from '@/lib/format'
+import { marketMetricClass } from '@/lib/market-colors'
+
+function scoreCell(row: FactorScore | undefined, key: keyof FactorScore, percent = false) {
+  const value = row?.[key]
+  return (
+    <span
+      title={row?.reasons[key]}
+      className={marketMetricClass(key, value)}
+    >
+      {percent
+        ? formatPercent(typeof value === 'number' ? value * 100 : null)
+        : formatNumber(typeof value === 'number' ? value : null, key === 'period_count' ? 0 : 4)}
+    </span>
+  )
+}
+
+export function FactorScoreboard({
+  report,
+  rows,
+  selection,
+  onSelect,
+}: {
+  report: DeclaredFactorReport
+  rows: FactorScore[]
+  selection: FactorSelection
+  onSelect: (output: string) => void
+}) {
+  const relevant = rows.filter(
+    (row) => row.label_key === selection.label_key && row.method === selection.method,
+  )
+  if (report.output_keys.length === 1) {
+    const currentStage = relevant.filter((row) => row.stage === selection.stage)
+    const segments = ['training', 'validation', 'final_observation', 'all'].filter((segment) =>
+      currentStage.some((row) => row.segment === segment),
+    )
+    const metrics: Array<[keyof FactorScore, string, boolean?]> = [
+      ['mean_rank_ic', '排序信息系数（Rank IC）'],
+      ['rank_icir', '排序信息系数比率（Rank ICIR）'],
+      ['mean_ic', '线性信息系数（IC）'],
+      ['icir', '信息系数比率（ICIR）'],
+      ['rank_ic_win_rate', 'Rank IC 方向一致率', true],
+      ['top_minus_bottom_return', '顶底组收益差', true],
+      ['value_coverage', '有效覆盖率', true],
+      ['period_count', '有效期数'],
+    ]
+    return (
+      <div className="border" aria-label="样本段对照">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>指标</TableHead>
+              {segments.map((segment) => (
+                <TableHead className="text-right" key={segment}>
+                  {segmentLabels[segment]}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {metrics.map(([key, label, percent]) => (
+              <TableRow key={key}>
+                <TableCell>{label}</TableCell>
+                {segments.map((segment) => (
+                  <TableCell className="text-right font-mono tabular-nums" key={segment}>
+                    {scoreCell(
+                      currentStage.find((row) => row.segment === segment),
+                      key,
+                      percent,
+                    )}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    )
+  }
+  const segment = relevant.some((row) => row.segment === 'validation')
+    ? 'validation'
+    : selection.segment
+  const data = report.output_keys.flatMap((output) => {
+    const available = relevant.filter((row) => row.output_key === output && row.segment === segment)
+    const row =
+      available.find((item) => item.stage === selection.stage) ??
+      available.find((item) => item.stage === 'processed') ??
+      available[0]
+    return row
+      ? [
+          {
+            ...row,
+            name: factorName(report, row.output_key),
+            strength: row.mean_rank_ic == null ? -1 : Math.abs(row.mean_rank_ic),
+            training: relevant.find(
+              (item) =>
+                item.output_key === row.output_key &&
+                item.stage === row.stage &&
+                item.segment === 'training',
+            ),
+          },
+        ]
+      : []
+  })
+  type Row = (typeof data)[number]
+  const metricColumn = (
+    key: keyof FactorScore,
+    title: string,
+    percent = false,
+  ): ColumnDef<Row> => ({
+    accessorKey: key,
+    header: ({ column }) => <DataTableColumnHeader column={column} title={title} />,
+    cell: ({ row }) => (
+      <div className="text-right font-mono tabular-nums">
+        {scoreCell(row.original, key, percent)}
+      </div>
+    ),
+  })
+  const columns: Array<ColumnDef<Row>> = [
+    {
+      accessorKey: 'name',
+      header: '因子',
+      cell: ({ row }) => (
+        <div className="flex items-center gap-2">
+          <span
+            className={
+              row.original.output_key === selection.output_key
+                ? 'font-semibold text-primary'
+                : undefined
+            }
+          >
+            {row.original.name}
+          </span>
+          {row.original.output_key === selection.output_key && (
+            <Badge variant="secondary">当前</Badge>
+          )}
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'strength',
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={`${segmentLabels[segment]} Rank IC`} />
+      ),
+      cell: ({ row }) => (
+        <div className="text-right font-mono tabular-nums">
+          {scoreCell(row.original, 'mean_rank_ic')}
+        </div>
+      ),
+    },
+    metricColumn('rank_icir', 'Rank ICIR'),
+    metricColumn('top_minus_bottom_return', '顶底组收益差', true),
+    metricColumn('rank_ic_win_rate', '方向一致率', true),
+    {
+      id: 'training',
+      header: '训练 Rank IC',
+      cell: ({ row }) => (
+        <div className="text-right font-mono tabular-nums">
+          {scoreCell(row.original.training, 'mean_rank_ic')}
+        </div>
+      ),
+    },
+    metricColumn('value_coverage', '有效覆盖率', true),
+  ]
+  if (new Set(data.map((row) => row.stage)).size > 1) {
+    columns.splice(1, 0, {
+      accessorKey: 'stage',
+      header: '处理阶段',
+      cell: ({ row }) => stageLabels[row.original.stage],
+    })
+  }
+  return (
+    <div aria-label="因子横向成绩单">
+      <div className="[&_tbody_tr[data-state=selected]]:bg-primary/10 [&_tbody_tr[data-state=selected]]:font-medium">
+        <DataTable
+          data={data}
+          columns={columns}
+          getRowId={(row) => row.output_key}
+          initialSorting={[{ id: 'strength', desc: true }]}
+          onRowClick={(row) => onSelect(row.output_key)}
+          rowSelection={{ [selection.output_key]: true }}
+          canSelectRow={() => false}
+          searchPlaceholder="搜索因子…"
+        />
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,1289 @@
+{
+  "definitions": [
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "price_add": 0.0
+      },
+      "description": "等额买入并持有固定标的，提供透明基准并验证回测链路。\n\n策略首次收到可交易行情时，把初始资金中的总敞口平均分配给全部声明标的，转换为整数目标股数，再交给公共执行边界发单。首次配置完成后保持目标，不进行定期再平衡。资金、成本、合约单位和执行条件由具体实验冻结。\n\n等额配置便于核对每个标的对账户的贡献，并供其他研究比较共同资产范围的持有表现。它依赖该标的范围的市场表现；集中下跌会直接传入账户，整数股数、成本和订单成交条件也会影响实际权益。固定当前成分股的样本仍含幸存者偏差。",
+      "name": "美股日线等权买入持有",
+      "strategy_business_family": "benchmark",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "equal_weight_buy_hold"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "lookback": 20,
+        "price_add": 0.0,
+        "rebalance_interval": 5,
+        "top_fraction": 0.3
+      },
+      "description": "按回看期收益率选择强势标的，并按固定间隔等额调仓。",
+      "name": "美股日线横截面动量",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "cross_sectional_momentum"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "price_add": 0.0,
+        "rebalance_interval": 5,
+        "window": 20
+      },
+      "description": "逐标的比较当前价格与此前移动均线，等额持有上升趋势标的。",
+      "name": "美股日线移动平均趋势",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "moving_average_trend"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "fast_window": 20,
+        "price_add": 0.0,
+        "rebalance_interval": 1,
+        "slow_window": 100
+      },
+      "description": "快均线高于慢均线时持有，信号在收盘形成并于下一根 Bar 执行。",
+      "name": "双移动平均交叉",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "dual_moving_average"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "fast_window": 12,
+        "price_add": 0.0,
+        "rebalance_interval": 1,
+        "require_positive_macd": false,
+        "signal_window": 9,
+        "slow_window": 26
+      },
+      "description": "MACD 线高于信号线时持有，可选择正零轴过滤。",
+      "name": "MACD 交叉",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "macd_cross"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "lookback": 60,
+        "price_add": 0.0,
+        "rebalance_interval": 5
+      },
+      "description": "逐资产按自身历史收益方向决定是否持有。",
+      "name": "时间序列动量",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "time_series_momentum"
+    },
+    {
+      "backtest_engines": [
+        "vnpy",
+        "qrs_parity"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "entry_window": 20,
+        "exit_window": 10,
+        "price_add": 0.0
+      },
+      "description": "突破先前高点入场，跌破先前低点退出。",
+      "name": "Donchian 通道突破",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "donchian_breakout"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "bottom_fraction": 0.2,
+        "lookback": 5,
+        "price_add": 0.0,
+        "rebalance_interval": 5
+      },
+      "description": "定期等权持有近期收益最弱的一组资产。",
+      "name": "横截面短期反转",
+      "strategy_business_family": "reversion",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "short_term_reversal"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "fast_window": 20,
+        "price_add": 0.0,
+        "rebalance_interval": 5,
+        "slow_window": 100,
+        "volatility_window": 20
+      },
+      "description": "双均线筛选上升趋势资产，按各资产历史波动率的倒数分配权重，归一化至配置的总敞口；有效资产为空时持有现金。该规则分散高波动资产的权重，不控制组合的目标波动率。",
+      "name": "趋势过滤与波动率缩放",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "volatility_scaled_trend"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "allocation_method": "equal_weight",
+        "estimation_window": 60,
+        "lookback": 60,
+        "max_weight": 1.0,
+        "price_add": 0.0,
+        "rebalance_interval": 20,
+        "top_fraction": 0.3,
+        "transaction_cost": 0.0005
+      },
+      "description": "固定动量选股信号，滚动比较六种资产配置方法。",
+      "name": "动量信号与多方法资产配置",
+      "strategy_business_family": "trend",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "allocated_momentum"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "fast_window": 20,
+        "momentum_budget": 0.5,
+        "momentum_lookback": 60,
+        "price_add": 0.0,
+        "rebalance_interval": 5,
+        "slow_window": 100,
+        "trend_budget": 0.5
+      },
+      "description": "以单层 VN.py 生命周期合成两个纯决策组件的目标权重。",
+      "name": "动量与趋势等预算策略组合",
+      "strategy_business_family": null,
+      "strategy_functional_kind": "composite",
+      "strategy_id": "equal_strategy_combination"
+    },
+    {
+      "backtest_engines": [
+        "vnpy"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "default_parameters": {
+        "momentum_window": 60,
+        "price_add": 0.0,
+        "rebalance_interval": 20,
+        "top_fraction": 0.3,
+        "trend_window": 100,
+        "volatility_window": 20
+      },
+      "description": "复用三个 Factor 核心，按横截面等权排名选择资产。",
+      "name": "动量、趋势与低波动多因子排名",
+      "strategy_business_family": "premia",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "multi_factor_rank"
+    },
+    {
+      "backtest_engines": [
+        "qrs_parity"
+      ],
+      "compatibility": {
+        "asset_types": [
+          "equity",
+          "crypto"
+        ],
+        "frequencies": [
+          "1d"
+        ],
+        "markets": [
+          "us_equity",
+          "crypto"
+        ],
+        "modes": [
+          "backtest"
+        ]
+      },
+      "data_requirements": [
+        "PIT 因子分数和输入版本",
+        "冻结执行日历、报价和成本模型"
+      ],
+      "default_parameters": {
+        "buffer": 1,
+        "k": 5
+      },
+      "description": "消费当时可知的冻结因子分数，保留缓冲排名内旧仓，再按分数及代码补足固定容量，停牌仓保留实际数量；完整目标在下一可执行时刻分阶段先减仓再开仓，报价过期、约束无解或输入不可知时停止。",
+      "name": "统一多因子缓冲组合",
+      "strategy_business_family": "premia",
+      "strategy_functional_kind": "independent",
+      "strategy_id": "multifactor_portfolio_core"
+    }
+  ],
+  "factories": {
+    "allocated_momentum": "_register_allocated_momentum",
+    "cross_sectional_momentum": "_register_cross_sectional_momentum",
+    "donchian_breakout": "_register_donchian_breakout",
+    "dual_moving_average": "_register_dual_moving_average",
+    "equal_strategy_combination": "_register_equal_strategy_combination",
+    "equal_weight_buy_hold": "_register_equal_weight_buy_hold",
+    "macd_cross": "_register_macd_cross",
+    "moving_average_trend": "_register_moving_average_trend",
+    "multi_factor_rank": "_register_multi_factor_rank",
+    "multifactor_portfolio_core": "_register_multifactor_portfolio_core",
+    "short_term_reversal": "_register_short_term_reversal",
+    "time_series_momentum": "_register_time_series_momentum",
+    "volatility_scaled_trend": "_register_volatility_scaled_trend"
+  },
+  "parameter_schemas": {
+    "allocated_momentum": {
+      "$defs": {
+        "AllocationMethod": {
+          "description": "列出稳定支持的首批资产配置方法。",
+          "enum": [
+            "equal_weight",
+            "inverse_volatility",
+            "minimum_variance",
+            "risk_budgeting",
+            "hrp",
+            "mean_variance"
+          ],
+          "title": "AllocationMethod",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "校验动量选择、滚动估计和配置方法参数。",
+      "properties": {
+        "allocation_method": {
+          "$ref": "#/$defs/AllocationMethod",
+          "default": "equal_weight",
+          "description": "将选中资产配置为权重的方法；可选值由此字段的枚举固定。"
+        },
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "estimation_window": {
+          "default": 60,
+          "description": "资产配置器估算收益、协方差等历史统计的交易日窗口。",
+          "maximum": 504,
+          "minimum": 20,
+          "title": "Estimation Window",
+          "type": "integer"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "lookback": {
+          "default": 60,
+          "description": "信号回看的交易日数量，使用截至当前决策时刻可见的历史数据。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Lookback",
+          "type": "integer"
+        },
+        "max_weight": {
+          "default": 1.0,
+          "description": "配置器内部单资产权重上限；配置器权重先归一化，再整体乘 gross_exposure，实际资金基数由 portfolio.sizing_basis 冻结。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Max Weight",
+          "type": "number"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 20,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 126,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "top_fraction": {
+          "default": 0.3,
+          "description": "按信号从高到低选择的资产比例；实际选入数量按策略的取整规则确定。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Top Fraction",
+          "type": "number"
+        },
+        "transaction_cost": {
+          "default": 0.0005,
+          "description": "配置优化中惩罚换手使用的单位成本系数；实际成交费用另由 cost 配置冻结。",
+          "maximum": 0.1,
+          "minimum": 0,
+          "title": "Transaction Cost",
+          "type": "number"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "AllocatedMomentumParameters",
+      "type": "object"
+    },
+    "cross_sectional_momentum": {
+      "additionalProperties": false,
+      "description": "校验横截面动量策略参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "lookback": {
+          "default": 20,
+          "description": "信号回看的交易日数量，使用截至当前决策时刻可见的历史数据。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Lookback",
+          "type": "integer"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 5,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 252,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "top_fraction": {
+          "default": 0.3,
+          "description": "按信号从高到低选择的资产比例；实际选入数量按策略的取整规则确定。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Top Fraction",
+          "type": "number"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "MomentumParameters",
+      "type": "object"
+    },
+    "donchian_breakout": {
+      "additionalProperties": false,
+      "description": "校验 Donchian 入场、退出窗口和资金参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "entry_window": {
+          "default": 20,
+          "description": "计算入场突破所需此前最高价的交易日窗口。",
+          "maximum": 504,
+          "minimum": 2,
+          "title": "Entry Window",
+          "type": "integer"
+        },
+        "exit_window": {
+          "default": 10,
+          "description": "计算退出突破所需此前最低价的交易日窗口。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Exit Window",
+          "type": "integer"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "DonchianBreakoutParameters",
+      "type": "object"
+    },
+    "dual_moving_average": {
+      "additionalProperties": false,
+      "description": "校验双均线策略的资金与窗口参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "fast_window": {
+          "default": 20,
+          "description": "快速移动平均使用的交易日窗口。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Fast Window",
+          "type": "integer"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 1,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 63,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "slow_window": {
+          "default": 100,
+          "description": "慢速移动平均使用的交易日窗口。",
+          "maximum": 504,
+          "minimum": 3,
+          "title": "Slow Window",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "DualMovingAverageParameters",
+      "type": "object"
+    },
+    "equal_strategy_combination": {
+      "additionalProperties": false,
+      "description": "校验底层组件窗口、预算和调仓参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "fast_window": {
+          "default": 20,
+          "description": "快速移动平均使用的交易日窗口。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Fast Window",
+          "type": "integer"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "momentum_budget": {
+          "default": 0.5,
+          "description": "动量组件分配的目标资金预算比例，与趋势组件预算共同受总敞口约束。",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Momentum Budget",
+          "type": "number"
+        },
+        "momentum_lookback": {
+          "default": 60,
+          "description": "动量组件使用的交易日回看窗口。",
+          "maximum": 504,
+          "minimum": 2,
+          "title": "Momentum Lookback",
+          "type": "integer"
+        },
+        "momentum_rebalance_interval": {
+          "anyOf": [
+            {
+              "maximum": 126,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "动量组件独立调仓的交易日周期；缺省时沿用公共周期。",
+          "title": "Momentum Rebalance Interval"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 5,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 126,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "slow_window": {
+          "default": 100,
+          "description": "慢速移动平均使用的交易日窗口。",
+          "maximum": 504,
+          "minimum": 3,
+          "title": "Slow Window",
+          "type": "integer"
+        },
+        "trend_budget": {
+          "default": 0.5,
+          "description": "趋势组件分配的目标资金预算比例，与动量组件预算共同受总敞口约束。",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Trend Budget",
+          "type": "number"
+        },
+        "trend_rebalance_interval": {
+          "anyOf": [
+            {
+              "maximum": 126,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "趋势组件独立调仓的交易日周期；缺省时沿用公共周期。",
+          "title": "Trend Rebalance Interval"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "EqualStrategyCombinationParameters",
+      "type": "object"
+    },
+    "equal_weight_buy_hold": {
+      "additionalProperties": false,
+      "description": "校验等权买入持有策略参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "EqualWeightParameters",
+      "type": "object"
+    },
+    "macd_cross": {
+      "additionalProperties": false,
+      "description": "校验 MACD 窗口、零轴过滤和调仓参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "fast_window": {
+          "default": 12,
+          "description": "快速移动平均使用的交易日窗口。",
+          "maximum": 126,
+          "minimum": 2,
+          "title": "Fast Window",
+          "type": "integer"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 1,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 63,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "require_positive_macd": {
+          "default": false,
+          "description": "是否同时要求快慢指数均线之差大于零，才允许建立多头目标。",
+          "title": "Require Positive Macd",
+          "type": "boolean"
+        },
+        "signal_window": {
+          "default": 9,
+          "description": "平滑快慢指数均线之差的信号线窗口，单位为交易日。",
+          "maximum": 63,
+          "minimum": 2,
+          "title": "Signal Window",
+          "type": "integer"
+        },
+        "slow_window": {
+          "default": 26,
+          "description": "慢速移动平均使用的交易日窗口。",
+          "maximum": 252,
+          "minimum": 3,
+          "title": "Slow Window",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "MacdCrossParameters",
+      "type": "object"
+    },
+    "moving_average_trend": {
+      "additionalProperties": false,
+      "description": "校验移动平均趋势策略参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 5,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 252,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "window": {
+          "default": 20,
+          "description": "滚动统计的交易日窗口长度，必须满足完整窗口后才输出信号。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Window",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "MovingAverageParameters",
+      "type": "object"
+    },
+    "multi_factor_rank": {
+      "additionalProperties": false,
+      "description": "校验三个 Factor 的窗口、选择比例和调仓频率。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "momentum_window": {
+          "default": 60,
+          "description": "计算动量因子所用的交易日回看窗口。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Momentum Window",
+          "type": "integer"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 20,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 126,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "top_fraction": {
+          "default": 0.3,
+          "description": "按信号从高到低选择的资产比例；实际选入数量按策略的取整规则确定。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Top Fraction",
+          "type": "number"
+        },
+        "trend_window": {
+          "default": 100,
+          "description": "计算价格相对移动平均趋势信号的交易日窗口。",
+          "maximum": 504,
+          "minimum": 2,
+          "title": "Trend Window",
+          "type": "integer"
+        },
+        "volatility_window": {
+          "default": 20,
+          "description": "使用历史日收益估算年化波动率的交易日窗口。",
+          "maximum": 252,
+          "minimum": 3,
+          "title": "Volatility Window",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "MultiFactorRankParameters",
+      "type": "object"
+    },
+    "multifactor_portfolio_core": {
+      "additionalProperties": false,
+      "description": "完整冻结组合容量及缓冲排名带宽。",
+      "properties": {
+        "buffer": {
+          "default": 1,
+          "description": "旧仓可以保留的额外排名范围。",
+          "minimum": 0,
+          "title": "Buffer",
+          "type": "integer"
+        },
+        "k": {
+          "default": 5,
+          "description": "组合最大持仓标的数，停牌仓占用容量。",
+          "exclusiveMinimum": 0,
+          "title": "K",
+          "type": "integer"
+        }
+      },
+      "title": "MultiFactorCoreParameters",
+      "type": "object"
+    },
+    "short_term_reversal": {
+      "additionalProperties": false,
+      "description": "校验反转窗口、持仓比例和调仓参数。",
+      "properties": {
+        "bottom_fraction": {
+          "default": 0.2,
+          "description": "按近期收益从低到高选择的资产比例，用于短期反转组合。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Bottom Fraction",
+          "type": "number"
+        },
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "lookback": {
+          "default": 5,
+          "description": "信号回看的交易日数量，使用截至当前决策时刻可见的历史数据。",
+          "maximum": 63,
+          "minimum": 2,
+          "title": "Lookback",
+          "type": "integer"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 5,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 63,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "ShortTermReversalParameters",
+      "type": "object"
+    },
+    "time_series_momentum": {
+      "additionalProperties": false,
+      "description": "校验时间序列动量窗口和资金参数。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "lookback": {
+          "default": 60,
+          "description": "信号回看的交易日数量，使用截至当前决策时刻可见的历史数据。",
+          "maximum": 504,
+          "minimum": 2,
+          "title": "Lookback",
+          "type": "integer"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 5,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 63,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "TimeSeriesMomentumParameters",
+      "type": "object"
+    },
+    "volatility_scaled_trend": {
+      "additionalProperties": false,
+      "description": "校验趋势窗口、波动窗口和固定总敞口配置。",
+      "properties": {
+        "capital": {
+          "description": "账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。",
+          "exclusiveMinimum": 0,
+          "title": "Capital",
+          "type": "number"
+        },
+        "fast_window": {
+          "default": 20,
+          "description": "快速移动平均使用的交易日窗口。",
+          "maximum": 252,
+          "minimum": 2,
+          "title": "Fast Window",
+          "type": "integer"
+        },
+        "gross_exposure": {
+          "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gross Exposure",
+          "type": "number"
+        },
+        "price_add": {
+          "default": 0.0,
+          "description": "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单减偏移，成交价格仍由执行引擎确定。",
+          "minimum": 0,
+          "title": "Price Add",
+          "type": "number"
+        },
+        "rebalance_interval": {
+          "default": 5,
+          "description": "两次计划调仓之间的交易日数。",
+          "maximum": 63,
+          "minimum": 1,
+          "title": "Rebalance Interval",
+          "type": "integer"
+        },
+        "slow_window": {
+          "default": 100,
+          "description": "慢速移动平均使用的交易日窗口。",
+          "maximum": 504,
+          "minimum": 3,
+          "title": "Slow Window",
+          "type": "integer"
+        },
+        "volatility_window": {
+          "default": 20,
+          "description": "使用历史日收益估算年化波动率的交易日窗口。",
+          "maximum": 252,
+          "minimum": 3,
+          "title": "Volatility Window",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capital",
+        "gross_exposure"
+      ],
+      "title": "VolatilityScaledTrendParameters",
+      "type": "object"
+    }
+  },
+  "registry_sha256": "69da8abed5d302172db2d397b6621996d6a3e5bac6459b255ec2a137c7510728"
+}

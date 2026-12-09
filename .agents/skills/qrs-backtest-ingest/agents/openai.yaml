@@ -1,0 +1,4 @@
+interface:
+  display_name: "QRS 回测入库与验账协议"
+  short_description: "严格核对各引擎成交与日终权益，打包导入并从策略目录验收关联实验"
+  default_prompt: "使用 $qrs-backtest-ingest 严格按标准包合同对账并导入回测，再从策略目录核验关联实验、参数与核心指标。"

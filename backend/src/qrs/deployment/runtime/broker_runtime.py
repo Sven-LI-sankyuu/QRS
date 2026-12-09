@@ -1,0 +1,288 @@
+"""将单一清单与标准券商绑定，统一执行账户核验、停单和发送前风险检查。
+
+此会话由部署主循环调用，不新增常驻进程。新会话默认禁止下单，人工启用只在
+当前进程有效，持久化账户风控基线和停单锁由原账户状态库保存。
+"""
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from zoneinfo import ZoneInfo
+
+from qrs.brokers.orders.session import AccountOrderSession
+from qrs.data.instruments.clock import SystemClock
+from qrs.deployment.controls.kill_switch import deployment_kill_switch
+from qrs.deployment.definition.deployment_registry import Deployments
+from qrs.storage.locking import ResourceBusy, exclusive_lock
+
+
+class BrokerDeploymentSession(AccountOrderSession):
+    """通用适配器会话，策略只需提交标准订单请求。"""
+
+    def __init__(self, settings, manifest, broker=None, *, clock=None):
+        """核对正式部署身份后装配券商及账户状态存储。"""
+        self._writer = None
+        self.clock = clock or SystemClock()
+        self.settings, self.manifest = settings, manifest
+        self.registry = Deployments(settings)
+        deployment = self.registry.get(manifest.deployment_id)
+        self.timezone = ZoneInfo(deployment.timezone)
+        if (
+            deployment.strategy_id,
+            deployment.environment,
+            deployment.account_digest,
+        ) != (manifest.strategy_id, manifest.environment, manifest.account_digest):
+            raise ValueError("部署清单与登记身份不符")
+        super().__init__(
+            broker or manifest.create_broker(settings),
+            clock=self.clock,
+            limits=manifest.risk_limits,
+            kill_switch=deployment_kill_switch(settings, manifest.deployment_id),
+            timezone=self.timezone,
+            authorize=self._authorize_order,
+        )
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS broker_observations "
+                "(at TEXT PRIMARY KEY, body TEXT NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS broker_statement_entries "
+                "(id TEXT PRIMARY KEY, body TEXT NOT NULL)"
+            )
+            if "recorded_at" not in {
+                row[1]
+                for row in db.execute("PRAGMA table_info(broker_statement_entries)")
+            }:
+                db.execute(
+                    "ALTER TABLE broker_statement_entries ADD COLUMN recorded_at TEXT"
+                )
+                db.execute(
+                    "UPDATE broker_statement_entries SET recorded_at=?",
+                    (self.clock.now().isoformat(),),
+                )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS broker_manifest_releases "
+                "(release_id TEXT PRIMARY KEY, manifest_sha256 TEXT NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS broker_runtime_status "
+                "(id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
+            )
+            digest = hashlib.sha256(
+                json.dumps(manifest.model_dump(mode="json"), sort_keys=True).encode()
+            ).hexdigest()
+            row = db.execute(
+                "SELECT manifest_sha256 FROM broker_manifest_releases "
+                "WHERE release_id=?",
+                (manifest.release_id,),
+            ).fetchone()
+            if row and row[0] != digest:
+                raise ValueError("frozen_release_manifest_conflict")
+            db.execute(
+                "INSERT OR IGNORE INTO broker_manifest_releases VALUES (?,?)",
+                (manifest.release_id, digest),
+            )
+
+    def connect(self):
+        """连接后验证账户摘要，新会话保持禁止下单。"""
+        if self._writer is not None:
+            raise RuntimeError("请先关闭已启用的账户会话")
+        self.armed = False
+        self.broker.connect()
+        snapshot = self.broker.account_snapshot()
+        digest = (
+            snapshot.account_id
+            if self.broker.adapter_id == "ibkr"
+            else hashlib.sha256(snapshot.account_id.encode()).hexdigest()[:20]
+        )
+        if digest != self.manifest.account_digest:
+            self.broker.disconnect()
+            raise PermissionError("broker_account_identity_mismatch")
+        self.observe()
+
+    def arm(self, *, confirm: bool):
+        """人工启用要求当前会话、活动部署、执行合同与账户锁全部通过。"""
+        if (
+            confirm is not True
+            or not self.manifest.execution_policy.allow_order_submission
+            or self.manifest.observation_only
+            or self.kill_switch.status().state == "halted"
+            or self.registry.control(self.manifest.deployment_id)["state"] != "active"
+            or not self.broker.health().healthy
+        ):
+            raise PermissionError("deployment_not_executable")
+        if self._writer is None:
+            writer = exclusive_lock(self.database.with_suffix(".writer.lock"))
+            writer.__enter__()
+            self._writer = writer
+        try:
+            self.armed = True
+            self._runtime_status()
+        except BaseException:
+            self._disarm()
+            raise
+
+    def _disarm(self):
+        """归还当前进程持有的账户锁，清除内存授权。"""
+        self.armed = False
+        if self._writer is not None:
+            self._writer.__exit__(None, None, None)
+            self._writer = None
+
+    def disconnect(self):
+        """退出即撤销当前进程授权。"""
+        try:
+            self.armed = False
+            self.broker.disconnect()
+            self._runtime_status()
+        finally:
+            self._disarm()
+        directory = (
+            self.settings.storage_root
+            / "deployment_views"
+            / self.manifest.deployment_id
+        )
+        if (directory / "latest.json").is_file():
+            self.publish()
+
+    def observe(
+        self, *, statement_start=None, statement_end=None, snapshot=None, publish=False
+    ):
+        """保存真实账户观察，全部流水先核验冲突再原子提交。"""
+        if (statement_start is None) != (statement_end is None):
+            raise ValueError("流水观察必须同时指定起止边界")
+        snapshot = snapshot or self.broker.account_snapshot()
+        positions = self.broker.positions()
+        orders = self.broker.open_orders()
+        position_view = []
+        scoped = self.broker.capabilities().positions_scoped
+        for position in positions:
+            spec = self.broker.symbol_spec(position.symbol)
+            quote = self.broker.latest_quote(position.symbol)
+            price = quote.bid if position.quantity >= 0 else quote.ask
+            value = (
+                position.quantity * price * spec.contract_size
+                if spec.currency == snapshot.currency
+                else None
+            )
+            position_view.append(
+                dict(
+                    instrument_id=position.symbol,
+                    position_id=position.position_id,
+                    ownership="strategy" if scoped else "unknown",
+                    quantity_unit="手" if spec.volume_unit == "lot" else "单位",
+                    unrealized_pnl=float(position.unrealized_pnl)
+                    if position.unrealized_pnl is not None
+                    else None,
+                    symbol=position.symbol,
+                    quantity=float(position.quantity),
+                    average_cost=float(position.average_price),
+                    price=float(price),
+                    price_at=quote.observed_at.isoformat(),
+                    currency=spec.currency,
+                    multiplier=float(spec.contract_size),
+                    market_value=float(value) if value is not None else None,
+                    notional_exposure=float(value) if value is not None else None,
+                    weight_percent=float(value / snapshot.equity * 100)
+                    if value is not None and snapshot.equity
+                    else None,
+                )
+            )
+        entries = (
+            self.broker.fetch_statement_entries(statement_start, statement_end)
+            if statement_start is not None and statement_end is not None
+            else []
+        )
+        body = json.dumps(
+            dict(
+                account=snapshot.model_dump(mode="json"),
+                release_id=self.manifest.release_id,
+                position_view=position_view,
+                positions_complete=self.broker.adapter_id != "mt5",
+                positions=[r.model_dump(mode="json") for r in positions],
+                open_orders=[r.model_dump(mode="json") for r in orders],
+            ),
+            sort_keys=True,
+        )
+        with closing(sqlite3.connect(self.database)) as db, db:
+            for row in entries:
+                content = row.model_dump_json()
+                previous = db.execute(
+                    "SELECT body FROM broker_statement_entries WHERE id=?",
+                    (row.entry_id,),
+                ).fetchone()
+                if previous and previous[0] != content:
+                    raise ValueError("券商权威流水冲突")
+                db.execute(
+                    "INSERT OR IGNORE INTO broker_statement_entries "
+                    "(id,body,recorded_at) VALUES (?,?,?)",
+                    (row.entry_id, content, self.clock.now().isoformat()),
+                )
+            db.execute(
+                "INSERT OR REPLACE INTO broker_observations VALUES (?,?)",
+                (snapshot.observed_at.isoformat(), body),
+            )
+        self.check_account_risk(snapshot)
+        self._runtime_status()
+        if publish:
+            self.publish()
+        return json.loads(body)
+
+    def _runtime_status(self):
+        """发布当前进程的真实启用和连接状态，不延长账户事实时间。"""
+        if self._writer is not None:
+            self._write_runtime_status()
+            return
+        try:
+            with exclusive_lock(self.database.with_suffix(".writer.lock")):
+                self._write_runtime_status()
+        except ResourceBusy:
+            # 观察连接可以更新行情和对账，账户写者独占下单状态。
+            return
+
+    def _write_runtime_status(self):
+        """在账户写锁内提交当前进程实际掌握的状态。"""
+        body = json.dumps(
+            dict(
+                armed=self.armed,
+                execute=self.armed,
+                services={},
+                broker_health=self.broker.health().model_dump(mode="json"),
+                updated_at=self.clock.now().isoformat(),
+            )
+        )
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "INSERT OR REPLACE INTO broker_runtime_status VALUES (1,?)", (body,)
+            )
+
+    def publish(self):
+        """复用既有部署历史与网页投影，缺少正式期初事实时明确失败。"""
+        from qrs.deployment.observation.broker_observation import (
+            publish_broker_observation,
+        )
+
+        return publish_broker_observation(self.settings, self.manifest.deployment_id)
+
+    def _authorize_order(self, request, now):
+        """每次发送前重新检查运行授权与维护窗口。"""
+        if not self.armed or not self.registry.permits_submission(
+            self.manifest.deployment_id, now
+        ):
+            raise PermissionError("deployment_not_armed")
+        if (
+            self.manifest.daily_restart_window
+            and self.manifest.daily_restart_window.contains(now)
+            and not request.reduce_only
+        ):
+            raise PermissionError("daily_restart_window")
+
+    @property
+    def execution_identity(self):
+        """把实际策略与发布身份写入决策证据。"""
+        return {
+            "strategy_id": self.manifest.strategy_id,
+            "release_id": self.manifest.release_id,
+        }

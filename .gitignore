@@ -1,0 +1,30 @@
+.DS_Store
+.env
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
+# 本机运行环境、凭据、安装包和服务日志
+.runtime/
+
+# 本地数据产物不入 Git；可复现的数据源配方保留在 configs/data 与 configs/archive/data
+backend/storage/
+
+frontend/node_modules/
+frontend/dist/
+frontend/dist-public/
+frontend/.vite/
+
+# 一次性诊断程序和输出
+temp/
+!backend/temp/
+backend/temp/*
+!backend/temp/.gitkeep
+!backend/temp/test_quote_rotation.py
+external_references/
+
+# 研究报告生成的可再生证据包
+docs/research/assets/

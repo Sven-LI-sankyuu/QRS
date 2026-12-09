@@ -1,0 +1,4 @@
+interface:
+  display_name: "单品种期货归因方法"
+  short_description: "复盘单品种期货与差价合约策略的周月收益、市场状态、信号失效、止盈止损与未解释原因"
+  default_prompt: "使用 $research-futures-attribution 复盘这个单品种策略，解释市场状态、止盈止损与回撤归因，并说明结论能得到哪些证据支持。"

@@ -1,0 +1,224 @@
+"""定义券商同步边界与严格事实模型；数量按券商单位，金额按账户币种。"""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal, Protocol, runtime_checkable
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+
+class BrokerModel(BaseModel):
+    """拒绝未知字段、非有限数值及原地修改。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class BrokerCapabilities(BrokerModel):
+    """声明实际已实现的订单和账户能力。"""
+
+    order_types: tuple[Literal["market", "limit"], ...] = ("market", "limit")
+    account_mode: Literal["netting", "hedging"] = "netting"
+    statements: bool = True
+    fractional: bool = False
+    positions_scoped: bool = False
+
+
+class BrokerSymbolSpec(BrokerModel):
+    """保存实时核验的交易单位、价格步长和账户模式。"""
+
+    symbol: str = Field(min_length=1)
+    contract_size: Decimal = Field(gt=0)
+    volume_min: Decimal = Field(gt=0)
+    volume_step: Decimal = Field(gt=0)
+    price_tick: Decimal = Field(gt=0)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    account_mode: Literal["netting", "hedging"] = "netting"
+    initial_margin_rate: Decimal | None = Field(default=None, gt=0, le=1)
+    maintenance_margin_rate: Decimal | None = Field(default=None, gt=0, le=1)
+    filling_modes: tuple[int, ...] = ()
+    volume_unit: Literal["unit", "lot"] = "unit"
+
+
+class BrokerQuote(BrokerModel):
+    """带真实观察时间的双边报价和可选本次可成交数量。"""
+
+    symbol: str = Field(min_length=1)
+    bid: Decimal = Field(gt=0)
+    ask: Decimal = Field(gt=0)
+    observed_at: AwareDatetime
+    available_volume: Decimal | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def valid_spread(self):
+        """拒绝倒挂报价。"""
+        if self.bid > self.ask:
+            raise ValueError("买价不能高于卖价")
+        return self
+
+
+class BrokerAccountSnapshot(BrokerModel):
+    """账户级权威资金快照。"""
+
+    account_id: str
+    currency: str
+    cash: Decimal
+    equity: Decimal
+    available_funds: Decimal
+    observed_at: AwareDatetime
+    account_mode: Literal["netting", "hedging"] = "netting"
+
+
+class BrokerPosition(BrokerModel):
+    """数量带方向；对冲账户保留独立仓位编号。"""
+
+    position_id: str
+    symbol: str
+    quantity: Decimal
+    average_price: Decimal = Field(ge=0)
+    unrealized_pnl: Decimal | None = None
+
+
+class BrokerOrderRequest(BrokerModel):
+    """稳定客户订单身份；减仓声明必须由券商边界再次验证。"""
+
+    client_order_id: str = Field(min_length=1, max_length=48)
+    symbol: str = Field(min_length=1)
+    side: Literal["buy", "sell"]
+    quantity: Decimal = Field(gt=0)
+    order_type: Literal["market", "limit"]
+    limit_price: Decimal | None = Field(default=None, gt=0)
+    time_in_force: Literal["day", "gtc"] = "day"
+    reduce_only: bool = False
+    position_id: str | None = None
+
+    @model_validator(mode="after")
+    def valid_price(self):
+        """只接受与订单类型一致的价格参数。"""
+        if (self.order_type == "limit") != (self.limit_price is not None):
+            raise ValueError("仅限价单必须提供 limit_price")
+        return self
+
+
+class BrokerOrderStatus(BrokerModel):
+    """统一订单状态并保留原始券商状态。"""
+
+    order_id: str
+    request: BrokerOrderRequest
+    state: Literal["open", "partially_filled", "filled", "canceled", "rejected"]
+    filled_quantity: Decimal = Field(default=Decimal(0), ge=0)
+    average_price: Decimal | None = None
+    broker_status: str | None = None
+    submitted_at: AwareDatetime | None = None
+
+
+class BrokerFillRecord(BrokerModel):
+    """逐笔成交，费用为正支出，滑点已包含在成交价。"""
+
+    fill_id: str
+    order_id: str
+    symbol: str
+    side: Literal["buy", "sell"]
+    quantity: Decimal = Field(gt=0)
+    price: Decimal = Field(gt=0)
+    commission: Decimal = Field(ge=0)
+    occurred_at: AwareDatetime
+
+
+class BrokerStatementEntry(BrokerModel):
+    """标准对账记录；cash_amount 是有符号现金变化，费用为正支出。"""
+
+    entry_id: str
+    occurred_at: AwareDatetime
+    kind: Literal["fill", "cash", "interest", "dividend", "fee", "adjustment"]
+    currency: str
+    cash_amount: Decimal
+    symbol: str | None = None
+    quantity: Decimal | None = None
+    price: Decimal | None = None
+    commission: Decimal | None = None
+    swap: Decimal = Decimal(0)
+    realized_pnl: Decimal | None = None
+    notional: Decimal | None = Field(default=None, ge=0)
+    source: str
+
+
+class BrokerHealth(BrokerModel):
+    """结构化连接状态，错误只输出代码，避免泄漏凭据。"""
+
+    healthy: bool
+    state: Literal["connected", "disconnected", "circuit_open", "unavailable"]
+    error_code: str | None = None
+    consecutive_failures: int = 0
+
+
+def validate_order(request: BrokerOrderRequest, spec: BrokerSymbolSpec) -> None:
+    """所有适配器共用的精确十进制交易单位检查。"""
+    if request.symbol != spec.symbol:
+        raise ValueError("订单标的与合约规格不符")
+    if request.quantity < spec.volume_min or request.quantity % spec.volume_step:
+        raise ValueError("invalid_volume_step")
+    if request.limit_price is not None and request.limit_price % spec.price_tick:
+        raise ValueError("invalid_price_tick")
+
+
+@runtime_checkable
+class BrokerAdapter(Protocol):
+    """通用部署只依赖此同步协议；具体连接和鉴权属于适配器。"""
+
+    adapter_id: str
+
+    def capabilities(self) -> BrokerCapabilities:
+        """返回已实现能力。"""
+        ...
+
+    def connect(self) -> None:
+        """建立并核验连接。"""
+        ...
+
+    def disconnect(self) -> None:
+        """释放本适配器连接。"""
+        ...
+
+    def health(self) -> BrokerHealth:
+        """读取结构化连接健康。"""
+        ...
+
+    def symbol_spec(self, symbol: str) -> BrokerSymbolSpec:
+        """读取核验过的交易规格。"""
+        ...
+
+    def latest_quote(self, symbol: str) -> BrokerQuote:
+        """读取实际双边报价。"""
+        ...
+
+    def account_snapshot(self) -> BrokerAccountSnapshot:
+        """读取账户资金事实。"""
+        ...
+
+    def positions(self) -> list[BrokerPosition]:
+        """读取部署可见持仓。"""
+        ...
+
+    def open_orders(self) -> list[BrokerOrderStatus]:
+        """读取未结束委托。"""
+        ...
+
+    def submit_order(self, request: BrokerOrderRequest) -> BrokerOrderStatus:
+        """校验并提交订单，未知发送结果不能自动重发。"""
+        ...
+
+    def cancel_order(self, order_id: str) -> None:
+        """撤销归属已核验的委托。"""
+        ...
+
+    def fetch_statement_entries(
+        self, start: datetime, end_exclusive: datetime
+    ) -> list[BrokerStatementEntry]:
+        """读取左闭右开区间的权威流水。"""
+        ...
+
+
+def validate_interval(start: datetime, end: datetime) -> None:
+    """拒绝无时区或倒序的对账边界。"""
+    if start.utcoffset() is None or end.utcoffset() is None or start >= end:
+        raise ValueError("对账区间须包含时区且 start < end_exclusive")

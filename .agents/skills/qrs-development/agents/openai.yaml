@@ -1,0 +1,4 @@
+interface:
+  display_name: "QRS 系统开发规范"
+  short_description: "按四领域划分职责，隔离用户代码，以归档和代表重写治理旧实现，保持前端规范"
+  default_prompt: "使用 $qrs-development 遵守核心领域模型、开发与研究分离边界及前端统一组件与视觉规范完成本次系统开发。"

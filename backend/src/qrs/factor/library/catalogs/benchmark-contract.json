@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "frozen_at": "2026-12-09T10:39:24.712451+00:00",
+  "dtype": "float64",
+  "cpu_gpu_atol": 1e-09,
+  "cpu_gpu_rtol": 1e-08,
+  "source_reference_atol": 1e-09,
+  "source_reference_rtol": 1e-08,
+  "rank_and_discrete_branches": "identical; masks identical",
+  "formula_count": 369,
+  "cpu_threads": 1,
+  "warmups": 1,
+  "repeats": 3,
+  "small_interactive": [
+    96,
+    8
+  ],
+  "daily_cross_section": [
+    768,
+    512
+  ],
+  "intraday_long_sequence": [
+    4096,
+    128
+  ],
+  "speedup_acceptance": "median including input/output transfer GPU seconds < CPU seconds in daily_cross_section or intraday_long_sequence; all 369 float64 formulas; no factor deletion",
+  "timing": "CUDA synchronize before and after; startup reported separately",
+  "sources": {
+    "worldquant_alpha101": 101,
+    "qlib_alpha158": 158,
+    "factorminer": 110
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "qlib_commit": "8a165037314818e6d6b93dc165841e5582063a74",
+  "files": {
+    "qlib_loader.py": {
+      "url": "https://raw.githubusercontent.com/microsoft/qlib/8a165037314818e6d6b93dc165841e5582063a74/qlib/contrib/data/loader.py",
+      "bytes": 16080,
+      "sha256": "814b7f7ab3d418ae3c87ce352220080b239eba2670eac9e38376b794be4075cb"
+    },
+    "qlib_ops.py": {
+      "url": "https://raw.githubusercontent.com/microsoft/qlib/8a165037314818e6d6b93dc165841e5582063a74/qlib/data/ops.py",
+      "bytes": 45712,
+      "sha256": "f563394c3b4fd1130774d171ff1e0c3dac49028cdc28a64bbf42c85e4a2d3e9e"
+    },
+    "qlib_LICENSE": {
+      "url": "https://raw.githubusercontent.com/microsoft/qlib/8a165037314818e6d6b93dc165841e5582063a74/LICENSE",
+      "bytes": 1141,
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    "alpha101.pdf": {
+      "url": "https://arxiv.org/pdf/1601.00991v3",
+      "bytes": 244416,
+      "sha256": "1f9c21afe32dcb3ee77b31548acdaea00451fbfa1c0ee10c907867bcc736fce9"
+    },
+    "factorminer.html": {
+      "url": "https://arxiv.org/html/2602.14670v1",
+      "bytes": 547714,
+      "sha256": "0bfe3879c57e4e1c3b08c25ade19dca2985d9e4a7729a77fb55a2658e2aee88e"
+    }
+  }
+}

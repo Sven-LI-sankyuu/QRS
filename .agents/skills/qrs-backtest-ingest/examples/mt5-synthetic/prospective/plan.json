@@ -1,0 +1,27 @@
+{
+  "strategy_id": "synthetic-mt5-example",
+  "market": "synthetic_cfd",
+  "symbol": "DEMO.EUR",
+  "timeframe": "1h",
+  "requested_start": "2024-01-02T00:00:00",
+  "requested_end": "2024-01-05T00:00:00",
+  "currency": "EUR",
+  "currency_decimals": 2,
+  "hypothesis": "核对合成测试器成交、财务原件和日终观察。",
+  "schema_version": "1.0",
+  "engine_id": "mt5",
+  "name": "合成小时策略的事前登记演练",
+  "description": "以已知欧元账本检验计划登记、单次运行归属、截止时间及对账。",
+  "time_basis": "server_clock",
+  "parameters": {
+    "lookback": 20,
+    "use_filter": true
+  },
+  "initial_capital": 10000,
+  "cost_model": {
+    "execution_model": "m1 ohlc",
+    "commission_per_lot": 0.0,
+    "slippage_basis": "unknown_without_counterfactual_quote"
+  },
+  "model_sha256": "b2c65e3f66088e4b08b10ed860cbf8850f4ad1dde862235474065b3b6c9b3ca6"
+}

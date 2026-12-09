@@ -1,0 +1,35 @@
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+cache_dir = ".pytest_cache"
+addopts = "-q"
+
+[tool.ruff]
+src = ["backend/src"]
+target-version = "py313"
+cache-dir = ".ruff_cache"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/src/qrs/cli/app.py" = ["B008"]
+
+[tool.mypy]
+python_version = "3.13"
+cache_dir = "$MYPY_CONFIG_FILE_DIR/.mypy_cache"
+strict = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = [
+    "alphalens.*",
+    "exchange_calendars",
+    "pyarrow.*",
+    "skfolio.*",
+    "vnpy.*",
+    "vnpy_ib.*",
+    "ibapi.*",
+    "vnpy_portfoliostrategy.*",
+]
+ignore_missing_imports = true

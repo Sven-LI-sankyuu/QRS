@@ -1,0 +1,50 @@
+{
+  "status": "reviewed_for_this_distribution",
+  "date": "2026-12-10",
+  "scope": "public source tree, core wheel, frontend bundles; external provider data and proprietary runtimes not distributed",
+  "sources": [
+    {
+      "name": "Qlib Alpha158",
+      "source": "https://github.com/microsoft/qlib/tree/8a165037314818e6d6b93dc165841e5582063a74",
+      "license": "MIT",
+      "evidence": "backend/src/qrs/factor/library/catalogs/QLIB-LICENSE.txt",
+      "processing": "公式转换与明确的数值规则；保留原版权和条款"
+    },
+    {
+      "name": "FactorMiner Appendix P",
+      "source": "https://arxiv.org/html/2602.14670v1",
+      "license": "CC-BY-4.0",
+      "evidence": "release/licenses/standard/CC-BY-4.0.txt",
+      "processing": "110 项公式经 QRS 转换；具体修正记录在 catalog corrections；作者、版本、原文和许可在根目录致谢中保留"
+    },
+    {
+      "name": "next-shadcn-dashboard-starter",
+      "source": "https://github.com/Kiranism/next-shadcn-dashboard-starter/tree/7705dfc0d13889e45c26a55ad5908da6a7a9a605",
+      "license": "MIT",
+      "evidence": "frontend/vendor/next-shadcn-dashboard-starter/LICENSE",
+      "processing": "实际复用的 UI 控件源码；适配在 QRS 薄导出层"
+    },
+    {
+      "name": "TradingView Lightweight Charts",
+      "license": "Apache-2.0 with NOTICE",
+      "source": "https://github.com/tradingview/lightweight-charts/blob/v5.2.1/NOTICE",
+      "processing": "原文与链接在设置关于页可见，许可全文来自构建包证据"
+    },
+    {
+      "name": "Alpha101",
+      "source": "https://arxiv.org/abs/1601.00991v3",
+      "status": "qrs_academic_reproduction",
+      "processing": "按 Kakushadze 论文公开的数学定义，以 QRS 的价格字段、滚动窗口、截面与行业算子复现编号 001 至 101。分发本项目计算表达式，保留来源和版本。原论文及附录 A 权利说明见附录 B。"
+    }
+  ],
+  "npm_packages_without_license_file": "保留实际版本包元数据声明、可得源码头部条款与标准许可全文；不自行编造缺失版权行",
+  "commercial_scope": "AGPL-3.0-only 自有代码和文档；外部贡献再授权权利另行确认",
+  "external_runtimes": [
+    "IB API",
+    "MetaTrader 5",
+    "CUDA",
+    "Wine",
+    "Mihomo"
+  ],
+  "provider_data": "用户依供应商条款取得，公开演示仅包含本项目合成数据"
+}

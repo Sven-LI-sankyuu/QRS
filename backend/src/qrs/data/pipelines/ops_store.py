@@ -1,0 +1,307 @@
+"""保存数据流水线定义、单次执行与独立调度心跳，工件与原始失败证据保持只读。
+
+写入使用 SQLite 事务与预写日志；新成功只归档同数据集更早的失败索引，
+不修改历史行情、冻结请求或已有审计文件。只读查询不初始化数据库。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from qrs.config import Settings
+
+
+def timestamp() -> str:
+    """生成带时区且可稳定排序的 UTC 时间。"""
+    return datetime.now(UTC).isoformat()
+
+
+class DataOpsStore:
+    """三张正交表分别保存定义、执行与进程心跳。"""
+
+    def __init__(self, settings: Settings, *, initialize: bool = True) -> None:
+        """绑定独立数据运维索引，读取端可显式禁止任何初始化写入。"""
+        self.settings = settings
+        self.path = settings.storage_root / "data_ops.db"
+        if initialize:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.connect() as connection:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.executescript("""
+                    CREATE TABLE IF NOT EXISTS data_pipelines (
+                        pipeline_id TEXT PRIMARY KEY, label TEXT NOT NULL,
+                        dataset_key TEXT NOT NULL, kind TEXT NOT NULL,
+                        calendar TEXT NOT NULL, source_id TEXT NOT NULL,
+                        schedule_rule TEXT NOT NULL, enabled INTEGER NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS data_runs (
+                        run_id TEXT PRIMARY KEY, pipeline_id TEXT,
+                        dataset_key TEXT NOT NULL, trigger TEXT NOT NULL,
+                        source_id TEXT NOT NULL, target_date TEXT,
+                        state TEXT NOT NULL CHECK(state IN
+                            ('running','succeeded','failed','superseded')),
+                        error_code TEXT, error_summary TEXT, evidence_path TEXT,
+                        published_revision TEXT, next_retry_at TEXT,
+                        started_at TEXT NOT NULL, finished_at TEXT,
+                        metadata_json TEXT NOT NULL DEFAULT '{}'
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_data_runs_dataset_started
+                        ON data_runs(dataset_key,started_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_data_runs_pipeline_started
+                        ON data_runs(pipeline_id,started_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_data_runs_feed_started
+                        ON data_runs(json_extract(metadata_json,'$.feed_id'),
+                            started_at DESC);
+                    CREATE TABLE IF NOT EXISTS data_dependency_waits (
+                        pipeline_id TEXT PRIMARY KEY, target_date TEXT NOT NULL,
+                        state TEXT NOT NULL, waiting_since TEXT NOT NULL,
+                        deadline_at TEXT NOT NULL, missing_json TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS scheduler_heartbeats (
+                        scheduler_id TEXT PRIMARY KEY, pid INTEGER NOT NULL,
+                        started_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK(status IN ('running','stopped'))
+                    );
+                """)
+
+    @contextmanager
+    def connect(self, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
+        """短事务退出即释放连接，查询以只读方式打开已存在数据库。"""
+        connection = sqlite3.connect(
+            f"file:{self.path}?mode=ro" if readonly else self.path,
+            uri=readonly,
+            timeout=30,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=30000")
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def pipelines(self) -> list[dict[str, Any]]:
+        """按稳定身份读取已配置流水线，不创造缺失配置。"""
+        if not self.path.exists():
+            return []
+        with self.connect(readonly=True) as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT * FROM data_pipelines ORDER BY pipeline_id"
+                )
+            ]
+
+    def configure(
+        self,
+        definition: dict[str, Any],
+        *,
+        expected_source_id: str | None = None,
+    ) -> None:
+        """原子登记显式来源和日历，来源变更不改写既有运行身份。"""
+        values = {**definition, "updated_at": timestamp()}
+        with self.connect() as connection:
+            if expected_source_id is not None:
+                cursor = connection.execute(
+                    "UPDATE data_pipelines SET label=:label,dataset_key=:dataset_key,"
+                    "kind=:kind,calendar=:calendar,source_id=:source_id,"
+                    "schedule_rule=:schedule_rule,enabled=:enabled,"
+                    "updated_at=:updated_at "
+                    "WHERE pipeline_id=:pipeline_id AND source_id=:expected_source_id",
+                    {**values, "expected_source_id": expected_source_id},
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError("任务执行期间来源配置发生变化，禁止覆盖新配置")
+                return
+            connection.execute(
+                """
+                INSERT INTO data_pipelines VALUES (
+                    :pipeline_id,:label,:dataset_key,:kind,:calendar,:source_id,
+                    :schedule_rule,:enabled,:updated_at
+                ) ON CONFLICT(pipeline_id) DO UPDATE SET
+                    label=excluded.label,dataset_key=excluded.dataset_key,
+                    kind=excluded.kind,calendar=excluded.calendar,
+                    source_id=excluded.source_id,schedule_rule=excluded.schedule_rule,
+                    enabled=excluded.enabled,updated_at=excluded.updated_at
+            """,
+                values,
+            )
+
+    def record_run_start(
+        self,
+        run_id: str,
+        dataset_key: str,
+        *,
+        pipeline_id: str | None,
+        source_id: str,
+        trigger: str,
+        target_date: str | None,
+        started_at: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """在执行前提交独立记录，重复身份只允许保持同一冻结请求。"""
+        if trigger not in {"scheduled", "manual"}:
+            raise ValueError("数据触发方式必须为 scheduled 或 manual")
+        process = Path(f"/proc/{os.getpid()}/stat")
+        owner = {
+            "owner_pid": os.getpid(),
+            "owner_host": socket.gethostname(),
+            "owner_start_ticks": process.read_text().split()[21]
+            if process.exists()
+            else None,
+        }
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            previous = connection.execute(
+                "SELECT * FROM data_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if previous:
+                if (
+                    previous["dataset_key"],
+                    previous["pipeline_id"],
+                    previous["source_id"],
+                ) != (dataset_key, pipeline_id, source_id):
+                    raise ValueError("数据运行身份与原冻结输入不一致")
+                return
+            if (
+                pipeline_id is not None
+                and connection.execute(
+                    "SELECT run_id FROM data_runs WHERE pipeline_id=? "
+                    "AND state='running' LIMIT 1",
+                    (pipeline_id,),
+                ).fetchone()
+            ):
+                raise ValueError("同一流水线已有未结束的运行")
+            connection.execute(
+                """
+                INSERT INTO data_runs (
+                    run_id,pipeline_id,dataset_key,trigger,source_id,target_date,
+                    state,started_at,metadata_json
+                ) VALUES (?,?,?,?,?,?,'running',?,?)
+            """,
+                (
+                    run_id,
+                    pipeline_id,
+                    dataset_key,
+                    trigger,
+                    source_id,
+                    target_date,
+                    started_at or timestamp(),
+                    json.dumps({**owner, **(metadata or {})}, ensure_ascii=False),
+                ),
+            )
+
+    def record_run_success(
+        self, run_id: str, revision: str, *, finished_at: str | None = None
+    ) -> None:
+        """同一事务提交成功并归档同数据集更早失败，保留其原始错误与取证。"""
+        with self.connect() as connection:
+            current = connection.execute(
+                "SELECT * FROM data_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if current is None:
+                raise KeyError("数据运行未登记")
+            if current["state"] == "succeeded":
+                if current["published_revision"] != revision:
+                    raise ValueError("同一成功运行不能更换已发布版本")
+                return
+            if current["state"] != "running":
+                raise ValueError("已结束的数据运行不能改写为成功")
+            connection.execute(
+                """
+                UPDATE data_runs SET state='succeeded',published_revision=?,
+                    finished_at=?,next_retry_at=NULL WHERE run_id=?
+            """,
+                (revision, finished_at or timestamp(), run_id),
+            )
+            connection.execute(
+                """
+                UPDATE data_runs SET state='superseded',next_retry_at=NULL
+                WHERE dataset_key=? AND started_at<=? AND state='failed'
+                    AND run_id<>?
+                    AND (target_date IS NULL OR
+                        (? IS NOT NULL AND target_date<=?))
+            """,
+                (
+                    current["dataset_key"],
+                    current["started_at"],
+                    run_id,
+                    current["target_date"],
+                    current["target_date"],
+                ),
+            )
+
+    def record_run_failure(
+        self,
+        run_id: str,
+        code: str,
+        summary: str,
+        *,
+        evidence_path: str | None,
+        next_retry_at: str | None,
+        finished_at: str | None = None,
+    ) -> None:
+        """提交单次失败及重试时刻，不改变调度器心跳。"""
+        with self.connect() as connection:
+            changed = connection.execute(
+                """
+                UPDATE data_runs SET state='failed',error_code=?,error_summary=?,
+                    evidence_path=?,next_retry_at=?,finished_at=? WHERE run_id=?
+                    AND state IN ('running','failed')
+            """,
+                (
+                    code,
+                    summary,
+                    evidence_path,
+                    next_retry_at,
+                    finished_at or timestamp(),
+                    run_id,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("数据运行不存在或已经结束，不能覆盖其结果")
+
+    def heartbeat(self, pid: int, started_at: str, *, stopped: bool = False) -> None:
+        """独立保存调度器心跳，任何抓取失败均不能把它改为停止。"""
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO scheduler_heartbeats VALUES ('data',?,?,?,?)
+                ON CONFLICT(scheduler_id) DO UPDATE SET pid=excluded.pid,
+                    started_at=excluded.started_at,heartbeat_at=excluded.heartbeat_at,
+                    status=excluded.status
+            """,
+                (pid, started_at, timestamp(), "stopped" if stopped else "running"),
+            )
+
+    def latest(
+        self, pipeline_id: str, source_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """读取一条流水线最后的真实尝试，成功与失败均保留。"""
+        with self.connect(readonly=True) as connection:
+            row = connection.execute(
+                "SELECT * FROM data_runs WHERE pipeline_id=? "
+                "AND (? IS NULL OR source_id=?) "
+                "ORDER BY started_at DESC,run_id DESC LIMIT 1",
+                (pipeline_id, source_id, source_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def run(self, run_id: str) -> dict[str, Any]:
+        """按精确身份读取运行，缺失记录明确报错。"""
+        with self.connect(readonly=True) as connection:
+            row = connection.execute(
+                "SELECT * FROM data_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError("数据运行未登记")
+        return dict(row)

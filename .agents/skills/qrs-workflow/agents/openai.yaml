@@ -1,0 +1,4 @@
+interface:
+  display_name: "QRS 研究合规规程"
+  short_description: "平台研究入库与冻结硬规程：先立策略或因子、只读引用标准数据、登记冻结实验、执行并从目录核验"
+  default_prompt: "使用 $qrs-workflow 遵守 QRS 平台研究合规规程，按先立对象、登记冻结实验、执行运行并从目录核验的顺序推进本次研究。"

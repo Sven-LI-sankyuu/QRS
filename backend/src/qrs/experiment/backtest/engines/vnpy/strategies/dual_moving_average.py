@@ -1,0 +1,91 @@
+"""实现快慢双移动平均交叉趋势策略。"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from vnpy.trader.object import BarData
+
+from qrs.experiment.backtest.engines.vnpy.history import DailyHistoryStrategy
+from qrs.strategy.decision_cores import dual_moving_average_weights
+
+
+class DualMovingAverageParameters(BaseModel):
+    """校验双均线策略的资金与窗口参数。"""
+
+    model_config = ConfigDict(extra="forbid")
+    capital: float = Field(
+        gt=0,
+        description=("账户初始资金，使用数据集声明的计价货币，由冻结的组合配置提供。"),
+    )
+    gross_exposure: float = Field(
+        gt=0,
+        le=1,
+        description=(
+            "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按"
+            " portfolio.sizing_basis 选择初始资金"
+            "或当前权益，实际持仓还受策略规则与整股成交约束。"
+        ),
+    )
+    fast_window: int = Field(
+        default=20, ge=2, le=252, description="快速移动平均使用的交易日窗口。"
+    )
+    slow_window: int = Field(
+        default=100, ge=3, le=504, description="慢速移动平均使用的交易日窗口。"
+    )
+    rebalance_interval: int = Field(
+        default=1, ge=1, le=63, description="两次计划调仓之间的交易日数。"
+    )
+    price_add: float = Field(
+        default=0.0,
+        ge=0,
+        description=(
+            "下单限价相对当前价格的偏移，单位为报价货币；买单加偏移、卖单"
+            "减偏移，成交价格仍由执行引擎确定。"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_windows(self) -> DualMovingAverageParameters:
+        """保证快线窗口短于慢线窗口。"""
+        if self.fast_window >= self.slow_window:
+            raise ValueError("fast_window 必须小于 slow_window")
+        return self
+
+
+class DualMovingAverageStrategy(DailyHistoryStrategy):
+    """等权持有快均线高于慢均线的标的。"""
+
+    capital = 1_000_000.0
+    gross_exposure = 0.9
+    fast_window = 20
+    slow_window = 100
+    rebalance_interval = 1
+    price_add = 0.0
+    parameters = [
+        "capital",
+        "gross_exposure",
+        "fast_window",
+        "slow_window",
+        "rebalance_interval",
+        "price_add",
+    ]
+
+    def history_window(self) -> int:
+        """使用慢均线窗口作为最大历史长度。"""
+        return int(self.slow_window)
+
+    def on_bars(self, bars: dict[str, BarData]) -> None:
+        """在收盘形成交叉状态，并生成下一根 Bar 执行的权重。"""
+        if not self.trading or not self.update_closes(bars):
+            return
+        component = dual_moving_average_weights(
+            self.closes, int(self.fast_window), int(self.slow_window)
+        )
+        self.apply_weights(
+            bars,
+            {
+                symbol: self.gross_exposure * component[symbol]
+                for symbol in self.vt_symbols
+            },
+            "dual_moving_average_target",
+        )

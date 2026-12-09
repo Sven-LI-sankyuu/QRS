@@ -1,0 +1,12 @@
+{
+  "purpose": "合成演练的确定性规则。模型身份对应本文件。",
+  "symbol": "DEMO.EUR",
+  "quantity": 2,
+  "entry": {
+    "server_time": "2024-01-02T09:05:00",
+    "side": "long"
+  },
+  "exit": {
+    "server_time": "2024-01-03T10:00:00"
+  }
+}

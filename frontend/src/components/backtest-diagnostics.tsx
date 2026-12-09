@@ -1,0 +1,653 @@
+/** 在仓位之后按交易员阅读顺序展示现场计算的回测诊断。 */
+import { lazy, Suspense, useState } from 'react'
+import {
+  LoadingState,
+  CollapsibleSection,
+  DescriptionTable,
+  EmptyState,
+  QueryError,
+} from '@/components/domain'
+import { Button } from '@/components/ui/button'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { api, experimentResults } from '@/lib/api'
+import { useDeploymentQuery } from '@/lib/deployment-query'
+import { formatMoney, formatNumber, formatPercent, formatScalar } from '@/lib/format'
+import type { AccountDiagnostics } from '@/lib/schemas'
+import { marketChangeClass } from '@/lib/market-colors'
+
+const TradePerformanceCharts = lazy(() => import('@/components/trade-performance-charts'))
+
+function LoadPanel({
+  label,
+  loaded,
+  loading,
+  onLoad,
+  children,
+}: {
+  label: string
+  loaded: boolean
+  loading: boolean
+  onLoad: () => void
+  children: React.ReactNode
+}) {
+  if (!loaded)
+    return (
+      <Button type="button" variant="outline" onClick={onLoad}>
+        加载{label}
+      </Button>
+    )
+  if (loading) return <LoadingState>正在计算{label}…</LoadingState>
+  return children
+}
+
+function CapabilityUnavailable({ reason }: { reason: string | null }) {
+  return <EmptyState>{reason ?? '当前 Run 不具备这项诊断所需的事实。'}</EmptyState>
+}
+
+/** 账户部分随首屏数据直接显示；交易、风险和逐笔事实在用户打开后查询。 */
+export function BacktestDiagnostics({
+  runId,
+  account,
+  deploymentId,
+  revision,
+  historyVersion,
+  experimentId,
+  variant,
+}: {
+  experimentId?: string
+  variant?: string
+  runId: string
+  account: AccountDiagnostics
+  deploymentId?: string
+  revision?: number
+  historyVersion?: string | number
+}) {
+  const [showPeriods, setShowPeriods] = useState(false)
+  const [showTradePerformance, setShowTradePerformance] = useState(false)
+  const [showRisk, setShowRisk] = useState(false)
+  const [showTrades, setShowTrades] = useState(false)
+  const [tradeOffset, setTradeOffset] = useState(0)
+  const scope = ['run-diagnostics', deploymentId ? 'trading' : 'run', deploymentId ?? runId]
+  const version = historyVersion ?? 'frozen'
+  const tradePerformance = useDeploymentQuery(
+    [...scope, 'trade-performance'],
+    version,
+    (signal) =>
+      deploymentId
+        ? api.deploymentTradePerformance(deploymentId, revision!, signal)
+        : experimentId
+          ? experimentResults(experimentId, variant).tradePerformance(signal)
+          : api.tradePerformanceDiagnostics(runId, signal),
+    showTradePerformance,
+    !!deploymentId,
+  )
+  const risk = useDeploymentQuery(
+    [...scope, 'risk'],
+    version,
+    (signal) =>
+      deploymentId
+        ? api.deploymentRisk(deploymentId, revision!, signal)
+        : experimentId
+          ? experimentResults(experimentId, variant).risk(signal)
+          : api.riskDiagnostics(runId, signal),
+    showRisk,
+    !!deploymentId,
+  )
+  const trades = useDeploymentQuery(
+    [...scope, 'trades', tradeOffset],
+    version,
+    (signal) =>
+      deploymentId
+        ? api.tradingTrades(deploymentId, revision!, signal)
+        : experimentId
+          ? experimentResults(experimentId, variant).trades(signal, tradeOffset)
+          : api.tradeReviewDiagnostics(runId, signal, tradeOffset),
+    showTrades,
+    !!deploymentId,
+  )
+  const periods = Object.entries(account.evaluation_periods)
+
+  return (
+    <div className="space-y-8">
+      {account.curve_basis !== 'realized_balance' && (
+        <CollapsibleSection title="收益路径明细">
+          <div className="space-y-7">
+            <div>
+              <h3 className="mb-3 text-sm font-medium">主要回撤事件</h3>
+              {account.drawdown_events.length ? (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>开始</TableHead>
+                        <TableHead>谷底</TableHead>
+                        <TableHead>恢复</TableHead>
+                        <TableHead className="text-right">深度</TableHead>
+                        <TableHead className="text-right">持续天数</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {account.drawdown_events.map((row, index) => (
+                        <TableRow key={`${row.start}-${index}`}>
+                          <TableCell>{row.start}</TableCell>
+                          <TableCell>{row.trough}</TableCell>
+                          <TableCell>{row.recovery_date ?? '尚未恢复'}</TableCell>
+                          <TableCell
+                            className={`text-right font-mono tabular-nums ${marketChangeClass(row.depth_percent)}`}
+                          >
+                            {formatPercent(row.depth_percent)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono tabular-nums">
+                            {formatNumber(row.duration_days, 0)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <EmptyState>
+                  {account.capabilities.drawdown_events?.reason ?? '已保存期间没有形成回撤事件。'}
+                </EmptyState>
+              )}
+            </div>
+            <div>
+              <h3 className="mb-3 text-sm font-medium">月度结果</h3>
+              {account.capabilities.monthly_results?.status === 'unavailable' && (
+                <CapabilityUnavailable reason={account.capabilities.monthly_results.reason} />
+              )}
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>月份</TableHead>
+                      <TableHead className="text-right">毛损益</TableHead>
+                      <TableHead className="text-right">交易成本</TableHead>
+                      <TableHead className="text-right">净损益</TableHead>
+                      <TableHead className="text-right">成交额</TableHead>
+                      <TableHead className="text-right">成交笔数</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {account.monthly_results.map((row) => (
+                      <TableRow key={row.month}>
+                        <TableCell>{row.month}</TableCell>
+                        <TableCell className={`text-right font-mono tabular-nums ${marketChangeClass(row.gross_pnl)}`}>
+                          {formatMoney(row.gross_pnl)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">
+                          {formatMoney(row.transaction_cost)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono tabular-nums ${marketChangeClass(row.net_pnl)}`}>
+                          {formatMoney(row.net_pnl)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">
+                          {formatMoney(row.turnover)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">
+                          {formatNumber(row.trade_count, 0)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+            {periods.length > 0 && (
+              <div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={showPeriods}
+                  onClick={() => setShowPeriods((value) => !value)}
+                >
+                  {showPeriods ? '收起历史时间切片' : '查看历史时间切片'}
+                </Button>
+                {showPeriods && (
+                  <div className="mt-3 space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      这些名称来自历史冻结合同，只表示日期切片，不表示数据未参与策略开发。
+                    </p>
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>原始切片</TableHead>
+                            <TableHead>开始</TableHead>
+                            <TableHead>结束（不含）</TableHead>
+                            <TableHead className="text-right">交易日</TableHead>
+                            <TableHead className="text-right">累计收益率</TableHead>
+                            <TableHead className="text-right">最大回撤</TableHead>
+                            <TableHead className="text-right">夏普比率</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {periods.map(([name, row]) => (
+                            <TableRow key={name}>
+                              <TableCell>{name}</TableCell>
+                              <TableCell>{formatScalar(row.start)}</TableCell>
+                              <TableCell>{formatScalar(row.end_exclusive)}</TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatScalar(row.trading_days)}
+                              </TableCell>
+                              <TableCell
+                                className={`text-right font-mono ${marketChangeClass(row.total_return_percent)}`}
+                              >
+                                {formatPercent(row.total_return_percent as number | undefined)}
+                              </TableCell>
+                              <TableCell
+                                className={`text-right font-mono ${marketChangeClass(row.max_drawdown_percent)}`}
+                              >
+                                {formatPercent(row.max_drawdown_percent as number | undefined)}
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatNumber(row.sharpe_ratio as number | undefined)}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </CollapsibleSection>
+      )}
+
+      <CollapsibleSection title="交易表现与归因" onOpenChange={setShowTradePerformance}>
+        <LoadPanel
+          label="交易表现"
+          loaded={showTradePerformance}
+          loading={tradePerformance.isPending}
+          onLoad={() => setShowTradePerformance(true)}
+        >
+          {tradePerformance.data ? (
+            tradePerformance.data.capabilities.trade_edge?.status === 'unavailable' ? (
+              <CapabilityUnavailable
+                reason={tradePerformance.data.capabilities.trade_edge.reason}
+              />
+            ) : (
+              <div className="space-y-7">
+                <DescriptionTable
+                  columns={2}
+                  rows={[
+                    [
+                      '完整交易数',
+                      formatScalar(tradePerformance.data.summary?.completed_trade_count),
+                    ],
+                    [
+                      '净胜率',
+                      formatPercent(
+                        tradePerformance.data.summary?.net_win_rate == null
+                          ? null
+                          : Number(tradePerformance.data.summary.net_win_rate) * 100,
+                      ),
+                    ],
+                    [
+                      '平均净 R',
+                      <span className={marketChangeClass(tradePerformance.data.summary?.mean_net_r)}>
+                        {formatNumber(tradePerformance.data.summary?.mean_net_r as number | undefined)}
+                      </span>,
+                    ],
+                    [
+                      '盈利因子',
+                      formatNumber(
+                        tradePerformance.data.summary?.profit_factor as number | undefined,
+                      ),
+                    ],
+                    [
+                      '最长连续亏损',
+                      formatScalar(tradePerformance.data.summary?.longest_net_loss_streak),
+                    ],
+                    [
+                      '净损益',
+                      <span className={marketChangeClass(tradePerformance.data.summary?.net_pnl)}>
+                        {formatMoney(tradePerformance.data.summary?.net_pnl as number | undefined)}
+                      </span>,
+                    ],
+                  ]}
+                />
+                <Suspense fallback={<LoadingState>正在加载交易图表…</LoadingState>}>
+                  <TradePerformanceCharts diagnostics={tradePerformance.data} />
+                </Suspense>
+                {tradePerformance.data.distribution_status.status === 'unavailable' && (
+                  <p className="text-sm text-muted-foreground">
+                    净 R 分布：{tradePerformance.data.distribution_status.reason}
+                  </p>
+                )}
+                {tradePerformance.data.rolling_status.status === 'unavailable' && (
+                  <p className="text-sm text-muted-foreground">
+                    滚动优势：{tradePerformance.data.rolling_status.reason}
+                  </p>
+                )}
+                <div className="grid gap-8 xl:grid-cols-2">
+                  <div>
+                    <h3 className="mb-3 text-sm font-medium">退出原因</h3>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>原因</TableHead>
+                          <TableHead className="text-right">交易数</TableHead>
+                          <TableHead className="text-right">净损益</TableHead>
+                          <TableHead className="text-right">平均净 R</TableHead>
+                          <TableHead className="text-right">胜率</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {tradePerformance.data.exit_reasons.map((row) => (
+                          <TableRow key={row.exit_reason}>
+                            <TableCell>{row.exit_reason}</TableCell>
+                            <TableCell className="text-right font-mono">
+                              {row.trade_count}
+                            </TableCell>
+                            <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
+                              {formatMoney(row.net_pnl)}
+                            </TableCell>
+                            <TableCell className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}>
+                              {formatNumber(row.mean_net_r)}
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              {formatPercent(row.win_rate * 100)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <div>
+                    <h3 className="mb-3 text-sm font-medium">标的贡献</h3>
+                    <div className="max-h-96 overflow-auto">
+                      <Table>
+                        <TableHeader className="sticky top-0 bg-background">
+                          <TableRow>
+                            <TableHead>标的</TableHead>
+                            <TableHead className="text-right">交易数</TableHead>
+                            <TableHead className="text-right">净损益</TableHead>
+                            <TableHead className="text-right">平均净 R</TableHead>
+                            <TableHead className="text-right">胜率</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {tradePerformance.data.symbol_contributions.map((row) => (
+                            <TableRow key={row.vt_symbol}>
+                              <TableCell>{row.vt_symbol}</TableCell>
+                              <TableCell className="text-right font-mono">
+                                {row.trade_count}
+                              </TableCell>
+                              <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
+                                {formatMoney(row.net_pnl)}
+                              </TableCell>
+                              <TableCell className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}>
+                                {formatNumber(row.mean_net_r)}
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatPercent(row.win_rate * 100)}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
+          ) : null}
+          <QueryError error={tradePerformance.error as Error | null} />
+        </LoadPanel>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="风险与执行" onOpenChange={setShowRisk}>
+        <LoadPanel
+          label="风险与执行"
+          loaded={showRisk}
+          loading={risk.isPending}
+          onLoad={() => setShowRisk(true)}
+        >
+          {risk.data ? (
+            risk.data.capabilities.risk_activity?.status === 'unavailable' ? (
+              <CapabilityUnavailable reason={risk.data.capabilities.risk_activity.reason} />
+            ) : (
+              <div className="space-y-6">
+                <DescriptionTable
+                  columns={2}
+                  rows={[
+                    [
+                      '最大总敞口',
+                      formatPercent(
+                        risk.data.summary?.maximum_gross_exposure_percent as number | undefined,
+                      ),
+                    ],
+                    ['最大持仓数', formatScalar(risk.data.summary?.maximum_active_positions)],
+                    [
+                      '最大单一仓位',
+                      formatPercent(
+                        risk.data.summary?.maximum_single_position_percent as number | undefined,
+                      ),
+                    ],
+                    [
+                      '日均双边换手率',
+                      formatPercent(
+                        risk.data.summary?.average_daily_turnover_percent as number | undefined,
+                      ),
+                    ],
+                  ]}
+                />
+                <div>
+                  <h3 className="mb-3 text-sm font-medium">高风险活动日期</h3>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>日期</TableHead>
+                          <TableHead className="text-right">总敞口</TableHead>
+                          <TableHead className="text-right">净敞口</TableHead>
+                          <TableHead className="text-right">持仓数</TableHead>
+                          <TableHead className="text-right">最大单仓</TableHead>
+                          <TableHead className="text-right">双边换手率</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {risk.data.highest_risk_days.map((row) => (
+                          <TableRow key={row.date}>
+                            <TableCell>{row.date.slice(0, 10)}</TableCell>
+                            <TableCell className="text-right font-mono">
+                              {formatPercent(row.gross_exposure_percent)}
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              {formatPercent(row.net_exposure_percent)}
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              {formatNumber(row.active_positions, 0)}
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              {formatPercent(row.largest_position_percent)}
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              {formatPercent(row.turnover_ratio_percent)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+                <div className="grid gap-5 xl:grid-cols-3">
+                  <div>
+                    <h3 className="mb-2 text-sm font-medium">成交质量</h3>
+                    <CapabilityUnavailable reason={risk.data.execution_quality.reason} />
+                  </div>
+                  <div>
+                    <h3 className="mb-2 text-sm font-medium">成交容量</h3>
+                    <CapabilityUnavailable reason={risk.data.liquidity_capacity.reason} />
+                  </div>
+                  <div>
+                    <h3 className="mb-2 text-sm font-medium">行业风险</h3>
+                    {risk.data.sector_status.status === 'generated' ? (
+                      <div className="overflow-x-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>日期</TableHead>
+                              <TableHead>行业</TableHead>
+                              <TableHead className="text-right">持仓数</TableHead>
+                              <TableHead className="text-right">市值占比</TableHead>
+                              <TableHead className="text-right">开放风险占比</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {risk.data.sector_risk.map((row, index) => (
+                              <TableRow
+                                key={`${row.date ?? ''}-${row.risk_sector ?? row.sector ?? row.industry ?? index}`}
+                              >
+                                <TableCell>{row.date?.slice(0, 10) ?? '—'}</TableCell>
+                                <TableCell>
+                                  {row.risk_sector ?? row.sector ?? row.industry ?? '—'}
+                                </TableCell>
+                                <TableCell className="text-right font-mono">
+                                  {formatNumber(row.position_count, 0)}
+                                </TableCell>
+                                <TableCell className="text-right font-mono">
+                                  {row.market_value_fraction == null
+                                    ? '—'
+                                    : formatPercent(row.market_value_fraction * 100)}
+                                </TableCell>
+                                <TableCell className="text-right font-mono">
+                                  {row.open_risk_fraction == null
+                                    ? '—'
+                                    : formatPercent(row.open_risk_fraction * 100)}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    ) : (
+                      <CapabilityUnavailable reason={risk.data.sector_status.reason} />
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          ) : null}
+          <QueryError error={risk.error as Error | null} />
+        </LoadPanel>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="逐笔交易复盘" onOpenChange={setShowTrades}>
+        <LoadPanel
+          label="交易复盘"
+          loaded={showTrades}
+          loading={trades.isPending}
+          onLoad={() => setShowTrades(true)}
+        >
+          {trades.data ? (
+            trades.data.items.length ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="text-muted-foreground">
+                    第 {tradeOffset + 1} 至 {tradeOffset + trades.data.items.length} 笔，共{' '}
+                    {trades.data.total} 笔完整交易
+                  </span>
+                  {!deploymentId && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={tradeOffset === 0}
+                        onClick={() => setTradeOffset(Math.max(0, tradeOffset - 100))}
+                      >
+                        上一页
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={tradeOffset + trades.data.items.length >= trades.data.total}
+                        onClick={() => setTradeOffset(tradeOffset + 100)}
+                      >
+                        下一页
+                      </Button>
+                    </>
+                  )}
+                </div>
+                <div className="max-h-[32rem] overflow-auto">
+                  <Table>
+                    <TableHeader className="sticky top-0 bg-background">
+                      <TableRow>
+                        <TableHead>标的</TableHead>
+                        <TableHead>入场</TableHead>
+                        <TableHead>退出</TableHead>
+                        <TableHead>原因</TableHead>
+                        {account.curve_basis && (
+                          <>
+                            <TableHead>方向／手数</TableHead>
+                            <TableHead className="text-right">入场／退出价</TableHead>
+                            <TableHead className="text-right">初始止损</TableHead>
+                          </>
+                        )}
+                        <TableHead className="text-right">净损益</TableHead>
+                        <TableHead className="text-right">净 R</TableHead>
+                        <TableHead className="text-right">持有小时</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {trades.data.items.map((row) => (
+                        <TableRow key={row.outcome_id}>
+                          <TableCell>{row.vt_symbol}</TableCell>
+                          <TableCell>{row.entry_at.replace('T', ' ').slice(0, 16)}</TableCell>
+                          <TableCell>{row.exit_at.replace('T', ' ').slice(0, 16)}</TableCell>
+                          <TableCell>{row.exit_reason}</TableCell>
+                          {account.curve_basis && (
+                            <>
+                              <TableCell>
+                                {row.side === 'long' ? '多' : row.side === 'short' ? '空' : '—'}{' '}
+                                {formatNumber(row.volume)}
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatNumber(row.entry_price)} / {formatNumber(row.exit_price)}
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatNumber(row.initial_stop)}
+                              </TableCell>
+                            </>
+                          )}
+                          <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
+                            {account.curve_basis
+                              ? formatNumber(row.net_pnl)
+                              : formatMoney(row.net_pnl)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono ${marketChangeClass(row.net_r)}`}>
+                            {formatNumber(row.net_r)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono">
+                            {formatNumber(row.holding_hours, 1)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  单笔行情：{trades.data.price_context.reason}
+                </p>
+              </div>
+            ) : (
+              <CapabilityUnavailable reason={trades.data.capabilities.trade_edge?.reason} />
+            )
+          ) : null}
+          <QueryError error={trades.error as Error | null} />
+        </LoadPanel>
+      </CollapsibleSection>
+    </div>
+  )
+}

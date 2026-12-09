@@ -1,0 +1,40 @@
+{
+  "configuration": {
+    "run_id": "9001002",
+    "mql5_program_name": "SyntheticMt5Example",
+    "mql5_program_path": "Experts\\SyntheticMt5Example.ex5",
+    "symbol": "DEMO.USD",
+    "period": "H1",
+    "tester_mode": "backtest",
+    "execution_delay": 0,
+    "visual_mode": false,
+    "profit_in_pips": false,
+    "model": "m1 ohlc",
+    "deposit": 10000,
+    "deposit_currency": "USD",
+    "currency_digits": 2,
+    "leverage": "1:100",
+    "date_from": "2024-01-06",
+    "date_to": "2024-01-10"
+  },
+  "report": {
+    "run_id": "9001002",
+    "generated_bars": 2,
+    "generated_ticks": 8,
+    "symbol": "DEMO.USD",
+    "initial_deposit": 10000,
+    "withdrawal": 0,
+    "profit": 0,
+    "deals": 0,
+    "trades": 0,
+    "long_trades": 0,
+    "short_trades": 0,
+    "profit_trades": 0,
+    "loss_trades": 0,
+    "rel_drawdown_percent_equity": 0
+  },
+  "status": {
+    "run_id": "9001002",
+    "tester_status": "stopped"
+  }
+}

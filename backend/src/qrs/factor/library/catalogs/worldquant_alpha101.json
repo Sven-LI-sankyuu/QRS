@@ -1,0 +1,1738 @@
+{
+  "schema_version": "1.0",
+  "source": "worldquant_alpha101",
+  "version": "1601.00991v3",
+  "url": "https://arxiv.org/abs/1601.00991v3",
+  "license": "Appendix B reserves rights to the paper material to WorldQuant LLC. QRS distributes its own executable operator expressions.",
+  "attribution": "Zura Kakushadze; WorldQuant LLC, Appendix A",
+  "frequency": "1d",
+  "reference": "QRS reproduction of the mathematical rules described in Appendix A",
+  "entries": [
+    {
+      "original_id": "001",
+      "name": "Alpha#1",
+      "expression": "Sub(CsRank(TsArgMax(SignedPower(IfElse(Lt(Sub(Div(close, Delay(close, 1)), 1), 0), Std(Sub(Div(close, Delay(close, 1)), 1), 20), close), 2.0), 5)), 0.5)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_001",
+      "order": 0,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "7c37a63e5d815ff83c3325dbca71b4100f3dc8ace80eac09c450015c1d7f6286"
+    },
+    {
+      "original_id": "002",
+      "name": "Alpha#2",
+      "expression": "Mul(-1, Corr(CsRank(Delta(Log(volume), 2)), CsRank(Div(Sub(close, open), open)), 6))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_002",
+      "order": 1,
+      "fields": [
+        "close",
+        "open",
+        "volume"
+      ],
+      "history_bars": 7,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "a9083a37791eedc4b26551e2537678cce77b251aeab876d18e9d2761ae9d765e"
+    },
+    {
+      "original_id": "003",
+      "name": "Alpha#3",
+      "expression": "Mul(-1, Corr(CsRank(open), CsRank(volume), 10))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_003",
+      "order": 2,
+      "fields": [
+        "open",
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "95fa5dc083284ccf68f0cbac8dd547fa8e097ce66fe3a382d5190f690c1f2ed1"
+    },
+    {
+      "original_id": "004",
+      "name": "Alpha#4",
+      "expression": "Mul(-1, TsRank(CsRank(low), 9))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_004",
+      "order": 3,
+      "fields": [
+        "low"
+      ],
+      "history_bars": 8,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "9a762e480b3881a5453c4e40c15296c91e21769490a81f5ce70e3ac115d816b6"
+    },
+    {
+      "original_id": "005",
+      "name": "Alpha#5",
+      "expression": "Mul(CsRank(Sub(open, Div(Sum(vwap, 10), 10))), Mul(-1, Abs(CsRank(Sub(close, vwap)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_005",
+      "order": 4,
+      "fields": [
+        "close",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "c615c00f37a3909057969d6cde751d3cbaf4213013e5f51f801e1e1246f4b817"
+    },
+    {
+      "original_id": "006",
+      "name": "Alpha#6",
+      "expression": "Mul(-1, Corr(open, volume, 10))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_006",
+      "order": 5,
+      "fields": [
+        "open",
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "8ddd2f9e9ea7ada8dec3f0e13303a9622c08314808b12b6ea86a873f1a2ef5f1"
+    },
+    {
+      "original_id": "007",
+      "name": "Alpha#7",
+      "expression": "IfElse(Lt(Mean(amt, 20), volume), Mul(Mul(-1, TsRank(Abs(Delta(close, 7)), 60)), Sign(Delta(close, 7))), Mul(-1, 1))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_007",
+      "order": 6,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 66,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "1b511940fd22c68b5751bcd377adfbfaa9c08f63b7818ad7c6f1b41cd6cdc283"
+    },
+    {
+      "original_id": "008",
+      "name": "Alpha#8",
+      "expression": "Mul(-1, CsRank(Sub(Mul(Sum(open, 5), Sum(Sub(Div(close, Delay(close, 1)), 1), 5)), Delay(Mul(Sum(open, 5), Sum(Sub(Div(close, Delay(close, 1)), 1), 5)), 10))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_008",
+      "order": 7,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 15,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "9835d984b9e5357d3a7c63eaf9ee86ee6613f1d280df811d77266c37b38684f9"
+    },
+    {
+      "original_id": "009",
+      "name": "Alpha#9",
+      "expression": "IfElse(Lt(0, Min(Delta(close, 1), 5)), Delta(close, 1), IfElse(Lt(Max(Delta(close, 1), 5), 0), Delta(close, 1), Mul(-1, Delta(close, 1))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_009",
+      "order": 8,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "1591a74c06c98d7dbc5ba797734606eec81805502e84372f6a7147319c55124b"
+    },
+    {
+      "original_id": "010",
+      "name": "Alpha#10",
+      "expression": "CsRank(IfElse(Lt(0, Min(Delta(close, 1), 4)), Delta(close, 1), IfElse(Lt(Max(Delta(close, 1), 4), 0), Delta(close, 1), Mul(-1, Delta(close, 1)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_010",
+      "order": 9,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d045eff771f35d1cdbae788a935ac2f48f1c94eb9167dd7a9762fbacc3ee4708"
+    },
+    {
+      "original_id": "011",
+      "name": "Alpha#11",
+      "expression": "Mul(Add(CsRank(Max(Sub(vwap, close), 3)), CsRank(Min(Sub(vwap, close), 3))), CsRank(Delta(volume, 3)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_011",
+      "order": 10,
+      "fields": [
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 3,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "05ddfc82a0d98203e22ac9557104570d7db02b0fe18b87ef2e4590f16003f4e1"
+    },
+    {
+      "original_id": "012",
+      "name": "Alpha#12",
+      "expression": "Mul(Sign(Delta(volume, 1)), Mul(-1, Delta(close, 1)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_012",
+      "order": 11,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 1,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d6a0e0c65b85c4b7c985402e062b6978e1decb142c4a2ec8d582cf6a12fb7c6f"
+    },
+    {
+      "original_id": "013",
+      "name": "Alpha#13",
+      "expression": "Mul(-1, CsRank(Cov(CsRank(close), CsRank(volume), 5)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_013",
+      "order": 12,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "37df57955903790b4a4ae8e7308553e54900cece67627b4ae56ff6330cb6e023"
+    },
+    {
+      "original_id": "014",
+      "name": "Alpha#14",
+      "expression": "Mul(Mul(-1, CsRank(Delta(Sub(Div(close, Delay(close, 1)), 1), 3))), Corr(open, volume, 10))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_014",
+      "order": 13,
+      "fields": [
+        "close",
+        "open",
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "0b4fe35b056bf019f2226b5b8f0815e41847677ba639f9f3f9b95b549ec4640a"
+    },
+    {
+      "original_id": "015",
+      "name": "Alpha#15",
+      "expression": "Mul(-1, Sum(CsRank(Corr(CsRank(high), CsRank(volume), 3)), 3))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_015",
+      "order": 14,
+      "fields": [
+        "high",
+        "volume"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "5d25f1fe6b6d3bcda01f921e5a943032be992dfdae77c60e85b3d5ced0367918"
+    },
+    {
+      "original_id": "016",
+      "name": "Alpha#16",
+      "expression": "Mul(-1, CsRank(Cov(CsRank(high), CsRank(volume), 5)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_016",
+      "order": 15,
+      "fields": [
+        "high",
+        "volume"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "4d3856ff8f0954c84218156798509e58ddef86f2a579ee9ce85985bad0d70281"
+    },
+    {
+      "original_id": "017",
+      "name": "Alpha#17",
+      "expression": "Mul(Mul(Mul(-1, CsRank(TsRank(close, 10))), CsRank(Delta(Delta(close, 1), 1))), CsRank(TsRank(Div(volume, Mean(amt, 20)), 5)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_017",
+      "order": 16,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "e25485c4fdae34fd4a70c091c6ddbf0fc362a62bbc791d78267749b15c8e6afe"
+    },
+    {
+      "original_id": "018",
+      "name": "Alpha#18",
+      "expression": "Mul(-1, CsRank(Add(Add(Std(Abs(Sub(close, open)), 5), Sub(close, open)), Corr(close, open, 10))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_018",
+      "order": 17,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "3c405e36e46b380bcd70c47a8cf603f3bce321db38a1131725f2b7537009ee2c"
+    },
+    {
+      "original_id": "019",
+      "name": "Alpha#19",
+      "expression": "Mul(Mul(-1, Sign(Add(Sub(close, Delay(close, 7)), Delta(close, 7)))), Add(1, CsRank(Add(1, Sum(Sub(Div(close, Delay(close, 1)), 1), 250)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_019",
+      "order": 18,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 250,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d121591738a1872c502f45b2f5fde5e1a5ae4619d28a72519bd71405672a2152"
+    },
+    {
+      "original_id": "020",
+      "name": "Alpha#20",
+      "expression": "Mul(Mul(Mul(-1, CsRank(Sub(open, Delay(high, 1)))), CsRank(Sub(open, Delay(close, 1)))), CsRank(Sub(open, Delay(low, 1))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_020",
+      "order": 19,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 1,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "458e2df35424e69e943db11503ae8695e792bb681ae5fb4c31226b17c639612c"
+    },
+    {
+      "original_id": "021",
+      "name": "Alpha#21",
+      "expression": "IfElse(Lt(Add(Div(Sum(close, 8), 8), Std(close, 8)), Div(Sum(close, 2), 2)), Mul(-1, 1), IfElse(Lt(Div(Sum(close, 2), 2), Sub(Div(Sum(close, 8), 8), Std(close, 8))), 1, IfElse(Or(Lt(1, Div(volume, Mean(amt, 20))), Eq(Div(volume, Mean(amt, 20)), 1)), 1, Mul(-1, 1))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_021",
+      "order": 20,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "631177e5d43d114f65ff360f23a6f55e260a83b017dadddd2c7a71ab7988a9a4"
+    },
+    {
+      "original_id": "022",
+      "name": "Alpha#22",
+      "expression": "Mul(-1, Mul(Delta(Corr(high, volume, 5), 5), CsRank(Std(close, 20))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_022",
+      "order": 21,
+      "fields": [
+        "close",
+        "high",
+        "volume"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "ed5f90e0570cdf40631ea3bc29cd587aaa67e70c6a36499c0bf2bc220da37b36"
+    },
+    {
+      "original_id": "023",
+      "name": "Alpha#23",
+      "expression": "IfElse(Lt(Div(Sum(high, 20), 20), high), Mul(-1, Delta(high, 2)), 0)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_023",
+      "order": 22,
+      "fields": [
+        "high"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "b08deb3cf5abd8232fed9c54f75f6025a537d0ffca3b32c55d81b0bc21abf162"
+    },
+    {
+      "original_id": "024",
+      "name": "Alpha#24",
+      "expression": "IfElse(Or(Lt(Div(Delta(Div(Sum(close, 100), 100), 100), Delay(close, 100)), 0.05), Eq(Div(Delta(Div(Sum(close, 100), 100), 100), Delay(close, 100)), 0.05)), Mul(-1, Sub(close, Min(close, 100))), Mul(-1, Delta(close, 3)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_024",
+      "order": 23,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 199,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "f444204cebc220151b58aa973f4d10d7eaf0ca2bdcc96419ae33337ce91652bd"
+    },
+    {
+      "original_id": "025",
+      "name": "Alpha#25",
+      "expression": "CsRank(Mul(Mul(Mul(Mul(-1, Sub(Div(close, Delay(close, 1)), 1)), Mean(amt, 20)), vwap), Sub(high, close)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_025",
+      "order": 24,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "vwap"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d3a6eb8d3dab208a167ccc40e8edb27c3989ddcd78a626bc62b9dda1c5fc9378"
+    },
+    {
+      "original_id": "026",
+      "name": "Alpha#26",
+      "expression": "Mul(-1, Max(Corr(TsRank(volume, 5), TsRank(high, 5), 5), 3))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_026",
+      "order": 25,
+      "fields": [
+        "high",
+        "volume"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "8928f904821741dcfedb2bdc9cdb6ed8e223dd25da1b5d36b3a4a9ce4e53ef92"
+    },
+    {
+      "original_id": "027",
+      "name": "Alpha#27",
+      "expression": "IfElse(Lt(0.5, CsRank(Div(Sum(Corr(CsRank(volume), CsRank(vwap), 6), 2), 2.0))), Mul(-1, 1), 1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_027",
+      "order": 26,
+      "fields": [
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 6,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "c153e2eec7993997349ee44b81ced63109ea257273793c347a1d57ff066fb154"
+    },
+    {
+      "original_id": "028",
+      "name": "Alpha#28",
+      "expression": "Scale(Sub(Add(Corr(Mean(amt, 20), low, 5), Div(Add(high, low), 2)), close))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_028",
+      "order": 27,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 23,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "ecaf4cdcd2bddf83b932480cf07470740395db7f727d50a8d1e25ed4ff5e9ebc"
+    },
+    {
+      "original_id": "029",
+      "name": "Alpha#29",
+      "expression": "Add(Min(Product(CsRank(CsRank(Scale(Log(Sum(Min(CsRank(CsRank(Mul(-1, CsRank(Delta(Sub(close, 1), 5))))), 2), 1))))), 1), 5), TsRank(Delay(Mul(-1, Sub(Div(close, Delay(close, 1)), 1)), 6), 5))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_029",
+      "order": 28,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 11,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "c5546942a22e829216f17c4716db68d04bb43342476bc795f69713d1372e59a4"
+    },
+    {
+      "original_id": "030",
+      "name": "Alpha#30",
+      "expression": "Div(Mul(Sub(1.0, CsRank(Add(Add(Sign(Sub(close, Delay(close, 1))), Sign(Sub(Delay(close, 1), Delay(close, 2)))), Sign(Sub(Delay(close, 2), Delay(close, 3)))))), Sum(volume, 5)), Sum(volume, 20))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_030",
+      "order": 29,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "3890e8ff6777695de4fee5ddbabfa33787970e68418423bb7f3d477c81e82482"
+    },
+    {
+      "original_id": "031",
+      "name": "Alpha#31",
+      "expression": "Add(Add(CsRank(CsRank(CsRank(Decay(Mul(-1, CsRank(CsRank(Delta(close, 10)))), 10)))), CsRank(Mul(-1, Delta(close, 3)))), Sign(Scale(Corr(Mean(amt, 20), low, 12))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_031",
+      "order": 30,
+      "fields": [
+        "amt",
+        "close",
+        "low"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "1fb5896dec2bfa0490c8c5de51bb65e60f48ef018c7e7ca0674bb5a831fff085"
+    },
+    {
+      "original_id": "032",
+      "name": "Alpha#32",
+      "expression": "Add(Scale(Sub(Div(Sum(close, 7), 7), close)), Mul(20, Scale(Corr(vwap, Delay(close, 5), 230))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_032",
+      "order": 31,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 234,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "bc12703f03b5b184628ec1ef34805898d7f12eb5a532df286e78886b0de226e7"
+    },
+    {
+      "original_id": "033",
+      "name": "Alpha#33",
+      "expression": "CsRank(Mul(-1, Power(Sub(1, Div(open, close)), 1)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_033",
+      "order": 32,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "e6ee3ca0327485b50490d0be1196cf0b5c0e18e13fd0e5a1135538de0e3cd6f9"
+    },
+    {
+      "original_id": "034",
+      "name": "Alpha#34",
+      "expression": "CsRank(Add(Sub(1, CsRank(Div(Std(Sub(Div(close, Delay(close, 1)), 1), 2), Std(Sub(Div(close, Delay(close, 1)), 1), 5)))), Sub(1, CsRank(Delta(close, 1)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_034",
+      "order": 33,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "07ab9adf5f6374c21ce65a3ea4f6e8a9a283351f2cf7aaed0cedf326bb1fa417"
+    },
+    {
+      "original_id": "035",
+      "name": "Alpha#35",
+      "expression": "Mul(Mul(TsRank(volume, 32), Sub(1, TsRank(Sub(Add(close, high), low), 16))), Sub(1, TsRank(Sub(Div(close, Delay(close, 1)), 1), 32)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_035",
+      "order": 34,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 32,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "3aa6f4495d037c850a95598137863ab5cd70227307a3865e0d2e7030153ed40e"
+    },
+    {
+      "original_id": "036",
+      "name": "Alpha#36",
+      "expression": "Add(Add(Add(Add(Mul(2.21, CsRank(Corr(Sub(close, open), Delay(volume, 1), 15))), Mul(0.7, CsRank(Sub(open, close)))), Mul(0.73, CsRank(TsRank(Delay(Mul(-1, Sub(Div(close, Delay(close, 1)), 1)), 6), 5)))), CsRank(Abs(Corr(vwap, Mean(amt, 20), 6)))), Mul(0.6, CsRank(Mul(Sub(Div(Sum(close, 200), 200), open), Sub(close, open)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_036",
+      "order": 35,
+      "fields": [
+        "amt",
+        "close",
+        "open",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 199,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "7e9de0d26db9d54520dd5cab6fa577030e6bbfbdc29d5a7a6e2f7655707c5d37"
+    },
+    {
+      "original_id": "037",
+      "name": "Alpha#37",
+      "expression": "Add(CsRank(Corr(Delay(Sub(open, close), 1), close, 200)), CsRank(Sub(open, close)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_037",
+      "order": 36,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 200,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "ebf5be620ae6fa6b78ad1018994da91e84e085fcd50670a4920e54be103bea81"
+    },
+    {
+      "original_id": "038",
+      "name": "Alpha#38",
+      "expression": "Mul(Mul(-1, CsRank(TsRank(close, 10))), CsRank(Div(close, open)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_038",
+      "order": 37,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "4f7cf1fa114bb7179619fc032fdd82f865a392423ba5aaceadfe062fa69fb286"
+    },
+    {
+      "original_id": "039",
+      "name": "Alpha#39",
+      "expression": "Mul(Mul(-1, CsRank(Mul(Delta(close, 7), Sub(1, CsRank(Decay(Div(volume, Mean(amt, 20)), 9)))))), Add(1, CsRank(Sum(Sub(Div(close, Delay(close, 1)), 1), 250))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_039",
+      "order": 38,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 250,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "5844be32ce88e83764d7a8d73362c7b316a24f39a4d887f0a65dfb823257efbc"
+    },
+    {
+      "original_id": "040",
+      "name": "Alpha#40",
+      "expression": "Mul(Mul(-1, CsRank(Std(high, 10))), Corr(high, volume, 10))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_040",
+      "order": 39,
+      "fields": [
+        "high",
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "f50b2c7805c4c79e996411656dec9b510d3684be74f87894d5dffebef5360623"
+    },
+    {
+      "original_id": "041",
+      "name": "Alpha#41",
+      "expression": "Sub(Power(Mul(high, low), 0.5), vwap)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_041",
+      "order": 40,
+      "fields": [
+        "high",
+        "low",
+        "vwap"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "c35aa65d62abb1d7e7c1e5bb6ee389c13c482e1a73ea17e34e49b5b2d6d25e8e"
+    },
+    {
+      "original_id": "042",
+      "name": "Alpha#42",
+      "expression": "Div(CsRank(Sub(vwap, close)), CsRank(Add(vwap, close)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_042",
+      "order": 41,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "0054b88e2ea6da7164d4f202638f139c14424f39f700f2137991e040a62e2c57"
+    },
+    {
+      "original_id": "043",
+      "name": "Alpha#43",
+      "expression": "Mul(TsRank(Div(volume, Mean(amt, 20)), 20), TsRank(Mul(-1, Delta(close, 7)), 8))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_043",
+      "order": 42,
+      "fields": [
+        "amt",
+        "close",
+        "volume"
+      ],
+      "history_bars": 38,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "b60604ac7429f6a6fb69c3699d6f237f507726b79aaf3a39c2df4c1ad05114f3"
+    },
+    {
+      "original_id": "044",
+      "name": "Alpha#44",
+      "expression": "Mul(-1, Corr(high, CsRank(volume), 5))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_044",
+      "order": 43,
+      "fields": [
+        "high",
+        "volume"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "138d02c2d575b437566d6fb5d9b2f3109e8532deaabd5e37acaa7b08c4325f3f"
+    },
+    {
+      "original_id": "045",
+      "name": "Alpha#45",
+      "expression": "Mul(-1, Mul(Mul(CsRank(Div(Sum(Delay(close, 5), 20), 20)), Corr(close, volume, 2)), CsRank(Corr(Sum(close, 5), Sum(close, 20), 2))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_045",
+      "order": 44,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "2287bd9dc74be4b109d977070471bce2d5e6156cf7f8f76d54503b9345a76c63"
+    },
+    {
+      "original_id": "046",
+      "name": "Alpha#46",
+      "expression": "IfElse(Lt(0.25, Sub(Div(Sub(Delay(close, 20), Delay(close, 10)), 10), Div(Sub(Delay(close, 10), close), 10))), Mul(-1, 1), IfElse(Lt(Sub(Div(Sub(Delay(close, 20), Delay(close, 10)), 10), Div(Sub(Delay(close, 10), close), 10)), 0), 1, Mul(Mul(-1, 1), Sub(close, Delay(close, 1)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_046",
+      "order": 45,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "1eee3d63243e62c7f57f264436a7e92ea95ee3814720a9f2ef0fe966d4ed3d72"
+    },
+    {
+      "original_id": "047",
+      "name": "Alpha#47",
+      "expression": "Sub(Mul(Div(Mul(CsRank(Div(1, close)), volume), Mean(amt, 20)), Div(Mul(high, CsRank(Sub(high, close))), Div(Sum(high, 5), 5))), CsRank(Sub(vwap, Delay(vwap, 5))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_047",
+      "order": 46,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "cbd2bac56fb81f2dc60fda85a40cdde4f821238a7edb65c6d92eae75e6a2a56c"
+    },
+    {
+      "original_id": "048",
+      "name": "Alpha#48",
+      "expression": "Div(IndNeutralize(Div(Mul(Corr(Delta(close, 1), Delta(Delay(close, 1), 1), 250), Delta(close, 1)), close), subindustry), Sum(Power(Div(Delta(close, 1), Delay(close, 1)), 2), 250))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_048",
+      "order": 47,
+      "fields": [
+        "close",
+        "subindustry"
+      ],
+      "history_bars": 251,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "5b685d6ce6cb1adec39be26f7ae7833129dd6c4924e8768b199472694e3edc51"
+    },
+    {
+      "original_id": "049",
+      "name": "Alpha#49",
+      "expression": "IfElse(Lt(Sub(Div(Sub(Delay(close, 20), Delay(close, 10)), 10), Div(Sub(Delay(close, 10), close), 10)), Mul(-1, 0.1)), 1, Mul(Mul(-1, 1), Sub(close, Delay(close, 1))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_049",
+      "order": 48,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "134488c3e65cf53398453113613cfc98ddfffea8347e35a2856d13b7c3f9f034"
+    },
+    {
+      "original_id": "050",
+      "name": "Alpha#50",
+      "expression": "Mul(-1, Max(CsRank(Corr(CsRank(volume), CsRank(vwap), 5)), 5))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_050",
+      "order": 49,
+      "fields": [
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 8,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "43f0208b5ce73d0d50f586a75d335b695cf0ff3fea28bb6ead091a834e2ad1d0"
+    },
+    {
+      "original_id": "051",
+      "name": "Alpha#51",
+      "expression": "IfElse(Lt(Sub(Div(Sub(Delay(close, 20), Delay(close, 10)), 10), Div(Sub(Delay(close, 10), close), 10)), Mul(-1, 0.05)), 1, Mul(Mul(-1, 1), Sub(close, Delay(close, 1))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_051",
+      "order": 50,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "0d132d2298e7d66c9e9daf3ee286c717756880c47ece12e7275a4d0b92e31c62"
+    },
+    {
+      "original_id": "052",
+      "name": "Alpha#52",
+      "expression": "Mul(Mul(Add(Mul(-1, Min(low, 5)), Delay(Min(low, 5), 5)), CsRank(Div(Sub(Sum(Sub(Div(close, Delay(close, 1)), 1), 240), Sum(Sub(Div(close, Delay(close, 1)), 1), 20)), 220))), TsRank(volume, 5))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_052",
+      "order": 51,
+      "fields": [
+        "close",
+        "low",
+        "volume"
+      ],
+      "history_bars": 240,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d3c4493a953643519e5a164afd0fb409530a52ace3a84e43597b3423ac9f57df"
+    },
+    {
+      "original_id": "053",
+      "name": "Alpha#53",
+      "expression": "Mul(-1, Delta(Div(Sub(Sub(close, low), Sub(high, close)), Sub(close, low)), 9))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_053",
+      "order": 52,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "a9af319d6d8c04af8249bdee888e29db673002a784e0a4635dfe16ecb431ae4e"
+    },
+    {
+      "original_id": "054",
+      "name": "Alpha#54",
+      "expression": "Div(Mul(-1, Mul(Sub(low, close), Power(open, 5))), Mul(Sub(low, high), Power(close, 5)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_054",
+      "order": 53,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d3d0424fc4539fed40fc49e2385863f5ea19f1dc71bf78c798d6981c614e60c3"
+    },
+    {
+      "original_id": "055",
+      "name": "Alpha#55",
+      "expression": "Mul(-1, Corr(CsRank(Div(Sub(close, Min(low, 12)), Sub(Max(high, 12), Min(low, 12)))), CsRank(volume), 6))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_055",
+      "order": 54,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 16,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "868378c97ca932490fb513d8a51fc83ee0ac16be916e440993e3b5a6430f1370"
+    },
+    {
+      "original_id": "056",
+      "name": "Alpha#56",
+      "expression": "Sub(0, Mul(1, Mul(CsRank(Div(Sum(Sub(Div(close, Delay(close, 1)), 1), 10), Sum(Sum(Sub(Div(close, Delay(close, 1)), 1), 2), 3))), CsRank(Mul(Sub(Div(close, Delay(close, 1)), 1), market_cap)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_056",
+      "order": 55,
+      "fields": [
+        "close",
+        "market_cap"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "7397c6cd84d6f525359c326b67870e02134f2032760cd91bed0865c4dd735618"
+    },
+    {
+      "original_id": "057",
+      "name": "Alpha#57",
+      "expression": "Sub(0, Mul(1, Div(Sub(close, vwap), Decay(CsRank(TsArgMax(close, 30)), 2))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_057",
+      "order": 56,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "df8969442bd359509169fc16df8c4c80d243ab0841c4bb82cc2ff9eabaf559b5"
+    },
+    {
+      "original_id": "058",
+      "name": "Alpha#58",
+      "expression": "Mul(-1, TsRank(Decay(Corr(IndNeutralize(vwap, sector), volume, 3), 7), 5))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_058",
+      "order": 57,
+      "fields": [
+        "sector",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 12,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "acdbcab50494ddc96e9c789a6187b922f43a27857316ae8ce677a0aafc69c657"
+    },
+    {
+      "original_id": "059",
+      "name": "Alpha#59",
+      "expression": "Mul(-1, TsRank(Decay(Corr(IndNeutralize(Add(Mul(vwap, 0.728317), Mul(vwap, Sub(1, 0.728317))), industry), volume, 4), 16), 8))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_059",
+      "order": 58,
+      "fields": [
+        "industry",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 25,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "59d131af52a2a255a33859d4f32c32a98c2e63b3ad7e6bd2f82a1592beea8289"
+    },
+    {
+      "original_id": "060",
+      "name": "Alpha#60",
+      "expression": "Sub(0, Mul(1, Sub(Mul(2, Scale(CsRank(Mul(Div(Sub(Sub(close, low), Sub(high, close)), Sub(high, low)), volume)))), Scale(CsRank(TsArgMax(close, 10))))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_060",
+      "order": 59,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "142b4a4ab68598a747d262f669e86035a6dd5264d1ba5e9eb201cbdfaf8b519b"
+    },
+    {
+      "original_id": "061",
+      "name": "Alpha#61",
+      "expression": "Lt(CsRank(Sub(vwap, Min(vwap, 16))), CsRank(Corr(vwap, Mean(amt, 180), 17)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_061",
+      "order": 60,
+      "fields": [
+        "amt",
+        "vwap"
+      ],
+      "history_bars": 195,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "4d16d5141a4b15546bcb756b79a4574b79415ffb9e5f1412e97d379a6be274a4"
+    },
+    {
+      "original_id": "062",
+      "name": "Alpha#62",
+      "expression": "Mul(Lt(CsRank(Corr(vwap, Sum(Mean(amt, 20), 22), 9)), CsRank(Lt(Add(CsRank(open), CsRank(open)), Add(CsRank(Div(Add(high, low), 2)), CsRank(high))))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_062",
+      "order": 61,
+      "fields": [
+        "amt",
+        "high",
+        "low",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 48,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "544c9787fc16464b415259dc293c5fa71628b644f058c14333e41855389386fd"
+    },
+    {
+      "original_id": "063",
+      "name": "Alpha#63",
+      "expression": "Mul(Sub(CsRank(Decay(Delta(IndNeutralize(close, industry), 2), 8)), CsRank(Decay(Corr(Add(Mul(vwap, 0.318108), Mul(open, Sub(1, 0.318108))), Sum(Mean(amt, 180), 37), 13), 12))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_063",
+      "order": 62,
+      "fields": [
+        "amt",
+        "close",
+        "industry",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 238,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "4bf42324cd63c5b48042005bb412e0e27af3820c7f08a65c9929d57caf6ccbd1"
+    },
+    {
+      "original_id": "064",
+      "name": "Alpha#64",
+      "expression": "Mul(Lt(CsRank(Corr(Sum(Add(Mul(open, 0.178404), Mul(low, Sub(1, 0.178404))), 12), Sum(Mean(amt, 120), 12), 16)), CsRank(Delta(Add(Mul(Div(Add(high, low), 2), 0.178404), Mul(vwap, Sub(1, 0.178404))), 3))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_064",
+      "order": 63,
+      "fields": [
+        "amt",
+        "high",
+        "low",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 145,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "4104bd90a24476307a6400d9121386bba28a04dd62782719d94b8cfc6bbaf3b3"
+    },
+    {
+      "original_id": "065",
+      "name": "Alpha#65",
+      "expression": "Mul(Lt(CsRank(Corr(Add(Mul(open, 0.00817205), Mul(vwap, Sub(1, 0.00817205))), Sum(Mean(amt, 60), 8), 6)), CsRank(Sub(open, Min(open, 13)))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_065",
+      "order": 64,
+      "fields": [
+        "amt",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 71,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d6f103f1bd589d0117f8dd377cb0f742aa5636ade8ae912a38f539612458fb3a"
+    },
+    {
+      "original_id": "066",
+      "name": "Alpha#66",
+      "expression": "Mul(Add(CsRank(Decay(Delta(vwap, 3), 7)), TsRank(Decay(Div(Sub(Add(Mul(low, 0.96633), Mul(low, Sub(1, 0.96633))), vwap), Sub(open, Div(Add(high, low), 2))), 11), 6)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_066",
+      "order": 65,
+      "fields": [
+        "high",
+        "low",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 15,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "6ce0d6af176a5fb415e69f6c6fa4d882b58a5c2a8a0789b9991a23618d1d9dc5"
+    },
+    {
+      "original_id": "067",
+      "name": "Alpha#67",
+      "expression": "Mul(Power(CsRank(Sub(high, Min(high, 2))), CsRank(Corr(IndNeutralize(vwap, sector), IndNeutralize(Mean(amt, 20), subindustry), 6))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_067",
+      "order": 66,
+      "fields": [
+        "amt",
+        "high",
+        "sector",
+        "subindustry",
+        "vwap"
+      ],
+      "history_bars": 24,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "96ed7f22544c66209ee2f20edf8b03c95d2888f61f8ff44d827727322087ce9b"
+    },
+    {
+      "original_id": "068",
+      "name": "Alpha#68",
+      "expression": "Mul(Lt(TsRank(Corr(CsRank(high), CsRank(Mean(amt, 15)), 8), 13), CsRank(Delta(Add(Mul(close, 0.518371), Mul(low, Sub(1, 0.518371))), 1))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_068",
+      "order": 67,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 33,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "ebc8e9d3c71ccb8ac6b496fe565eb2b70db88d4103908ee803310d91c8728239"
+    },
+    {
+      "original_id": "069",
+      "name": "Alpha#69",
+      "expression": "Mul(Power(CsRank(Max(Delta(IndNeutralize(vwap, industry), 2), 4)), TsRank(Corr(Add(Mul(close, 0.490655), Mul(vwap, Sub(1, 0.490655))), Mean(amt, 20), 4), 9)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_069",
+      "order": 68,
+      "fields": [
+        "amt",
+        "close",
+        "industry",
+        "vwap"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "1c35c862b112ad09cf6e4e5080cc188c22d9040d1733c05a061672d0bcf5f545"
+    },
+    {
+      "original_id": "070",
+      "name": "Alpha#70",
+      "expression": "Mul(Power(CsRank(Delta(vwap, 1)), TsRank(Corr(IndNeutralize(close, industry), Mean(amt, 50), 17), 17)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_070",
+      "order": 69,
+      "fields": [
+        "amt",
+        "close",
+        "industry",
+        "vwap"
+      ],
+      "history_bars": 81,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d78550b53b22c0bffe2014fd0803e661e0551e5650950986900c2e28fd4461cd"
+    },
+    {
+      "original_id": "071",
+      "name": "Alpha#71",
+      "expression": "Max2(TsRank(Decay(Corr(TsRank(close, 3), TsRank(Mean(amt, 180), 12), 18), 4), 15), TsRank(Decay(Power(CsRank(Sub(Add(low, open), Add(vwap, vwap))), 2), 16), 4))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_071",
+      "order": 70,
+      "fields": [
+        "amt",
+        "close",
+        "low",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 224,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d3528e755c1079a5544f18764c003c700ed9e2355f1ff955862d5cb16e3e69be"
+    },
+    {
+      "original_id": "072",
+      "name": "Alpha#72",
+      "expression": "Div(CsRank(Decay(Corr(Div(Add(high, low), 2), Mean(amt, 40), 8), 10)), CsRank(Decay(Corr(TsRank(vwap, 3), TsRank(volume, 18), 6), 2)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_072",
+      "order": 71,
+      "fields": [
+        "amt",
+        "high",
+        "low",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 55,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "eaa57bf4e7341a504ab9b342c89fed47eee310bbbb97f6ca94afd71494bfa7b0"
+    },
+    {
+      "original_id": "073",
+      "name": "Alpha#73",
+      "expression": "Mul(Max2(CsRank(Decay(Delta(vwap, 4), 2)), TsRank(Decay(Mul(Div(Delta(Add(Mul(open, 0.147155), Mul(low, Sub(1, 0.147155))), 2), Add(Mul(open, 0.147155), Mul(low, Sub(1, 0.147155)))), -1), 3), 16)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_073",
+      "order": 72,
+      "fields": [
+        "low",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "320165ebb28ebb8216a771fbae841397c8ad6c90d59ebec026ec35a5ddf9e5b5"
+    },
+    {
+      "original_id": "074",
+      "name": "Alpha#74",
+      "expression": "Mul(Lt(CsRank(Corr(close, Sum(Mean(amt, 30), 37), 15)), CsRank(Corr(CsRank(Add(Mul(high, 0.0261661), Mul(vwap, Sub(1, 0.0261661)))), CsRank(volume), 11))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_074",
+      "order": 73,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 79,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "5fc681985c5ef8c87ed1fb0d4c41c810c6a7a254a9a5d685c90fde28e4fd72a9"
+    },
+    {
+      "original_id": "075",
+      "name": "Alpha#75",
+      "expression": "Lt(CsRank(Corr(vwap, volume, 4)), CsRank(Corr(CsRank(low), CsRank(Mean(amt, 50)), 12)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_075",
+      "order": 74,
+      "fields": [
+        "amt",
+        "low",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "fc00222d09dbe6472b3cf1d2064ade75f11cc5bcb2ddcf5fdd25e2660a053022"
+    },
+    {
+      "original_id": "076",
+      "name": "Alpha#76",
+      "expression": "Mul(Max2(CsRank(Decay(Delta(vwap, 1), 11)), TsRank(Decay(TsRank(Corr(IndNeutralize(low, sector), Mean(amt, 81), 8), 19), 17), 19)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_076",
+      "order": 75,
+      "fields": [
+        "amt",
+        "low",
+        "sector",
+        "vwap"
+      ],
+      "history_bars": 139,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "fd77ada5163f0684762aafa90522238c027e544ae694ccd15aa911f699e7ac10"
+    },
+    {
+      "original_id": "077",
+      "name": "Alpha#77",
+      "expression": "Min2(CsRank(Decay(Sub(Add(Div(Add(high, low), 2), high), Add(vwap, high)), 20)), CsRank(Decay(Corr(Div(Add(high, low), 2), Mean(amt, 40), 3), 5)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_077",
+      "order": 76,
+      "fields": [
+        "amt",
+        "high",
+        "low",
+        "vwap"
+      ],
+      "history_bars": 45,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "76ef940c5f429f38f33771d938f0827a592320c320c10548e2adb49879c3640c"
+    },
+    {
+      "original_id": "078",
+      "name": "Alpha#78",
+      "expression": "Power(CsRank(Corr(Sum(Add(Mul(low, 0.352233), Mul(vwap, Sub(1, 0.352233))), 19), Sum(Mean(amt, 40), 19), 6)), CsRank(Corr(CsRank(vwap), CsRank(volume), 5)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_078",
+      "order": 77,
+      "fields": [
+        "amt",
+        "low",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 62,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "d686ca938cdda4b3fd286cd7910a3a5a2d585596c67726719b0f5e104e763169"
+    },
+    {
+      "original_id": "079",
+      "name": "Alpha#79",
+      "expression": "Lt(CsRank(Delta(IndNeutralize(Add(Mul(close, 0.60733), Mul(open, Sub(1, 0.60733))), sector), 1)), CsRank(Corr(TsRank(vwap, 3), TsRank(Mean(amt, 150), 9), 14)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_079",
+      "order": 78,
+      "fields": [
+        "amt",
+        "close",
+        "open",
+        "sector",
+        "vwap"
+      ],
+      "history_bars": 170,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "baf16130080c358c62a8685f8d4a1206175c6b73c51a02eb81b38c45f0415be9"
+    },
+    {
+      "original_id": "080",
+      "name": "Alpha#80",
+      "expression": "Mul(Power(CsRank(Sign(Delta(IndNeutralize(Add(Mul(open, 0.868128), Mul(high, Sub(1, 0.868128))), industry), 4))), TsRank(Corr(high, Mean(amt, 10), 5), 5)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_080",
+      "order": 79,
+      "fields": [
+        "amt",
+        "high",
+        "industry",
+        "open"
+      ],
+      "history_bars": 17,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "7434d9e74f091150ba3a48f259d81d26fa4d220e989866f405ee006a4e7c7a25"
+    },
+    {
+      "original_id": "081",
+      "name": "Alpha#81",
+      "expression": "Mul(Lt(CsRank(Log(Product(CsRank(Power(CsRank(Corr(vwap, Sum(Mean(amt, 10), 49), 8)), 4)), 14))), CsRank(Corr(CsRank(vwap), CsRank(volume), 5))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_081",
+      "order": 80,
+      "fields": [
+        "amt",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 77,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "2a932d451c37755be670cd07d13ff83986a488e9c26950ad8e68bf2a67342609"
+    },
+    {
+      "original_id": "082",
+      "name": "Alpha#82",
+      "expression": "Mul(Min2(CsRank(Decay(Delta(open, 1), 14)), TsRank(Decay(Corr(IndNeutralize(volume, sector), Add(Mul(open, 0.634196), Mul(open, Sub(1, 0.634196))), 17), 6), 13)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_082",
+      "order": 81,
+      "fields": [
+        "open",
+        "sector",
+        "volume"
+      ],
+      "history_bars": 33,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "8cf3efe0e74b9c774f32bac71f27a5e4fa4efca12d1f1dccf59ea579ba07dc9e"
+    },
+    {
+      "original_id": "083",
+      "name": "Alpha#83",
+      "expression": "Div(Mul(CsRank(Delay(Div(Sub(high, low), Div(Sum(close, 5), 5)), 2)), CsRank(CsRank(volume))), Div(Div(Sub(high, low), Div(Sum(close, 5), 5)), Sub(vwap, close)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_083",
+      "order": 82,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 6,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "23ee5d5fa8e569156ce95c8fce98a5650f56a262acb6f9e98fc6d0662c6f0e13"
+    },
+    {
+      "original_id": "084",
+      "name": "Alpha#84",
+      "expression": "SignedPower(TsRank(Sub(vwap, Max(vwap, 15)), 20), Delta(close, 4))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_084",
+      "order": 83,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 33,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "5245ab873b6d2104256f1ec00c727bc5c459a364f1ec3ed3b44774d2afadaf28"
+    },
+    {
+      "original_id": "085",
+      "name": "Alpha#85",
+      "expression": "Power(CsRank(Corr(Add(Mul(high, 0.876703), Mul(close, Sub(1, 0.876703))), Mean(amt, 30), 9)), CsRank(Corr(TsRank(Div(Add(high, low), 2), 3), TsRank(volume, 10), 7)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_085",
+      "order": 84,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 37,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "39b17ac7c5da87d51eda926b616e1aa36e77b5e9adc75572527769b5bd18d9d2"
+    },
+    {
+      "original_id": "086",
+      "name": "Alpha#86",
+      "expression": "Mul(Lt(TsRank(Corr(close, Sum(Mean(amt, 20), 14), 6), 20), CsRank(Sub(Add(open, close), Add(vwap, open)))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_086",
+      "order": 85,
+      "fields": [
+        "amt",
+        "close",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 56,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "3b05ce40462d48fcd054ed8fcafa43a9cd60082c7e66f45a77521d28dea3ffe4"
+    },
+    {
+      "original_id": "087",
+      "name": "Alpha#87",
+      "expression": "Mul(Max2(CsRank(Decay(Delta(Add(Mul(close, 0.369701), Mul(vwap, Sub(1, 0.369701))), 1), 2)), TsRank(Decay(Abs(Corr(IndNeutralize(Mean(amt, 81), industry), close, 13)), 4), 14)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_087",
+      "order": 86,
+      "fields": [
+        "amt",
+        "close",
+        "industry",
+        "vwap"
+      ],
+      "history_bars": 108,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "24a5ac5ea8f786e9b6615b38d9cb1de92186e22c15bd96955c28ad56ea56138f"
+    },
+    {
+      "original_id": "088",
+      "name": "Alpha#88",
+      "expression": "Min2(CsRank(Decay(Sub(Add(CsRank(open), CsRank(low)), Add(CsRank(high), CsRank(close))), 8)), TsRank(Decay(Corr(TsRank(close, 8), TsRank(Mean(amt, 60), 20), 8), 6), 2))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_088",
+      "order": 87,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 91,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "a4c8d7246fa5eec2c5805a3f72742c63fd97547e475959ea49e3e57ea4f172e7"
+    },
+    {
+      "original_id": "089",
+      "name": "Alpha#89",
+      "expression": "Sub(TsRank(Decay(Corr(Add(Mul(low, 0.967285), Mul(low, Sub(1, 0.967285))), Mean(amt, 10), 6), 5), 3), TsRank(Decay(Delta(IndNeutralize(vwap, industry), 3), 10), 15))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_089",
+      "order": 88,
+      "fields": [
+        "amt",
+        "industry",
+        "low",
+        "vwap"
+      ],
+      "history_bars": 26,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "fbab9ab081b8a59cb509b366b85e747a44bc5eb34b1bb667b116970aa7b619ed"
+    },
+    {
+      "original_id": "090",
+      "name": "Alpha#90",
+      "expression": "Mul(Power(CsRank(Sub(close, Max(close, 4))), TsRank(Corr(IndNeutralize(Mean(amt, 40), subindustry), low, 5), 3)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_090",
+      "order": 89,
+      "fields": [
+        "amt",
+        "close",
+        "low",
+        "subindustry"
+      ],
+      "history_bars": 45,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "b358c6ecf6a69254a0dced77b81cff5dc43cd9d60017fa0328cad84d0b1ce0b4"
+    },
+    {
+      "original_id": "091",
+      "name": "Alpha#91",
+      "expression": "Mul(Sub(TsRank(Decay(Decay(Corr(IndNeutralize(close, industry), volume, 9), 16), 3), 4), CsRank(Decay(Corr(vwap, Mean(amt, 30), 4), 2))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_091",
+      "order": 90,
+      "fields": [
+        "amt",
+        "close",
+        "industry",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 33,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "c220fd6739e1e360e86778f2cbe61c9fdc6b7b892db370974f3f828cd0f74150"
+    },
+    {
+      "original_id": "092",
+      "name": "Alpha#92",
+      "expression": "Min2(TsRank(Decay(Lt(Add(Div(Add(high, low), 2), close), Add(low, open)), 14), 18), TsRank(Decay(Corr(CsRank(low), CsRank(Mean(amt, 30)), 7), 6), 6))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_092",
+      "order": 91,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 45,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "e46d6fa9b5bab5c87bbfc6171cdfd1c2a950ff30325c69987a14e48d64d0df00"
+    },
+    {
+      "original_id": "093",
+      "name": "Alpha#93",
+      "expression": "Div(TsRank(Decay(Corr(IndNeutralize(vwap, industry), Mean(amt, 81), 17), 19), 7), CsRank(Decay(Delta(Add(Mul(close, 0.524434), Mul(vwap, Sub(1, 0.524434))), 2), 16)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_093",
+      "order": 92,
+      "fields": [
+        "amt",
+        "close",
+        "industry",
+        "vwap"
+      ],
+      "history_bars": 120,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "ab5723fc63e40f10aef13023be04d215e52f27b9c467591e75d6caf98d5ba1fe"
+    },
+    {
+      "original_id": "094",
+      "name": "Alpha#94",
+      "expression": "Mul(Power(CsRank(Sub(vwap, Min(vwap, 11))), TsRank(Corr(TsRank(vwap, 19), TsRank(Mean(amt, 60), 4), 18), 2)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_094",
+      "order": 93,
+      "fields": [
+        "amt",
+        "vwap"
+      ],
+      "history_bars": 80,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "788ee44980932321dd3cea8054043e56f99a587e67cf5d89bb8c713e2a572019"
+    },
+    {
+      "original_id": "095",
+      "name": "Alpha#95",
+      "expression": "Lt(CsRank(Sub(open, Min(open, 12))), TsRank(Power(CsRank(Corr(Sum(Div(Add(high, low), 2), 19), Sum(Mean(amt, 40), 19), 12)), 5), 11))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_095",
+      "order": 94,
+      "fields": [
+        "amt",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 78,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "dbe764d4ad03acfa3490a07ec60fcdd5b0fb54260e68f59d94bc79517519be44"
+    },
+    {
+      "original_id": "096",
+      "name": "Alpha#96",
+      "expression": "Mul(Max2(TsRank(Decay(Corr(CsRank(vwap), CsRank(volume), 3), 4), 8), TsRank(Decay(TsArgMax(Corr(TsRank(close, 7), TsRank(Mean(amt, 60), 4), 3), 12), 14), 13)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_096",
+      "order": 95,
+      "fields": [
+        "amt",
+        "close",
+        "volume",
+        "vwap"
+      ],
+      "history_bars": 100,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "75e597036e92b31068cd0e79f8f1d8eda9cb7484c990929301007c10db16775d"
+    },
+    {
+      "original_id": "097",
+      "name": "Alpha#97",
+      "expression": "Mul(Sub(CsRank(Decay(Delta(IndNeutralize(Add(Mul(low, 0.721001), Mul(vwap, Sub(1, 0.721001))), industry), 3), 20)), TsRank(Decay(TsRank(Corr(TsRank(low, 7), TsRank(Mean(amt, 60), 17), 4), 18), 15), 6)), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_097",
+      "order": 96,
+      "fields": [
+        "amt",
+        "industry",
+        "low",
+        "vwap"
+      ],
+      "history_bars": 114,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "c6f81219f1627bce639bde52ca7a60e0c5f8814e78965dbe9deb10229a19e2e2"
+    },
+    {
+      "original_id": "098",
+      "name": "Alpha#98",
+      "expression": "Sub(CsRank(Decay(Corr(vwap, Sum(Mean(amt, 5), 26), 4), 7)), CsRank(Decay(TsRank(TsArgMin(Corr(CsRank(open), CsRank(Mean(amt, 15)), 20), 8), 6), 8)))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_098",
+      "order": 97,
+      "fields": [
+        "amt",
+        "open",
+        "vwap"
+      ],
+      "history_bars": 52,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "bf7cfd37c5700d871489e56561399258602217ec8922855d1b7155eacba76047"
+    },
+    {
+      "original_id": "099",
+      "name": "Alpha#99",
+      "expression": "Mul(Lt(CsRank(Corr(Sum(Div(Add(high, low), 2), 19), Sum(Mean(amt, 60), 19), 8)), CsRank(Corr(low, volume, 6))), -1)",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_099",
+      "order": 98,
+      "fields": [
+        "amt",
+        "high",
+        "low",
+        "volume"
+      ],
+      "history_bars": 84,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "cb2c2ecb93348cbd3edcc936b1613969df0fecd4564482ff605acbec99133071"
+    },
+    {
+      "original_id": "100",
+      "name": "Alpha#100",
+      "expression": "Sub(0, Mul(1, Mul(Sub(Mul(1.5, Scale(IndNeutralize(IndNeutralize(CsRank(Mul(Div(Sub(Sub(close, low), Sub(high, close)), Sub(high, low)), volume)), subindustry), subindustry))), Scale(IndNeutralize(Sub(Corr(close, CsRank(Mean(amt, 20)), 5), CsRank(TsArgMin(close, 30))), subindustry))), Div(volume, Mean(amt, 20)))))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_100",
+      "order": 99,
+      "fields": [
+        "amt",
+        "close",
+        "high",
+        "low",
+        "subindustry",
+        "volume"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "b91761071515e5005066d839a48b098add37d6d29fc4daa79ac5e457b55099eb"
+    },
+    {
+      "original_id": "101",
+      "name": "Alpha#101",
+      "expression": "Div(Sub(close, open), Add(Sub(high, low), 0.001))",
+      "corrections": [],
+      "factor_id": "worldquant_alpha101_101",
+      "order": 100,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+      "canonical_hash": "1768fe763d11c01f7438d625ce89ca0d3f4ddde11c0682825abd40cc589f9bdb"
+    }
+  ]
+}

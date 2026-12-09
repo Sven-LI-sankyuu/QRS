@@ -1,0 +1,165 @@
+"""由明确的账户、时钟和授权函数驱动订单校验、幂等提交及账户风险控制。"""
+
+import json
+import sqlite3
+from contextlib import closing
+from decimal import Decimal
+
+from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+from qrs.brokers.risk.limits import check_broker_order
+from qrs.storage.locking import exclusive_lock
+
+
+class AccountOrderSession:
+    """每笔订单在账户锁内读取最新事实，未知提交保留原身份等待核对。"""
+
+    def __init__(self, broker, *, clock, limits, kill_switch, timezone, authorize):
+        """绑定账户依赖，授权函数在每次实际发送前执行。"""
+        self.armed = False
+        self.broker = broker
+        self.clock = clock
+        self.limits = limits
+        self.timezone = timezone
+        self.kill_switch = kill_switch
+        self.database = kill_switch.database
+        self.authorize = authorize
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS broker_submissions "
+                "(client_id TEXT PRIMARY KEY, request TEXT NOT NULL, result TEXT)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS broker_risk_baseline "
+                "(id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
+            )
+
+    def check_account_risk(self, snapshot):
+        """日内基线、历史峰值及连续拒单跨会话保留。"""
+        limits = self.limits
+        if (
+            hasattr(self.broker, "margin_status")
+            and self.broker.margin_status()["breached"]
+        ):
+            self.kill_switch.halt("maintenance_margin_breach", "maintenance_margin")
+        day = snapshot.observed_at.astimezone(self.timezone).date().isoformat()
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT body FROM broker_risk_baseline WHERE id=1"
+            ).fetchone()
+            baseline = (
+                json.loads(row[0])
+                if row
+                else dict(
+                    day=day,
+                    start=str(snapshot.equity),
+                    peak=str(snapshot.equity),
+                    rejects=0,
+                )
+            )
+            if baseline["day"] != day:
+                baseline.update(day=day, start=str(snapshot.equity))
+            baseline["peak"] = str(max(Decimal(baseline["peak"]), snapshot.equity))
+            db.execute(
+                "INSERT OR REPLACE INTO broker_risk_baseline VALUES (1,?)",
+                (json.dumps(baseline),),
+            )
+        start, peak = Decimal(baseline["start"]), Decimal(baseline["peak"])
+        if min(start, peak) <= 0:
+            raise ValueError("账户权益基数必须为正数")
+        if (start - snapshot.equity) / start >= Decimal(
+            str(limits.max_daily_loss_fraction)
+        ):
+            self.kill_switch.halt("max_account_daily_loss", "daily_loss_limit")
+        elif (peak - snapshot.equity) / peak >= Decimal(
+            str(limits.max_drawdown_fraction)
+        ):
+            self.kill_switch.halt("max_account_drawdown", "max_drawdown")
+
+    def submit_order(
+        self, request: BrokerOrderRequest, *, allow_halted_reduction=False
+    ):
+        """发送前再次读取账户、行情及锁；所有超限整单拒绝。"""
+        with exclusive_lock(self.database.with_suffix(".submission.lock"), wait=False):
+            request_json = request.model_dump_json()
+            with closing(sqlite3.connect(self.database)) as db:
+                previous = db.execute(
+                    "SELECT request,result FROM broker_submissions WHERE client_id=?",
+                    (request.client_order_id,),
+                ).fetchone()
+                unresolved = db.execute(
+                    "SELECT 1 FROM broker_submissions WHERE result IS NULL LIMIT 1"
+                ).fetchone()
+            if previous:
+                if previous[0] != request_json:
+                    raise ValueError("client_order_identity_conflict")
+                if previous[1] is None:
+                    raise PermissionError(
+                        "submission_outcome_unknown_requires_reconciliation"
+                    )
+                return BrokerOrderStatus.model_validate_json(previous[1])
+            if unresolved:
+                raise PermissionError(
+                    "submission_outcome_unknown_requires_reconciliation"
+                )
+            snapshot = self.broker.account_snapshot()
+            self.check_account_risk(snapshot)
+            halted = self.kill_switch.status().state == "halted"
+            if halted and not (allow_halted_reduction and request.reduce_only):
+                raise PermissionError("kill_switch_halted")
+            now = self.clock.now()
+            if not self.armed:
+                raise PermissionError("deployment_not_armed")
+            self.authorize(request, now)
+            check_broker_order(
+                request,
+                broker=self.broker,
+                snapshot=snapshot,
+                limits=self.limits,
+                now=now,
+            )
+            if self.kill_switch.status().state == "halted" and not (
+                allow_halted_reduction and request.reduce_only
+            ):
+                raise PermissionError("kill_switch_halted")
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute(
+                    "INSERT INTO broker_submissions VALUES (?,?,NULL)",
+                    (request.client_order_id, request_json),
+                )
+            try:
+                result = self.broker.submit_order(request)
+            except Exception:
+                self.armed = False
+                self.kill_switch.halt(
+                    "submission_outcome_unknown_requires_reconciliation"
+                )
+                raise
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "UPDATE broker_submissions SET result=? WHERE client_id=?",
+                    (result.model_dump_json(), request.client_order_id),
+                )
+                row = db.execute(
+                    "SELECT body FROM broker_risk_baseline WHERE id=1"
+                ).fetchone()
+                baseline = json.loads(row[0])
+                baseline["rejects"] = (
+                    baseline["rejects"] + 1 if result.state == "rejected" else 0
+                )
+                db.execute(
+                    "UPDATE broker_risk_baseline SET body=? WHERE id=1",
+                    (json.dumps(baseline),),
+                )
+            if baseline["rejects"] >= self.limits.max_consecutive_rejects:
+                self.kill_switch.halt(
+                    "consecutive_broker_rejects", "consecutive_rejects"
+                )
+            return result
+
+    def cancel_order(self, order_id):
+        """停单状态仍允许撤单，券商负责最终归属核验。"""
+        if order_id not in {r.order_id for r in self.broker.open_orders()}:
+            raise ValueError("order_not_owned")
+        self.broker.cancel_order(order_id)

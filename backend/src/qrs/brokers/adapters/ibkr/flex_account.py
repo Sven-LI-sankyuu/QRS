@@ -1,0 +1,346 @@
+"""把已验账的报表财务事实适配到 QRS 观察格式及通用报告表格。
+
+纯解析由 statements 包负责；本层集中处理日频索引、持仓权重、API 数值与表格，
+不获取报表、不写账户历史，也不修改执行权限。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import exchange_calendars as xcals
+import pandas as pd
+
+from .statements import AccountActivity, merge_net_assets, parse_activity
+from .statements.models import NetAsset
+
+
+def close_at(day: str, calendar: str) -> str:
+    """提供日频历史索引；保留报告日期和精度，不声称这是实际成交时刻。"""
+    exchange = xcals.get_calendar(calendar)
+    if exchange.is_session(day):
+        closed = exchange.session_close(day)
+        if exchange.minute_to_session(
+            closed.floor("min"), direction="previous"
+        ) != pd.Timestamp(day):
+            closed -= timedelta(microseconds=1)
+        return closed.isoformat()
+    return (
+        datetime.combine(
+            datetime.fromisoformat(day).date(), time.max, ZoneInfo(str(exchange.tz))
+        )
+        .astimezone(UTC)
+        .isoformat()
+    )
+
+
+def _position_rows(nav: NetAsset, at: str) -> list[dict[str, Any]]:
+    """适配现有仓位合同，策略归属保持未知，权重使用整账户净值。"""
+    return [
+        dict(
+            con_id=row.con_id,
+            sec_type="STK",
+            symbol=row.symbol,
+            currency=row.currency,
+            quantity=float(row.quantity),
+            strategy_quantity=None,
+            ownership="unknown",
+            average_cost=float(row.cost_price),
+            price=float(row.mark_price),
+            price_at=at,
+            market_value=float(row.value),
+            market_value_base=float(row.value * row.fx_rate),
+            weight_percent=float(row.value * row.fx_rate / nav.total * 100)
+            if nav.total
+            else None,
+            unrealized_pnl=float(row.unrealized_pnl * row.fx_rate),
+            valuation_reason=None,
+        )
+        for row in nav.positions or ()
+    ]
+
+
+def _tables(activity: AccountActivity) -> tuple[list[dict[str, Any]], int]:
+    """把完整财务历史映射成通用表格，只输出财务白名单字段。"""
+    cash, movements, fills, holdings, schedules = [], [], [], [], []
+    for period in activity.periods:
+        day = period.end.isoformat()
+        for row in period.cash:
+            changes = dict(row.changes)
+            cash.append(
+                [
+                    day,
+                    f"基币汇总（{activity.currency}）"
+                    if row.currency == "BASE_SUMMARY"
+                    else row.currency,
+                    str(row.starting),
+                    str(row.ending),
+                    str(changes["dividends"]) if "dividends" in changes else "—",
+                    str(changes["brokerInterest"])
+                    if "brokerInterest" in changes
+                    else "—",
+                    str(changes["depositWithdrawals"])
+                    if "depositWithdrawals" in changes
+                    else "—",
+                ]
+            )
+        for row in period.movements or ():
+            movements.append(
+                [
+                    row.day.isoformat(),
+                    row.kind,
+                    row.symbol,
+                    row.currency,
+                    str(row.amount),
+                    row.raw_time,
+                ]
+            )
+        for row in period.fills or ():
+            fills.append(
+                [
+                    row.day.isoformat(),
+                    row.symbol,
+                    row.side,
+                    str(row.quantity),
+                    str(row.price),
+                    row.currency,
+                    str(row.commission),
+                    row.commission_currency,
+                    row.raw_time,
+                ]
+            )
+        for nav in period.net_assets:
+            for row in nav.positions or ():
+                holdings.append(
+                    [
+                        nav.day.isoformat(),
+                        row.symbol,
+                        str(row.quantity),
+                        row.currency,
+                        str(row.value),
+                        str(row.value * row.fx_rate),
+                        str(row.unrealized_pnl * row.fx_rate),
+                    ]
+                )
+        for raw in filter(None, period.recurring_raw.split(";")):
+            cells = raw.split("~")
+            if len(cells) != 8:
+                raise ValueError("周期交易登记格式尚未支持")
+            if cells[1:] not in schedules:
+                schedules.append(cells[1:])
+    tables = [
+        dict(
+            title="现金汇总",
+            columns=["报告日", "币种", "期初", "期末", "股息", "券商利息", "入出金"],
+            rows=cash,
+        ),
+        dict(
+            title="现金活动",
+            columns=["报告日", "类型", "标的", "币种", "金额", "来源原始时刻"],
+            rows=movements,
+        ),
+        dict(
+            title="券商成交",
+            columns=[
+                "交易日",
+                "标的",
+                "方向",
+                "数量",
+                "成交价",
+                "币种",
+                "佣金",
+                "费用币种",
+                "来源原始时刻",
+            ],
+            rows=fills,
+        ),
+        dict(
+            title="持仓历史",
+            columns=[
+                "报告日",
+                "标的",
+                "数量",
+                "币种",
+                "市值",
+                f"市值（{activity.currency}）",
+                f"未实现盈亏（{activity.currency}）",
+            ],
+            rows=holdings,
+        ),
+    ]
+    if schedules:
+        tables.append(
+            dict(
+                title="周期交易登记",
+                columns=[
+                    "类型",
+                    "金额口径",
+                    "频率",
+                    "开始日",
+                    "结束日",
+                    "币种",
+                    "金额",
+                ],
+                rows=schedules,
+            )
+        )
+    return tables, len(schedules)
+
+
+def adapt_activity(activity: AccountActivity, calendar: str = "XNYS") -> dict[str, Any]:
+    """将纯解析结果映射为既有只读观察合同，保留财务日期与未知信息。"""
+    for period in activity.periods:
+        if period.fills is None or period.movements is None:
+            raise ValueError("报表缺少成交或现金活动分区，不能发布完整账户观察")
+        if (
+            next(nav for nav in period.net_assets if nav.day == period.end).positions
+            is None
+        ):
+            raise ValueError("报表缺少期末持仓分区，不能发布完整账户观察")
+    snapshots = []
+    periods = {period.end: period for period in activity.periods}
+    for nav in merge_net_assets(activity.periods):
+        day = nav.day.isoformat()
+        at = close_at(day, calendar)
+        period = periods.get(nav.day)
+        cash = (
+            {
+                balance.currency: float(balance.ending)
+                for balance in period.cash
+                if balance.currency != "BASE_SUMMARY"
+            }
+            if period
+            else {}
+        )
+        snapshots.append(
+            dict(
+                at=at,
+                account=dict(
+                    equity=float(nav.total),
+                    equity_decimal=str(nav.total),
+                    currency=activity.currency,
+                    as_of=at,
+                    cash_by_currency=cash,
+                    positions_complete=nav.positions is not None,
+                    observation_source="statement",
+                    report_date=day,
+                    as_of_precision="session"
+                    if xcals.get_calendar(calendar).is_session(day)
+                    else "report_day",
+                ),
+                positions=_position_rows(nav, at),
+                source_digest=nav.source_ref.split("/")[0],
+                statement_sha256=nav.source_ref.split("/")[0],
+                source_ref=nav.source_ref,
+            )
+        )
+    tables, recurring = _tables(activity)
+    checks = []
+    for period in activity.periods:
+        for balance in period.cash:
+            change = sum((value for _, value in balance.changes), Decimal(0))
+            proof = {}
+            if balance.detailed_commission is not None:
+                reported = dict(balance.changes)["commissions"]
+                change += balance.detailed_commission - reported
+                proof = dict(
+                    reported_commission=str(reported),
+                    detailed_commission=str(balance.detailed_commission),
+                )
+            checks.append(
+                dict(
+                    report_date=period.end.isoformat(),
+                    currency=balance.currency,
+                    starting=str(balance.starting),
+                    change=str(change),
+                    ending=str(balance.ending),
+                    source_ref=balance.source_ref,
+                    **proof,
+                )
+            )
+    return dict(
+        account_digest=activity.account_digest,
+        environment=activity.environment,
+        currency=activity.currency,
+        statement_sha256=activity.raw_sha256,
+        fromDate=min(period.start for period in activity.periods).strftime("%Y%m%d"),
+        toDate=max(period.end for period in activity.periods).strftime("%Y%m%d"),
+        whenGenerated=max(period.generated_raw for period in activity.periods),
+        opened_at=activity.opened.isoformat() if activity.opened else None,
+        snapshots=snapshots,
+        tables=tables,
+        cash_audit=checks,
+        recurring_count=recurring,
+        statement_count=len(activity.periods),
+        report_dates=[period.end.isoformat() for period in activity.periods],
+        available_funds=None,
+    )
+
+
+def account_statement(raw: bytes, account_digest: str, calendar: str = "XNYS") -> dict:
+    """将经过十进制验账的活动报表转换为只读账户观察。"""
+    return adapt_activity(parse_activity(raw, account_digest), calendar)
+
+
+def audit_snapshot(
+    raw: bytes, snapshot: dict, account_digest: str, calendar: str
+) -> dict:
+    """仅对齐期末同一时点，按账户币种、合约号和原币现金逐项对账。"""
+    activity = parse_activity(raw, account_digest)
+    closing = max(activity.periods, key=lambda period: period.end)
+    nav = next(row for row in closing.net_assets if row.day == closing.end)
+    as_of = close_at(closing.end.isoformat(), calendar)
+    if (
+        snapshot["schema_version"],
+        snapshot["account_digest"],
+        snapshot["environment"],
+        snapshot["account"]["currency"],
+    ) != ("ibkr-snapshot-1.0", account_digest, activity.environment, activity.currency):
+        raise ValueError("网关快照的格式、环境、账户或币种与报表不符")
+    if datetime.fromisoformat(snapshot["completed_at"]) != datetime.fromisoformat(
+        as_of
+    ):
+        raise ValueError("网关快照和报表没有相同的期末估值时点")
+    cash = {
+        row.currency: row.ending
+        for row in closing.cash
+        if row.currency != "BASE_SUMMARY"
+    }
+    if nav.positions is None or not cash:
+        raise ValueError("官方期末持仓或原币现金缺少证据")
+    expected = {"equity": nav.total}
+    expected.update({"cash:" + currency: amount for currency, amount in cash.items()})
+    expected.update(
+        {"position:" + str(row.con_id): row.quantity for row in nav.positions}
+    )
+    observed = {"equity": Decimal(str(snapshot["account"]["equity"]))}
+    prefix = "$LEDGER-CashBalance:"
+    for name, amount in snapshot["account_values"].items():
+        if name.startswith(prefix) and name.removeprefix(prefix) != "BASE":
+            observed["cash:" + name.removeprefix(prefix)] = Decimal(str(amount))
+    for row in snapshot["positions"]:
+        key = "position:" + str(row["contract"]["conId"])
+        if key in observed:
+            raise ValueError("网关快照含重复合约")
+        observed[key] = Decimal(str(row["quantity"]))
+    differences = []
+    for key in sorted(expected.keys() | observed.keys()):
+        left, right = expected.get(key), observed.get(key)
+        if left is None or right is None or left != right:
+            differences.append(
+                {
+                    "field": key,
+                    "statement": str(left) if left is not None else None,
+                    "gateway": str(right) if right is not None else None,
+                }
+            )
+    return {
+        "status": "difference" if differences else "matched",
+        "account_digest": account_digest,
+        "statement_sha256": activity.raw_sha256,
+        "as_of": as_of,
+        "differences": differences,
+    }

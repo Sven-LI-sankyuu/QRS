@@ -1,0 +1,4 @@
+interface:
+  display_name: "因子科学研究方法"
+  short_description: "因子设计的科学方法与统计检验标准：防未来数据、样本外衰减、数据质量先行与多因子冗余排查"
+  default_prompt: "使用 $research-factor 遵循纯计算防未来数据、数据质量先行、样本外衰减对照与多因子冗余排查的科学方法开展因子研究（平台登记与执行遵循 $qrs-workflow）。"

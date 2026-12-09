@@ -1,0 +1,203 @@
+"""将部署清单、平台源码与插件冻结到独立目录，启动前逐文件复核摘要。"""
+
+import os
+import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from qrs.config import Settings
+from qrs.deployment.definition.deployment_registry import Deployments
+from qrs.deployment.definition.manifest import load_deployment_manifest
+from qrs.io import (
+    publish_json,
+    read_json,
+    sha256_file,
+    source_files,
+    source_relative_path,
+    write_json,
+    write_yaml,
+)
+from qrs.storage.locking import exclusive_lock
+from qrs.storage.plugin_snapshots import freeze_plugins, plugin_references
+
+
+def _files(directory: Path) -> dict[str, str]:
+    """列出所有发布内容，路径及内容共同构成发布身份。"""
+    files = {}
+    for path in directory.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("发布内容不能包含符号链接")
+        if path.name == "__pycache__" or path.suffix in {".pyc", ".pyo"}:
+            raise ValueError("发布内容包含未冻结的 Python 字节码缓存")
+        if not path.is_file():
+            continue
+        name = path.relative_to(directory).as_posix()
+        if name != "release.json":
+            files[name] = sha256_file(path)
+    return files
+
+
+def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
+    """核验已登记的账户和策略，将完整发布原子写入新目录。"""
+    manifest = load_deployment_manifest(path)
+    deployment = Deployments(settings).get(manifest.deployment_id)
+    if (deployment.strategy_id, deployment.environment, deployment.account_digest) != (
+        manifest.strategy_id,
+        manifest.environment,
+        manifest.account_digest,
+    ):
+        raise ValueError("发布与部署登记不符")
+    destination = destination.resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    releases = Deployments(settings).directory(manifest.deployment_id) / "releases"
+    binding = releases / (manifest.release_id + ".json")
+    with (
+        exclusive_lock(releases / ".prepare.lock"),
+        exclusive_lock(destination.parent / ".release.lock"),
+    ):
+        if destination.exists():
+            raise FileExistsError("目标发布已存在")
+        with TemporaryDirectory(dir=destination.parent) as temporary:
+            stage = Path(temporary) / "release"
+            for source in source_files(settings.backend_root):
+                target = (
+                    stage
+                    / "backend"
+                    / source_relative_path(source, settings.backend_root)
+                )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+            plugins = freeze_plugins(
+                settings,
+                deployment_hook=manifest.deployment_hook,
+                identities=plugin_references(manifest.model_dump()),
+            )
+            if plugins:
+                checksum = plugins["sha256"]
+                shutil.copytree(
+                    settings.storage_root / "plugin_snapshots" / checksum,
+                    stage / "backend/src/qrs/_frozen_plugins" / checksum,
+                )
+            write_yaml(stage / "deployment.yaml", manifest.model_dump(mode="json"))
+            receipt = dict(
+                schema_version="1",
+                deployment_id=manifest.deployment_id,
+                release_id=manifest.release_id,
+                files=_files(stage),
+            )
+            write_json(stage / "release.json", receipt)
+            digest = sha256_file(stage / "release.json")
+            identity = {
+                "deployment_id": manifest.deployment_id,
+                "release_id": manifest.release_id,
+                "sha256": digest,
+            }
+            if binding.exists() and any(
+                read_json(binding).get(key) != value for key, value in identity.items()
+            ):
+                raise ValueError("同一发布身份已冻结其他内容，请分配新 release_id")
+            # 先固定摘要；意外中断后可用相同内容再次发布到新目录。
+            if not binding.exists():
+                publish_json(
+                    binding,
+                    {
+                        **identity,
+                        "created_at": datetime.now(UTC).isoformat(),
+                        "source_experiment_id": deployment.source_experiment_id,
+                        "execution_policy": manifest.execution_policy.model_dump(
+                            mode="json"
+                        ),
+                        "deployment_hook": manifest.deployment_hook,
+                    },
+                )
+            stage.rename(destination)
+    return dict(
+        deployment_id=manifest.deployment_id,
+        release_id=manifest.release_id,
+        directory=str(destination),
+        sha256=digest,
+    )
+
+
+def verify_release(directory: Path, sha256: str) -> dict:
+    """使用发布时取得的外部摘要核对原件清单及每个文件。"""
+    receipt = directory / "release.json"
+    if receipt.is_symlink() or sha256_file(receipt) != sha256:
+        raise ValueError("发布收据摘要不匹配")
+    recorded = read_json(receipt)
+    if recorded["schema_version"] != "1" or recorded["files"] != _files(directory):
+        raise ValueError("发布文件集合或内容已改变")
+    manifest = load_deployment_manifest(directory / "deployment.yaml")
+    if (recorded["release_id"], recorded["deployment_id"]) != (
+        manifest.release_id,
+        manifest.deployment_id,
+    ):
+        raise ValueError("发布身份不一致")
+    return recorded
+
+
+def start_release(
+    settings: Settings,
+    directory: Path,
+    sha256: str,
+    *,
+    once: bool = False,
+    execute: bool = False,
+) -> None:
+    """核验完整副本后启动冻结代码，读取当前账户事实并发布观察。"""
+    import sys
+
+    directory = directory.resolve()
+    recorded = verify_release(directory, sha256)
+    registry = Deployments(settings)
+    deployment = registry.get(recorded["deployment_id"])
+    manifest = load_deployment_manifest(directory / "deployment.yaml")
+    if not (
+        deployment.account_digest == manifest.account_digest
+        and deployment.strategy_id == manifest.strategy_id
+    ):
+        raise ValueError("发布与当前部署身份不符")
+    binding = (
+        registry.directory(deployment.deployment_id)
+        / "releases"
+        / (manifest.release_id + ".json")
+    )
+    registered = read_json(binding)
+    if (
+        registered["deployment_id"],
+        registered["release_id"],
+        registered["sha256"],
+    ) != (deployment.deployment_id, manifest.release_id, sha256):
+        raise ValueError("发布未在当前部署登记或摘要不符")
+    source = directory / "backend/src"
+    env = dict(
+        os.environ,
+        PYTHONPATH=str(source),
+        PYTHONDONTWRITEBYTECODE="1",
+        QRS_STORAGE_ROOT=str(settings.storage_root),
+        QRS_PLUGIN_PATHS="",
+        QRS_RELEASE_ROOT=str(directory),
+    )
+    env.pop("QRS_FROZEN_PLUGIN_SNAPSHOT", None)
+    os.chdir(source)
+    arguments = [
+        sys.executable,
+        "-m",
+        "qrs.cli.app",
+        "deployment",
+        "observe-broker",
+        str(directory / "deployment.yaml"),
+    ]
+    if execute:
+        arguments = [
+            sys.executable,
+            "-m",
+            "qrs.deployment.runtime.events_loop",
+            str(directory),
+            sha256,
+            "--confirm",
+        ]
+    elif once:
+        arguments.append("--once")
+    os.execve(sys.executable, arguments, env)

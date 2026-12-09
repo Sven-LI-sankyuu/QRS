@@ -1,0 +1,377 @@
+"""把标准券商原始事实投影到既有部署历史，复用净值、持仓及网页查询。
+
+只读账户状态库，在原观察锁内幂等追加历史并原子发布观察代。基线必须来自实际
+账户查询，不补造期初；账户标识在公开视图中仅保留摘要。
+"""
+
+import hashlib
+import json
+import shutil
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from qrs.data.instruments.calendar import session_clock, session_date
+from qrs.deployment.definition.deployment_registry import Deployments
+from qrs.deployment.observation.account_summary import observe_account_summary
+from qrs.deployment.observation.observation_contracts import (
+    ObservationView,
+    generation_access,
+    read_generation,
+)
+from qrs.io import sha256_file
+from qrs.storage.atomic import atomic_json
+
+from .observation_history import append_history
+
+
+def account_database(settings, instance):
+    """定位独立于发布版本的账户状态库。"""
+    return (
+        settings.storage_root
+        / "broker_trading"
+        / instance.environment
+        / instance.account_digest
+        / "state.sqlite3"
+    )
+
+
+def publish_broker_observation(settings, deployment_id):
+    """按已保存的实际水位发布，拒绝同部署混合两条执行写入链。"""
+    from qrs.storage.locking import exclusive_lock
+
+    registry = Deployments(settings)
+    instance = registry.get(deployment_id)
+    if instance.metadata.get("observation_source") == "statement":
+        raise ValueError("独立报表观察部署不能发布券商会话事实")
+    database = account_database(settings, instance)
+    directory = settings.storage_root / "deployment_views" / deployment_id
+    with exclusive_lock(directory / "observer.lock", wait=True):
+        previous = (
+            read_generation(directory) if (directory / "latest.json").exists() else None
+        )
+        state = (
+            read_generation(directory, private=True)
+            if previous
+            else {"snapshots": 0, "statements": 0}
+        )
+        with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as db:
+            snapshots = db.execute(
+                "SELECT rowid,body FROM broker_observations "
+                "WHERE rowid>? ORDER BY rowid LIMIT 2000",
+                (state["snapshots"],),
+            ).fetchall()
+            statements = db.execute(
+                "SELECT rowid,body,recorded_at FROM broker_statement_entries "
+                "WHERE rowid>? ORDER BY rowid LIMIT 5000",
+                (state["statements"],),
+            ).fetchall()
+            runtime = json.loads(
+                db.execute(
+                    "SELECT body FROM broker_runtime_status WHERE id=1"
+                ).fetchone()[0]
+            )
+            missing_fees = db.execute(
+                "SELECT COUNT(*) FROM broker_statement_entries "
+                "WHERE json_extract(body,'$.kind')='fill' "
+                "AND json_extract(body,'$.commission') IS NULL"
+            ).fetchone()[0]
+        incoming = {}
+
+        def collect(row, source, sequence):
+            """复用原历史分区与水位，不为其他券商生成虚构 ConId。"""
+            moment = datetime.fromisoformat(row["at"])
+            if moment < instance.baseline_at or (
+                instance.end_exclusive and moment >= instance.end_exclusive
+            ):
+                return
+            digest = hashlib.sha256(
+                json.dumps(row, sort_keys=True).encode()
+            ).hexdigest()
+            row = {
+                **row,
+                "source_sequence": sequence,
+                "source_digest": digest,
+                "source_run_id": source,
+                "recorded_at": row.get("recorded_at", row["at"]),
+                "observed_at": row.get("observed_at", row["at"]),
+                "deployment_id": deployment_id,
+                "row_key": f"{source}:{sequence}:{row['kind']}:{digest}",
+            }
+            family = "snapshots" if row["kind"] == "snapshot" else "events"
+            day = session_date(row["at"], instance.calendar, instance.timezone)
+            incoming.setdefault(f"{day}/{family}", []).append(row)
+
+        latest = previous["execution_view"] if previous else None
+        for sequence, body in snapshots:
+            raw = json.loads(body)
+            fact = raw["account"]
+            account = dict(
+                equity=float(fact["equity"]),
+                cash=float(fact["cash"]),
+                available_funds=float(fact["available_funds"]),
+                cash_by_currency={fact["currency"]: float(fact["cash"])},
+                currency=fact["currency"],
+                as_of=fact["observed_at"],
+                positions_complete=raw["positions_complete"],
+                allocation_basis="notional_exposure",
+                observation_source="broker",
+            )
+            if account["currency"] != instance.currency:
+                raise ValueError("券商观察与登记账户币种不同")
+            positions = raw["position_view"]
+            collect(
+                dict(
+                    kind="snapshot",
+                    at=account["as_of"],
+                    account=account,
+                    positions=positions,
+                ),
+                "broker-observations",
+                sequence,
+            )
+            latest = dict(
+                account=account,
+                positions=positions,
+                as_of=account["as_of"],
+                orders=raw["open_orders"],
+                release_id=raw["release_id"],
+            )
+            state["snapshots"] = sequence
+        for sequence, body, recorded_at in statements:
+            row = json.loads(body)
+            common = dict(
+                at=row["occurred_at"],
+                currency=row["currency"],
+                symbol=row["symbol"],
+                source="broker_statement",
+                reason="券商权威流水",
+                severity="info",
+                recorded_at=recorded_at,
+                observed_at=recorded_at,
+            )
+            if row["kind"] == "fill":
+                quantity = float(row["quantity"])
+                collect(
+                    dict(
+                        **common,
+                        kind="execution",
+                        instrument_id=row["symbol"],
+                        broker_at=row["occurred_at"],
+                        notional=float(row["notional"])
+                        if row["notional"] is not None
+                        else None,
+                        notional_currency=row["currency"],
+                        exec_id=row["entry_id"],
+                        side="buy" if quantity > 0 else "sell",
+                        quantity=abs(quantity),
+                        price=float(row["price"]),
+                        commission=float(row["commission"])
+                        if row["commission"] is not None
+                        else None,
+                        realized_pnl=float(row["realized_pnl"])
+                        if row["realized_pnl"] is not None
+                        else None,
+                    ),
+                    "broker-statements",
+                    sequence,
+                )
+                if row["commission"] is not None:
+                    collect(
+                        dict(
+                            **common,
+                            kind="fee",
+                            exec_id=row["entry_id"],
+                            commission=float(row["commission"]),
+                        ),
+                        "broker-statements",
+                        sequence,
+                    )
+            else:
+                collect(
+                    dict(
+                        **common,
+                        kind="cash_activity",
+                        event_id=row["entry_id"],
+                        amount=float(row["cash_amount"]),
+                        activity_kind=row["kind"],
+                    ),
+                    "broker-statements",
+                    sequence,
+                )
+            state["statements"] = sequence
+        if latest is None:
+            raise ValueError("标准券商尚无账户观察")
+        for partition, rows in incoming.items():
+            append_history(directory / "history" / f"{partition}.parquet", rows)
+        generated = datetime.now(UTC).isoformat()
+        revision = (previous["revision"] if previous else 0) + 1
+        view = ObservationView(
+            view_id=str(revision),
+            run_id=None,
+            observation_source="broker",
+            deployment_id=deployment_id,
+            strategy_id=instance.strategy_id,
+            environment=instance.environment,
+            account_key=f"{instance.environment}:{instance.account_digest}",
+            account_digest=instance.account_digest,
+            created_at=instance.started_at.isoformat(),
+            generated_at=generated,
+            as_of=latest["as_of"],
+            source_sequence=state["snapshots"],
+            source_digest=None,
+            health=runtime,
+            account=latest["account"],
+            positions=latest["positions"],
+            strategy=dict(
+                currency=instance.currency,
+                fee_pending_count=missing_fees,
+                valuation_complete=all(
+                    p["weight_percent"] is not None for p in latest["positions"]
+                ),
+            ),
+            candidates=[],
+            decisions=[],
+            orders=[],
+            executions=[],
+            calendar=instance.calendar,
+            timezone=instance.timezone,
+        )
+        published = dict(
+            deployment_id=deployment_id,
+            instance=instance.model_dump(mode="json"),
+            revision=revision,
+            history_revision=(
+                previous.get("history_revision", previous["revision"])
+                if previous
+                else 0
+            )
+            + int(bool(incoming)),
+            generated_at=generated,
+            control=registry.control(deployment_id),
+            bindings=[],
+            source_watermarks={
+                "broker-observations": {"sequence": state["snapshots"], "digest": None},
+                "broker-statements": {"sequence": state["statements"], "digest": None},
+            },
+            snapshot_digests=[],
+            execution_view=view.model_dump(mode="json"),
+            orders=[],
+            manual_estimate_source=None,
+            execution_handoff=None,
+            statement_sources=[],
+            content_clock=session_clock(
+                datetime.now(UTC), instance.calendar, instance.timezone
+            ),
+        )
+        from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
+
+        history = DeploymentHistoryQuery(settings)
+        published["account_summary"] = observe_account_summary(
+            registry.bounded(deployment_id),
+            state,
+            [
+                row
+                for rows in incoming.values()
+                for row in rows
+                if row["kind"] == "snapshot"
+            ],
+            instance.model_dump(mode="json"),
+            datetime.fromisoformat(generated),
+            lambda: history._unique_snapshots(deployment_id, published),
+        )
+        generation = uuid4().hex
+        target = directory / "generations" / generation
+        atomic_json(target / "view.json", published)
+        atomic_json(target / "state.json", state)
+        manifest = dict(
+            generation=generation,
+            files={
+                name: sha256_file(target / name) for name in ("view.json", "state.json")
+            },
+        )
+        atomic_json(target / "manifest.json", manifest)
+        with generation_access(directory, write=True):
+            atomic_json(directory / "latest.json", manifest)
+            old = sorted(
+                (directory / "generations").iterdir(),
+                key=lambda path: path.stat().st_mtime_ns,
+                reverse=True,
+            )
+            for path in old[12:]:
+                shutil.rmtree(path)
+        return published
+
+
+def broker_status(settings, published):
+    """按实时会话、观察年龄、人工停单与生命周期投影公开状态。"""
+    from qrs.strategy.definition.registry import strategy_read_descriptor
+
+    registry = Deployments(settings)
+    instance = registry.get(published["deployment_id"])
+    control = registry.control(instance.deployment_id)
+    runtime = published["execution_view"]["health"]
+    with closing(
+        sqlite3.connect(
+            f"file:{account_database(settings, instance)}?mode=ro", uri=True
+        )
+    ) as db:
+        row = db.execute(
+            "SELECT body FROM deployment_kill_switches WHERE scope='account'"
+        ).fetchone()
+    halted = row is not None and json.loads(row[0])["state"] == "halted"
+    age = (
+        datetime.now(UTC) - datetime.fromisoformat(runtime["updated_at"])
+    ).total_seconds()
+    fact_age = (
+        datetime.now(UTC) - datetime.fromisoformat(published["execution_view"]["as_of"])
+    ).total_seconds()
+    healthy = (
+        runtime["broker_health"]["healthy"] and 0 <= age < 45 and 0 <= fact_age < 45
+    )
+    reasons = []
+    for blocked, code, message in (
+        (halted, "kill_switch_halted", "账户已停单"),
+        (not healthy, "broker_or_observer_unavailable", "券商或账户观察已失联"),
+        (not runtime["armed"], "session_disarmed", "当前会话未启用下单"),
+        (control["state"] != "active", "deployment_inactive", "部署未运行"),
+    ):
+        if blocked:
+            reasons.append(dict(code=code, message=message))
+    return dict(
+        deployment_id=instance.deployment_id,
+        name=instance.name,
+        strategy_id=instance.strategy_id,
+        strategy_name=strategy_read_descriptor(settings, instance.strategy_id)[0].name
+        if instance.strategy_id
+        else "账户观察",
+        environment=instance.environment,
+        lifecycle=control["state"],
+        observation_source="broker",
+        execution_gate=dict(
+            state="disarmed" if reasons else "armed", block_reasons=reasons
+        ),
+        health=dict(
+            status="ok" if healthy else "stale",
+            active_issues=[]
+            if healthy
+            else [
+                dict(
+                    source="broker",
+                    code="broker_or_observer_unavailable",
+                    message="券商或观察数据已过期",
+                )
+            ],
+            warnings=[],
+            observer_updated_at=runtime["updated_at"],
+        ),
+        revision=published["revision"],
+        data_revision=f"{published['history_revision']}:{control['revision']}:{halted}:{healthy}",
+        view_revision=str(published["revision"]),
+        as_of=published["execution_view"]["as_of"],
+        generated_at=published["generated_at"],
+        extensions=[],
+        notification=dict(status="inactive", as_of=None),
+        capabilities=dict(candidates=False),
+    )

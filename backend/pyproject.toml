@@ -1,0 +1,91 @@
+[project]
+name = "qrs-sven"
+version = "0.1.0"
+description = "QRS (Quant Research System) 多市场量化研究与交易工作区后端"
+requires-python = ">=3.13,<3.14"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+    "exchange-calendars>=4.8,<5",
+    "fastapi>=0.116,<1",
+    "lxml>=6,<7",
+    "matplotlib>=3.10,<4",
+    "numpy>=2.2,<3",
+    "packaging>=25,<27",
+    "pandas>=2.2,<4",
+    "pyarrow>=19,<24",
+    "pydantic>=2.11,<3",
+    "python-dotenv>=1.0,<2",
+    "pyyaml>=6,<7",
+    "requests[socks]>=2.32,<3",
+    "skfolio>=0.15,<1",
+    "typer>=0.16,<1",
+    "uvicorn>=0.35,<1",
+    "websockets>=15,<17",
+]
+
+[project.scripts]
+qrs = "qrs.cli.app:main"
+
+[project.urls]
+Homepage = "https://github.com/Sven-LI-sankyuu/QRS"
+Repository = "https://github.com/Sven-LI-sankyuu/QRS"
+Issues = "https://github.com/Sven-LI-sankyuu/QRS/issues"
+
+[project.optional-dependencies]
+gpu = ["torch==2.9.1"]
+vnpy = [
+    "vnpy==4.4.0",
+    "vnpy-portfoliostrategy==1.0.5",
+    "polars>=1.30,<2",
+]
+ibkr = [
+    "qrs-sven[vnpy]",
+    "vnpy-ib>=10,<11",
+]
+ml = [
+    "lightgbm>=4.6,<5",
+    "scikit-learn>=1.7,<2",
+]
+full = ["qrs-sven[data,research,ibkr,ml]"]
+data = [
+    "openbb-core==2.0.1",
+    "openbb-fred==2.0.0",
+    "openbb-sec==2.0.0",
+    "openbb-yfinance==2.0.0",
+]
+research = [
+    "alphalens-reloaded>=0.4.6,<0.5",
+    "polars>=1.30,<2",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28,<1",
+    "mypy>=1.17,<2",
+    "pandas-stubs>=2.2,<3",
+    "pyportfolioopt>=1.5,<2",
+    "pytest>=8.4,<10",
+    "pytest-cov>=6.2,<8",
+    "ruff>=0.12,<1",
+    "types-pyyaml>=6.0,<7",
+    "types-requests>=2.32,<3",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qrs"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../THIRD_PARTY_NOTICES.md" = "qrs/_distribution/THIRD_PARTY_NOTICES.md"
+"../release/licenses/standard/CC-BY-4.0.txt" = "qrs/factor/library/catalogs/FACTORMINER-LICENSE.txt"
+"pyproject.toml" = "qrs/_distribution/pyproject.toml"
+"uv.lock" = "qrs/_distribution/uv.lock"

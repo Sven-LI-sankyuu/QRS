@@ -1,0 +1,20 @@
+{
+  "strategy_id": "synthetic-mt5-example",
+  "market": "synthetic_cfd",
+  "symbol": "DEMO.EUR",
+  "timeframe": "1h",
+  "currency": "EUR",
+  "currency_decimals": 2,
+  "requested_start": "2024-01-02T00:00:00",
+  "requested_end": "2024-01-05T00:00:00",
+  "actual_start": "2024-01-02T00:00:00",
+  "actual_end": "2024-01-05T00:00:00",
+  "coverage_status": "complete",
+  "commission_per_lot": 0,
+  "expected_sessions": [
+    "2024-01-02",
+    "2024-01-03",
+    "2024-01-04"
+  ],
+  "hypothesis": "核对合成测试器成交、财务原件和日终观察。"
+}

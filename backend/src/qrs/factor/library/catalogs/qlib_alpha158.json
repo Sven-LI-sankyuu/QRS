@@ -1,0 +1,2628 @@
+{
+  "schema_version": "1.0",
+  "source": "qlib_alpha158",
+  "version": "8a165037314818e6d6b93dc165841e5582063a74",
+  "url": "https://github.com/microsoft/qlib/blob/8a165037314818e6d6b93dc165841e5582063a74/qlib/contrib/data/loader.py",
+  "license": "MIT",
+  "attribution": "Microsoft Qlib contributors",
+  "frequency": "1d",
+  "reference": "locked_official_qlib",
+  "configuration": {
+    "kbar": {},
+    "price": {
+      "windows": [
+        0
+      ],
+      "feature": [
+        "OPEN",
+        "HIGH",
+        "LOW",
+        "VWAP"
+      ]
+    },
+    "rolling": {
+      "windows": [
+        5,
+        10,
+        20,
+        30,
+        60
+      ]
+    }
+  },
+  "entries": [
+    {
+      "original_id": "KMID",
+      "name": "KMID",
+      "original_formula": "($close-$open)/$open",
+      "expression": "($close-$open)/$open",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_kmid",
+      "order": 0,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "b19f01f26e3b8b4dc39aa313aa68ef78c9d851cb81e095e841fb5d35f92b6bce"
+    },
+    {
+      "original_id": "KLEN",
+      "name": "KLEN",
+      "original_formula": "($high-$low)/$open",
+      "expression": "($high-$low)/$open",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_klen",
+      "order": 1,
+      "fields": [
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "8fc5f3633bb084b05c6e563fda48a17bec4589dabd8cf6c04b9366fdb2d3bf58"
+    },
+    {
+      "original_id": "KMID2",
+      "name": "KMID2",
+      "original_formula": "($close-$open)/($high-$low+1e-12)",
+      "expression": "($close-$open)/($high-$low+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_kmid2",
+      "order": 2,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "390a588c5d9f8fc0ec105d1bc0361ba4939217698326e97a6d84a5007b395c45"
+    },
+    {
+      "original_id": "KUP",
+      "name": "KUP",
+      "original_formula": "($high-Greater($open, $close))/$open",
+      "expression": "($high-Greater($open, $close))/$open",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_kup",
+      "order": 3,
+      "fields": [
+        "close",
+        "high",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "d4c6e1f26c77edafa8f71b55ed9d1f385048d70353763082a0a8178f69a88111"
+    },
+    {
+      "original_id": "KUP2",
+      "name": "KUP2",
+      "original_formula": "($high-Greater($open, $close))/($high-$low+1e-12)",
+      "expression": "($high-Greater($open, $close))/($high-$low+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_kup2",
+      "order": 4,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "2af233f37a1bd7288ec21cfec139d618bde3b2d835da104d5fc32df75dc87923"
+    },
+    {
+      "original_id": "KLOW",
+      "name": "KLOW",
+      "original_formula": "(Less($open, $close)-$low)/$open",
+      "expression": "(Less($open, $close)-$low)/$open",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_klow",
+      "order": 5,
+      "fields": [
+        "close",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "9f768e93bce52966e79789813edbc551c02dcbbf8805f0d34aa91741786c3d3a"
+    },
+    {
+      "original_id": "KLOW2",
+      "name": "KLOW2",
+      "original_formula": "(Less($open, $close)-$low)/($high-$low+1e-12)",
+      "expression": "(Less($open, $close)-$low)/($high-$low+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_klow2",
+      "order": 6,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "b91ebd8984556a98a8e0e9e4c38b2f607aef1bfbd21af3123c36c0212c6c09be"
+    },
+    {
+      "original_id": "KSFT",
+      "name": "KSFT",
+      "original_formula": "(2*$close-$high-$low)/$open",
+      "expression": "(2*$close-$high-$low)/$open",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_ksft",
+      "order": 7,
+      "fields": [
+        "close",
+        "high",
+        "low",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "814720cf72e74aa3c0d03f6ea35ac7c691b6e4f4564d43aa0aae28c7265f7338"
+    },
+    {
+      "original_id": "KSFT2",
+      "name": "KSFT2",
+      "original_formula": "(2*$close-$high-$low)/($high-$low+1e-12)",
+      "expression": "(2*$close-$high-$low)/($high-$low+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_ksft2",
+      "order": 8,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "f2133f8aef3220d0a1408f9964aeea3ca31139e33e793d36a70d652e3a65dbfd"
+    },
+    {
+      "original_id": "OPEN0",
+      "name": "OPEN0",
+      "original_formula": "$open/$close",
+      "expression": "$open/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_open0",
+      "order": 9,
+      "fields": [
+        "close",
+        "open"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "be992adbff087f4d59488869791f179445ddbd0429a2e24c98995e825b64f29a"
+    },
+    {
+      "original_id": "HIGH0",
+      "name": "HIGH0",
+      "original_formula": "$high/$close",
+      "expression": "$high/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_high0",
+      "order": 10,
+      "fields": [
+        "close",
+        "high"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "f492a2732e1b85f1f8cd5bef91f38a40c8e8b242d802c2aca29966df153c0bdc"
+    },
+    {
+      "original_id": "LOW0",
+      "name": "LOW0",
+      "original_formula": "$low/$close",
+      "expression": "$low/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_low0",
+      "order": 11,
+      "fields": [
+        "close",
+        "low"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "6ae41947c56035003d13f587eaf734ccf39304651e7b5a208d63ecbec4838103"
+    },
+    {
+      "original_id": "VWAP0",
+      "name": "VWAP0",
+      "original_formula": "$vwap/$close",
+      "expression": "$vwap/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vwap0",
+      "order": 12,
+      "fields": [
+        "close",
+        "vwap"
+      ],
+      "history_bars": 0,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1c914e94c5862ae6943a17a8964a5118875ed7b9b34c77299ba168a0c529f99c"
+    },
+    {
+      "original_id": "ROC5",
+      "name": "ROC5",
+      "original_formula": "Ref($close, 5)/$close",
+      "expression": "Ref($close, 5)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_roc5",
+      "order": 13,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "a5e5e424127470439c73f8caf033faaf827ba092369b10502a55cf0fc966f970"
+    },
+    {
+      "original_id": "ROC10",
+      "name": "ROC10",
+      "original_formula": "Ref($close, 10)/$close",
+      "expression": "Ref($close, 10)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_roc10",
+      "order": 14,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "d1a38ec0df805c931cd23c40d4904cd22e9555ec0cf9d9a7dec3885b15ee3357"
+    },
+    {
+      "original_id": "ROC20",
+      "name": "ROC20",
+      "original_formula": "Ref($close, 20)/$close",
+      "expression": "Ref($close, 20)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_roc20",
+      "order": 15,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "694905586e1489c1aa1c15923a7e495fde9e7fcbbf09b99a5cfd8413451d5e3c"
+    },
+    {
+      "original_id": "ROC30",
+      "name": "ROC30",
+      "original_formula": "Ref($close, 30)/$close",
+      "expression": "Ref($close, 30)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_roc30",
+      "order": 16,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "9b6006002b2766eb0dc1fbc3676f1ae492b6a74b9209ae6668a2f99cdfada9c4"
+    },
+    {
+      "original_id": "ROC60",
+      "name": "ROC60",
+      "original_formula": "Ref($close, 60)/$close",
+      "expression": "Ref($close, 60)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_roc60",
+      "order": 17,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "70d6d23e0bb055b5611eb9569b84fb28b66cf6cb8022718fe773799ee3da1ec0"
+    },
+    {
+      "original_id": "MA5",
+      "name": "MA5",
+      "original_formula": "Mean($close, 5)/$close",
+      "expression": "Mean($close, 5)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_ma5",
+      "order": 18,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "c7ec55b3d7610b9f41cec50ca58e2ac9901a5ba90cb5361b66550b684a52253f"
+    },
+    {
+      "original_id": "MA10",
+      "name": "MA10",
+      "original_formula": "Mean($close, 10)/$close",
+      "expression": "Mean($close, 10)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_ma10",
+      "order": 19,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "782fc45fc111b62d417a88fbcfdf840c77b5e96e64c61651d60d5eec1fd2429e"
+    },
+    {
+      "original_id": "MA20",
+      "name": "MA20",
+      "original_formula": "Mean($close, 20)/$close",
+      "expression": "Mean($close, 20)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_ma20",
+      "order": 20,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1c9888dcf8a169b2717b42406b31fea544f7326464f63680b609a23bbb3d283e"
+    },
+    {
+      "original_id": "MA30",
+      "name": "MA30",
+      "original_formula": "Mean($close, 30)/$close",
+      "expression": "Mean($close, 30)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_ma30",
+      "order": 21,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "32ddabdc87a2046a48f7f7f7b717d010559948f2e64ccc56cf7abae12e0c0df3"
+    },
+    {
+      "original_id": "MA60",
+      "name": "MA60",
+      "original_formula": "Mean($close, 60)/$close",
+      "expression": "Mean($close, 60)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_ma60",
+      "order": 22,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3722e67dbf5be98d9d5a5529c15d243aebe761ba21f64e91e116f0ac70a9a5db"
+    },
+    {
+      "original_id": "STD5",
+      "name": "STD5",
+      "original_formula": "Std($close, 5)/$close",
+      "expression": "Std($close, 5)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_std5",
+      "order": 23,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "59bdc13ab815ad46c2573c2b977b1ff7f8627d35d7f220e963308b0810843fd4"
+    },
+    {
+      "original_id": "STD10",
+      "name": "STD10",
+      "original_formula": "Std($close, 10)/$close",
+      "expression": "Std($close, 10)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_std10",
+      "order": 24,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "207d3ef58295bd4dc486f330fb723db4261225362e88a0bdd85f65c94a6636c5"
+    },
+    {
+      "original_id": "STD20",
+      "name": "STD20",
+      "original_formula": "Std($close, 20)/$close",
+      "expression": "Std($close, 20)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_std20",
+      "order": 25,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "f13cd66351aee89f29079d9ec69f9371891589b38fc7848ecc6d51213b6519e6"
+    },
+    {
+      "original_id": "STD30",
+      "name": "STD30",
+      "original_formula": "Std($close, 30)/$close",
+      "expression": "Std($close, 30)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_std30",
+      "order": 26,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "a45bbd32244b577c56f328cf1e3a2d7221802563f9f6c63b51d0882e5f4266b9"
+    },
+    {
+      "original_id": "STD60",
+      "name": "STD60",
+      "original_formula": "Std($close, 60)/$close",
+      "expression": "Std($close, 60)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_std60",
+      "order": 27,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "0753f1acadc370a061b3ad186059ea470818bf0f0a61977ddba5a61c6f40a6f6"
+    },
+    {
+      "original_id": "BETA5",
+      "name": "BETA5",
+      "original_formula": "Slope($close, 5)/$close",
+      "expression": "Slope($close, 5)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_beta5",
+      "order": 28,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e7e9a2feee17d06fc6604e60ea7aa7c31a9c6f0c4d9edf6af3b82f94892461bc"
+    },
+    {
+      "original_id": "BETA10",
+      "name": "BETA10",
+      "original_formula": "Slope($close, 10)/$close",
+      "expression": "Slope($close, 10)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_beta10",
+      "order": 29,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e10eca26190dd5988a7d3e9cd1554b4ce1fb45f2db581e016b1c8096ad545ffd"
+    },
+    {
+      "original_id": "BETA20",
+      "name": "BETA20",
+      "original_formula": "Slope($close, 20)/$close",
+      "expression": "Slope($close, 20)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_beta20",
+      "order": 30,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3e1af2c8e4dd48a71f5430f24f304065ce0279ecca758ecac3ed5eece1f3029b"
+    },
+    {
+      "original_id": "BETA30",
+      "name": "BETA30",
+      "original_formula": "Slope($close, 30)/$close",
+      "expression": "Slope($close, 30)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_beta30",
+      "order": 31,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "4ee915e154390d52bd3eef7f34ae9644ef281d0122fdae5845d640e5c3563e2b"
+    },
+    {
+      "original_id": "BETA60",
+      "name": "BETA60",
+      "original_formula": "Slope($close, 60)/$close",
+      "expression": "Slope($close, 60)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_beta60",
+      "order": 32,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "905909452283b15cedeefbaad831a185a541a0def1c410d6771a13ffc036207d"
+    },
+    {
+      "original_id": "RSQR5",
+      "name": "RSQR5",
+      "original_formula": "Rsquare($close, 5)",
+      "expression": "Rsquare($close, 5)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsqr5",
+      "order": 33,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "a283eb9a59de6cb4148fb6f6690d61cb8fbddc9403b8ead9ab7b8de8d8bd35ec"
+    },
+    {
+      "original_id": "RSQR10",
+      "name": "RSQR10",
+      "original_formula": "Rsquare($close, 10)",
+      "expression": "Rsquare($close, 10)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsqr10",
+      "order": 34,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "dc9b173e308b4906add480295eb3c6164038dee66f6c01328cee4963c68c0431"
+    },
+    {
+      "original_id": "RSQR20",
+      "name": "RSQR20",
+      "original_formula": "Rsquare($close, 20)",
+      "expression": "Rsquare($close, 20)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsqr20",
+      "order": 35,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3623a89b1ce29a695ab484ddd378292a9c2cc6683db463cd5f5d5f09c40ab1f7"
+    },
+    {
+      "original_id": "RSQR30",
+      "name": "RSQR30",
+      "original_formula": "Rsquare($close, 30)",
+      "expression": "Rsquare($close, 30)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsqr30",
+      "order": 36,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "4323ee61392bb60ae479815a5869b151e2f51b51b16a9c17ed8bb4abc9bc7df1"
+    },
+    {
+      "original_id": "RSQR60",
+      "name": "RSQR60",
+      "original_formula": "Rsquare($close, 60)",
+      "expression": "Rsquare($close, 60)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsqr60",
+      "order": 37,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e3879700f4c52ae4165177a20e43b6a6a0c88d5088bfc58e7d78a7fa22f5f261"
+    },
+    {
+      "original_id": "RESI5",
+      "name": "RESI5",
+      "original_formula": "Resi($close, 5)/$close",
+      "expression": "Resi($close, 5)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_resi5",
+      "order": 38,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "90bc43daa87f4086200ba891e7200d4ebbe32ea1fd79afb1354b7d3c0226b0f6"
+    },
+    {
+      "original_id": "RESI10",
+      "name": "RESI10",
+      "original_formula": "Resi($close, 10)/$close",
+      "expression": "Resi($close, 10)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_resi10",
+      "order": 39,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "9358107af6990675cd9b92011e31eaae5cba507827a3dfc9b16f6b60b4aa42af"
+    },
+    {
+      "original_id": "RESI20",
+      "name": "RESI20",
+      "original_formula": "Resi($close, 20)/$close",
+      "expression": "Resi($close, 20)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_resi20",
+      "order": 40,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "c7f1556465e2c98baffa774eb8bb2dd83379d82c230f7284663100a08f71a82c"
+    },
+    {
+      "original_id": "RESI30",
+      "name": "RESI30",
+      "original_formula": "Resi($close, 30)/$close",
+      "expression": "Resi($close, 30)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_resi30",
+      "order": 41,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1661d11342d508baa5cf92169c74db7dd471e4eeff91cc21663e5c20771706c9"
+    },
+    {
+      "original_id": "RESI60",
+      "name": "RESI60",
+      "original_formula": "Resi($close, 60)/$close",
+      "expression": "Resi($close, 60)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_resi60",
+      "order": 42,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "7a32f901bc478a544d43f8b16c5659bbca548d97fff869b2a70fdda985bab547"
+    },
+    {
+      "original_id": "MAX5",
+      "name": "MAX5",
+      "original_formula": "Max($high, 5)/$close",
+      "expression": "Max($high, 5)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_max5",
+      "order": 43,
+      "fields": [
+        "close",
+        "high"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "49cae4d0ff9b31e07501923172ac1777f19d598e54512c9f68bdc410094b742e"
+    },
+    {
+      "original_id": "MAX10",
+      "name": "MAX10",
+      "original_formula": "Max($high, 10)/$close",
+      "expression": "Max($high, 10)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_max10",
+      "order": 44,
+      "fields": [
+        "close",
+        "high"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "42a42b02c0b11cc7b4f64e19083fe42035c2381de8f5ec8d797248c296a29de9"
+    },
+    {
+      "original_id": "MAX20",
+      "name": "MAX20",
+      "original_formula": "Max($high, 20)/$close",
+      "expression": "Max($high, 20)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_max20",
+      "order": 45,
+      "fields": [
+        "close",
+        "high"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "70e3b392b02ee150e2c77e82e17c96d65767cfe24af23bdd68f641dd4f4595be"
+    },
+    {
+      "original_id": "MAX30",
+      "name": "MAX30",
+      "original_formula": "Max($high, 30)/$close",
+      "expression": "Max($high, 30)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_max30",
+      "order": 46,
+      "fields": [
+        "close",
+        "high"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "d892157c2fff9ef9c214cdc454d7bb78e9e31c74234b1109cf560485e860da5f"
+    },
+    {
+      "original_id": "MAX60",
+      "name": "MAX60",
+      "original_formula": "Max($high, 60)/$close",
+      "expression": "Max($high, 60)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_max60",
+      "order": 47,
+      "fields": [
+        "close",
+        "high"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "6732afaba5bc7e2823ae8f08c446f5b0a5d9cd941c90f0c53ab21b5775798550"
+    },
+    {
+      "original_id": "MIN5",
+      "name": "MIN5",
+      "original_formula": "Min($low, 5)/$close",
+      "expression": "Min($low, 5)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_min5",
+      "order": 48,
+      "fields": [
+        "close",
+        "low"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "769926a6801661c6f2afbb0211159b61854403da430209a5d14597521b61386e"
+    },
+    {
+      "original_id": "MIN10",
+      "name": "MIN10",
+      "original_formula": "Min($low, 10)/$close",
+      "expression": "Min($low, 10)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_min10",
+      "order": 49,
+      "fields": [
+        "close",
+        "low"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "dcb4352b7ffd31d65df1b9dbd0a04e4171cab9666569ba6e0df8fd96c99ed321"
+    },
+    {
+      "original_id": "MIN20",
+      "name": "MIN20",
+      "original_formula": "Min($low, 20)/$close",
+      "expression": "Min($low, 20)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_min20",
+      "order": 50,
+      "fields": [
+        "close",
+        "low"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "d0b12e21a57ec88f6487eb4b4ca7cc348642ce2894ef18f26bf43dc5a3b88ac5"
+    },
+    {
+      "original_id": "MIN30",
+      "name": "MIN30",
+      "original_formula": "Min($low, 30)/$close",
+      "expression": "Min($low, 30)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_min30",
+      "order": 51,
+      "fields": [
+        "close",
+        "low"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3f0deb355821435d77aea26b5aabe9a45e90d675d90130de1fca9cc802badc9d"
+    },
+    {
+      "original_id": "MIN60",
+      "name": "MIN60",
+      "original_formula": "Min($low, 60)/$close",
+      "expression": "Min($low, 60)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_min60",
+      "order": 52,
+      "fields": [
+        "close",
+        "low"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "2be02d6f13e7917b82a9bd30c9bc6b38a885d5841f8a979e5b0903c63c812cb9"
+    },
+    {
+      "original_id": "QTLU5",
+      "name": "QTLU5",
+      "original_formula": "Quantile($close, 5, 0.8)/$close",
+      "expression": "Quantile($close, 5, 0.8)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtlu5",
+      "order": 53,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "5222619f4e000096914216f4cf19b35ff95c2aa8ee7e53eaeca36de2b3464089"
+    },
+    {
+      "original_id": "QTLU10",
+      "name": "QTLU10",
+      "original_formula": "Quantile($close, 10, 0.8)/$close",
+      "expression": "Quantile($close, 10, 0.8)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtlu10",
+      "order": 54,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e973505ac56bfc950dc0607459653a9e21ee49f476506cfc989b39863dd65ede"
+    },
+    {
+      "original_id": "QTLU20",
+      "name": "QTLU20",
+      "original_formula": "Quantile($close, 20, 0.8)/$close",
+      "expression": "Quantile($close, 20, 0.8)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtlu20",
+      "order": 55,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "238e264977bef50f95ebf9a60025db776e7a10f1c0527fbfd911325c14cb8c6c"
+    },
+    {
+      "original_id": "QTLU30",
+      "name": "QTLU30",
+      "original_formula": "Quantile($close, 30, 0.8)/$close",
+      "expression": "Quantile($close, 30, 0.8)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtlu30",
+      "order": 56,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "935b559fb6267783446a6cb927f83cb34573de3eaefe31aab7440d4cdf8b19af"
+    },
+    {
+      "original_id": "QTLU60",
+      "name": "QTLU60",
+      "original_formula": "Quantile($close, 60, 0.8)/$close",
+      "expression": "Quantile($close, 60, 0.8)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtlu60",
+      "order": 57,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "158e6276d7c0752e8e731335ee0ff9be826d3e7d3f1811e06c2cbef0bd33e8cc"
+    },
+    {
+      "original_id": "QTLD5",
+      "name": "QTLD5",
+      "original_formula": "Quantile($close, 5, 0.2)/$close",
+      "expression": "Quantile($close, 5, 0.2)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtld5",
+      "order": 58,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "18c180d9b8490429b18370f08b0e3b3577d26619d335e814bb5a3903ca3c52ac"
+    },
+    {
+      "original_id": "QTLD10",
+      "name": "QTLD10",
+      "original_formula": "Quantile($close, 10, 0.2)/$close",
+      "expression": "Quantile($close, 10, 0.2)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtld10",
+      "order": 59,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "7cd352dfd44bd7dc776892344867561125d16207ba29803b1290a5499b159de8"
+    },
+    {
+      "original_id": "QTLD20",
+      "name": "QTLD20",
+      "original_formula": "Quantile($close, 20, 0.2)/$close",
+      "expression": "Quantile($close, 20, 0.2)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtld20",
+      "order": 60,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "d33d5a5ccc491542ba1433b37101667edd9dd84ad08740046929876827227ed5"
+    },
+    {
+      "original_id": "QTLD30",
+      "name": "QTLD30",
+      "original_formula": "Quantile($close, 30, 0.2)/$close",
+      "expression": "Quantile($close, 30, 0.2)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtld30",
+      "order": 61,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "46cd9168c1357dbdf7f802a7e12b458c0fa6aadcf05a80a4e18bb6c448e20c9f"
+    },
+    {
+      "original_id": "QTLD60",
+      "name": "QTLD60",
+      "original_formula": "Quantile($close, 60, 0.2)/$close",
+      "expression": "Quantile($close, 60, 0.2)/$close",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_qtld60",
+      "order": 62,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "fb1075c9958f47a18dff5417258d7c07078b1c9549e916df302e89f16433a412"
+    },
+    {
+      "original_id": "RANK5",
+      "name": "RANK5",
+      "original_formula": "Rank($close, 5)",
+      "expression": "Rank($close, 5)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rank5",
+      "order": 63,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e3fb10823d1967d418e4f06c40b01861d0a0d052828a4382a8b432c5b1692437"
+    },
+    {
+      "original_id": "RANK10",
+      "name": "RANK10",
+      "original_formula": "Rank($close, 10)",
+      "expression": "Rank($close, 10)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rank10",
+      "order": 64,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "5d4dc71f0cd7ead873733d52ede2bd8252f60e6aacf45324b784451632ad7565"
+    },
+    {
+      "original_id": "RANK20",
+      "name": "RANK20",
+      "original_formula": "Rank($close, 20)",
+      "expression": "Rank($close, 20)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rank20",
+      "order": 65,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e7fd2423c1f06c7227f34a31c5d98c1a8183f943622c672a552d78ccdf0770ad"
+    },
+    {
+      "original_id": "RANK30",
+      "name": "RANK30",
+      "original_formula": "Rank($close, 30)",
+      "expression": "Rank($close, 30)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rank30",
+      "order": 66,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "02b68ccf232f1e5b56e557b4b6a9272305924f56783771f19838338f05209e21"
+    },
+    {
+      "original_id": "RANK60",
+      "name": "RANK60",
+      "original_formula": "Rank($close, 60)",
+      "expression": "Rank($close, 60)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rank60",
+      "order": 67,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "7fb8e55f7c7c16bf1943f872941145ab1cc5786c14c7910db9bb639229dd3c31"
+    },
+    {
+      "original_id": "RSV5",
+      "name": "RSV5",
+      "original_formula": "($close-Min($low, 5))/(Max($high, 5)-Min($low, 5)+1e-12)",
+      "expression": "($close-Min($low, 5))/(Max($high, 5)-Min($low, 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsv5",
+      "order": 68,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e11590bd591006924d937e158dfbd8fef940ffcbe6497be46de3d4a0adae7d21"
+    },
+    {
+      "original_id": "RSV10",
+      "name": "RSV10",
+      "original_formula": "($close-Min($low, 10))/(Max($high, 10)-Min($low, 10)+1e-12)",
+      "expression": "($close-Min($low, 10))/(Max($high, 10)-Min($low, 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsv10",
+      "order": 69,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "2e3aee9364c608135cf5c131983503ae689b69f9f21c626cf70131330f781f34"
+    },
+    {
+      "original_id": "RSV20",
+      "name": "RSV20",
+      "original_formula": "($close-Min($low, 20))/(Max($high, 20)-Min($low, 20)+1e-12)",
+      "expression": "($close-Min($low, 20))/(Max($high, 20)-Min($low, 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsv20",
+      "order": 70,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "d380f7b79ee4d29276d68e935677616f25e3324553e43b710cb2713853c8126a"
+    },
+    {
+      "original_id": "RSV30",
+      "name": "RSV30",
+      "original_formula": "($close-Min($low, 30))/(Max($high, 30)-Min($low, 30)+1e-12)",
+      "expression": "($close-Min($low, 30))/(Max($high, 30)-Min($low, 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsv30",
+      "order": 71,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "dce19ea49663a4eb90df80058fe3d4eb3c4394e76c9b06e48694fdf501b64e7e"
+    },
+    {
+      "original_id": "RSV60",
+      "name": "RSV60",
+      "original_formula": "($close-Min($low, 60))/(Max($high, 60)-Min($low, 60)+1e-12)",
+      "expression": "($close-Min($low, 60))/(Max($high, 60)-Min($low, 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_rsv60",
+      "order": 72,
+      "fields": [
+        "close",
+        "high",
+        "low"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "586a6c8205552e079909ac47a6e4b985bdba3f2f265d1de48007671b6c718a1a"
+    },
+    {
+      "original_id": "IMAX5",
+      "name": "IMAX5",
+      "original_formula": "IdxMax($high, 5)/5",
+      "expression": "IdxMax($high, 5)/5",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imax5",
+      "order": 73,
+      "fields": [
+        "high"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "2dd530fbb4d2cec2673accb9341fc91b800a59afaad4b12f0bbe80ed22df4c33"
+    },
+    {
+      "original_id": "IMAX10",
+      "name": "IMAX10",
+      "original_formula": "IdxMax($high, 10)/10",
+      "expression": "IdxMax($high, 10)/10",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imax10",
+      "order": 74,
+      "fields": [
+        "high"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "f512e1ec494c0912cd23b92836312b87fbbb3fa0833e46f9cf7d5ea6e68d842a"
+    },
+    {
+      "original_id": "IMAX20",
+      "name": "IMAX20",
+      "original_formula": "IdxMax($high, 20)/20",
+      "expression": "IdxMax($high, 20)/20",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imax20",
+      "order": 75,
+      "fields": [
+        "high"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "445d4a24264961ad7626ea0b0c367d26b506a513bc2eb42f1ffdb205045de359"
+    },
+    {
+      "original_id": "IMAX30",
+      "name": "IMAX30",
+      "original_formula": "IdxMax($high, 30)/30",
+      "expression": "IdxMax($high, 30)/30",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imax30",
+      "order": 76,
+      "fields": [
+        "high"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "ff8066ba4d973d16e0c26d1e575e9a6e7df297c950cce3aec2b0b4e5a3974805"
+    },
+    {
+      "original_id": "IMAX60",
+      "name": "IMAX60",
+      "original_formula": "IdxMax($high, 60)/60",
+      "expression": "IdxMax($high, 60)/60",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imax60",
+      "order": 77,
+      "fields": [
+        "high"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "4e28c3d5149b15e478627f5c5e0353341251ba73ac7d2ad8f61615d78f748569"
+    },
+    {
+      "original_id": "IMIN5",
+      "name": "IMIN5",
+      "original_formula": "IdxMin($low, 5)/5",
+      "expression": "IdxMin($low, 5)/5",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imin5",
+      "order": 78,
+      "fields": [
+        "low"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "8fceecd624be8e87f2c35bb7ad35431c5bb5234003d0666be887aed0752a478a"
+    },
+    {
+      "original_id": "IMIN10",
+      "name": "IMIN10",
+      "original_formula": "IdxMin($low, 10)/10",
+      "expression": "IdxMin($low, 10)/10",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imin10",
+      "order": 79,
+      "fields": [
+        "low"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "babd9af913ceb3dc559eec52a68c6115243e56f95d7cf78abe612f0854c5469b"
+    },
+    {
+      "original_id": "IMIN20",
+      "name": "IMIN20",
+      "original_formula": "IdxMin($low, 20)/20",
+      "expression": "IdxMin($low, 20)/20",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imin20",
+      "order": 80,
+      "fields": [
+        "low"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "8363f6741d817e866f971b043ce496e2b8bd5c3751cc695f90b4ce9b0ba4876a"
+    },
+    {
+      "original_id": "IMIN30",
+      "name": "IMIN30",
+      "original_formula": "IdxMin($low, 30)/30",
+      "expression": "IdxMin($low, 30)/30",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imin30",
+      "order": 81,
+      "fields": [
+        "low"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "af59bd47305fc5291561357c004e6cfb7f3b78240cd2679de53d0aaf1a2665c4"
+    },
+    {
+      "original_id": "IMIN60",
+      "name": "IMIN60",
+      "original_formula": "IdxMin($low, 60)/60",
+      "expression": "IdxMin($low, 60)/60",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imin60",
+      "order": 82,
+      "fields": [
+        "low"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1776e333cbb0563a53b6388af1e58b5a4ab65f1417cd2e867c10ca6238348919"
+    },
+    {
+      "original_id": "IMXD5",
+      "name": "IMXD5",
+      "original_formula": "(IdxMax($high, 5)-IdxMin($low, 5))/5",
+      "expression": "(IdxMax($high, 5)-IdxMin($low, 5))/5",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imxd5",
+      "order": 83,
+      "fields": [
+        "high",
+        "low"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "be55806d659d14610919e5efd5bae5c4ab6fbe46cd4ad3cab385003edf25cfe7"
+    },
+    {
+      "original_id": "IMXD10",
+      "name": "IMXD10",
+      "original_formula": "(IdxMax($high, 10)-IdxMin($low, 10))/10",
+      "expression": "(IdxMax($high, 10)-IdxMin($low, 10))/10",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imxd10",
+      "order": 84,
+      "fields": [
+        "high",
+        "low"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "621a82bfd56daed0cac307168a019197d8a92eb192690d36837fd069902d4358"
+    },
+    {
+      "original_id": "IMXD20",
+      "name": "IMXD20",
+      "original_formula": "(IdxMax($high, 20)-IdxMin($low, 20))/20",
+      "expression": "(IdxMax($high, 20)-IdxMin($low, 20))/20",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imxd20",
+      "order": 85,
+      "fields": [
+        "high",
+        "low"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1137e66404c08a13763122425571651f77a6e9fa5eb1a1b89cabf09a15234fe0"
+    },
+    {
+      "original_id": "IMXD30",
+      "name": "IMXD30",
+      "original_formula": "(IdxMax($high, 30)-IdxMin($low, 30))/30",
+      "expression": "(IdxMax($high, 30)-IdxMin($low, 30))/30",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imxd30",
+      "order": 86,
+      "fields": [
+        "high",
+        "low"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "21f2154b4f57d58c5796300f9972b5cbe035bfc474dce51ae79af1fe8c069d37"
+    },
+    {
+      "original_id": "IMXD60",
+      "name": "IMXD60",
+      "original_formula": "(IdxMax($high, 60)-IdxMin($low, 60))/60",
+      "expression": "(IdxMax($high, 60)-IdxMin($low, 60))/60",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_imxd60",
+      "order": 87,
+      "fields": [
+        "high",
+        "low"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1353b3356721c7e3e8bda731d6f72fb6b3bf8897ebc21032a52d5017fe8454c3"
+    },
+    {
+      "original_id": "CORR5",
+      "name": "CORR5",
+      "original_formula": "Corr($close, Log($volume+1), 5)",
+      "expression": "Corr($close, Log($volume+1), 5)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_corr5",
+      "order": 88,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "8d4c4abf2c7e67d2214c7032803768a92189c4f8d414f9ea8ef9362ed64b5b7f"
+    },
+    {
+      "original_id": "CORR10",
+      "name": "CORR10",
+      "original_formula": "Corr($close, Log($volume+1), 10)",
+      "expression": "Corr($close, Log($volume+1), 10)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_corr10",
+      "order": 89,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1f28d61bd17da3ce5678d36e6cf41cfe20aa855ca8dffda778b22e46015864d0"
+    },
+    {
+      "original_id": "CORR20",
+      "name": "CORR20",
+      "original_formula": "Corr($close, Log($volume+1), 20)",
+      "expression": "Corr($close, Log($volume+1), 20)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_corr20",
+      "order": 90,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "ce0caced2f43fdbb6fa2c9d9c8635f79d1a3e55626bf1fa9dd3f75e3708776dd"
+    },
+    {
+      "original_id": "CORR30",
+      "name": "CORR30",
+      "original_formula": "Corr($close, Log($volume+1), 30)",
+      "expression": "Corr($close, Log($volume+1), 30)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_corr30",
+      "order": 91,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "db4e757821aef84d5868ca5e44b896e3a043c3f635b317a18b4d44bb1621b02a"
+    },
+    {
+      "original_id": "CORR60",
+      "name": "CORR60",
+      "original_formula": "Corr($close, Log($volume+1), 60)",
+      "expression": "Corr($close, Log($volume+1), 60)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_corr60",
+      "order": 92,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "fb46a9ed7db7099beabe375f675c59c899cb629b62f8ea08d7adf2d29e779768"
+    },
+    {
+      "original_id": "CORD5",
+      "name": "CORD5",
+      "original_formula": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 5)",
+      "expression": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 5)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cord5",
+      "order": 93,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "908d04fbd6b20ef003802a21bf98ef6f8da109328da4f8b6390a45feb24516e0"
+    },
+    {
+      "original_id": "CORD10",
+      "name": "CORD10",
+      "original_formula": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 10)",
+      "expression": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 10)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cord10",
+      "order": 94,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "05986623b16a1cb7dc7c79428b8a1232db1cb4ddca2a73e767533202904199c4"
+    },
+    {
+      "original_id": "CORD20",
+      "name": "CORD20",
+      "original_formula": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 20)",
+      "expression": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 20)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cord20",
+      "order": 95,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "a9cae428f24041d065f69608a6060c680b096c181ef4c0e115592ed374c9f179"
+    },
+    {
+      "original_id": "CORD30",
+      "name": "CORD30",
+      "original_formula": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 30)",
+      "expression": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 30)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cord30",
+      "order": 96,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "086409b632cd04abda45ee0263dd23a70289c6c99d61a04f7e94e914c1a9a5b4"
+    },
+    {
+      "original_id": "CORD60",
+      "name": "CORD60",
+      "original_formula": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 60)",
+      "expression": "Corr($close/Ref($close,1), Log($volume/Ref($volume, 1)+1), 60)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cord60",
+      "order": 97,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "f6f6dc46dda3cf4e41d667aff90087899a5a86a147120323225622af0423e75b"
+    },
+    {
+      "original_id": "CNTP5",
+      "name": "CNTP5",
+      "original_formula": "Mean($close>Ref($close, 1), 5)",
+      "expression": "Mean($close>Ref($close, 1), 5)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntp5",
+      "order": 98,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "2f7c450e4885dc0df569440603796a3676d2f3da4635944cbdf2d860f776c986"
+    },
+    {
+      "original_id": "CNTP10",
+      "name": "CNTP10",
+      "original_formula": "Mean($close>Ref($close, 1), 10)",
+      "expression": "Mean($close>Ref($close, 1), 10)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntp10",
+      "order": 99,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "c333680178e4f725b385e05da2d68bcd3b1b96b30f400f05773765c25c85143b"
+    },
+    {
+      "original_id": "CNTP20",
+      "name": "CNTP20",
+      "original_formula": "Mean($close>Ref($close, 1), 20)",
+      "expression": "Mean($close>Ref($close, 1), 20)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntp20",
+      "order": 100,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "8f7f9b124a65769f8902821b2e7463384d008e7336ec5e949c929f8fdb11e254"
+    },
+    {
+      "original_id": "CNTP30",
+      "name": "CNTP30",
+      "original_formula": "Mean($close>Ref($close, 1), 30)",
+      "expression": "Mean($close>Ref($close, 1), 30)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntp30",
+      "order": 101,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "9a62eac569e1b7bfc5aaadd6dbf2fa4e04bd73bb6405b900cd2bbaa40161cf4e"
+    },
+    {
+      "original_id": "CNTP60",
+      "name": "CNTP60",
+      "original_formula": "Mean($close>Ref($close, 1), 60)",
+      "expression": "Mean($close>Ref($close, 1), 60)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntp60",
+      "order": 102,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "826eabbd27a92b393a44feb7daa1e6d553a4828f5daa559f9f403fc7978aedd2"
+    },
+    {
+      "original_id": "CNTN5",
+      "name": "CNTN5",
+      "original_formula": "Mean($close<Ref($close, 1), 5)",
+      "expression": "Mean($close<Ref($close, 1), 5)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntn5",
+      "order": 103,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "90f019b47e990ce648637e7e147eb11fc926f8d236e8a7ef46cea6fca452db94"
+    },
+    {
+      "original_id": "CNTN10",
+      "name": "CNTN10",
+      "original_formula": "Mean($close<Ref($close, 1), 10)",
+      "expression": "Mean($close<Ref($close, 1), 10)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntn10",
+      "order": 104,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3cc58939880750b598ea01a6d619b376bc23f0fed5ee1b00188c4a62a2677921"
+    },
+    {
+      "original_id": "CNTN20",
+      "name": "CNTN20",
+      "original_formula": "Mean($close<Ref($close, 1), 20)",
+      "expression": "Mean($close<Ref($close, 1), 20)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntn20",
+      "order": 105,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "ba3627a601e05a885f786e7208086a5c12a804278894baebd5a65499820a9e37"
+    },
+    {
+      "original_id": "CNTN30",
+      "name": "CNTN30",
+      "original_formula": "Mean($close<Ref($close, 1), 30)",
+      "expression": "Mean($close<Ref($close, 1), 30)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntn30",
+      "order": 106,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "70571e7785b2daa733732cff601f086259a48e5c47e4a8be06f321972cfe3b13"
+    },
+    {
+      "original_id": "CNTN60",
+      "name": "CNTN60",
+      "original_formula": "Mean($close<Ref($close, 1), 60)",
+      "expression": "Mean($close<Ref($close, 1), 60)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntn60",
+      "order": 107,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1145af6168b909bf81819deaf69c5ad3c110d93c3c7e3dd34efeb1c13e39765a"
+    },
+    {
+      "original_id": "CNTD5",
+      "name": "CNTD5",
+      "original_formula": "Mean($close>Ref($close, 1), 5)-Mean($close<Ref($close, 1), 5)",
+      "expression": "Mean($close>Ref($close, 1), 5)-Mean($close<Ref($close, 1), 5)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntd5",
+      "order": 108,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "5788f1ffe8dd1de6f4b8f1aa66dca506d750591c38c5e497dc47ade85fe56068"
+    },
+    {
+      "original_id": "CNTD10",
+      "name": "CNTD10",
+      "original_formula": "Mean($close>Ref($close, 1), 10)-Mean($close<Ref($close, 1), 10)",
+      "expression": "Mean($close>Ref($close, 1), 10)-Mean($close<Ref($close, 1), 10)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntd10",
+      "order": 109,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "5a8bf52d22f1535ef38ba97cac09470825e71d5307a270f488cae4b5ccfcfdd0"
+    },
+    {
+      "original_id": "CNTD20",
+      "name": "CNTD20",
+      "original_formula": "Mean($close>Ref($close, 1), 20)-Mean($close<Ref($close, 1), 20)",
+      "expression": "Mean($close>Ref($close, 1), 20)-Mean($close<Ref($close, 1), 20)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntd20",
+      "order": 110,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e2dc96959b0007ecc2cb4c8a007515ac90d2b73694e1c2ccd7b5bc4ff88877be"
+    },
+    {
+      "original_id": "CNTD30",
+      "name": "CNTD30",
+      "original_formula": "Mean($close>Ref($close, 1), 30)-Mean($close<Ref($close, 1), 30)",
+      "expression": "Mean($close>Ref($close, 1), 30)-Mean($close<Ref($close, 1), 30)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntd30",
+      "order": 111,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "35ca906bbf49176a7e906feb9d932fc0bdd63783e90fbf0d13e3998071161375"
+    },
+    {
+      "original_id": "CNTD60",
+      "name": "CNTD60",
+      "original_formula": "Mean($close>Ref($close, 1), 60)-Mean($close<Ref($close, 1), 60)",
+      "expression": "Mean($close>Ref($close, 1), 60)-Mean($close<Ref($close, 1), 60)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_cntd60",
+      "order": 112,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "7b11b094bdc16822ba5b166d0302e3911186d1d9f4375c3c1f390f27afee4f60"
+    },
+    {
+      "original_id": "SUMP5",
+      "name": "SUMP5",
+      "original_formula": "Sum(Greater($close-Ref($close, 1), 0), 5)/(Sum(Abs($close-Ref($close, 1)), 5)+1e-12)",
+      "expression": "Sum(Greater($close-Ref($close, 1), 0), 5)/(Sum(Abs($close-Ref($close, 1)), 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sump5",
+      "order": 113,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "a01e85c33ccb7bb24c7f220f27c33b52e421152b8eef43eb4399c9119fcaf304"
+    },
+    {
+      "original_id": "SUMP10",
+      "name": "SUMP10",
+      "original_formula": "Sum(Greater($close-Ref($close, 1), 0), 10)/(Sum(Abs($close-Ref($close, 1)), 10)+1e-12)",
+      "expression": "Sum(Greater($close-Ref($close, 1), 0), 10)/(Sum(Abs($close-Ref($close, 1)), 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sump10",
+      "order": 114,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "d20b6c4379067ac600f6280e3dff90713026d7104855ef434ac6831da760baa9"
+    },
+    {
+      "original_id": "SUMP20",
+      "name": "SUMP20",
+      "original_formula": "Sum(Greater($close-Ref($close, 1), 0), 20)/(Sum(Abs($close-Ref($close, 1)), 20)+1e-12)",
+      "expression": "Sum(Greater($close-Ref($close, 1), 0), 20)/(Sum(Abs($close-Ref($close, 1)), 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sump20",
+      "order": 115,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "b0796d82c97405e6db2aaf7b8123e72378684999c4db3967c1ddd0b53af2e8ec"
+    },
+    {
+      "original_id": "SUMP30",
+      "name": "SUMP30",
+      "original_formula": "Sum(Greater($close-Ref($close, 1), 0), 30)/(Sum(Abs($close-Ref($close, 1)), 30)+1e-12)",
+      "expression": "Sum(Greater($close-Ref($close, 1), 0), 30)/(Sum(Abs($close-Ref($close, 1)), 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sump30",
+      "order": 116,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "2678d6fb83c93430315207efe77eabc3777c1b20f99e41baa42c83b969201560"
+    },
+    {
+      "original_id": "SUMP60",
+      "name": "SUMP60",
+      "original_formula": "Sum(Greater($close-Ref($close, 1), 0), 60)/(Sum(Abs($close-Ref($close, 1)), 60)+1e-12)",
+      "expression": "Sum(Greater($close-Ref($close, 1), 0), 60)/(Sum(Abs($close-Ref($close, 1)), 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sump60",
+      "order": 117,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e59c7abac0a3b39a17c1d752c9cd310fa1ba3aad1774eae5b118b21512878af7"
+    },
+    {
+      "original_id": "SUMN5",
+      "name": "SUMN5",
+      "original_formula": "Sum(Greater(Ref($close, 1)-$close, 0), 5)/(Sum(Abs($close-Ref($close, 1)), 5)+1e-12)",
+      "expression": "Sum(Greater(Ref($close, 1)-$close, 0), 5)/(Sum(Abs($close-Ref($close, 1)), 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumn5",
+      "order": 118,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "090adf96961d27b485c721a64a29c20593a74b4d2e4afce61bcf02c8a7258c45"
+    },
+    {
+      "original_id": "SUMN10",
+      "name": "SUMN10",
+      "original_formula": "Sum(Greater(Ref($close, 1)-$close, 0), 10)/(Sum(Abs($close-Ref($close, 1)), 10)+1e-12)",
+      "expression": "Sum(Greater(Ref($close, 1)-$close, 0), 10)/(Sum(Abs($close-Ref($close, 1)), 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumn10",
+      "order": 119,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "5716ff7786c49a6fb6db6253a943bd53deac80ad9407df19d174bd1f32407ee9"
+    },
+    {
+      "original_id": "SUMN20",
+      "name": "SUMN20",
+      "original_formula": "Sum(Greater(Ref($close, 1)-$close, 0), 20)/(Sum(Abs($close-Ref($close, 1)), 20)+1e-12)",
+      "expression": "Sum(Greater(Ref($close, 1)-$close, 0), 20)/(Sum(Abs($close-Ref($close, 1)), 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumn20",
+      "order": 120,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "66883e43d0c139039c37b9f235bc0366fe7001e4fa70d8554b53ad8dc0709092"
+    },
+    {
+      "original_id": "SUMN30",
+      "name": "SUMN30",
+      "original_formula": "Sum(Greater(Ref($close, 1)-$close, 0), 30)/(Sum(Abs($close-Ref($close, 1)), 30)+1e-12)",
+      "expression": "Sum(Greater(Ref($close, 1)-$close, 0), 30)/(Sum(Abs($close-Ref($close, 1)), 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumn30",
+      "order": 121,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3daa2f5026225b4f5c8e6a8f4b018fbd190b5f9b9fec1fd01842542c33ae65bf"
+    },
+    {
+      "original_id": "SUMN60",
+      "name": "SUMN60",
+      "original_formula": "Sum(Greater(Ref($close, 1)-$close, 0), 60)/(Sum(Abs($close-Ref($close, 1)), 60)+1e-12)",
+      "expression": "Sum(Greater(Ref($close, 1)-$close, 0), 60)/(Sum(Abs($close-Ref($close, 1)), 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumn60",
+      "order": 122,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "b4b1225c6f7919366821dbe4061ff8b641e6ecd8398173d820109adf09578989"
+    },
+    {
+      "original_id": "SUMD5",
+      "name": "SUMD5",
+      "original_formula": "(Sum(Greater($close-Ref($close, 1), 0), 5)-Sum(Greater(Ref($close, 1)-$close, 0), 5))/(Sum(Abs($close-Ref($close, 1)), 5)+1e-12)",
+      "expression": "(Sum(Greater($close-Ref($close, 1), 0), 5)-Sum(Greater(Ref($close, 1)-$close, 0), 5))/(Sum(Abs($close-Ref($close, 1)), 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumd5",
+      "order": 123,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "dd80ec0d9646ca46395cd5e4490c1dfbcd1ba368957879448f89fa312cf2a4fd"
+    },
+    {
+      "original_id": "SUMD10",
+      "name": "SUMD10",
+      "original_formula": "(Sum(Greater($close-Ref($close, 1), 0), 10)-Sum(Greater(Ref($close, 1)-$close, 0), 10))/(Sum(Abs($close-Ref($close, 1)), 10)+1e-12)",
+      "expression": "(Sum(Greater($close-Ref($close, 1), 0), 10)-Sum(Greater(Ref($close, 1)-$close, 0), 10))/(Sum(Abs($close-Ref($close, 1)), 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumd10",
+      "order": 124,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "b204431734e539bd331fc56c255d40d8f072b9c712ad15d2b7b8d286552ac6e5"
+    },
+    {
+      "original_id": "SUMD20",
+      "name": "SUMD20",
+      "original_formula": "(Sum(Greater($close-Ref($close, 1), 0), 20)-Sum(Greater(Ref($close, 1)-$close, 0), 20))/(Sum(Abs($close-Ref($close, 1)), 20)+1e-12)",
+      "expression": "(Sum(Greater($close-Ref($close, 1), 0), 20)-Sum(Greater(Ref($close, 1)-$close, 0), 20))/(Sum(Abs($close-Ref($close, 1)), 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumd20",
+      "order": 125,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "08cd4da29a2d28909acf6ad705ae96ad7345212cf2e3317f59e7ea7de18c16a5"
+    },
+    {
+      "original_id": "SUMD30",
+      "name": "SUMD30",
+      "original_formula": "(Sum(Greater($close-Ref($close, 1), 0), 30)-Sum(Greater(Ref($close, 1)-$close, 0), 30))/(Sum(Abs($close-Ref($close, 1)), 30)+1e-12)",
+      "expression": "(Sum(Greater($close-Ref($close, 1), 0), 30)-Sum(Greater(Ref($close, 1)-$close, 0), 30))/(Sum(Abs($close-Ref($close, 1)), 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumd30",
+      "order": 126,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "ada52c706e35a84bf3bf0a9030b8e3b505c1126d47fefc437e1313314634decb"
+    },
+    {
+      "original_id": "SUMD60",
+      "name": "SUMD60",
+      "original_formula": "(Sum(Greater($close-Ref($close, 1), 0), 60)-Sum(Greater(Ref($close, 1)-$close, 0), 60))/(Sum(Abs($close-Ref($close, 1)), 60)+1e-12)",
+      "expression": "(Sum(Greater($close-Ref($close, 1), 0), 60)-Sum(Greater(Ref($close, 1)-$close, 0), 60))/(Sum(Abs($close-Ref($close, 1)), 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_sumd60",
+      "order": 127,
+      "fields": [
+        "close"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "9dfef59f143283febca74bb43760fef44232d056b6e836b199ac612c2f74cc2f"
+    },
+    {
+      "original_id": "VMA5",
+      "name": "VMA5",
+      "original_formula": "Mean($volume, 5)/($volume+1e-12)",
+      "expression": "Mean($volume, 5)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vma5",
+      "order": 128,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "67314c8a99d70b6674de97138319eb17d9633ef3f41463e9fc4829dbbf27dc80"
+    },
+    {
+      "original_id": "VMA10",
+      "name": "VMA10",
+      "original_formula": "Mean($volume, 10)/($volume+1e-12)",
+      "expression": "Mean($volume, 10)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vma10",
+      "order": 129,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "906070f33565cb5bfc7803d9abdc11667c5df4ee7bc3972e1d71fb1079d86b85"
+    },
+    {
+      "original_id": "VMA20",
+      "name": "VMA20",
+      "original_formula": "Mean($volume, 20)/($volume+1e-12)",
+      "expression": "Mean($volume, 20)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vma20",
+      "order": 130,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "f3f65dd1eee3f0a541828552a4ce325e36e490dbe2ffb84ac77d5cec650168a3"
+    },
+    {
+      "original_id": "VMA30",
+      "name": "VMA30",
+      "original_formula": "Mean($volume, 30)/($volume+1e-12)",
+      "expression": "Mean($volume, 30)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vma30",
+      "order": 131,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "29f88416c5a353163ee9796bc789f025c1e41da5e3456776ee876cfd3fa7b585"
+    },
+    {
+      "original_id": "VMA60",
+      "name": "VMA60",
+      "original_formula": "Mean($volume, 60)/($volume+1e-12)",
+      "expression": "Mean($volume, 60)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vma60",
+      "order": 132,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "433070847fd2d7913abd06488fe96a0127dc0725112b8a0a9de5af5f4865677a"
+    },
+    {
+      "original_id": "VSTD5",
+      "name": "VSTD5",
+      "original_formula": "Std($volume, 5)/($volume+1e-12)",
+      "expression": "Std($volume, 5)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vstd5",
+      "order": 133,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 4,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "13f58e80a5f37ddf327813579e0aefda6039279a8917d81c21855b522c9ebc47"
+    },
+    {
+      "original_id": "VSTD10",
+      "name": "VSTD10",
+      "original_formula": "Std($volume, 10)/($volume+1e-12)",
+      "expression": "Std($volume, 10)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vstd10",
+      "order": 134,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 9,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "26aff7f39ccdcdd995314f481af3d995b0ec58cee4c7c990411301f8ef9cd6c5"
+    },
+    {
+      "original_id": "VSTD20",
+      "name": "VSTD20",
+      "original_formula": "Std($volume, 20)/($volume+1e-12)",
+      "expression": "Std($volume, 20)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vstd20",
+      "order": 135,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 19,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1dd1907dd479cb4472d225dbd43634f730361254b844895492d6caed93cde9ca"
+    },
+    {
+      "original_id": "VSTD30",
+      "name": "VSTD30",
+      "original_formula": "Std($volume, 30)/($volume+1e-12)",
+      "expression": "Std($volume, 30)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vstd30",
+      "order": 136,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 29,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "470a0e43bffc8666d8250f683e21c25036eb992141105c2e18a55d16cc17e334"
+    },
+    {
+      "original_id": "VSTD60",
+      "name": "VSTD60",
+      "original_formula": "Std($volume, 60)/($volume+1e-12)",
+      "expression": "Std($volume, 60)/($volume+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vstd60",
+      "order": 137,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 59,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e14134a5b9735d616977dedae21d4d023ddcd793d1107b0056bfbb04fa085182"
+    },
+    {
+      "original_id": "WVMA5",
+      "name": "WVMA5",
+      "original_formula": "Std(Abs($close/Ref($close, 1)-1)*$volume, 5)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 5)+1e-12)",
+      "expression": "Std(Abs($close/Ref($close, 1)-1)*$volume, 5)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_wvma5",
+      "order": 138,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "fca8a621b2f6c0471e0d89f63eadc2299d596b61e04f8f3cf8a921ab8c954fd7"
+    },
+    {
+      "original_id": "WVMA10",
+      "name": "WVMA10",
+      "original_formula": "Std(Abs($close/Ref($close, 1)-1)*$volume, 10)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 10)+1e-12)",
+      "expression": "Std(Abs($close/Ref($close, 1)-1)*$volume, 10)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_wvma10",
+      "order": 139,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "ac76195b40ea7e4687b2de89f16eba4ec4a173c9e5ce209455478d0266d9ce96"
+    },
+    {
+      "original_id": "WVMA20",
+      "name": "WVMA20",
+      "original_formula": "Std(Abs($close/Ref($close, 1)-1)*$volume, 20)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 20)+1e-12)",
+      "expression": "Std(Abs($close/Ref($close, 1)-1)*$volume, 20)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_wvma20",
+      "order": 140,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "adb48bc42c1e4e8097c1b4e79b19d84b7de55a03f3776a4a912b37ea07472566"
+    },
+    {
+      "original_id": "WVMA30",
+      "name": "WVMA30",
+      "original_formula": "Std(Abs($close/Ref($close, 1)-1)*$volume, 30)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 30)+1e-12)",
+      "expression": "Std(Abs($close/Ref($close, 1)-1)*$volume, 30)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_wvma30",
+      "order": 141,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "50a6d681ce6b660c4b6aca50f4220e9c753a074e71168b04490d693d87e1f5d9"
+    },
+    {
+      "original_id": "WVMA60",
+      "name": "WVMA60",
+      "original_formula": "Std(Abs($close/Ref($close, 1)-1)*$volume, 60)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 60)+1e-12)",
+      "expression": "Std(Abs($close/Ref($close, 1)-1)*$volume, 60)/(Mean(Abs($close/Ref($close, 1)-1)*$volume, 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_wvma60",
+      "order": 142,
+      "fields": [
+        "close",
+        "volume"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "78049bebe11e543ba7c2d62217c8db644f4f6245259eb5a8378247a0669b8697"
+    },
+    {
+      "original_id": "VSUMP5",
+      "name": "VSUMP5",
+      "original_formula": "Sum(Greater($volume-Ref($volume, 1), 0), 5)/(Sum(Abs($volume-Ref($volume, 1)), 5)+1e-12)",
+      "expression": "Sum(Greater($volume-Ref($volume, 1), 0), 5)/(Sum(Abs($volume-Ref($volume, 1)), 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsump5",
+      "order": 143,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "6683381fa37ff26d68430080c823383d01fb95f30bc2e890e315eb21204e7355"
+    },
+    {
+      "original_id": "VSUMP10",
+      "name": "VSUMP10",
+      "original_formula": "Sum(Greater($volume-Ref($volume, 1), 0), 10)/(Sum(Abs($volume-Ref($volume, 1)), 10)+1e-12)",
+      "expression": "Sum(Greater($volume-Ref($volume, 1), 0), 10)/(Sum(Abs($volume-Ref($volume, 1)), 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsump10",
+      "order": 144,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3762ae75cd6a23524c703fce72b941a431e07c4dd2df8b24893e46e2b72923c4"
+    },
+    {
+      "original_id": "VSUMP20",
+      "name": "VSUMP20",
+      "original_formula": "Sum(Greater($volume-Ref($volume, 1), 0), 20)/(Sum(Abs($volume-Ref($volume, 1)), 20)+1e-12)",
+      "expression": "Sum(Greater($volume-Ref($volume, 1), 0), 20)/(Sum(Abs($volume-Ref($volume, 1)), 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsump20",
+      "order": 145,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "ee8da4479bc82e940d7f1f991db322e78577c0f354d631ef305cdefdde36c669"
+    },
+    {
+      "original_id": "VSUMP30",
+      "name": "VSUMP30",
+      "original_formula": "Sum(Greater($volume-Ref($volume, 1), 0), 30)/(Sum(Abs($volume-Ref($volume, 1)), 30)+1e-12)",
+      "expression": "Sum(Greater($volume-Ref($volume, 1), 0), 30)/(Sum(Abs($volume-Ref($volume, 1)), 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsump30",
+      "order": 146,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "3f9e35716c17878c273fd56f112dfbbc0ad9e6341a8441b2675e43239f7b6cbf"
+    },
+    {
+      "original_id": "VSUMP60",
+      "name": "VSUMP60",
+      "original_formula": "Sum(Greater($volume-Ref($volume, 1), 0), 60)/(Sum(Abs($volume-Ref($volume, 1)), 60)+1e-12)",
+      "expression": "Sum(Greater($volume-Ref($volume, 1), 0), 60)/(Sum(Abs($volume-Ref($volume, 1)), 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsump60",
+      "order": 147,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "1fcada5fbd9e8a56c3f5ddde4b25100dd9f4eddfb66e4838e7048b93572b505b"
+    },
+    {
+      "original_id": "VSUMN5",
+      "name": "VSUMN5",
+      "original_formula": "Sum(Greater(Ref($volume, 1)-$volume, 0), 5)/(Sum(Abs($volume-Ref($volume, 1)), 5)+1e-12)",
+      "expression": "Sum(Greater(Ref($volume, 1)-$volume, 0), 5)/(Sum(Abs($volume-Ref($volume, 1)), 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumn5",
+      "order": 148,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "52b55688c65692e125412f486671d81f943027b81ae0b118494c19ed9d7fb733"
+    },
+    {
+      "original_id": "VSUMN10",
+      "name": "VSUMN10",
+      "original_formula": "Sum(Greater(Ref($volume, 1)-$volume, 0), 10)/(Sum(Abs($volume-Ref($volume, 1)), 10)+1e-12)",
+      "expression": "Sum(Greater(Ref($volume, 1)-$volume, 0), 10)/(Sum(Abs($volume-Ref($volume, 1)), 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumn10",
+      "order": 149,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "e92fd932911c725ece703f0619565b535454568602ee8cd38e77995ccf3a1db4"
+    },
+    {
+      "original_id": "VSUMN20",
+      "name": "VSUMN20",
+      "original_formula": "Sum(Greater(Ref($volume, 1)-$volume, 0), 20)/(Sum(Abs($volume-Ref($volume, 1)), 20)+1e-12)",
+      "expression": "Sum(Greater(Ref($volume, 1)-$volume, 0), 20)/(Sum(Abs($volume-Ref($volume, 1)), 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumn20",
+      "order": 150,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "96749289d8de68896a60bb684aa0b87bf238184b4002834ecfd47e6272f65212"
+    },
+    {
+      "original_id": "VSUMN30",
+      "name": "VSUMN30",
+      "original_formula": "Sum(Greater(Ref($volume, 1)-$volume, 0), 30)/(Sum(Abs($volume-Ref($volume, 1)), 30)+1e-12)",
+      "expression": "Sum(Greater(Ref($volume, 1)-$volume, 0), 30)/(Sum(Abs($volume-Ref($volume, 1)), 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumn30",
+      "order": 151,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "7e56e7693e6a255961dd804e0c1b40f67332b7ce897b44b0e5f2c22686dea65d"
+    },
+    {
+      "original_id": "VSUMN60",
+      "name": "VSUMN60",
+      "original_formula": "Sum(Greater(Ref($volume, 1)-$volume, 0), 60)/(Sum(Abs($volume-Ref($volume, 1)), 60)+1e-12)",
+      "expression": "Sum(Greater(Ref($volume, 1)-$volume, 0), 60)/(Sum(Abs($volume-Ref($volume, 1)), 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumn60",
+      "order": 152,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "7bd68ee4dd9910421bbfc625d9fa10c1a1006a0275ede6819d1a68fde7669904"
+    },
+    {
+      "original_id": "VSUMD5",
+      "name": "VSUMD5",
+      "original_formula": "(Sum(Greater($volume-Ref($volume, 1), 0), 5)-Sum(Greater(Ref($volume, 1)-$volume, 0), 5))/(Sum(Abs($volume-Ref($volume, 1)), 5)+1e-12)",
+      "expression": "(Sum(Greater($volume-Ref($volume, 1), 0), 5)-Sum(Greater(Ref($volume, 1)-$volume, 0), 5))/(Sum(Abs($volume-Ref($volume, 1)), 5)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumd5",
+      "order": 153,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 5,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "677c383e44fbec992f53b8fa55b15ae6eeefdffe884e5cf466dcda8838f19bb4"
+    },
+    {
+      "original_id": "VSUMD10",
+      "name": "VSUMD10",
+      "original_formula": "(Sum(Greater($volume-Ref($volume, 1), 0), 10)-Sum(Greater(Ref($volume, 1)-$volume, 0), 10))/(Sum(Abs($volume-Ref($volume, 1)), 10)+1e-12)",
+      "expression": "(Sum(Greater($volume-Ref($volume, 1), 0), 10)-Sum(Greater(Ref($volume, 1)-$volume, 0), 10))/(Sum(Abs($volume-Ref($volume, 1)), 10)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumd10",
+      "order": 154,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 10,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "afbee81cb4cc7d3ecc8deaf83484de4245197583c53e769851eb3c6892c77984"
+    },
+    {
+      "original_id": "VSUMD20",
+      "name": "VSUMD20",
+      "original_formula": "(Sum(Greater($volume-Ref($volume, 1), 0), 20)-Sum(Greater(Ref($volume, 1)-$volume, 0), 20))/(Sum(Abs($volume-Ref($volume, 1)), 20)+1e-12)",
+      "expression": "(Sum(Greater($volume-Ref($volume, 1), 0), 20)-Sum(Greater(Ref($volume, 1)-$volume, 0), 20))/(Sum(Abs($volume-Ref($volume, 1)), 20)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumd20",
+      "order": 155,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 20,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "c9173cbe163764d1cfe1b51f49c6cdf918f7bef6f14d609213140b5e23288874"
+    },
+    {
+      "original_id": "VSUMD30",
+      "name": "VSUMD30",
+      "original_formula": "(Sum(Greater($volume-Ref($volume, 1), 0), 30)-Sum(Greater(Ref($volume, 1)-$volume, 0), 30))/(Sum(Abs($volume-Ref($volume, 1)), 30)+1e-12)",
+      "expression": "(Sum(Greater($volume-Ref($volume, 1), 0), 30)-Sum(Greater(Ref($volume, 1)-$volume, 0), 30))/(Sum(Abs($volume-Ref($volume, 1)), 30)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumd30",
+      "order": 156,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 30,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "0074b0dc08d5e913cd52589834db24f72c1f2be574e720d05ecc2e6d8e2176cf"
+    },
+    {
+      "original_id": "VSUMD60",
+      "name": "VSUMD60",
+      "original_formula": "(Sum(Greater($volume-Ref($volume, 1), 0), 60)-Sum(Greater(Ref($volume, 1)-$volume, 0), 60))/(Sum(Abs($volume-Ref($volume, 1)), 60)+1e-12)",
+      "expression": "(Sum(Greater($volume-Ref($volume, 1), 0), 60)-Sum(Greater(Ref($volume, 1)-$volume, 0), 60))/(Sum(Abs($volume-Ref($volume, 1)), 60)+1e-12)",
+      "corrections": [],
+      "factor_id": "qlib_alpha158_vsumd60",
+      "order": 157,
+      "fields": [
+        "volume"
+      ],
+      "history_bars": 60,
+      "recursive": false,
+      "semantics_version": "qlib-alpha158-8a165037-v1",
+      "canonical_hash": "4e4160edd08de2754b8346afa576f2cb320473f7cbf50251a482d6f079171f5d"
+    }
+  ]
+}

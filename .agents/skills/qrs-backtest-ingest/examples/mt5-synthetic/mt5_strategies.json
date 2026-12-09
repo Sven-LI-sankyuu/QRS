@@ -1,0 +1,48 @@
+{
+  "strategies": [
+    {
+      "definition": {
+        "strategy_id": "synthetic-mt5-example",
+        "name": "合成 MT5 回测样例",
+        "description": "用明确的两笔合成成交演练从原生回测到标准导入。另一个配置在完整行情内没有交易。",
+        "strategy_functional_kind": "independent",
+        "strategy_business_family": "other",
+        "backtest_engines": ["mt5"],
+        "compatibility": {
+          "markets": [
+            "synthetic_cfd"
+          ],
+          "asset_types": [
+            "cfd"
+          ],
+          "frequencies": [
+            "1h"
+          ],
+          "modes": [
+            "backtest"
+          ]
+        },
+        "data_requirements": [
+          "合成的服务器钟面小时收盘和原生账户快照"
+        ],
+        "default_parameters": {
+          "lookback": 20,
+          "use_filter": false
+        }
+      },
+      "program": "SyntheticMt5Example",
+      "parameters": {
+        "Lookback": {
+          "name": "lookback",
+          "kind": "int",
+          "description": "模拟信号使用的回看柱数"
+        },
+        "UseFilter": {
+          "name": "use_filter",
+          "kind": "bool",
+          "description": "合成样例中的过滤开关"
+        }
+      }
+    }
+  ]
+}

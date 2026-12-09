@@ -1,0 +1,941 @@
+/** 回测目标与交易实际持仓共用逐标的堆积、日期选择与统一持仓明细表。 */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { createStackedAreaSeries } from '@tradingview/lwc-plugin-stacked-area-series'
+import {
+  ColorType,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  LineType,
+  createChart,
+  type IChartApi,
+  type ISeriesApi,
+  type Time,
+} from 'lightweight-charts'
+import { ChartContextMenu } from '@/components/chart-context-menu'
+import { formatChartTime, useChartSync, type ChartTimeRange } from '@/lib/chart-sync'
+import {
+  chartTime,
+  withWindowBounds,
+  inferResolution,
+  inChartWindow,
+  toEpochSec,
+  type ChartWindow,
+  type TimeResolution,
+} from '@/lib/chart-window'
+import { useAppearance } from '@/components/themes/theme-provider'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  activeWeightThreshold,
+  allocationBandAt,
+  allocationHistory,
+  allocationSnapshot,
+  prepareAllocation,
+  prepareObservedAllocation,
+  type AllocationAccountDay,
+  type AllocationPoint,
+  type ObservedAllocation,
+} from '@/lib/allocation'
+
+const colors = [
+  '#5475a3',
+  '#528a80',
+  '#9b7a56',
+  '#8271a4',
+  '#5b8da2',
+  '#a36e78',
+  '#7b8c53',
+  '#6879a3',
+]
+const directionLabels: Record<string, string> = { active: '全部方向', long: '多头', short: '空头' }
+type PreparedAllocation =
+  | ReturnType<typeof allocationHistory>
+  | ReturnType<typeof prepareObservedAllocation>
+  | null
+
+type AllocationInput = (
+  | { points: AllocationPoint[]; account: AllocationAccountDay[]; snapshots?: never }
+  | { snapshots: ObservedAllocation[]; points?: never; account?: never }
+) & {
+  date?: string
+  onDateChange?: (date: string) => void
+  height?: number
+  fillHeight?: boolean
+  scope?: 'strategy' | 'account' | 'estimated' | 'notional'
+  embedded?: boolean
+  rightPriceScaleWidth?: number
+  visibleTimeRange?: ChartTimeRange | null
+  onVisibleTimeRangeChange?: (range: ChartTimeRange | null) => void
+  fitTrigger?: number
+  hoveredDate?: string | null
+  onHoverDate?: (date: string | null) => void
+  sidebarHost?: HTMLElement | null
+  footerHost?: HTMLElement | null
+  extraDetails?: ReactNode
+  window?: ChartWindow | null
+  resolution?: TimeResolution
+}
+
+/** 两位百分比统一消除负零，微小的单标的权重保留科学计数便于审计。 */
+function percent(value: number | null | undefined, exact = false) {
+  if (value == null) return '—'
+  if (exact && value !== 0 && Math.abs(value) < 0.0001) return `${(value * 100).toExponential(2)}%`
+  return `${Number((value * 100).toFixed(2)).toFixed(2)}%`
+}
+
+/** 复用绩效表的两列表格样式展示独立模式仓位指标，保持名称在左、数值在右。 */
+function SummaryTable({ rows }: { rows: Array<[string, ReactNode]> }) {
+  return (
+    <Table>
+      <TableBody>
+        {rows.map(([label, value]) => (
+          <TableRow key={label}>
+            <TableCell className="whitespace-normal text-muted-foreground">{label}</TableCell>
+            <TableCell className="text-right font-mono font-medium tabular-nums">{value}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
+
+/** 标的代码复用平台按钮，点击突出堆积图对应区域，同时保留文本拖选复制能力。 */
+function AssetLabel({
+  symbol,
+  index,
+  focused,
+  onSelect,
+}: {
+  symbol: string
+  index: number
+  focused: boolean
+  onSelect: (symbol: string) => void
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-auto max-w-full select-text justify-start gap-1.5 px-0 py-0.5 font-mono text-xs font-normal"
+      aria-label={`定位 ${symbol}`}
+      aria-pressed={focused}
+      onClick={() => onSelect(symbol)}
+    >
+      <span
+        className="size-2 shrink-0 rounded-sm"
+        style={{ backgroundColor: focused ? '#f59e0b' : colors[index % colors.length] }}
+      />
+      <span className="truncate">{symbol}</span>
+    </Button>
+  )
+}
+
+/** 展示逐标的堆积历史与单日统一持仓明细表，支持点击日期与标的高亮联动。 */
+export function AllocationChart({
+  points,
+  account,
+  snapshots,
+  date,
+  onDateChange,
+  height,
+  fillHeight = false,
+  scope = 'strategy',
+  embedded = false,
+  rightPriceScaleWidth,
+  visibleTimeRange,
+  onVisibleTimeRangeChange,
+  fitTrigger = 0,
+  hoveredDate,
+  onHoverDate,
+  sidebarHost,
+  footerHost,
+  extraDetails,
+  window = null,
+  resolution: declaredResolution,
+}: AllocationInput) {
+  const chartHeight = height ?? (embedded ? 300 : 520)
+  const container = useRef<HTMLDivElement>(null)
+  const chartRef = useRef<IChartApi | null>(null)
+  const timelineRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const turnoverRef = useRef<ISeriesApi<'Histogram'> | null>(null)
+  const cleanupDataRef = useRef<(() => void) | null>(null)
+  const onDateChangeRef = useRef(onDateChange)
+  useEffect(() => {
+    onDateChangeRef.current = onDateChange
+  }, [onDateChange])
+  const highlightRef = useRef<((symbol: string | null) => void) | null>(null)
+  const { resolvedTheme } = useAppearance()
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [hoverDate, setHoverDate] = useState<string | null>(null)
+  const [focusSymbol, setFocusSymbol] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [direction, setDirection] = useState('active')
+
+  const connectSync = useChartSync({
+    visibleTimeRange,
+    onVisibleTimeRangeChange,
+    hoveredDate,
+    onHoverDate,
+    fitTrigger,
+  })
+
+  const result = useMemo(() => {
+    try {
+      if (snapshots) return { prepared: prepareObservedAllocation(snapshots), error: null }
+      if (!points || !account) throw new Error('仓位展示缺少账户或权重事实。')
+      return { prepared: allocationHistory(prepareAllocation(points), account), error: null }
+    } catch (error) {
+      return { prepared: null, error: (error as Error).message }
+    }
+  }, [points, account, snapshots])
+
+  const preparedSignature = JSON.stringify(result.prepared)
+  const completePrepared = useMemo<PreparedAllocation>(
+    () => JSON.parse(preparedSignature),
+    [preparedSignature],
+  )
+  const prepared = useMemo(
+    () =>
+      completePrepared
+        ? {
+            ...completePrepared,
+            data: completePrepared.data.filter((point) => inChartWindow(point.date, window)),
+          }
+        : null,
+    [completePrepared, window],
+  )
+  const resolution = inferResolution(
+    prepared?.data.map((point) => point.date) ?? [],
+    declaredResolution,
+  )
+  const estimated = scope === 'estimated'
+  const latestActiveDate = prepared
+    ? ([...prepared.data].reverse().find((point) => point.gross >= activeWeightThreshold)?.date ??
+      null)
+    : null
+  const latestDate = prepared?.data.at(-1)?.date
+  const requestedDate = date || selectedDate
+  const chosenDate =
+    requestedDate &&
+    prepared?.data.some((point) => toEpochSec(point.date) === toEpochSec(requestedDate))
+      ? requestedDate
+      : latestDate
+  const snapshot = useMemo(
+    () => (prepared ? allocationSnapshot(prepared, chosenDate) : null),
+    [prepared, chosenDate],
+  )
+  const hasSnapshot = snapshot !== null
+  const selectDate = (value: string | null) => {
+    setSelectedDate(value)
+    if (onDateChange) onDateChange(value ?? '')
+  }
+  const detailDate = embedded ? (hoveredDate ?? hoverDate ?? chosenDate) : chosenDate
+  const detailSnapshot = useMemo(
+    () => (prepared ? allocationSnapshot(prepared, detailDate) : null),
+    [prepared, detailDate],
+  )
+  const displayDate = hoveredDate ?? hoverDate ?? chosenDate
+  const displayPoint = displayDate
+    ? prepared?.data.find((point) => toEpochSec(point.date) === toEpochSec(displayDate))
+    : null
+
+  useEffect(
+    () => () => {
+      cleanupDataRef.current?.()
+      cleanupDataRef.current = null
+      chartRef.current?.remove()
+      chartRef.current = null
+      timelineRef.current = null
+      turnoverRef.current = null
+    },
+    [chartHeight, resolvedTheme, rightPriceScaleWidth, embedded, fillHeight, hasSnapshot],
+  )
+
+  useEffect(() => {
+    if (!container.current || !prepared?.data.length) return
+    const dark = resolvedTheme === 'dark'
+    const chart =
+      chartRef.current ??
+      createChart(container.current, {
+        ...(fillHeight ? {} : { height: chartHeight }),
+        autoSize: true,
+        layout: {
+          background: { type: ColorType.Solid, color: 'transparent' },
+          textColor: dark ? '#a1a1aa' : '#52525b',
+          attributionLogo: false,
+          panes: {
+            separatorColor: dark ? '#3f3f46' : '#e4e4e7',
+            separatorHoverColor: dark ? '#52525b' : '#d4d4d8',
+          },
+        },
+        grid: {
+          vertLines: { color: dark ? '#27272a' : '#f1f1f1' },
+          horzLines: { color: dark ? '#27272a' : '#f1f1f1' },
+        },
+        rightPriceScale: {
+          borderColor: dark ? '#3f3f46' : '#e4e4e7',
+          scaleMargins: { top: 0.06, bottom: 0.06 },
+          minimumWidth: rightPriceScaleWidth,
+        },
+        timeScale: {
+          borderColor: dark ? '#3f3f46' : '#e4e4e7',
+          rightOffset: 2,
+          minBarSpacing: 0.001,
+          timeVisible: resolution !== 'day',
+          secondsVisible: resolution === 'second',
+        },
+        localization: { priceFormatter: (value: number) => percent(value / 100) },
+      })
+    chartRef.current = chart
+    chart.applyOptions({
+      timeScale: { timeVisible: resolution !== 'day', secondsVisible: resolution === 'second' },
+    })
+    const bandColors = prepared.symbols.map((_, index) => ({
+      line: colors[index % colors.length],
+      area: `${colors[index % colors.length]}b8`,
+    }))
+    const options = {
+      colors: bandColors,
+      lineWidth: 1 as const,
+      lineVisible: false,
+      lineType: 'step' as const,
+      percent: false,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    }
+    const segments: Array<typeof prepared.data> = [[]]
+    for (const point of prepared.data) {
+      if (point.complete) segments[segments.length - 1].push(point)
+      else if (segments.at(-1)!.length) segments.push([])
+    }
+    const positives = segments
+      .filter((segment) => segment.length)
+      .map((segment) => {
+        const series = createStackedAreaSeries(chart, options)
+        series.setData(
+          segment.map((point) => ({
+            time: chartTime(point.date, resolution) as Time,
+            values: point.values.map((value) => Math.max(0, value) * 100),
+          })),
+        )
+        return series
+      })
+    const positive = positives[0]
+    const hasShort = prepared.data.some((point) => point.short > 0)
+    const negatives = hasShort
+      ? segments
+          .filter((segment) => segment.length)
+          .map((segment) => {
+            const series = createStackedAreaSeries(chart, options)
+            series.setData(
+              segment.map((point) => ({
+                time: chartTime(point.date, resolution) as Time,
+                values: point.values.map((value) => Math.min(0, value) * 100),
+              })),
+            )
+            return series
+          })
+      : []
+    positive?.createPriceLine({
+      price: 0,
+      color: dark ? '#d4d4d8' : '#52525b',
+      lineWidth: 1,
+      lineStyle: LineStyle.Solid,
+      axisLabelVisible: false,
+    })
+    const maximum =
+      Math.max(...prepared.data.map((point) => Math.max(point.long, point.short))) * 100
+    const bound = hasShort
+      ? Math.max(1, maximum * 1.1)
+      : maximum <= 100 + 1e-6
+        ? 100
+        : maximum * 1.1
+    const netOptions = {
+      title: '',
+      color: '#2563eb',
+      lineStyle: LineStyle.Dashed,
+      lineType: LineType.WithSteps,
+      lineWidth: 2 as const,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      priceFormat: { type: 'custom' as const, formatter: (value: number) => percent(value / 100) },
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: hasShort ? -bound : 0, maxValue: bound },
+      }),
+    }
+    const netSeriesByDate = new Map<number, ISeriesApi<'Line'>>()
+    const netLines: ISeriesApi<'Line'>[] = []
+    for (const segment of segments.filter((items) => items.length)) {
+      const net = chart.addSeries(LineSeries, {
+        ...netOptions,
+        pointMarkersVisible: segment.length === 1,
+      })
+      netLines.push(net)
+      net.setData(
+        segment.map((point) => ({
+          time: chartTime(point.date, resolution) as Time,
+          value: point.net * 100,
+        })),
+      )
+      segment.forEach((point) => netSeriesByDate.set(toEpochSec(point.date), net))
+    }
+    const timeline = timelineRef.current ?? chart.addSeries(LineSeries, netOptions)
+    timelineRef.current = timeline
+    timeline.applyOptions(netOptions)
+    timeline.setData(
+      withWindowBounds(
+        prepared.data.map((point) => ({ date: point.date, value: null })),
+        window,
+      ).map((point) => ({ time: chartTime(point.date, resolution) as Time })),
+    )
+    const changes =
+      turnoverRef.current ??
+      chart.addSeries(
+        HistogramSeries,
+        {
+          title: estimated ? '估算双边换手率' : '实际双边换手率',
+          color: '#94a3b8',
+          priceLineVisible: false,
+          lastValueVisible: false,
+          priceFormat: { type: 'custom', formatter: (value: number) => percent(value / 100) },
+        },
+        1,
+      )
+    turnoverRef.current = changes
+    changes.setData(
+      prepared.data.map((point) =>
+        point.dailyTurnover !== null
+          ? { time: chartTime(point.date, resolution) as Time, value: point.dailyTurnover * 100 }
+          : { time: chartTime(point.date, resolution) as Time },
+      ),
+    )
+    chart.panes()[0].setStretchFactor(embedded ? 3.2 : 4)
+    chart.panes()[1].setStretchFactor(1)
+    highlightRef.current = (symbol) => {
+      const focused = prepared.symbols.indexOf(symbol ?? '')
+      const assetColors = bandColors.map((color, index) =>
+        focused < 0
+          ? color
+          : index === focused
+            ? { line: '#f59e0b', area: '#f59e0be6' }
+            : { line: colors[index % colors.length], area: `${colors[index % colors.length]}18` },
+      )
+      positives.forEach((series) => series.applyOptions({ colors: assetColors }))
+      negatives.forEach((series) => series.applyOptions({ colors: assetColors }))
+    }
+    const disconnectSync = connectSync(
+      chart,
+      (date) => {
+        const point = prepared.data.find((item) => toEpochSec(item.date) === toEpochSec(date))
+        const series = netSeriesByDate.get(toEpochSec(date))
+        return point?.complete && series
+          ? { time: chartTime(date, resolution) as Time, value: point.net * 100, series }
+          : null
+      },
+      (event) => {
+        const hoveredDay = formatChartTime(event.time)
+        setHoverDate(hoveredDay)
+      },
+    )
+    const handleClick = (event: import('lightweight-charts').MouseEventParams<Time>) => {
+      const clickedDate = formatChartTime(event.time)
+      if (!clickedDate) return
+      setSelectedDate(clickedDate)
+      onDateChangeRef.current?.(clickedDate)
+      const point = prepared.data.find((item) => toEpochSec(item.date) === toEpochSec(clickedDate))
+      const price =
+        event.point && event.paneIndex === 0
+          ? (positive?.coordinateToPrice(event.point.y) ?? null)
+          : null
+      const index =
+        point?.complete && price !== null ? allocationBandAt(point.values, price / 100) : null
+      if (index !== null) setFocusSymbol(prepared.symbols[index])
+    }
+    chart.subscribeClick(handleClick)
+    let cleaned = false
+    const cleanup = () => {
+      if (cleaned) return
+      cleaned = true
+      disconnectSync()
+      chart.unsubscribeClick(handleClick)
+      highlightRef.current = null
+      for (const plotted of [...positives, ...negatives, ...netLines]) chart.removeSeries(plotted)
+      if (cleanupDataRef.current === cleanup) cleanupDataRef.current = null
+    }
+    cleanupDataRef.current = cleanup
+    return cleanup
+  }, [
+    chartHeight,
+    prepared,
+    resolvedTheme,
+    hasSnapshot,
+    estimated,
+    rightPriceScaleWidth,
+    embedded,
+    fillHeight,
+    connectSync,
+    resolution,
+    window,
+  ])
+
+  useEffect(() => {
+    highlightRef.current?.(focusSymbol)
+  }, [focusSymbol, prepared, resolvedTheme])
+
+  if (result.error) {
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {result.error}
+      </p>
+    )
+  }
+  if (!prepared || !snapshot) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {chosenDate ? `${chosenDate} 没有已保存的仓位快照。` : '没有仓位权重快照。'}
+      </p>
+    )
+  }
+
+  const observed = snapshots !== undefined
+  const assetLabel = scope === 'notional' ? '合约／标的' : '标的'
+  const activeRows = [...(detailSnapshot?.rows ?? [])]
+    .filter((row) => Math.abs(row.weight) >= activeWeightThreshold)
+    .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
+  const filtered = activeRows.filter(
+    (row) =>
+      row.symbol.toLowerCase().includes(search.toLowerCase()) &&
+      (!prepared.signed ||
+        direction === 'active' ||
+        (direction === 'long' ? row.weight > 0 : row.weight < 0)),
+  )
+  const selectedTurnover = prepared.data.find(
+    (point) => detailDate && toEpochSec(point.date) === toEpochSec(detailDate),
+  )?.dailyTurnover
+
+  /** 单一统一持仓明细表：按权重降序排列，支持搜索、方向过滤与点击高亮左侧堆积带。 */
+  const renderUnifiedHoldings = (compact: boolean) => {
+    const snapshot = detailSnapshot
+    if (!snapshot) {
+      return (
+        <div
+          className="px-4 py-3 text-xs text-muted-foreground"
+          role="status"
+          aria-label="选定日持仓明细"
+        >
+          {detailDate} 没有已保存的仓位快照。
+        </div>
+      )
+    }
+    return (
+      <div
+        className={compact ? 'flex h-full min-h-0 flex-1 flex-col' : 'space-y-3 border-t pt-4'}
+        aria-label="选定日持仓明细"
+      >
+        {compact ? (
+          <>
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-4 py-2">
+              <h4 className="min-w-0 truncate text-xs font-medium tracking-wide text-muted-foreground">
+                选定日持仓（{filtered.length}/{activeRows.length}）
+              </h4>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="whitespace-nowrap font-mono text-xs font-medium tabular-nums">
+                  {snapshot.date}
+                </span>
+                {renderDateActions()}
+              </div>
+            </div>
+            <div
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 px-4 py-2 text-xs text-muted-foreground"
+              role="status"
+              aria-label="仓位敞口"
+            >
+              {prepared.signed && (
+                <span>
+                  多头{' '}
+                  <strong className="font-mono font-medium text-foreground">
+                    {percent(snapshot.complete ? snapshot.long : null)}
+                  </strong>
+                </span>
+              )}
+              {prepared.signed && (
+                <span>
+                  空头{' '}
+                  <strong className="font-mono font-medium text-foreground">
+                    {percent(snapshot.complete ? snapshot.short : null)}
+                  </strong>
+                </span>
+              )}
+              <span>
+                净敞口{' '}
+                <strong className="font-mono font-medium text-foreground">
+                  {percent(snapshot.complete ? snapshot.net : null)}
+                </strong>
+              </span>
+              {selectedTurnover != null && (
+                <span>
+                  当日换手{' '}
+                  <strong className="font-mono font-medium text-foreground">
+                    {percent(selectedTurnover)}
+                  </strong>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
+              <Input
+                className="h-7 flex-1 text-xs"
+                placeholder={`搜索${assetLabel}代码…`}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              {prepared.signed && (
+                <Select
+                  value={direction}
+                  onValueChange={(value) => {
+                    if (value) setDirection(value)
+                  }}
+                >
+                  <SelectTrigger aria-label="仓位方向" className="h-7 w-24 text-xs">
+                    <SelectValue>{directionLabels[direction]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(directionLabels).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+            <div className="h-[256px] overflow-y-auto px-2">
+              <Table>
+                <TableHeader className="sticky top-0 z-10 bg-background">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="h-8 px-2 text-xs">{assetLabel}</TableHead>
+                    {prepared.signed && <TableHead className="h-8 px-2 text-xs">方向</TableHead>}
+                    <TableHead className="h-8 px-2 text-right text-xs">权重</TableHead>
+                    <TableHead className="h-8 px-2 text-right text-xs">占敞口</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((row) => (
+                    <TableRow key={row.symbol} className="border-border/50">
+                      <TableCell className="max-w-[140px] py-1.5 px-2">
+                        <AssetLabel
+                          {...row}
+                          focused={focusSymbol === row.symbol}
+                          onSelect={setFocusSymbol}
+                        />
+                      </TableCell>
+                      {prepared.signed && (
+                        <TableCell className="py-1.5 px-2 text-xs text-muted-foreground">
+                          {row.weight > 0 ? '多头' : '空头'}
+                        </TableCell>
+                      )}
+                      <TableCell className="py-1.5 px-2 text-right font-mono text-xs tabular-nums">
+                        {percent(row.weight, true)}
+                      </TableCell>
+                      <TableCell className="py-1.5 px-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                        {percent(
+                          snapshot.gross ? Math.abs(row.weight) / snapshot.gross : null,
+                          true,
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {!filtered.length && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={prepared.signed ? 4 : 3}
+                        className="py-6 text-center text-xs text-muted-foreground"
+                      >
+                        {activeRows.length
+                          ? '没有符合筛选条件的持仓。'
+                          : snapshot.complete
+                            ? '该日期日末为空仓。'
+                            : '该日期仓位待确认。'}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="text-sm font-medium">当日持仓明细 · {snapshot.date}</h3>
+              <Input
+                className="h-8 w-44"
+                placeholder={`搜索${assetLabel}代码…`}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              {prepared.signed && (
+                <Select
+                  value={direction}
+                  onValueChange={(value) => {
+                    if (value) setDirection(value)
+                  }}
+                >
+                  <SelectTrigger aria-label="仓位方向">
+                    <SelectValue>{directionLabels[direction]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(directionLabels).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <span className="text-xs text-muted-foreground">
+                {filtered.length} / {activeRows.length} 个当日持仓
+              </span>
+            </div>
+            <div className="max-h-80 overflow-auto">
+              <Table>
+                <TableHeader className="sticky top-0 bg-background">
+                  <TableRow>
+                    <TableHead>{assetLabel}</TableHead>
+                    {prepared.signed && <TableHead>方向</TableHead>}
+                    <TableHead className="text-right">仓位权重</TableHead>
+                    <TableHead className="text-right">占总敞口</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((row) => (
+                    <TableRow key={row.symbol}>
+                      <TableCell>
+                        <AssetLabel
+                          {...row}
+                          focused={focusSymbol === row.symbol}
+                          onSelect={setFocusSymbol}
+                        />
+                      </TableCell>
+                      {prepared.signed && <TableCell>{row.weight > 0 ? '多头' : '空头'}</TableCell>}
+                      <TableCell className="text-right font-mono tabular-nums">
+                        {percent(row.weight, true)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">
+                        {percent(
+                          snapshot.gross ? Math.abs(row.weight) / snapshot.gross : null,
+                          true,
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {!filtered.length && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={prepared.signed ? 4 : 3}
+                        className="text-muted-foreground"
+                      >
+                        {activeRows.length
+                          ? '没有符合筛选条件的持仓。'
+                          : snapshot.complete
+                            ? '该日期日末为空仓。'
+                            : '该日期仓位待确认。'}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </div>
+    )
+  }
+
+  /** 日期和定位动作统一跟随右侧当前持仓，独立模式复用相同按钮。 */
+  function renderDateActions() {
+    return (
+      <>
+        {focusSymbol && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => setFocusSymbol(null)}
+          >
+            取消定位
+          </Button>
+        )}
+        {chosenDate !== latestDate && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => selectDate(null)}
+          >
+            回到最新
+          </Button>
+        )}
+        {snapshot?.complete && snapshot.gross < activeWeightThreshold && latestActiveDate && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => selectDate(latestActiveDate)}
+          >
+            有仓位日
+          </Button>
+        )}
+      </>
+    )
+  }
+
+  if (embedded) {
+    return (
+      <div
+        className={fillHeight ? 'flex min-h-0 flex-1 flex-col gap-2.5' : 'space-y-2.5'}
+        data-testid="allocation-dashboard"
+      >
+        {!snapshot.complete && (
+          <p
+            role="status"
+            className="mx-2 border-l-2 border-amber-500 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
+          >
+            {snapshot.date}：{snapshot.reason ?? '实际仓位估值待确认'}，仓位指标暂不计算。
+          </p>
+        )}
+        {observed &&
+          !prepared.data.some(
+            (point, index) => point.complete && prepared.data[index + 1]?.complete,
+          ) && (
+            <p className="px-2 text-xs text-muted-foreground">连续完整快照不足，暂无堆积走势。</p>
+          )}
+        <ChartContextMenu
+          chartRef={chartRef}
+          className={fillHeight ? 'min-h-0 flex-1' : undefined}
+          style={fillHeight ? { minHeight: chartHeight } : { height: chartHeight }}
+        >
+          {/* 外层分配高度，自动尺寸画布只读取绘图区，不参与父容器定高。 */}
+          <div
+            ref={container}
+            className="absolute inset-0"
+            aria-label={scope === 'notional' ? '逐合约名义敞口堆积图' : '逐标的仓位堆积图'}
+          />
+        </ChartContextMenu>
+        {sidebarHost
+          ? createPortal(renderUnifiedHoldings(true), sidebarHost)
+          : renderUnifiedHoldings(false)}
+        {extraDetails &&
+          (footerHost ? (
+            createPortal(extraDetails, footerHost)
+          ) : (
+            <div className="mx-2 border-t pt-3">{extraDetails}</div>
+          ))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-5" data-testid="allocation-dashboard">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          {displayPoint?.date ?? '—'} · 净敞口{' '}
+          {percent(displayPoint?.complete ? displayPoint.net : null)} · 换手{' '}
+          {percent(displayPoint?.dailyTurnover)}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">{renderDateActions()}</div>
+      </div>
+      {!snapshot.complete && (
+        <p
+          role="status"
+          className="border-l-2 border-amber-500 px-4 py-3 text-sm text-amber-700 dark:text-amber-400"
+        >
+          {snapshot.date}：{snapshot.reason ?? '实际仓位估值待确认'}，仓位指标暂不计算。
+        </p>
+      )}
+      <div className="grid gap-x-10 gap-y-4 lg:grid-cols-3" role="status" aria-label="仓位敞口">
+        <SummaryTable
+          rows={[
+            ['多头敞口', percent(snapshot.complete ? snapshot.long : null)],
+            ['空头敞口', percent(snapshot.complete ? snapshot.short : null)],
+            ['净敞口', percent(snapshot.complete ? snapshot.net : null)],
+            ['总敞口', percent(snapshot.complete ? snapshot.gross : null)],
+          ]}
+        />
+        <SummaryTable
+          rows={[
+            ['查看日期', snapshot.date],
+            [
+              estimated ? '估算时间（UTC）' : observed ? '快照时间（UTC）' : '最近调仓日',
+              observed
+                ? (snapshots?.find((item) => item.date === snapshot.date)?.at ?? '尚无快照')
+                : (snapshot.targetDate ?? '尚无调仓'),
+            ],
+            [`多头${assetLabel}数`, snapshot.complete ? snapshot.longs.length : '—'],
+            [`空头${assetLabel}数`, snapshot.complete ? snapshot.shorts.length : '—'],
+            [
+              `持仓${assetLabel}数`,
+              snapshot.complete ? snapshot.longs.length + snapshot.shorts.length : '—',
+            ],
+          ]}
+        />
+        <SummaryTable
+          rows={[
+            [
+              '最大多头',
+              snapshot.longs[0]
+                ? `${snapshot.longs[0].symbol} · ${percent(snapshot.longs[0].weight)}`
+                : '—',
+            ],
+            [
+              '最大空头',
+              snapshot.shorts[0]
+                ? `${snapshot.shorts[0].symbol} · ${percent(snapshot.shorts[0].weight)}`
+                : '—',
+            ],
+            ['前十项占总敞口', percent(snapshot.complete ? snapshot.topTenShare : null)],
+            [estimated ? '当日估算双边换手率' : '当日实际双边换手率', percent(selectedTurnover)],
+          ]}
+        />
+      </div>
+      <div className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">
+            {scope === 'notional' ? '逐合约名义敞口历史' : '逐标的仓位历史'}
+          </h3>
+          {focusSymbol && (
+            <Button variant="ghost" size="sm" onClick={() => setFocusSymbol(null)}>
+              取消定位
+            </Button>
+          )}
+        </div>
+        {observed &&
+          !prepared.data.some(
+            (point, index) => point.complete && prepared.data[index + 1]?.complete,
+          ) && <p className="text-xs text-muted-foreground">连续完整快照不足，暂无堆积走势。</p>}
+        <ChartContextMenu chartRef={chartRef}>
+          <div
+            ref={container}
+            style={{ height: chartHeight }}
+            aria-label={scope === 'notional' ? '逐合约名义敞口堆积图' : '逐标的仓位堆积图'}
+          />
+        </ChartContextMenu>
+      </div>
+      {renderUnifiedHoldings(false)}
+    </div>
+  )
+}

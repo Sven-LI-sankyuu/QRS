@@ -1,0 +1,618 @@
+"""按公共评价规格解释策略实际输出，生成带完整维度的数值与预测结果。
+
+评价使用冻结资产交易网格，逐阶段和标签保留覆盖、无定义原因及分段；
+失败条件作为诊断返回给运行编排，已有结果可以随失败 Run 保存。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from itertools import combinations_with_replacement
+from typing import Any, cast
+
+import exchange_calendars as xcals
+import numpy as np
+import pandas as pd
+
+from qrs.data.assets.contracts import DatasetRef
+from qrs.experiment.definition.contracts import EvaluationConfig
+from qrs.factor.definition.specifications import (
+    CrossSectionalAnalysis,
+    FeatureRelationsAnalysis,
+    ResearchEvaluationConfig,
+    ReturnLabel,
+    Stage,
+    StaticComparisonAnalysis,
+)
+from qrs.factor.evaluation.metric import ResearchMetric
+
+
+@dataclass
+class DeclaredEvaluationResult:
+    """聚合公共指标、分页明细及硬性样本失败诊断。"""
+
+    results: list[dict[str, Any]] = field(default_factory=list)
+    periods: list[dict[str, Any]] = field(default_factory=list)
+    quantiles: list[dict[str, Any]] = field(default_factory=list)
+    relations: list[dict[str, Any]] = field(default_factory=list)
+    failures: list[str] = field(default_factory=list)
+    quality: list[dict[str, Any]] = field(default_factory=list)
+    exclusions: list[dict[str, Any]] = field(default_factory=list)
+    quality_series: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _grid(frames: dict[str, pd.DataFrame], data: DatasetRef | None) -> pd.DataFrame:
+    """从冻结区间和资产清单构造完整交易网格，包含整日缺行情。"""
+    dates = pd.concat([frame["date"] for frame in frames.values()])
+    start = data.start if data is not None else pd.Timestamp(dates.min()).date()
+    end = (
+        pd.Timestamp(data.end_exclusive) - pd.Timedelta(days=1)
+        if data is not None
+        else pd.Timestamp(dates.max())
+    )
+    calendar = xcals.get_calendar("XNYS")
+    sessions = calendar.sessions_in_range(start, end)
+    identifiers = [
+        str(frame["instrument_id"].iloc[0]) if "instrument_id" in frame else symbol
+        for symbol, frame in frames.items()
+    ]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("评价网格的资产身份重复")
+    return pd.MultiIndex.from_product(
+        [[item.date().isoformat() for item in sessions], identifiers],
+        names=["date", "instrument_id"],
+    ).to_frame(index=False)
+
+
+def _labels(
+    frames: dict[str, pd.DataFrame], grid: pd.DataFrame, label: ReturnLabel
+) -> pd.DataFrame:
+    """按交易网格定位价格，标签成熟时刻覆盖起止实际依赖。"""
+    parts: list[pd.DataFrame] = []
+    column = label.exit_price
+    for symbol, frame in frames.items():
+        identifier = (
+            str(frame["instrument_id"].iloc[0]) if "instrument_id" in frame else symbol
+        )
+        source = frame.copy()
+        source["date"] = pd.to_datetime(source["date"]).dt.strftime("%Y-%m-%d")
+        if source["date"].duplicated().any():
+            raise ValueError(f"标签输入 {symbol} 存在重复日期")
+        source = source.set_index("date").reindex(
+            grid.loc[grid["instrument_id"].eq(identifier), "date"]
+        )
+        if not {"datetime", "available_at"} <= set(source):
+            raise ValueError(f"新标签输入 {symbol} 缺少 Bar 时间或实际 available_at")
+        available = pd.to_datetime(
+            source["available_at"],
+            utc=True,
+        )
+        observed = pd.to_datetime(source["datetime"], utc=True)
+        if (available < observed).any():
+            raise ValueError("标签输入的实际可用时间早于 Bar 观察时间")
+        prices = pd.to_numeric(source[column], errors="raise")
+        if (prices.dropna() <= 0).any() or np.isinf(prices).any():
+            raise ValueError(f"标签输入 {symbol} 含非法价格")
+        entry = prices.shift(-label.entry_lag)
+        exit_offset = label.entry_lag + label.horizon
+        exit_prices = prices.shift(-exit_offset)
+        dependencies = pd.concat(
+            [available.shift(-label.entry_lag), available.shift(-exit_offset)], axis=1
+        )
+        mature = dependencies.max(axis=1).where(dependencies.notna().all(axis=1))
+        part = pd.DataFrame(
+            {
+                "date": source.index,
+                "instrument_id": identifier,
+                "label_value": (exit_prices / entry - 1).to_numpy(),
+                "label_mature_at": mature.to_numpy(),
+                "label_entry_at": [
+                    xcals.get_calendar("XNYS").session_open(day)
+                    if label.entry_price == "next_open"
+                    else xcals.get_calendar("XNYS").session_close(day)
+                    for day in source.index
+                ],
+            }
+        )
+        part["label_entry_at"] = part["label_entry_at"].shift(-label.entry_lag)
+        parts.append(part)
+    return pd.concat(parts, ignore_index=True)
+
+
+def _visible(values: pd.DataFrame, grid: pd.DataFrame) -> pd.DataFrame:
+    """补回未产生数值的格子，并拒绝尚不可见的数据参与评价。"""
+    values = values.copy()
+    values["date"] = pd.to_datetime(values["date"]).dt.strftime("%Y-%m-%d")
+    if values.duplicated(["date", "instrument_id"]).any():
+        raise ValueError("单输出单阶段的数值网格存在重复键")
+    merged = grid.merge(
+        values, on=["date", "instrument_id"], how="left", validate="one_to_one"
+    )
+    eligible = merged["status"].isin(["valid", "confirmed_no_event"])
+    eligible &= merged["value"].notna()
+    eligible &= pd.to_datetime(merged["available_at"], utc=True) <= pd.to_datetime(
+        merged["decision_at"], utc=True
+    )
+    merged["value"] = merged["value"].where(eligible)
+    merged["status"] = merged["status"].fillna("input_missing")
+    return merged
+
+
+def _segments(frame: pd.DataFrame, evaluation: EvaluationConfig | None) -> pd.Series:
+    """统一排除训练和验证的跨界标签，并给数值行分段。"""
+    dates = pd.to_datetime(frame["date"], utc=True)
+    result = pd.Series("all", index=frame.index)
+    if evaluation is None:
+        return result
+    training = pd.Timestamp(evaluation.training_end_exclusive, tz="UTC")
+    validation = pd.Timestamp(evaluation.validation_end_exclusive, tz="UTC")
+    result.loc[dates < training] = "training"
+    result.loc[(dates >= training) & (dates < validation)] = "validation"
+    result.loc[dates >= validation] = "final_observation"
+    if "label_mature_at" in frame:
+        mature = pd.to_datetime(frame["label_mature_at"], utc=True)
+        cross = ((dates < training) & (mature >= training)) | (
+            (dates >= training) & (dates < validation) & (mature >= validation)
+        )
+        result.loc[cross] = "excluded_boundary"
+    return result
+
+
+def _metric(result: DeclaredEvaluationResult, **values: Any) -> None:
+    """经公共模型校验后保存指标，禁止有限值与状态相互矛盾。"""
+    result.results.append(ResearchMetric.model_validate(values).model_dump(mode="json"))
+
+
+def _predict(
+    result: DeclaredEvaluationResult,
+    frame: pd.DataFrame,
+    *,
+    output: str,
+    stage: str,
+    label: ReturnLabel,
+    analysis: CrossSectionalAnalysis,
+    method: str = "cross_sectional",
+) -> None:
+    """逐期计算相关和分组，各分段汇总只消费相应有效期。"""
+    selected = frame.loc[frame["segment"].ne("excluded_boundary")]
+    period_start = len(result.periods)
+    for (segment, day), group in selected.groupby(["segment", "date"], sort=True):
+        valid = group.dropna(subset=["value", "label_value", "label_mature_at"])
+        reason = (
+            "sample_insufficient"
+            if len(valid) < analysis.min_assets
+            else "constant_factor"
+            if valid["value"].nunique() < 2
+            else "constant_label"
+            if valid["label_value"].nunique() < 2
+            else None
+        )
+        ic = rank_ic = None
+        if reason is None:
+            if analysis.correlation in {"pearson", "both"}:
+                ic = float(valid["value"].corr(valid["label_value"]))
+        groups = analysis.quantiles
+        group_reason = "not_declared" if groups is None else None
+        binned: pd.Series | None = None
+        if groups is not None:
+            if len(valid) < max(analysis.min_assets, groups):
+                group_reason = "sample_insufficient"
+            elif valid["value"].nunique() < groups:
+                group_reason = "ties_insufficient"
+            else:
+                try:
+                    binned = pd.qcut(valid["value"], groups, labels=False) + 1
+                except ValueError:
+                    group_reason = "ties_insufficient"
+        if binned is not None:
+            if binned.nunique() != groups:
+                binned = None
+                group_reason = "ties_insufficient"
+        if reason is None and analysis.correlation in {"spearman", "both"}:
+            from qrs.factor.evaluation.alphalens import alphalens_period
+
+            rank_ic, _ = alphalens_period(valid)
+        means = None
+        if binned is not None:
+            from qrs.factor.evaluation.alphalens import alphalens_period
+
+            _, means = alphalens_period(valid, groups=binned)
+            for quantile, members in valid.groupby(binned):
+                result.quantiles.append(
+                    {
+                        "date": day,
+                        "output_key": output,
+                        "stage": stage,
+                        "label_key": label.label_key,
+                        "segment": segment,
+                        "method": method,
+                        "horizon": label.horizon,
+                        "quantile": int(quantile),
+                        "mean_return": float(
+                            means.xs(int(quantile), level="factor_quantile")["1D"].iloc[
+                                0
+                            ]
+                        ),
+                        "asset_count": len(members),
+                    }
+                )
+        count = len(group)
+        result.periods.append(
+            {
+                "date": day,
+                "output_key": output,
+                "stage": stage,
+                "label_key": label.label_key,
+                "segment": segment,
+                "method": method,
+                "horizon": label.horizon,
+                "expected_asset_count": count,
+                "raw_valid_count": int(group["value"].notna().sum()),
+                "label_valid_count": int(group["label_value"].notna().sum()),
+                "evaluable_count": len(valid),
+                "raw_coverage": float(group["value"].notna().sum() / count),
+                "label_coverage": float(group["label_value"].notna().sum() / count),
+                "evaluable_coverage": len(valid) / count,
+                "ic": ic,
+                "rank_ic": rank_ic,
+                "correlation_status": reason or "defined",
+                "quantile_status": group_reason or "defined",
+                "label_mature_at": valid["label_mature_at"].max()
+                if len(valid)
+                else pd.NaT,
+            }
+        )
+    periods = pd.DataFrame(result.periods[period_start:])
+    if periods.empty:
+        result.failures.append(f"{output}/{stage}/{label.label_key} 没有评价期")
+        return
+    for segment, rows in periods.groupby("segment", sort=True):
+        for column, name in [("ic", "mean_ic"), ("rank_ic", "mean_rank_ic")]:
+            if analysis.correlation == "pearson" and column == "rank_ic":
+                continue
+            if analysis.correlation == "spearman" and column == "ic":
+                continue
+            defined = pd.to_numeric(rows[column], errors="raise").dropna()
+            value = float(defined.mean()) if len(defined) else None
+            _metric(
+                result,
+                output_key=output,
+                stage=stage,
+                label_key=label.label_key,
+                segment=segment,
+                method=method,
+                metric=name,
+                value=value,
+                unit="correlation",
+                status="defined" if value is not None else "undefined",
+                reason=None if value is not None else "no_defined_periods",
+                sample_count=len(defined),
+                sample_total=len(rows),
+                sample_unit="periods",
+            )
+            for statistic, numeric, unit in [
+                (
+                    "std_" + column,
+                    float(defined.std(ddof=1)) if len(defined) > 1 else None,
+                    "correlation",
+                ),
+                (
+                    "direction_consistency_" + column,
+                    float(
+                        (
+                            (defined > 0)
+                            if analysis.direction == "positive"
+                            else (defined < 0)
+                        ).mean()
+                    )
+                    if len(defined)
+                    else None,
+                    "ratio",
+                ),
+            ]:
+                _metric(
+                    result,
+                    output_key=output,
+                    stage=stage,
+                    label_key=label.label_key,
+                    segment=segment,
+                    method=method,
+                    metric=statistic,
+                    value=numeric,
+                    unit=unit,
+                    status="defined" if numeric is not None else "undefined",
+                    reason=None if numeric is not None else "sample_insufficient",
+                    sample_count=len(defined),
+                    sample_total=len(rows),
+                    sample_unit="periods",
+                )
+            if len(defined) < analysis.min_valid_periods:
+                result.failures.append(
+                    f"{output}/{stage}/{label.label_key}/{str(segment)}/{name} "
+                    f"有效期数 "
+                    f"{len(defined)} < {analysis.min_valid_periods}"
+                )
+        if analysis.quantiles is not None:
+            quantile_rows = pd.DataFrame(
+                [
+                    item
+                    for item in result.quantiles
+                    if item["output_key"] == output
+                    and item["stage"] == stage
+                    and item["label_key"] == label.label_key
+                    and item["segment"] == segment
+                    and item["method"] == method
+                ]
+            )
+            spread = pd.Series(dtype=float)
+            if not quantile_rows.empty:
+                wide = quantile_rows.pivot(
+                    index="date", columns="quantile", values="mean_return"
+                )
+                spread = (wide[analysis.quantiles] - wide[1]).dropna()
+            value = float(spread.mean()) if len(spread) else None
+            _metric(
+                result,
+                output_key=output,
+                stage=stage,
+                label_key=label.label_key,
+                segment=segment,
+                method=method,
+                metric="top_minus_bottom_return",
+                value=value,
+                unit="decimal_return",
+                status="defined" if value is not None else "undefined",
+                reason=None if value is not None else "no_defined_groups",
+                sample_count=len(spread),
+                sample_total=len(rows),
+                sample_unit="periods",
+            )
+            if len(spread) < analysis.min_valid_periods:
+                result.failures.append(
+                    f"{output}/{stage}/{label.label_key}/{str(segment)}/"
+                    f"分组有效期数 {len(spread)} < {analysis.min_valid_periods}"
+                )
+
+
+def evaluate_declared(
+    values: pd.DataFrame,
+    frames: dict[str, pd.DataFrame],
+    specification: ResearchEvaluationConfig,
+    evaluation: EvaluationConfig | None,
+    data: DatasetRef | None = None,
+) -> DeclaredEvaluationResult:
+    """以实际策略值执行已声明的质量、预测、关系与静态对照。"""
+    result = DeclaredEvaluationResult()
+    grid = _grid(frames, data)
+    outputs: dict[tuple[str, str], pd.DataFrame] = {}
+    for (output, stage), rows in values.groupby(["output_key", "stage"], sort=True):
+        frame = _visible(rows, grid)
+        frame["segment"] = _segments(frame, evaluation)
+        outputs[(str(output), str(stage))] = frame
+        for (segment, day), cells in frame.groupby(["segment", "date"], sort=True):
+            count = int(cells["value"].notna().sum())
+            result.quality_series.append(
+                {
+                    "output_key": str(output),
+                    "stage": str(stage),
+                    "segment": str(segment),
+                    "date": str(day),
+                    "value_coverage": count / len(cells),
+                    "valid_count": count,
+                    "sample_total": len(cells),
+                }
+            )
+        for segment, selected in frame.groupby("segment", sort=True):
+            count = int(selected["value"].notna().sum())
+            numeric = selected["value"].dropna()
+            result.quality.append(
+                {
+                    "output_key": str(output),
+                    "stage": str(stage),
+                    "segment": str(segment),
+                    "sample_total": len(selected),
+                    "valid_count": count,
+                    "status_counts": {
+                        str(key): int(value)
+                        for key, value in selected["status"].value_counts().items()
+                    },
+                    "value_min": float(numeric.min()) if len(numeric) else None,
+                    "value_max": float(numeric.max()) if len(numeric) else None,
+                    "value_mean": float(numeric.mean()) if len(numeric) else None,
+                    "update_count": int(
+                        selected.sort_values(["instrument_id", "date"])
+                        .groupby("instrument_id")["value"]
+                        .diff()
+                        .ne(0)
+                        .where(selected["value"].notna(), False)
+                        .sum()
+                    ),
+                }
+            )
+            _metric(
+                result,
+                output_key=output,
+                stage=stage,
+                label_key=None,
+                segment=segment,
+                method="numeric_quality",
+                metric="value_coverage",
+                value=count / len(selected),
+                unit="ratio",
+                status="defined",
+                sample_count=count,
+                sample_total=len(selected),
+                sample_unit="asset_time_cells",
+            )
+    labels = {item.label_key: item for item in specification.labels}
+    label_frames = {key: _labels(frames, grid, item) for key, item in labels.items()}
+    for analysis in specification.analyses:
+        if isinstance(analysis, CrossSectionalAnalysis):
+            for output in analysis.output_keys:
+                for stage in analysis.stages:
+                    for key in analysis.label_keys:
+                        merged = outputs[(output, stage)].merge(
+                            label_frames[key],
+                            on=["date", "instrument_id"],
+                            validate="one_to_one",
+                        )
+                        merged["segment"] = _segments(merged, evaluation)
+                        timely = pd.to_datetime(
+                            merged["decision_at"], utc=True
+                        ) < pd.to_datetime(merged["label_entry_at"], utc=True)
+                        merged["value"] = merged["value"].where(timely)
+                        result.exclusions.append(
+                            {
+                                "output_key": output,
+                                "stage": stage,
+                                "label_key": key,
+                                "boundary_excluded_cells": int(
+                                    merged["segment"].eq("excluded_boundary").sum()
+                                ),
+                                "decision_after_entry_cells": int(
+                                    (~timely & merged["label_entry_at"].notna()).sum()
+                                ),
+                            }
+                        )
+                        _predict(
+                            result,
+                            merged,
+                            output=output,
+                            stage=stage,
+                            label=labels[key],
+                            analysis=analysis,
+                        )
+        elif isinstance(analysis, FeatureRelationsAnalysis):
+            _relations(result, outputs, analysis)
+        elif isinstance(analysis, StaticComparisonAnalysis):
+            _common_comparison(
+                result, outputs, label_frames, labels, analysis, evaluation
+            )
+    return result
+
+
+def _relations(
+    result: DeclaredEvaluationResult,
+    outputs: dict[tuple[str, str], pd.DataFrame],
+    analysis: FeatureRelationsAnalysis,
+) -> None:
+    """按声明阶段生成两两逐期相关，样本不足及常数仍保存记录。"""
+    for stage in analysis.stages:
+        for left, right in combinations_with_replacement(analysis.output_keys, 2):
+            overlap = outputs[(left, stage)][
+                ["date", "instrument_id", "value", "segment", "decision_at"]
+            ].merge(
+                outputs[(right, stage)][["date", "instrument_id", "value"]],
+                on=["date", "instrument_id"],
+                suffixes=("_left", "_right"),
+                validate="one_to_one",
+            )
+            for (segment, day), group in overlap.groupby(
+                ["segment", "date"], sort=True
+            ):
+                valid = group.dropna(subset=["value_left", "value_right"])
+                reason = (
+                    "sample_insufficient"
+                    if len(valid) < analysis.min_assets
+                    else "constant_component"
+                    if (
+                        valid["value_left"].nunique() < 2
+                        or valid["value_right"].nunique() < 2
+                    )
+                    else None
+                )
+                result.relations.append(
+                    {
+                        "decision_at": group["decision_at"].max(),
+                        "date": day,
+                        "stage": stage,
+                        "segment": segment,
+                        "left_output_key": left,
+                        "right_output_key": right,
+                        "overlap_count": len(valid),
+                        "expected_asset_count": len(group),
+                        "pearson": float(valid["value_left"].corr(valid["value_right"]))
+                        if reason is None
+                        else None,
+                        "spearman": float(
+                            valid["value_left"].rank().corr(valid["value_right"].rank())
+                        )
+                        if reason is None
+                        else None,
+                        "status": reason or "defined",
+                    }
+                )
+
+
+def _common_comparison(
+    result: DeclaredEvaluationResult,
+    outputs: dict[tuple[str, str], pd.DataFrame],
+    label_frames: dict[str, pd.DataFrame],
+    labels: dict[str, ReturnLabel],
+    analysis: StaticComparisonAnalysis,
+    evaluation: EvaluationConfig | None,
+) -> None:
+    """组件与组合分别保留自身样本，并在全体有效交集上重算相关。"""
+    stages = {
+        output: "combined" if (output, "combined") in outputs else "processed"
+        for output in analysis.output_keys
+    }
+    valid_keys: set[tuple[str, str]] | None = None
+    for output, stage in stages.items():
+        frame = outputs[(output, stage)]
+        keys = set(
+            frame.loc[frame["value"].notna(), ["date", "instrument_id"]].itertuples(
+                index=False, name=None
+            )
+        )
+        valid_keys = keys if valid_keys is None else valid_keys & keys
+    for output, stage in stages.items():
+        for key in analysis.label_keys:
+            own = outputs[(output, stage)].merge(
+                label_frames[key],
+                on=["date", "instrument_id"],
+                validate="one_to_one",
+            )
+            own["segment"] = _segments(own, evaluation)
+            own["value"] = own["value"].where(
+                pd.to_datetime(own["decision_at"], utc=True)
+                < pd.to_datetime(own["label_entry_at"], utc=True)
+            )
+            declaration = CrossSectionalAnalysis(
+                kind="cross_sectional",
+                output_keys=[output],
+                stages=[cast(Stage, stage)],
+                label_keys=[key],
+                min_assets=analysis.min_assets,
+                min_valid_periods=analysis.min_valid_periods,
+                quantiles=None,
+            )
+            _predict(
+                result,
+                own,
+                output=output,
+                stage=stage,
+                label=labels[key],
+                analysis=declaration,
+                method="static_comparison_own",
+            )
+            common = own.copy()
+            mask = pd.Series(
+                [
+                    pair in (valid_keys or set())
+                    for pair in common[["date", "instrument_id"]].itertuples(
+                        index=False, name=None
+                    )
+                ],
+                index=common.index,
+            )
+            common["value"] = common["value"].where(mask)
+            _predict(
+                result,
+                common,
+                output=output,
+                stage=stage,
+                label=labels[key],
+                analysis=declaration,
+                method="static_comparison_common",
+            )

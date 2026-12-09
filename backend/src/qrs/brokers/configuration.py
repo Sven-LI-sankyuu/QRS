@@ -1,0 +1,96 @@
+"""绑定券商协议、凭据引用及接入路径，在建立会话时装配适配器。"""
+
+import os
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from qrs.config import Settings
+
+from .adapters.mt5.terminal import MT5HeadlessConfig
+from .registry import create_broker
+
+
+class BrokerConfiguration(BaseModel):
+    """普通参数与环境变量凭据引用分开，清单中不保存秘密。"""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["paper_sim", "alpaca", "ibkr", "mt5"]
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    environment_variables: dict[str, str] = Field(default_factory=dict)
+    headless: MT5HeadlessConfig | None = None
+
+    @model_validator(mode="after")
+    def valid_binding(self):
+        """拒绝重复参数来源及无效终端归属。"""
+        if set(self.parameters) & set(self.environment_variables):
+            raise ValueError("券商参数与环境引用不能重名")
+        if self.headless is not None and self.kind != "mt5":
+            raise ValueError("headless 仅适用于 MT5")
+        if any(not name.isidentifier() for name in self.environment_variables.values()):
+            raise ValueError("凭据环境变量名无效")
+        return self
+
+    def validate_environment(self, environment: str) -> None:
+        """核对接入端的模拟或真实账户环境。"""
+        if self.kind == "paper_sim" and environment != "paper":
+            raise ValueError("部署身份或券商环境无效")
+        if (
+            self.kind == "alpaca"
+            and self.parameters.get("environment", "paper") != environment
+        ):
+            raise ValueError("Alpaca 环境与部署环境不符")
+
+    def open(
+        self, settings: Settings, environment: str, allow_orders: bool, **injected
+    ):
+        """从清单构建已登记的券商，仅读取显式绑定的环境凭据。"""
+        parameters = dict(self.parameters)
+        for name, variable in self.environment_variables.items():
+            if not os.environ.get(variable):
+                raise ValueError(f"缺少券商凭据环境变量: {variable}")
+            parameters[name] = os.environ[variable]
+        if self.kind == "alpaca":
+            parameters["settings"] = settings
+        if self.kind == "mt5":
+            if parameters.get("environment", environment) != environment:
+                raise ValueError("MT5 券商与部署环境不符")
+            parameters["environment"] = environment
+            headless = self.headless
+            if headless:
+                expected = {
+                    "bridge_url": f"http://127.0.0.1:{headless.bridge_port}",
+                    "magic": headless.magic,
+                    "login": headless.login,
+                }
+                if any(
+                    k in parameters and parameters[k] != v for k, v in expected.items()
+                ):
+                    raise ValueError("MT5 连接与无头终端身份不符")
+                parameters.update(expected)
+            parameters["allow_orders"] = allow_orders
+        if set(parameters) & set(injected):
+            raise ValueError("券商注入参数与清单重名")
+        return create_broker(self.kind, **parameters, **injected)
+
+    def resolve_paths(self, directory: Path):
+        """将终端和模拟账户路径固定到声明文件的位置。"""
+        parameters = dict(self.parameters)
+        if self.kind == "paper_sim" and "database" in parameters:
+            parameters["database"] = str((directory / parameters["database"]).resolve())
+        headless = self.headless
+        if headless is not None:
+            headless = headless.model_copy(
+                update={
+                    key: (directory / getattr(headless, key)).resolve()
+                    for key in (
+                        "terminal_exe",
+                        "windows_python",
+                        "wine_prefix",
+                        "runtime_ini",
+                        "env_file",
+                    )
+                }
+            )
+        return self.model_copy(update={"parameters": parameters, "headless": headless})

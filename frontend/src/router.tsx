@@ -1,0 +1,159 @@
+import { runtimeConfig } from '@/lib/runtime-config'
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  redirect,
+} from '@tanstack/react-router'
+import { DeploymentRoot } from '@/components/deployment-root'
+import { PublicLoginPage } from '@/public-login-page'
+import { RouteError, RoutePending } from '@/components/route-feedback'
+import { z } from 'zod'
+import { watchMarketSchema } from '@/lib/market-watch-schemas'
+
+const reportSearch = z.object({
+  variant: z.string().min(1).optional(),
+  output: z.string().min(1).optional(),
+  view: z.enum(['overview', 'values', 'relations', 'events']).optional(),
+  stage: z.enum(['raw', 'processed', 'combined']).optional(),
+  label: z.string().min(1).optional(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  asset: z.string().min(1).optional(),
+  segment: z.enum(['all', 'training', 'validation', 'final_observation']).optional(),
+})
+
+const publicMode = runtimeConfig().access_mode === 'public_readonly'
+
+const rootRoute = createRootRoute({ component: DeploymentRoot })
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/login',
+  component: PublicLoginPage,
+})
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  component: lazyRouteComponent(() => import('@/overview-page'), 'OverviewPage'),
+})
+const aboutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/about',
+  component: lazyRouteComponent(() => import('@/about-page'), 'AboutPage'),
+})
+const docsIndexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/docs',
+  beforeLoad: () => {
+    throw redirect({ to: '/docs/$slug', params: { slug: 'tldr' }, replace: true })
+  },
+})
+const docsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/docs/$slug',
+  component: lazyRouteComponent(() => import('@/docs-page'), 'DocsPage'),
+})
+const strategiesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/strategies',
+  component: lazyRouteComponent(() => import('@/strategies-page'), 'StrategiesPage'),
+})
+const strategyDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/strategies/$strategyId',
+  component: lazyRouteComponent(() => import('@/strategy-detail-page'), 'StrategyDetailPage'),
+})
+const factorsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/factors',
+  component: lazyRouteComponent(() => import('@/factors-page'), 'FactorsPage'),
+})
+const factorDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/factors/$factorId',
+  component: lazyRouteComponent(() => import('@/factor-detail-page'), 'FactorDetailPage'),
+  validateSearch: (search: Record<string, unknown>) =>
+    reportSearch.extend({ experiment: z.string().min(1).optional() }).parse(search),
+})
+const experimentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/experiments',
+  component: lazyRouteComponent(() => import('@/experiments-page'), 'ExperimentsPage'),
+  validateSearch: (search: Record<string, unknown>) =>
+    z.object({ mode: z.enum(['research', 'backtest']).optional() }).parse(search),
+})
+const experimentDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/experiments/$experimentId',
+  component: lazyRouteComponent(() => import('@/detail-pages'), 'ExperimentDetailPage'),
+  validateSearch: (search: Record<string, unknown>) => reportSearch.parse(search),
+})
+const dataRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/data',
+  component: lazyRouteComponent(() => import('@/data-page'), 'DataPage'),
+})
+const marketWatchRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/market-watch',
+  component: lazyRouteComponent(() => import('@/market-watch-page'), 'MarketWatchPage'),
+  validateSearch: (search) => z.object({ market: watchMarketSchema.optional() }).parse(search),
+})
+const runRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/runs/$runId',
+  component: lazyRouteComponent(() => import('@/run-page'), 'RunPage'),
+})
+
+const deploymentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/deployments',
+  component: lazyRouteComponent(() => import('@/deployments-page'), 'DeploymentsPage'),
+  validateSearch: (search: Record<string, unknown>) =>
+    z
+      .object({ env: z.enum(['paper', 'live']).default('paper'), deployment: z.string().min(1).optional() })
+      .parse(search),
+})
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings',
+  component: lazyRouteComponent(() => import('@/settings-page'), 'SettingsPage'),
+})
+const deploymentDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/deployments/$deploymentId',
+  component: lazyRouteComponent(() => import('@/deployment-detail-page'), 'DeploymentDetailPage'),
+})
+const routeTree = rootRoute.addChildren([
+  ...(publicMode ? [loginRoute] : []),
+  indexRoute,
+  aboutRoute,
+  docsIndexRoute,
+  docsRoute,
+  strategiesRoute,
+  strategyDetailRoute,
+  factorsRoute,
+  factorDetailRoute,
+  experimentsRoute,
+  experimentDetailRoute,
+  dataRoute,
+  deploymentsRoute,
+  deploymentDetailRoute,
+  settingsRoute,
+  marketWatchRoute,
+  runRoute,
+])
+export const router = createRouter({
+  routeTree,
+  defaultPendingComponent: RoutePending,
+  defaultErrorComponent: RouteError,
+})
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router
+  }
+}

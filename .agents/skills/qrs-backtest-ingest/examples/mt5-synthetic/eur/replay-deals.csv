@@ -1,0 +1,3 @@
+time,deal_id,position_id,symbol,type,entry,reason,volume,price,profit,swap,commission,fee,initial_stop
+2024.01.02 09:05:00,101,301,DEMO.EUR,DEAL_TYPE_BUY,DEAL_ENTRY_IN,DEAL_REASON_EXPERT,2.0,100.30,0,0,-1,0,98.30
+2024.01.03 10:00:00,102,301,DEMO.EUR,DEAL_TYPE_SELL,DEAL_ENTRY_OUT,DEAL_REASON_EXPERT,2.0,102.80,50,-1,-1,-0.50,0

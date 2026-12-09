@@ -1,0 +1,386 @@
+"""聚合首页轻量事实，复用部署状态、实验索引及数据维护的唯一投影。
+
+实验只读取有界列表索引；看盘与作业共用一次会话读取，避免重复扫描和初始化。
+所有告警保留来源和详情入口，缺失结果不参与收益或健康推断。
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import quote
+
+from qrs.api.queries.overview_models import OverviewSummary, RecentExperimentSummary
+from qrs.data.assets.market_watch import WatchMarket
+from qrs.data.query.data_operations import DataOperationsQuery
+from qrs.data.query.market_watch import MarketWatchQuery
+from qrs.experiment.definition.index import EXPERIMENT_LIST_VERSION
+from qrs.factor.definition.registry import list_factors
+from qrs.io import file_identity
+from qrs.strategy.definition.registry import list_strategies
+
+
+def _brief(text: str) -> str:
+    """只取定义首段用于列表，完整解释保留在所属详情页。"""
+    return text.strip().split("\n\n", 1)[0][:100]
+
+
+def _experiment(row: dict[str, Any]) -> dict[str, Any]:
+    """使用目录选中的同一方案，保留缺失及非代表性方案提示。"""
+    chosen = row.get("representative_variant") or row.get("browser_variant")
+    metrics = (chosen or {}).get("metrics") or {}
+    engine = row["selected_engine"]
+    symbols = row.get("symbols", [])
+    scope = (
+        " / ".join(symbols)
+        if row.get("symbol_count") and row["symbol_count"] <= len(symbols)
+        else f"{row['symbol_count']} 标的"
+        if row.get("symbol_count") is not None
+        else "范围未记录"
+    )
+    notes = list(row.get("compatibility_warnings", []))
+    if row.get("research_preview_error"):
+        notes.append(row["research_preview_error"])
+    if row.get("integrity_error"):
+        notes.append(row["integrity_error"])
+    if row.get("selection_status") in {"browser_default", "manual_required"}:
+        notes.append("展示浏览方案，尚未选定代表方案")
+    return {
+        **{key: row[key] for key in RecentExperimentSummary.model_fields},
+        "hypothesis": _brief(row["hypothesis"]),
+        "engine": engine,
+        "scope": scope,
+        **{
+            key: metrics.get(key)
+            for key in ("total_return", "max_ddpercent", "sharpe_ratio")
+        },
+        "research_targets": row.get("research_targets", []),
+        "research_preview": row.get("research_preview", [])[:1],
+        "result_note": "；".join(notes) or None,
+    }
+
+
+class OverviewQuery:
+    """组合现有只读查询，提供首页一次请求所需全部摘要。"""
+
+    def overview(self, recent_limit: int = 8) -> dict[str, Any]:
+        """严格读取真实索引与发布事实，不加载实验详情和行情明细。"""
+        if not 1 <= recent_limit <= 20:
+            raise ValueError("recent_limit 必须位于 1 到 20")
+        sessions = {
+            market: MarketWatchQuery(
+                self.settings, market, registry=self.registry
+            ).sessions(include_pipeline=False)
+            for market in WatchMarket
+        }
+        jobs = DataOperationsQuery(self.settings, self.registry).jobs(sessions=sessions)
+        (
+            strategies,
+            definitions,
+            factor_progress,
+            experiments,
+            experiment_counts,
+            dataset_counts,
+        ) = self._overview_index(recent_limit)
+        deployments = self.deployment_query.summaries()
+        deployment_counts = Counter(item["strategy_id"] for item in deployments)
+        recent_jobs = sorted(
+            jobs,
+            key=lambda item: (item["updated_at"] or "", item["job_id"]),
+            reverse=True,
+        )[:20]
+        markets = [
+            {
+                "market": market.value,
+                **{
+                    key: row[key]
+                    for key in ("last_published_session", "target_session", "lagging")
+                },
+            }
+            for market, row in sessions.items()
+        ]
+        from qrs.ops.query import ops_alerts
+
+        alerts = ops_alerts(self.settings)
+        deployment_rows = []
+        for item in deployments:
+            state = item["status"]
+            issues = state["health"]["active_issues"]
+            target = "/deployments/" + quote(item["deployment_id"], safe="")
+            for issue in issues:
+                alerts.append(
+                    {
+                        "severity": "warning"
+                        if state["health"]["status"] in {"stale", "offline"}
+                        else "error",
+                        "source": "deployment:"
+                        + item["deployment_id"]
+                        + ":"
+                        + issue["source"],
+                        "title": item["name"],
+                        "detail": issue["message"],
+                        "target_path": target,
+                    }
+                )
+            notification = state["notification"]
+            if notification["status"] not in {"healthy", "inactive"} and not any(
+                issue["source"].startswith("notification") for issue in issues
+            ):
+                alerts.append(
+                    {
+                        "severity": "warning",
+                        "source": "notification:" + item["deployment_id"],
+                        "title": item["name"] + " · 报告投递",
+                        "detail": "报告投递状态：" + notification["status"],
+                        "target_path": target,
+                    }
+                )
+            deployment_rows.append(
+                {
+                    **{
+                        key: item[key]
+                        for key in (
+                            "deployment_id",
+                            "name",
+                            "environment",
+                            "strategy_id",
+                            "strategy_name",
+                            "lifecycle",
+                            "latest_equity",
+                            "change_percent",
+                            "return_verified",
+                            "currency",
+                            "latest_fact_at",
+                        )
+                    },
+                    "execution_gate": state["execution_gate"]["state"],
+                    "health": state["health"]["status"],
+                    "first_issue": issues[0]["message"] if issues else None,
+                }
+            )
+        market_labels = {"cn": "A 股", "us": "美股", "commodities": "大宗商品"}
+        for item in markets:
+            if item["lagging"]:
+                alerts.append(
+                    {
+                        "severity": "warning",
+                        "source": "market_watch:" + item["market"],
+                        "title": market_labels[item["market"]] + "看盘滞后",
+                        "detail": (
+                            f"最近发布 {item['last_published_session'] or '缺失'}；"
+                            f"目标 {item['target_session']}"
+                        ),
+                        "target_path": "/market-watch?market=" + item["market"],
+                    }
+                )
+        for job in recent_jobs:
+            if job["phase"] == "failed":
+                error = job["last_error"]
+                alerts.append(
+                    {
+                        "severity": "error",
+                        "source": "data_job:" + job["job_id"],
+                        "title": job["label"] + " · " + job["dataset_id"],
+                        "detail": error["message"][:400]
+                        + ("…" if len(error["message"]) > 400 else "")
+                        if error
+                        else "数据作业失败，未记录错误详情",
+                        "target_path": "/data",
+                    }
+                )
+        alerts.sort(key=lambda item: item["severity"] != "error")
+        recent_experiments = sorted(
+            [*experiments["backtest"], *experiments["research"]],
+            key=lambda item: (item["created_at"], item["experiment_id"]),
+            reverse=True,
+        )[:recent_limit]
+        return OverviewSummary.model_validate(
+            {
+                "strategy_count": len(strategies),
+                "experiment_count": sum(experiment_counts.values()),
+                "dataset_count": dataset_counts["versions"],
+                "generated_at": datetime.now(UTC).isoformat(),
+                "counts": {
+                    "strategies": len(strategies),
+                    "factors": len(definitions),
+                    "backtest_experiments": experiment_counts.get("backtest", 0),
+                    "factor_experiments": experiment_counts.get("research", 0),
+                    "paper_deployments": sum(
+                        item["environment"] == "paper" for item in deployments
+                    ),
+                    "live_deployments": sum(
+                        item["environment"] == "live" for item in deployments
+                    ),
+                    "deployment_issues": sum(
+                        item["health"] != "ok" for item in deployment_rows
+                    ),
+                    "datasets": dataset_counts["datasets"],
+                    "dataset_versions": dataset_counts["versions"],
+                    "audited_datasets": dataset_counts["audited"],
+                },
+                "alerts": alerts,
+                "deployments": deployment_rows,
+                "recent_strategies": [
+                    {
+                        **{
+                            key: value
+                            for key, value in item.model_dump().items()
+                            if key
+                            in {
+                                "strategy_id",
+                                "name",
+                                "description",
+                                "strategy_functional_kind",
+                                "experiment_count",
+                                "last_experiment_at",
+                                "backtest_engines",
+                            }
+                        },
+                        "description": _brief(item.description),
+                        "deployment_count": deployment_counts[item.strategy_id],
+                    }
+                    for item in sorted(
+                        strategies,
+                        key=lambda item: (
+                            item.last_experiment_at or "",
+                            item.strategy_id,
+                        ),
+                        reverse=True,
+                    )[:6]
+                ],
+                "recent_experiments": [
+                    {key: item[key] for key in RecentExperimentSummary.model_fields}
+                    for item in recent_experiments
+                ],
+                "recent_backtest_experiments": experiments["backtest"],
+                "recent_factor_experiments": experiments["research"],
+                "recent_factors": [
+                    {
+                        "factor_id": item.factor_id,
+                        "name": item.name,
+                        "description": _brief(item.description),
+                        "primary_kind": item.primary_kind,
+                        "themes": item.tags.theme,
+                        "research_count": factor_progress.get(item.factor_id, {}).get(
+                            "research_count", 0
+                        ),
+                        "latest_research_at": factor_progress.get(
+                            item.factor_id, {}
+                        ).get("latest_research_at"),
+                    }
+                    for item in sorted(
+                        definitions,
+                        key=lambda item: (
+                            factor_progress.get(item.factor_id, {}).get(
+                                "latest_research_at"
+                            )
+                            or "",
+                            item.factor_id,
+                        ),
+                        reverse=True,
+                    )[:6]
+                ],
+                "infrastructure": {
+                    "markets": markets,
+                    "data_jobs": {
+                        "total": len(recent_jobs),
+                        "succeeded": sum(
+                            item["phase"] == "idle" for item in recent_jobs
+                        ),
+                        "failed": sum(
+                            item["phase"] == "failed" for item in recent_jobs
+                        ),
+                    },
+                },
+            }
+        ).model_dump(mode="json")
+
+    def _overview_index(self, recent_limit: int) -> tuple:
+        """按数据库及定义身份缓存研究摘要，事实变更或读取错误立即使缓存失效。"""
+        paths = [self.settings.registry_path]
+        wal = self.settings.registry_path.with_name(
+            self.settings.registry_path.name + "-wal"
+        )
+        if wal.exists():
+            paths.append(wal)
+        identity = (
+            tuple(file_identity(path) for path in paths),
+            tuple(id(item) for item in list_strategies()),
+            recent_limit,
+        )
+        cached = getattr(self, "_overview_index_cache", None)
+        if cached is not None and cached[0] == identity:
+            return cached[1]
+        strategies = self._strategy_summaries()
+        strategy_ids = {item.strategy_id for item in strategies}
+        definitions = list_factors()
+        factor_progress = self.registry.factor_progress()
+        experiments = {}
+        for mode in ("backtest", "research"):
+            rows = self.registry._rows(
+                "SELECT experiment_id,strategy_id,mode,status,list_json,list_version "
+                "FROM experiments WHERE mode=? "
+                "ORDER BY created_at DESC,experiment_id DESC LIMIT ?",
+                (mode, recent_limit),
+            )
+            if any(
+                row["list_version"] != EXPERIMENT_LIST_VERSION or not row["list_json"]
+                for row in rows
+            ):
+                raise RuntimeError("首页实验列表投影缺失或过期")
+            experiments[mode] = []
+            for row in rows:
+                payload = json.loads(row["list_json"])
+                if any(
+                    payload[key] != row[key]
+                    for key in ("experiment_id", "strategy_id", "mode", "status")
+                ):
+                    raise ValueError("首页实验列表投影与索引身份不一致")
+                item = _experiment(payload)
+                if (
+                    row["strategy_id"] is not None
+                    and row["strategy_id"] not in strategy_ids
+                ):
+                    item["result_note"] = "策略定义缺失：" + row["strategy_id"]
+                experiments[mode].append(item)
+        recent_ids = [
+            item["experiment_id"] for items in experiments.values() for item in items
+        ]
+        targets: dict[str, list[str]] = {}
+        if recent_ids:
+            links = self.registry._rows(
+                "SELECT DISTINCT experiment_id,factor_id FROM factor_instances "
+                f"WHERE experiment_id IN ({','.join('?' for _ in recent_ids)}) "
+                "ORDER BY factor_id",
+                tuple(recent_ids),
+            )
+            for link in links:
+                targets.setdefault(link["experiment_id"], []).append(link["factor_id"])
+        for item in experiments["research"]:
+            item["research_targets"] = targets.get(item["experiment_id"], [])
+        experiment_counts = {
+            row["mode"]: row["n"]
+            for row in self.registry._rows(
+                "SELECT mode,COUNT(*) n FROM experiments GROUP BY mode"
+            )
+        }
+        dataset_counts = self.registry._rows(
+            "SELECT COUNT(*) versions,"
+            "COUNT(DISTINCT source_id || ':' || dataset_id) datasets,"
+            "COUNT(DISTINCT CASE WHEN status='passed' "
+            "THEN source_id || ':' || dataset_id END) audited "
+            "FROM datasets"
+        )[0]
+        result = (
+            strategies,
+            definitions,
+            factor_progress,
+            experiments,
+            experiment_counts,
+            dataset_counts,
+        )
+        if tuple(file_identity(path) for path in paths) == identity[0]:
+            self._overview_index_cache = (identity, result)
+        return result

@@ -1,0 +1,316 @@
+"""逐项核对模拟成交金额、委托状态、进程重启和权威流水恒等式。"""
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+import yaml
+from _stage4_fixtures import registered_manifest, symbol_spec
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from qrs.brokers.adapters.simulated.broker import PaperSimBroker
+from qrs.brokers.contracts import BrokerOrderRequest, BrokerQuote
+from qrs.deployment.controls.kill_switch import deployment_kill_switch
+from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+
+
+def test_paper_full_lifecycle_and_recovery(tmp_path):
+    """部分市价成交、限价保护、手续费滑点和重启状态逐项核对。"""
+    parameters = dict(
+        database=tmp_path / "paper.db",
+        symbols={"TEST": symbol_spec()},
+        initial_cash="1000",
+        commission_bps="10",
+        slippage_bps="10",
+    )
+    broker = PaperSimBroker(**parameters)
+    broker.connect()
+    now = datetime.now(UTC)
+    broker.process_quote(
+        BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=now, available_volume=2)
+    )
+    request = BrokerOrderRequest(
+        client_order_id="buy-1",
+        symbol="TEST",
+        side="buy",
+        quantity=3,
+        order_type="market",
+    )
+    order = broker.submit_order(request)
+    assert order.state == "partially_filled" and order.filled_quantity == 2
+    assert order.average_price == Decimal("100.1")
+    assert broker.account_snapshot().cash == Decimal("799.5998")
+    assert broker.submit_order(request) == order
+    broker.disconnect()
+    broker = PaperSimBroker(**parameters)
+    broker.connect()
+    assert broker.open_orders()[0] == order
+    broker.process_quote(
+        BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=now, available_volume=2)
+    )
+    assert broker.positions()[0].quantity == 2
+    broker.process_quote(
+        BrokerQuote(
+            symbol="TEST",
+            bid=99,
+            ask=100,
+            observed_at=now + timedelta(seconds=1),
+            available_volume=1,
+        )
+    )
+    assert broker.open_orders() == []
+    assert broker.positions()[0].quantity == 3
+    assert broker.account_snapshot().cash == Decimal("699.3997")
+    assert broker.account_snapshot().equity == Decimal("996.3997")
+    limit = BrokerOrderRequest(
+        client_order_id="sell-1",
+        symbol="TEST",
+        side="sell",
+        quantity=1,
+        order_type="limit",
+        limit_price="110",
+    )
+    assert broker.submit_order(limit).state == "open"
+    broker.process_quote(
+        BrokerQuote(
+            symbol="TEST", bid=111, ask=112, observed_at=now + timedelta(seconds=2)
+        )
+    )
+    assert broker.positions()[0].quantity == 2
+    assert broker.account_snapshot().cash == Decimal("810.177811")
+    entries = broker.fetch_statement_entries(now, now + timedelta(seconds=3))
+    assert len(entries) == 3
+    assert sum(r.cash_amount for r in entries) + 1000 == broker.account_snapshot().cash
+    assert sum(r.quantity for r in entries) == 2
+    assert entries[-1].price == Decimal("110.889")
+    broker.save_daily_snapshot()
+    with sqlite3.connect(parameters["database"]) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert db.execute("SELECT count(*) FROM paper_fills").fetchone()[0] == 3
+        assert (
+            db.execute("SELECT count(*) FROM paper_daily_snapshots").fetchone()[0] == 1
+        )
+    with pytest.raises(ValueError, match="配置不符"):
+        PaperSimBroker(**{**parameters, "initial_cash": "999"})
+
+
+def test_paper_cancel_insufficient_funds_and_identity(tmp_path):
+    """撤单保留历史；不可成交和身份冲突不改变现金。"""
+    broker = PaperSimBroker(
+        tmp_path / "paper.db", {"TEST": symbol_spec()}, initial_cash="100"
+    )
+    broker.connect()
+    broker.process_quote(
+        BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=datetime.now(UTC))
+    )
+    order = BrokerOrderRequest(
+        client_order_id="limit",
+        symbol="TEST",
+        side="buy",
+        quantity=1,
+        order_type="limit",
+        limit_price=90,
+    )
+    result = broker.submit_order(order)
+    broker.cancel_order(result.order_id)
+    assert broker.open_orders() == []
+    with pytest.raises(ValueError, match="内容不符"):
+        broker.submit_order(order.model_copy(update={"limit_price": Decimal(80)}))
+    assert (
+        broker.submit_order(
+            BrokerOrderRequest(
+                client_order_id="short",
+                symbol="TEST",
+                side="sell",
+                quantity=1,
+                order_type="market",
+            )
+        ).state
+        == "rejected"
+    )
+    assert broker.account_snapshot().cash == 100
+
+
+def test_zero_account_deployment_session_restart_and_halt(tmp_path):
+    """正式部署登记、通用风控、持久停单及模拟成交可在零外部密钥下贯通。"""
+    settings, manifest = registered_manifest(tmp_path)
+    session = BrokerDeploymentSession(settings, manifest)
+    session.connect()
+    session.arm(confirm=True)
+    session.broker.process_quote(
+        BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=datetime.now(UTC))
+    )
+    request = BrokerOrderRequest(
+        client_order_id="session-buy",
+        symbol="TEST",
+        side="buy",
+        quantity=1,
+        order_type="market",
+    )
+    assert session.submit_order(request).state == "filled"
+    deployment_kill_switch(settings, manifest.deployment_id).halt(
+        "人工停单", operator="test"
+    )
+    with pytest.raises(PermissionError, match="kill_switch_halted"):
+        session.submit_order(request.model_copy(update={"client_order_id": "blocked"}))
+    session.disconnect()
+    restored = BrokerDeploymentSession(settings, manifest)
+    restored.connect()
+    assert restored.broker.positions()[0].quantity == 1
+    assert not restored.armed
+    with pytest.raises(PermissionError):
+        restored.arm(confirm=True)
+    switch = deployment_kill_switch(settings, manifest.deployment_id)
+    switch.resume(confirm=True, operator="test")
+    restored.arm(confirm=True)
+    report = restored.observe(
+        statement_start=datetime.now(UTC) - timedelta(minutes=1),
+        statement_end=datetime.now(UTC) + timedelta(minutes=1),
+    )
+    assert report["account"]["cash"] == "900"
+
+
+def test_unknown_submission_survives_restart_without_resend(tmp_path, monkeypatch):
+    """模拟券商已成交但回包丢失；重启后不能用同一客户身份再次发送。"""
+    settings, manifest = registered_manifest(tmp_path)
+    session = BrokerDeploymentSession(settings, manifest)
+    session.connect()
+    session.arm(confirm=True)
+    session.broker.process_quote(
+        BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=datetime.now(UTC))
+    )
+    original = session.broker.submit_order
+
+    def lost_reply(request):
+        """写入真实模拟成交后抛出连接超时。"""
+        original(request)
+        raise TimeoutError("reply_lost")
+
+    monkeypatch.setattr(session.broker, "submit_order", lost_reply)
+    request = BrokerOrderRequest(
+        client_order_id="lost",
+        symbol="TEST",
+        side="buy",
+        quantity=1,
+        order_type="market",
+    )
+    with pytest.raises(TimeoutError):
+        session.submit_order(request)
+    assert session.kill_switch.status().state == "halted"
+    restored = BrokerDeploymentSession(settings, manifest)
+    restored.connect()
+    assert restored.broker.positions()[0].quantity == 1
+    with pytest.raises(PermissionError, match="outcome_unknown"):
+        restored.submit_order(request)
+    assert restored.broker.account_snapshot().cash == 900
+
+
+def test_day_orders_expire_and_gtc_orders_remain(tmp_path):
+    """交易日推进后 DAY 委托到期，GTC 委托仍可成交。"""
+    from qrs.data.instruments.clock import SimulationClock
+
+    now = datetime(2026, 1, 2, 12, tzinfo=UTC)
+    broker = PaperSimBroker(
+        tmp_path / "paper.db", {"TEST": symbol_spec()}, clock=SimulationClock(now)
+    )
+    broker.connect()
+    broker.process_quote(BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=now))
+    request = BrokerOrderRequest(
+        client_order_id="day",
+        symbol="TEST",
+        side="buy",
+        quantity=1,
+        order_type="limit",
+        limit_price=90,
+    )
+    day = broker.submit_order(request)
+    gtc = broker.submit_order(
+        request.model_copy(update={"client_order_id": "gtc", "time_in_force": "gtc"})
+    )
+    broker.clock.advance(now + timedelta(days=1))
+    broker.process_quote(
+        BrokerQuote(symbol="TEST", bid=89, ask=90, observed_at=now + timedelta(days=1))
+    )
+    assert broker.open_orders() == []
+    assert broker.submit_order(request).order_id == day.order_id
+    assert broker.submit_order(request).state == "canceled"
+    assert (
+        broker.submit_order(
+            request.model_copy(
+                update={"client_order_id": "gtc", "time_in_force": "gtc"}
+            )
+        ).order_id
+        == gtc.order_id
+    )
+    assert broker.positions()[0].quantity == 1
+
+
+def test_paper_manifest_reaches_existing_web_queries(tmp_path, monkeypatch):
+    """从真实账户期初登记，经成交、历史发布到现有网页接口核对同一资金事实。"""
+    from qrs.api.app import create_app
+    from qrs.cli.app import app
+    from qrs.config import get_settings
+    from qrs.deployment.definition.deployment_registry import Deployments
+    from qrs.deployment.definition.manifest import load_deployment_manifest
+    from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
+
+    _, template = registered_manifest(tmp_path / "template")
+    raw = template.model_dump(mode="json")
+    raw["broker"]["parameters"]["database"] = str(tmp_path / "web-paper.db")
+    path = tmp_path / "deployment.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    monkeypatch.setenv("QRS_STORAGE_ROOT", str(tmp_path / "web-storage"))
+    runner = CliRunner()
+    registered = runner.invoke(
+        app, ["deployment", "register-manifest", str(path), "--name", "网页模拟验收"]
+    )
+    assert registered.exit_code == 0, registered.output
+    settings = get_settings()
+    manifest = load_deployment_manifest(path)
+    registry = Deployments(settings)
+    registry.transition(manifest.deployment_id, "active", "隔离网页验收")
+    session = BrokerDeploymentSession(settings, manifest)
+    session.connect()
+    session.arm(confirm=True)
+    now = datetime.now(UTC)
+    session.broker.process_quote(
+        BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=now)
+    )
+    session.submit_order(
+        BrokerOrderRequest(
+            client_order_id="web-fill",
+            symbol="TEST",
+            side="buy",
+            quantity=1,
+            order_type="market",
+        )
+    )
+    session.observe(
+        statement_start=now - timedelta(seconds=1),
+        statement_end=datetime.now(UTC) + timedelta(seconds=1),
+        publish=True,
+    )
+    history = DeploymentHistoryQuery(settings)
+    assert len(history.snapshots(manifest.deployment_id)) >= 2
+    assert history.status(manifest.deployment_id)["execution_gate"]["state"] == "armed"
+    view = history.view(manifest.deployment_id, include_report=True)
+    assert view.report is not None
+    assert view.account["cash"] == 900 and view.account["equity"] == 999
+    assert view.positions[0]["instrument_id"] == "TEST"
+    assert view.positions[0]["market_value"] == 99
+    assert len(view.executions) == 1
+    performance = history.performance(manifest.deployment_id)
+    assert performance["initial_equity"] == 1000 and performance["equity"] == 999
+    client = TestClient(create_app(settings))
+    result = client.get(f"/api/deployments/{manifest.deployment_id}")
+    assert result.status_code == 200, result.text
+    assert result.json()["account"]["cash"] == 900
+    deployment_kill_switch(settings, manifest.deployment_id).halt(
+        "网页停单", operator="test"
+    )
+    assert (
+        history.status(manifest.deployment_id)["execution_gate"]["state"] == "disarmed"
+    )
+    session.disconnect()

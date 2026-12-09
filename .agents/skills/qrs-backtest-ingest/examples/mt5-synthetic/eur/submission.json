@@ -1,0 +1,11 @@
+{
+  "run": {
+    "run_id": "9001001"
+  },
+  "config": {
+    "inputs": [
+      "Lookback=20",
+      "UseFilter=true"
+    ]
+  }
+}

@@ -1,0 +1,285 @@
+"""校验标准数据源批次的口径、主键、真实价格、交易日历与可用时间。
+
+日线要求每个证券自身首末区间完整；分钟线保留无成交分钟的空缺，逐条核对
+交易日与会话时段。获取时刻不替代历史发布时间，同键重采保留首次可用时刻。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+import exchange_calendars as xcals
+import numpy as np
+import pandas as pd
+
+from qrs.data.assets.feeds import DataFeedDefinition
+
+
+def validate_batch(
+    definition: DataFeedDefinition,
+    frame: pd.DataFrame,
+    contract: dict,
+    *,
+    now: datetime | None = None,
+    preserve_daily_gaps: bool = False,
+) -> pd.DataFrame:
+    """严格检查整批数据，返回确定排序的新表，任何错误均阻止发布。"""
+    if contract != definition.contract():
+        raise ValueError(
+            "FEED_CONTRACT_MISMATCH：供应商、主题、频率或时间与价格口径不一致"
+        )
+    required = {*definition.key_columns, "available_at"}
+    if frame.empty or not required.issubset(frame.columns):
+        raise ValueError(
+            "FEED_INVALID_BATCH：空批次或缺少字段 "
+            f"{sorted(required - set(frame.columns))}"
+        )
+    from qrs.data.assets.canonical_schema import coerce_ohlcv_frame
+
+    result = coerce_ohlcv_frame(frame, definition)
+    if result[list(required)].isna().any().any():
+        raise ValueError("FEED_INVALID_BATCH：主键与可用时间不能为空")
+    result["symbol"] = result["symbol"].astype(str)
+    if result.symbol.str.strip().eq("").any():
+        raise ValueError("FEED_INVALID_BATCH：证券或主体身份不能为空")
+    for field in ("timestamp", "available_at"):
+        values = result[field]
+        if any(pd.Timestamp(value).tzinfo is None for value in values):
+            raise ValueError(f"FEED_INVALID_TIME：{field} 必须含时区")
+        result[field] = pd.to_datetime(values, utc=True, errors="raise")
+    clock = pd.Timestamp(now or datetime.now(UTC))
+    if (result.timestamp > clock).any() or (result.available_at > clock).any():
+        raise ValueError("FEED_FUTURE_TIME：观察时刻或可用时刻晚于当前时间")
+    if (result.available_at < result.timestamp).any():
+        raise ValueError("FEED_INVALID_TIME：可用时刻早于观察时刻")
+    if "currency" in result and definition.currency != "per_record":
+        if (
+            result.currency.isna().any()
+            or not result.currency.eq(definition.currency).all()
+        ):
+            raise ValueError("FEED_CONTRACT_MISMATCH：记录币种与标准源定义不一致")
+    if definition.currency == "per_record" and definition.data_kind in {
+        "equity_bars",
+        "commodity_bars",
+        "benchmark_series",
+    }:
+        if "currency" not in result or result.currency.isna().any():
+            raise ValueError("FEED_CONTRACT_MISMATCH：跨币种行情必须逐证券声明币种")
+    if "bar_end" in result:
+        end = pd.to_datetime(result.bar_end, utc=True, errors="raise")
+        if (
+            end.isna().any()
+            or (end <= result.timestamp).any()
+            or (end > result.available_at).any()
+        ):
+            raise ValueError("FEED_INVALID_TIME：行情终点或完整可用时刻不一致")
+    if result.duplicated(list(definition.key_columns)).any():
+        raise ValueError("FEED_DUPLICATE_KEY：同一批次的事实主键重复")
+    if definition.data_kind in {"equity_bars", "commodity_bars"}:
+        _validate_prices(result)
+    elif definition.data_kind == "benchmark_series":
+        if "adjclose" not in result:
+            raise ValueError("FEED_INVALID_PRICE：核心基准缺少复权收盘价")
+        values = result[["close", "adjclose"]].apply(pd.to_numeric, errors="raise")
+        if not np.isfinite(values).all().all() or values.le(0).any().any():
+            raise ValueError("FEED_INVALID_PRICE：核心基准复权收盘价无效")
+    _validate_calendar(definition, result, preserve_daily_gaps=preserve_daily_gaps)
+    return result.sort_values(list(definition.key_columns)).reset_index(drop=True)
+
+
+def _validate_prices(frame: pd.DataFrame) -> None:
+    """价格必须有限且开收在最高最低之间，成交量不得为负。"""
+    required = ["open", "high", "low", "close", "volume"]
+    if not set(required).issubset(frame.columns):
+        raise ValueError("FEED_INVALID_PRICE：行情缺少开高低收或成交量")
+    values = frame[required].apply(pd.to_numeric, errors="raise")
+    bad = (
+        ~np.isfinite(values).all(axis=1)
+        | values[["open", "high", "low", "close"]].le(0).any(axis=1)
+        | values.volume.lt(0)
+        | values.high.lt(values[["open", "close", "low"]].max(axis=1))
+        | values.low.gt(values[["open", "close", "high"]].min(axis=1))
+    )
+    if bad.any():
+        first = frame.loc[bad, ["symbol", "timestamp"]].iloc[0]
+        raise ValueError(
+            f"FEED_INVALID_PRICE：{first.symbol} {first.timestamp.date()} "
+            "开高低收关系或数值无效"
+        )
+
+
+def _validate_calendar(
+    definition: DataFeedDefinition,
+    frame: pd.DataFrame,
+    *,
+    preserve_daily_gaps: bool = False,
+) -> list[dict]:
+    """按证券日历检查日线连续性和分钟会话，不填充任何缺失分钟。"""
+    if definition.frequency not in {"1d", "1m", "10m"}:
+        return []
+    gaps = []
+    calendars = {}
+    for symbol, group in frame.groupby("symbol", sort=False):
+        calendar_name = definition.calendar
+        timezone = definition.timezone
+        if calendar_name == "per_record":
+            if "calendar" not in group or "timezone" not in group:
+                raise ValueError(
+                    "FEED_INVALID_CALENDAR：跨市场批次必须逐证券声明日历和时区"
+                )
+            if group.calendar.nunique() != 1 or group.timezone.nunique() != 1:
+                raise ValueError("FEED_INVALID_CALENDAR：同一证券的日历身份发生变化")
+            calendar_name, timezone = group.calendar.iloc[0], group.timezone.iloc[0]
+        days = (
+            pd.DatetimeIndex(group.timestamp)
+            .tz_convert(timezone)
+            .tz_localize(None)
+            .normalize()
+        )
+        if calendar_name == "24/7":
+            expected = pd.date_range(days.min(), days.max(), freq="D")
+        else:
+            key = (calendar_name, timezone)
+            if key not in calendars:
+                bounds = (
+                    pd.DatetimeIndex([frame.timestamp.min(), frame.timestamp.max()])
+                    .tz_convert(timezone)
+                    .tz_localize(None)
+                )
+                calendars[key] = xcals.get_calendar(
+                    calendar_name,
+                    start=bounds.min().normalize() - pd.Timedelta(days=7),
+                    end=bounds.max().normalize() + pd.Timedelta(days=7),
+                )
+            calendar = calendars[key]
+            expected = calendar.sessions_in_range(days.min(), days.max()).tz_localize(
+                None
+            )
+        observed = set(days)
+        if "calendar_exclusions" in group:
+            if group.calendar_exclusions.nunique() != 1:
+                raise ValueError("FEED_INVALID_CALENDAR：同证券休市声明不一致")
+            expected = expected.difference(
+                pd.DatetimeIndex(json.loads(group.calendar_exclusions.iloc[0]))
+            )
+        if observed - set(expected):
+            raise ValueError(f"FEED_INVALID_CALENDAR：{symbol} 含非交易日")
+        if definition.frequency == "1d" and set(expected) - observed:
+            missing = sorted(str(day.date()) for day in set(expected) - observed)
+            if not preserve_daily_gaps:
+                raise ValueError(
+                    f"FEED_MISSING_SESSIONS：{symbol} 首末交易日之间缺少 "
+                    f"{len(missing)} 日"
+                )
+            gaps.append({"symbol": str(symbol), "missing_sessions": missing})
+        if definition.frequency == "1m":
+            local = group.timestamp.dt.tz_convert(timezone)
+            minutes = local.dt.hour * 60 + local.dt.minute
+            if (
+                group.timestamp.dt.second.ne(0)
+                | group.timestamp.dt.microsecond.ne(0)
+                | group.timestamp.dt.nanosecond.ne(0)
+            ).any():
+                raise ValueError("FEED_INVALID_CALENDAR：分钟时间戳未对齐分钟")
+            if definition.provider == "alpaca" and (~minutes.between(240, 1199)).any():
+                raise ValueError(
+                    "FEED_INVALID_CALENDAR：Alpaca 美股分钟超出盘前、常规及盘后会话"
+                )
+        if definition.frequency == "10m":
+            from .bar_grid import intraday_bar_ends
+
+            if calendar_name == "24/7" or "bar_end" not in group:
+                raise ValueError("10分钟源要求交易所日历与完整bar_end")
+            ends = intraday_bar_ends(calendar, expected)
+            actual = pd.DatetimeIndex(group.bar_end)
+            if (
+                not actual.isin(ends).all()
+                or not (
+                    actual - pd.DatetimeIndex(group.timestamp)
+                    == pd.Timedelta(minutes=10)
+                ).all()
+            ):
+                raise ValueError("10分钟bar未对齐完整交易时段，或跨越午休和收盘")
+    return gaps
+
+
+def daily_calendar_gaps(
+    definition: DataFeedDefinition, frame: pd.DataFrame
+) -> list[dict]:
+    """列出真实证券首末记录之间的缺日，不推定停牌、不补价格或扩大上市范围。"""
+    return _validate_calendar(definition, frame, preserve_daily_gaps=True)
+
+
+def partition_ranges(definition: DataFeedDefinition, frame: pd.DataFrame) -> dict:
+    """保存每个证券的分区边界，使跨年缺日校验无需重复读取旧分区。"""
+    result = {}
+    for symbol, group in frame.groupby("symbol", sort=False):
+        calendar = (
+            group.calendar.iloc[0]
+            if definition.calendar == "per_record"
+            else definition.calendar
+        )
+        zone = (
+            group.timezone.iloc[0]
+            if definition.calendar == "per_record"
+            else definition.timezone
+        )
+        days = group.timestamp.dt.tz_convert(zone).dt.date
+        result[symbol] = {
+            "first": str(days.min()),
+            "last": str(days.max()),
+            "calendar": calendar,
+            "timezone": zone,
+            "excluded": json.loads(group.calendar_exclusions.iloc[0])
+            if "calendar_exclusions" in group
+            else [],
+        }
+    return result
+
+
+def validate_partition_boundaries(
+    definition: DataFeedDefinition,
+    entries: list[dict],
+    *,
+    preserve_daily_gaps: bool = False,
+) -> list[dict]:
+    """跨年新增日期仍须连续，阻止把缺失的交易日藏在两个合法分区之间。"""
+    if definition.frequency != "1d":
+        return []
+    gaps = []
+    ranges = {}
+    for entry in entries:
+        for symbol, item in entry.get("symbol_ranges", {}).items():
+            ranges.setdefault(symbol, []).append(item)
+    for symbol, items in ranges.items():
+        items.sort(key=lambda item: item["first"])
+        for before, after in zip(items, items[1:], strict=False):
+            if (before["calendar"], before["timezone"]) != (
+                after["calendar"],
+                after["timezone"],
+            ):
+                raise ValueError("FEED_CONTRACT_MISMATCH：证券日历或时区身份变化")
+            if before["calendar"] == "24/7":
+                expected = pd.date_range(before["last"], after["first"], freq="D")
+            else:
+                calendar = xcals.get_calendar(
+                    before["calendar"],
+                    start=pd.Timestamp(before["last"]) - pd.Timedelta(days=7),
+                    end=pd.Timestamp(after["first"]) + pd.Timedelta(days=7),
+                )
+                expected = calendar.sessions_in_range(before["last"], after["first"])
+            excluded = set(before.get("excluded", [])) | set(after.get("excluded", []))
+            expected = [day for day in expected if str(day.date()) not in excluded]
+            if len(expected) != 2:
+                if not preserve_daily_gaps or len(expected) < 2:
+                    raise ValueError(
+                        f"FEED_MISSING_SESSIONS：{symbol} 跨分区交易日不连续"
+                    )
+                gaps.append(
+                    {
+                        "symbol": str(symbol),
+                        "missing_sessions": [str(day.date()) for day in expected[1:-1]],
+                    }
+                )
+    return gaps

@@ -1,0 +1,880 @@
+"""零账户本地模拟券商；每次撮合在 SQLite WAL 事务内提交现金、仓位及流水。
+
+支持多空现金与净额保证金账户。报价可由 DataFeed 回放或回调注入，报价时间和流动性
+预算持久化，进程重启与重复报价不会重复成交。滑点受限价保护。
+"""
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from qrs.brokers.adapters.simulated.accounting import account_values, position_change
+from qrs.brokers.contracts import (
+    BrokerAccountSnapshot,
+    BrokerCapabilities,
+    BrokerFillRecord,
+    BrokerHealth,
+    BrokerOrderStatus,
+    BrokerPosition,
+    BrokerQuote,
+    BrokerStatementEntry,
+    BrokerSymbolSpec,
+    validate_interval,
+    validate_order,
+)
+from qrs.data.instruments.clock import SimulationClock, SystemClock, aware
+
+
+class PaperSimBroker:
+    """独立 SQLite 文件对应一个部署，全部金额使用 Decimal 计算。"""
+
+    adapter_id = "paper_sim"
+
+    def __init__(
+        self,
+        database: Path | str,
+        symbols: dict[str, BrokerSymbolSpec | dict],
+        initial_cash: Decimal | str = "100000",
+        currency: str = "USD",
+        commission_bps: Decimal | str = "0",
+        slippage_bps: Decimal | str = "0",
+        quote_source=None,
+        account_id: str = "paper_sim",
+        session_timezone: str = "UTC",
+        clock=None,
+        account_type: str = "equity_cash",
+        allow_short: bool = False,
+        short_collateral_rate: Decimal | str = "1.5",
+        borrow_rate: Decimal | str = "0",
+        financing_rate: Decimal | str = "0",
+        margin_schedule: dict[str, list[dict]] | None = None,
+        commission_schedule: list[dict] | None = None,
+    ):
+        """只初始化模拟账户；配置变化不能静默改变已存在账户。"""
+        self.clock = clock or SystemClock()
+        self.commission_schedule = commission_schedule or []
+        previous_fee_time = None
+        for entry in self.commission_schedule:
+            from datetime import datetime
+
+            moment = aware(datetime.fromisoformat(entry["effective_at"]))
+            rate = Decimal(str(entry["commission_bps"]))
+            if (
+                set(entry) != {"effective_at", "commission_bps"}
+                or not rate.is_finite()
+                or not 0 <= rate < 10000
+                or (previous_fee_time is not None and moment <= previous_fee_time)
+            ):
+                raise ValueError("手续费时间表无效")
+            previous_fee_time = moment
+        self.margin_schedule = margin_schedule or {}
+        for entries in self.margin_schedule.values():
+            previous = None
+            for entry in entries:
+                from datetime import datetime
+
+                moment = aware(datetime.fromisoformat(entry["effective_at"]))
+                initial, maintenance = map(
+                    lambda key: Decimal(str(entry[key])),
+                    ("initial_margin_rate", "maintenance_margin_rate"),
+                )
+                if (
+                    set(entry)
+                    != {
+                        "effective_at",
+                        "initial_margin_rate",
+                        "maintenance_margin_rate",
+                    }
+                    or not initial.is_finite()
+                    or not maintenance.is_finite()
+                    or not 0 < maintenance <= initial <= 1
+                    or (previous is not None and moment <= previous)
+                ):
+                    raise ValueError("保证金时间表无效")
+                previous = moment
+
+        if type(allow_short) is not bool:
+            raise ValueError("allow_short 必须为显式布尔值")
+        self.account_type, self.allow_short = account_type, allow_short
+        if self.margin_schedule and account_type != "margin_netting":
+            raise ValueError("保证金时间表仅适用于 margin_netting")
+        self.short_collateral_rate = Decimal(str(short_collateral_rate))
+        self.borrow_rate, self.financing_rate = (
+            Decimal(str(borrow_rate)),
+            Decimal(str(financing_rate)),
+        )
+        if account_type not in {"equity_cash", "margin_netting"}:
+            raise ValueError("不支持的模拟账户类型")
+        if (
+            not self.short_collateral_rate.is_finite()
+            or self.short_collateral_rate < 1
+            or any(
+                not r.is_finite() or r < 0
+                for r in (self.borrow_rate, self.financing_rate)
+            )
+        ):
+            raise ValueError("抵押或融资费率无效")
+        self.database = Path(database)
+        self.symbols = {
+            k: BrokerSymbolSpec.model_validate(v) for k, v in symbols.items()
+        }
+        if set(self.margin_schedule) - set(self.symbols):
+            raise ValueError("保证金时间表包含未知标的")
+        self.currency, self.account_id = currency, account_id
+        self.commission_bps, self.slippage_bps = map(
+            lambda value: Decimal(str(value)), (commission_bps, slippage_bps)
+        )
+        cash = Decimal(str(initial_cash))
+        self.session_timezone = ZoneInfo(session_timezone)
+        if (
+            not cash.is_finite()
+            or cash <= 0
+            or any(
+                not v.is_finite() or v < 0 or v >= 10000
+                for v in (self.commission_bps, self.slippage_bps)
+            )
+        ):
+            raise ValueError("模拟资金和费用参数无效")
+        if not self.symbols or any(
+            k != s.symbol or s.currency != currency or s.account_mode != "netting"
+            for k, s in self.symbols.items()
+        ):
+            raise ValueError("模拟标的身份、币种或账户模式不符")
+        if account_type == "margin_netting" and any(
+            s.initial_margin_rate is None
+            or s.maintenance_margin_rate is None
+            or s.maintenance_margin_rate > s.initial_margin_rate
+            for s in self.symbols.values()
+        ):
+            raise ValueError("期货模拟必须明确初始和维持保证金率")
+        self.quote_source, self.connected = quote_source, False
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.executescript(
+                "CREATE TABLE IF NOT EXISTS paper_account (id INTEGER PRIMARY KEY, "
+                "cash TEXT NOT NULL, config TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS paper_positions (symbol TEXT PRIMARY KEY, "
+                "quantity TEXT NOT NULL, average TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS paper_orders (id TEXT PRIMARY KEY, "
+                "client_id TEXT UNIQUE NOT NULL, body TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS paper_fills "
+                "(id TEXT PRIMARY KEY, body TEXT);"
+                "CREATE TABLE IF NOT EXISTS paper_statements "
+                "(id TEXT PRIMARY KEY, body TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS paper_delistings "
+                "(symbol TEXT PRIMARY KEY, at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS paper_quotes (symbol TEXT PRIMARY KEY, "
+                "body TEXT NOT NULL, remaining TEXT);"
+                "CREATE TABLE IF NOT EXISTS paper_accounting_events "
+                "(id TEXT PRIMARY KEY, body TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS paper_daily_snapshots "
+                "(day TEXT PRIMARY KEY, body TEXT NOT NULL);"
+            )
+            config = json.dumps(
+                dict(
+                    margin_schedule=self.margin_schedule,
+                    commission_schedule=self.commission_schedule,
+                    account_type=account_type,
+                    allow_short=allow_short,
+                    short_collateral_rate=str(self.short_collateral_rate),
+                    borrow_rate=str(self.borrow_rate),
+                    financing_rate=str(self.financing_rate),
+                    initial_cash=str(cash),
+                    currency=currency,
+                    account_id=account_id,
+                    session_timezone=session_timezone,
+                    commission_bps=str(self.commission_bps),
+                    slippage_bps=str(self.slippage_bps),
+                    symbols={
+                        k: v.model_dump(mode="json") for k, v in self.symbols.items()
+                    },
+                ),
+                sort_keys=True,
+            )
+            row = db.execute("SELECT config FROM paper_account WHERE id=1").fetchone()
+            if row:
+                previous = json.loads(row[0])
+                previous["symbols"] = {
+                    key: BrokerSymbolSpec.model_validate(value).model_dump(mode="json")
+                    for key, value in previous["symbols"].items()
+                }
+                previous.setdefault("session_timezone", "UTC")
+                for key, value in dict(
+                    margin_schedule={},
+                    commission_schedule=[],
+                    account_type="equity_cash",
+                    allow_short=False,
+                    short_collateral_rate="1.5",
+                    borrow_rate="0",
+                    financing_rate="0",
+                ).items():
+                    previous.setdefault(key, value)
+                if previous != json.loads(config):
+                    raise ValueError("已存在模拟账户的配置不符")
+            db.execute(
+                "INSERT OR IGNORE INTO paper_account VALUES (1,?,?)",
+                (str(cash), config),
+            )
+
+    @contextmanager
+    def _db(self):
+        """串行写事务并确保连接关闭，异常自动回滚。"""
+        db = sqlite3.connect(self.database, timeout=30)
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def connect(self):
+        """启用本地模拟会话。"""
+        self.connected = True
+
+    def disconnect(self):
+        """关闭会话，持久状态继续保留。"""
+        self.connected = False
+
+    def health(self):
+        """报告本地会话连接状态。"""
+        return BrokerHealth(
+            healthy=self.connected,
+            state="connected" if self.connected else "disconnected",
+        )
+
+    def capabilities(self):
+        """现金账户支持市价、限价及小数数量。"""
+        return BrokerCapabilities(fractional=True, positions_scoped=True)
+
+    def current_commission_bps(self):
+        """按事件时钟读取冻结费率时间表。"""
+        from datetime import datetime
+
+        rate = self.commission_bps
+        for entry in self.commission_schedule:
+            if aware(datetime.fromisoformat(entry["effective_at"])) <= self.clock.now():
+                rate = Decimal(str(entry["commission_bps"]))
+        return rate
+
+    def symbol_spec(self, symbol):
+        """未知标的明确拒绝。"""
+        from datetime import datetime
+
+        spec = self.symbols[symbol]
+        for entry in self.margin_schedule.get(symbol, []):
+            if aware(datetime.fromisoformat(entry["effective_at"])) <= self.clock.now():
+                spec = spec.model_copy(
+                    update={
+                        key: Decimal(str(entry[key]))
+                        for key in ("initial_margin_rate", "maintenance_margin_rate")
+                    }
+                )
+        return spec
+
+    def latest_quote(self, symbol):
+        """回调返回真实报价；缺报价时不创造价格。"""
+        if self.quote_source is not None:
+            quote = BrokerQuote.model_validate(self.quote_source(symbol))
+            if quote.symbol != symbol:
+                raise ValueError("模拟报价回调标的身份不符")
+            self.process_quote(quote)
+        with self._db() as db:
+            row = db.execute(
+                "SELECT body FROM paper_quotes WHERE symbol=?", (symbol,)
+            ).fetchone()
+        if row is None:
+            raise ValueError(f"缺少模拟报价: {symbol}")
+        return BrokerQuote.model_validate_json(row[0])
+
+    def process_quote(self, quote: BrokerQuote):
+        """每条新报价只分配一次流动性，按委托入库顺序撮合。"""
+        self.symbol_spec(quote.symbol)
+        if (
+            isinstance(self.clock, SimulationClock)
+            and quote.observed_at > self.clock.now()
+        ):
+            raise ValueError("模拟报价尚不可见")
+        with self._db() as db:
+            row = db.execute(
+                "SELECT body FROM paper_quotes WHERE symbol=?", (quote.symbol,)
+            ).fetchone()
+            if row:
+                old = BrokerQuote.model_validate_json(row[0])
+                if quote.observed_at < old.observed_at:
+                    raise ValueError("模拟报价时间倒退")
+                if quote.observed_at == old.observed_at:
+                    if quote != old:
+                        raise ValueError("相同时刻报价发生冲突")
+                    return
+            db.execute(
+                "INSERT OR REPLACE INTO paper_quotes VALUES (?,?,?)",
+                (
+                    quote.symbol,
+                    quote.model_dump_json(),
+                    None
+                    if quote.available_volume is None
+                    else str(quote.available_volume),
+                ),
+            )
+            rows = db.execute("SELECT body FROM paper_orders ORDER BY rowid").fetchall()
+            for (body,) in rows:
+                order = BrokerOrderStatus.model_validate_json(body)
+                if order.request.symbol == quote.symbol and order.state in {
+                    "open",
+                    "partially_filled",
+                }:
+                    if (
+                        order.request.time_in_force == "day"
+                        and order.submitted_at is not None
+                        and order.submitted_at.astimezone(self.session_timezone).date()
+                        < quote.observed_at.astimezone(self.session_timezone).date()
+                    ):
+                        expired = order.model_copy(
+                            update={"state": "canceled", "broker_status": "expired"}
+                        )
+                        db.execute(
+                            "UPDATE paper_orders SET body=? WHERE id=?",
+                            (expired.model_dump_json(), order.order_id),
+                        )
+                        continue
+                    self._match(db, order, quote)
+
+    def submit_order(self, request):
+        """客户订单身份幂等；每次提交同步提交全部记账事实。"""
+        if not self.connected:
+            raise RuntimeError("模拟券商未连接")
+        validate_order(request, self.symbol_spec(request.symbol))
+        if request.position_id is not None:
+            raise ValueError("净额模拟账户不接受 position_id")
+        quote = self.latest_quote(request.symbol)
+        with self._db() as db:
+            row = db.execute(
+                "SELECT body FROM paper_orders WHERE client_id=?",
+                (request.client_order_id,),
+            ).fetchone()
+            if row:
+                existing = BrokerOrderStatus.model_validate_json(row[0])
+                if existing.request != request:
+                    raise ValueError("客户订单身份重复且内容不符")
+                return existing
+            order = BrokerOrderStatus(
+                order_id=uuid4().hex,
+                request=request,
+                state="open",
+                submitted_at=self.clock.now(),
+            )
+            db.execute(
+                "INSERT INTO paper_orders VALUES (?,?,?)",
+                (order.order_id, request.client_order_id, order.model_dump_json()),
+            )
+            return self._match(db, order, quote)
+
+    def _match(self, db, order, quote):
+        """按可用量部分成交；现金和可卖数量约束包含其他未成交委托。"""
+        request = order.request
+        if db.execute(
+            "SELECT 1 FROM paper_delistings WHERE symbol=?", (request.symbol,)
+        ).fetchone():
+            rejected = order.model_copy(
+                update={"state": "rejected", "broker_status": "symbol_delisted"}
+            )
+            db.execute(
+                "UPDATE paper_orders SET body=? WHERE id=?",
+                (rejected.model_dump_json(), order.order_id),
+            )
+            return rejected
+        buy = request.side == "buy"
+        price = (quote.ask if buy else quote.bid) * (
+            1 + self.slippage_bps / 10000 * (1 if buy else -1)
+        )
+        if request.limit_price is not None and (
+            (buy and price > request.limit_price)
+            or (not buy and price < request.limit_price)
+        ):
+            return order
+        remaining = db.execute(
+            "SELECT remaining FROM paper_quotes WHERE symbol=?", (request.symbol,)
+        ).fetchone()[0]
+        quantity = request.quantity - order.filled_quantity
+        if remaining is not None:
+            quantity = min(quantity, Decimal(remaining))
+        step = self.symbol_spec(request.symbol).volume_step
+        quantity = quantity // step * step
+        if quantity == 0:
+            return order
+        row = db.execute(
+            "SELECT quantity,average FROM paper_positions WHERE symbol=?",
+            (request.symbol,),
+        ).fetchone()
+        held, average = (
+            (Decimal(row[0]), Decimal(row[1])) if row else (Decimal(0), Decimal(0))
+        )
+        cash = Decimal(
+            db.execute("SELECT cash FROM paper_account WHERE id=1").fetchone()[0]
+        )
+        multiplier = self.symbol_spec(request.symbol).contract_size
+        notional = quantity * price * multiplier
+        fee = notional * self.current_commission_bps() / 10000
+        delta = quantity * (1 if buy else -1)
+        new_quantity, new_average, realized = position_change(
+            held, average, delta, price, multiplier
+        )
+        cash_delta = (
+            realized
+            if self.account_type == "margin_netting"
+            else -delta * price * multiplier
+        ) - fee
+        positions, marks = self._valuation_inputs(db)
+        positions[request.symbol] = (new_quantity, new_average)
+        equity, initial, maintenance = account_values(
+            cash + cash_delta,
+            positions,
+            marks,
+            {s: self.symbol_spec(s) for s in self.symbols},
+            self.account_type,
+            self.short_collateral_rate,
+        )
+        reduction = held * delta < 0 and abs(delta) <= abs(held)
+        invalid = (
+            (request.reduce_only and not reduction)
+            or (
+                self.account_type == "equity_cash"
+                and new_quantity < 0
+                and not self.allow_short
+            )
+            or (
+                not reduction
+                and (
+                    equity < maintenance
+                    or (
+                        equity
+                        if self.account_type == "margin_netting"
+                        else cash + cash_delta
+                    )
+                    < initial
+                )
+            )
+        )
+        if invalid:
+            rejected = order.model_copy(
+                update={
+                    "state": "rejected",
+                    "broker_status": "insufficient_cash_or_position_or_margin",
+                }
+            )
+            db.execute(
+                "UPDATE paper_orders SET body=? WHERE id=?",
+                (rejected.model_dump_json(), order.order_id),
+            )
+            return rejected
+        db.execute(
+            "UPDATE paper_account SET cash=? WHERE id=1", (str(cash + cash_delta),)
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO paper_positions VALUES (?,?,?)",
+            (request.symbol, str(new_quantity), str(new_average)),
+        )
+        fill = BrokerFillRecord(
+            fill_id=uuid4().hex,
+            order_id=order.order_id,
+            symbol=request.symbol,
+            side=request.side,
+            quantity=quantity,
+            price=price,
+            commission=fee,
+            occurred_at=max(self.clock.now(), quote.observed_at),
+        )
+        db.execute(
+            "INSERT INTO paper_fills VALUES (?,?)",
+            (fill.fill_id, fill.model_dump_json()),
+        )
+        statement = BrokerStatementEntry(
+            entry_id=fill.fill_id,
+            occurred_at=fill.occurred_at,
+            kind="fill",
+            currency=self.currency,
+            cash_amount=cash_delta,
+            notional=notional,
+            symbol=request.symbol,
+            quantity=quantity * (1 if buy else -1),
+            price=price,
+            commission=fee,
+            realized_pnl=realized,
+            source="paper_sim",
+        )
+        db.execute(
+            "INSERT INTO paper_statements VALUES (?,?)",
+            (statement.entry_id, statement.model_dump_json()),
+        )
+        filled = order.filled_quantity + quantity
+        mean = (
+            (order.average_price or 0) * order.filled_quantity + price * quantity
+        ) / filled
+        result = order.model_copy(
+            update={
+                "state": "filled" if filled == request.quantity else "partially_filled",
+                "filled_quantity": filled,
+                "average_price": mean,
+            }
+        )
+        db.execute(
+            "UPDATE paper_orders SET body=? WHERE id=?",
+            (result.model_dump_json(), order.order_id),
+        )
+        if remaining is not None:
+            db.execute(
+                "UPDATE paper_quotes SET remaining=? WHERE symbol=?",
+                (str(Decimal(remaining) - quantity), request.symbol),
+            )
+        return result
+
+    def positions(self):
+        """返回净持仓及实际成交成本。"""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT symbol,quantity,average FROM paper_positions"
+            ).fetchall()
+        return [
+            BrokerPosition(
+                position_id=symbol,
+                symbol=symbol,
+                quantity=quantity,
+                average_price=average,
+            )
+            for symbol, quantity, average in rows
+            if Decimal(quantity)
+        ]
+
+    def open_orders(self):
+        """只返回仍可成交的委托。"""
+        with self._db() as db:
+            rows = db.execute("SELECT body FROM paper_orders ORDER BY rowid").fetchall()
+        return [
+            order
+            for (body,) in rows
+            if (order := BrokerOrderStatus.model_validate_json(body)).state
+            in {"open", "partially_filled"}
+        ]
+
+    def order_history(self):
+        """只读完整原生订单事实，供回放工件冻结。"""
+        with self._db() as db:
+            return [
+                BrokerOrderStatus.model_validate_json(row[0])
+                for row in db.execute("SELECT body FROM paper_orders ORDER BY rowid")
+            ]
+
+    def cancel_order(self, order_id):
+        """撤单保留历史和已完成部分。"""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT body FROM paper_orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(order_id)
+            order = BrokerOrderStatus.model_validate_json(row[0])
+            if order.state in {"open", "partially_filled"}:
+                db.execute(
+                    "UPDATE paper_orders SET body=? WHERE id=?",
+                    (
+                        order.model_copy(
+                            update={"state": "canceled"}
+                        ).model_dump_json(),
+                        order_id,
+                    ),
+                )
+
+    def _valuation_inputs(self, db):
+        """在同一事务内读取持仓及报价。"""
+        positions = {
+            symbol: (Decimal(q), Decimal(a))
+            for symbol, q, a in db.execute(
+                "SELECT symbol,quantity,average FROM paper_positions"
+            )
+        }
+        marks = {
+            symbol: BrokerQuote.model_validate_json(body)
+            for symbol, body in db.execute("SELECT symbol,body FROM paper_quotes")
+        }
+        return positions, marks
+
+    def account_snapshot(self):
+        """按事件时钟估值，空头担保或初始保证金从可用资金中扣除。"""
+        with self._db() as db:
+            cash = Decimal(
+                db.execute("SELECT cash FROM paper_account WHERE id=1").fetchone()[0]
+            )
+            positions, marks = self._valuation_inputs(db)
+            equity, initial, maintenance = account_values(
+                cash,
+                positions,
+                marks,
+                {s: self.symbol_spec(s) for s in self.symbols},
+                self.account_type,
+                self.short_collateral_rate,
+            )
+        return BrokerAccountSnapshot(
+            account_id=self.account_id,
+            currency=self.currency,
+            cash=cash,
+            equity=equity,
+            available_funds=(equity if self.account_type == "margin_netting" else cash)
+            - initial,
+            observed_at=self.clock.now(),
+        )
+
+    def settle(self, event_id, *, days=1):
+        """按实际跨日数计提费用并盯市结算；调用身份跨重启幂等。"""
+        if not isinstance(days, int) or days <= 0:
+            raise ValueError("结算日数必须为正整数")
+        with self._db() as db:
+            positions, marks = self._valuation_inputs(db)
+            changes, total = {}, Decimal(0)
+            for symbol, (quantity, average) in positions.items():
+                if not quantity:
+                    continue
+                spec = self.symbol_spec(symbol)
+                price = marks[symbol].bid if quantity > 0 else marks[symbol].ask
+                notional = abs(quantity) * price * spec.contract_size
+                charge = (
+                    notional
+                    * (
+                        self.financing_rate
+                        if self.account_type == "margin_netting"
+                        else self.borrow_rate
+                        if quantity < 0
+                        else 0
+                    )
+                    * days
+                    / 365
+                )
+                variation = (
+                    quantity * (price - average) * spec.contract_size
+                    if self.account_type == "margin_netting"
+                    else Decimal(0)
+                )
+                changes[symbol] = dict(
+                    charge=str(charge), variation=str(variation), price=str(price)
+                )
+                total += variation - charge
+            body = dict(kind="settlement", days=days, at=self.clock.now().isoformat())
+            if not self._accounting_event(db, event_id, body):
+                return
+            for symbol, change in changes.items():
+                if self.account_type == "margin_netting":
+                    db.execute(
+                        "UPDATE paper_positions SET average=? WHERE symbol=?",
+                        (change["price"], symbol),
+                    )
+                self._cash_entry(
+                    db,
+                    event_id + ":" + symbol,
+                    symbol,
+                    Decimal(change["variation"]) - Decimal(change["charge"]),
+                    "interest",
+                    financing=-Decimal(change["charge"]),
+                    realized_pnl=Decimal(change["variation"]),
+                )
+            self._change_cash(db, total)
+
+    def corporate_action(
+        self,
+        event_id,
+        symbol,
+        *,
+        split=Decimal(1),
+        dividend=Decimal(0),
+        delist_price=None,
+    ):
+        """拆股调整仓位成本，分红按方向入账，退市按实际仓位现金清算。"""
+        split, dividend = Decimal(str(split)), Decimal(str(dividend))
+        if (
+            not split.is_finite()
+            or split <= 0
+            or not dividend.is_finite()
+            or dividend < 0
+        ):
+            raise ValueError("公司行动参数无效")
+        if delist_price is not None and (
+            not Decimal(str(delist_price)).is_finite() or Decimal(str(delist_price)) < 0
+        ):
+            raise ValueError("退市清算价无效")
+        if self.account_type != "equity_cash":
+            raise ValueError("公司行动只适用于现金标的")
+        with self._db() as db:
+            body = dict(
+                kind="corporate_action",
+                symbol=symbol,
+                split=str(split),
+                dividend=str(dividend),
+                delist_price=None if delist_price is None else str(delist_price),
+                at=self.clock.now().isoformat(),
+            )
+            if not self._accounting_event(db, event_id, body):
+                return
+            for (order_body,) in db.execute("SELECT body FROM paper_orders").fetchall():
+                order = BrokerOrderStatus.model_validate_json(order_body)
+                if order.request.symbol == symbol and order.state in {
+                    "open",
+                    "partially_filled",
+                }:
+                    db.execute(
+                        "UPDATE paper_orders SET body=? WHERE id=?",
+                        (
+                            order.model_copy(
+                                update={
+                                    "state": "canceled",
+                                    "broker_status": "corporate_action",
+                                }
+                            ).model_dump_json(),
+                            order.order_id,
+                        ),
+                    )
+            row = db.execute(
+                "SELECT quantity,average FROM paper_positions WHERE symbol=?", (symbol,)
+            ).fetchone()
+            quantity, average = (
+                (Decimal(row[0]), Decimal(row[1])) if row else (Decimal(0), Decimal(0))
+            )
+            cash_delta = quantity * dividend * self.symbol_spec(symbol).contract_size
+            quantity, average = quantity * split, average / split
+            if delist_price is not None:
+                db.execute(
+                    "INSERT INTO paper_delistings VALUES (?,?)",
+                    (symbol, self.clock.now().isoformat()),
+                )
+                cash_delta += (
+                    quantity
+                    * Decimal(str(delist_price))
+                    * self.symbol_spec(symbol).contract_size
+                )
+                quantity, average = Decimal(0), Decimal(0)
+            else:
+                quote_row = db.execute(
+                    "SELECT body FROM paper_quotes WHERE symbol=?", (symbol,)
+                ).fetchone()
+                if quote_row:
+                    quote = BrokerQuote.model_validate_json(quote_row[0])
+                    quote = quote.model_copy(
+                        update={"bid": quote.bid / split, "ask": quote.ask / split}
+                    )
+                    db.execute(
+                        "UPDATE paper_quotes SET body=?,remaining='0' WHERE symbol=?",
+                        (quote.model_dump_json(), symbol),
+                    )
+            db.execute(
+                "INSERT OR REPLACE INTO paper_positions VALUES (?,?,?)",
+                (symbol, str(quantity), str(average)),
+            )
+            self._change_cash(db, cash_delta)
+            self._cash_entry(db, event_id, symbol, cash_delta, "adjustment")
+
+    def _accounting_event(self, db, event_id, body):
+        """冻结事件身份，重复调用幂等，冲突明确失败。"""
+        content = json.dumps(body, sort_keys=True)
+        row = db.execute(
+            "SELECT body FROM paper_accounting_events WHERE id=?", (event_id,)
+        ).fetchone()
+        if row:
+            if row[0] != content:
+                raise ValueError("会计事件身份冲突")
+            return False
+        db.execute(
+            "INSERT INTO paper_accounting_events VALUES (?,?)", (event_id, content)
+        )
+        return True
+
+    def _change_cash(self, db, delta):
+        """在调用者事务内更新现金。"""
+        cash = Decimal(
+            db.execute("SELECT cash FROM paper_account WHERE id=1").fetchone()[0]
+        )
+        db.execute("UPDATE paper_account SET cash=? WHERE id=1", (str(cash + delta),))
+
+    def _cash_entry(
+        self,
+        db,
+        identity,
+        symbol,
+        amount,
+        kind,
+        *,
+        financing=Decimal(0),
+        realized_pnl=None,
+    ):
+        """保存可对账的实际现金事件。"""
+        entry = BrokerStatementEntry(
+            entry_id=identity,
+            occurred_at=self.clock.now(),
+            kind=kind,
+            currency=self.currency,
+            cash_amount=amount,
+            swap=financing,
+            realized_pnl=realized_pnl,
+            symbol=symbol,
+            source="paper_sim",
+        )
+        db.execute(
+            "INSERT INTO paper_statements VALUES (?,?)",
+            (identity, entry.model_dump_json()),
+        )
+
+    def margin_status(self):
+        """提供维持保证金检查事实，调用方据此持久停单。"""
+        with self._db() as db:
+            cash = Decimal(
+                db.execute("SELECT cash FROM paper_account WHERE id=1").fetchone()[0]
+            )
+            positions, marks = self._valuation_inputs(db)
+            equity, initial, maintenance = account_values(
+                cash,
+                positions,
+                marks,
+                {s: self.symbol_spec(s) for s in self.symbols},
+                self.account_type,
+                self.short_collateral_rate,
+            )
+        return dict(
+            equity=equity,
+            initial=initial,
+            maintenance=maintenance,
+            breached=equity < maintenance,
+        )
+
+    def save_daily_snapshot(self):
+        """保存实际日终调用时刻的账户快照，不伪造过去日终。"""
+        snapshot = self.account_snapshot()
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO paper_daily_snapshots VALUES (?,?)",
+                (
+                    snapshot.observed_at.astimezone(self.session_timezone)
+                    .date()
+                    .isoformat(),
+                    snapshot.model_dump_json(),
+                ),
+            )
+        return snapshot
+
+    def fetch_statement_entries(self, start, end_exclusive):
+        """返回自身撮合账本的标准权威流水。"""
+        validate_interval(start, end_exclusive)
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT body FROM paper_statements ORDER BY rowid"
+            ).fetchall()
+        return [
+            entry
+            for (body,) in rows
+            if start
+            <= (entry := BrokerStatementEntry.model_validate_json(body)).occurred_at
+            < end_exclusive
+        ]

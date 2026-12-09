@@ -1,0 +1,551 @@
+"""因子定义、关联实验和按需统计明细读取。"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.dataset as pads
+
+from qrs.config import Settings
+from qrs.experiment.artifacts.lifecycle import require_artifacts
+from qrs.experiment.artifacts.tables import RunTableReader
+from qrs.experiment.definition.index import Registry
+from qrs.experiment.query.models import ExperimentSummary
+from qrs.factor.definition.registry import get_factor, list_factors
+from qrs.factor.evaluation.metric import ResearchMetric
+from qrs.factor.query.factor_summary import default_selection, factor_scoreboard
+from qrs.factor.query.models import (
+    FactorDetail,
+    FactorResearchReference,
+    FactorRunView,
+    FactorSummary,
+)
+from qrs.io import read_json, read_yaml
+
+
+class FactorQuery(RunTableReader):
+    """因子定义、关联实验和按需统计明细读取。"""
+
+    settings: Settings
+    registry: Registry
+
+    def factors(
+        self,
+        *,
+        primary_kind: str | None = None,
+        sources: set[str] | None = None,
+        themes: set[str] | None = None,
+        methods: set[str] | None = None,
+        frequency: str | None = None,
+        research_status: str | None = None,
+        search: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """按定义标签和实际研究状态列出 Factor。"""
+        progress = self.registry.factor_progress()
+        summaries = [
+            self._factor_summary(item, progress.get(item.factor_id, {}))
+            for item in list_factors()
+        ]
+        if primary_kind:
+            summaries = [
+                item for item in summaries if item.primary_kind == primary_kind
+            ]
+        if sources:
+            summaries = [
+                item for item in summaries if sources <= set(item.tags["source"])
+            ]
+        if themes:
+            summaries = [
+                item for item in summaries if themes <= set(item.tags["theme"])
+            ]
+        if methods:
+            summaries = [
+                item for item in summaries if methods <= set(item.tags["method"])
+            ]
+        if frequency:
+            summaries = [
+                item
+                for item in summaries
+                if frequency in {item.input_frequency, item.output_frequency}
+            ]
+        if research_status == "researched":
+            summaries = [item for item in summaries if item.research_count > 0]
+        elif research_status == "completed":
+            summaries = [item for item in summaries if item.completed_run_count > 0]
+        elif research_status == "unresearched":
+            summaries = [item for item in summaries if item.research_count == 0]
+        if search:
+            needle = search.casefold()
+            summaries = [
+                item
+                for item in summaries
+                if needle
+                in " ".join([item.factor_id, item.name, item.description]).casefold()
+            ]
+        summaries.sort(
+            key=lambda item: (
+                item.latest_research_at is None,
+                "" if item.latest_research_at is None else item.latest_research_at,
+                item.factor_id,
+            ),
+            reverse=False,
+        )
+        researched = [item for item in summaries if item.latest_research_at is not None]
+        unresearched = [item for item in summaries if item.latest_research_at is None]
+        researched.sort(
+            key=lambda item: (item.latest_research_at or "", item.factor_id),
+            reverse=True,
+        )
+        unresearched.sort(key=lambda item: item.factor_id)
+        return [item.model_dump(mode="json") for item in [*researched, *unresearched]]
+
+    def factor(self, factor_id: str) -> dict[str, Any]:
+        """读取当前公式定义、严格参数 Schema 和关联研究。"""
+        registration = get_factor(factor_id)
+        summary = self._factor_summary(registration.definition)
+        return FactorDetail(
+            **summary.model_dump(),
+            formula=registration.definition.formula,
+            update_rule=registration.definition.update_rule,
+            field_units=registration.definition.field_units,
+            time_rule=registration.definition.time_rule,
+            module_path=registration.definition.module_path,
+            parameter_schema=registration.parameter_model.model_json_schema(),
+            research=self._factor_research_references(factor_id),
+            experiments=[
+                {
+                    key: value
+                    for key, value in row.items()
+                    if key in ExperimentSummary.model_fields
+                }
+                for row in self.registry.factor_experiment_summaries(factor_id)
+            ],
+        ).model_dump(mode="json")
+
+    def run_factors(self, run_id: str, limit: int = 50_000) -> list[dict[str, Any]]:
+        """读取标准 FactorValue 工件。"""
+        return self._run_table(run_id, "factors.parquet", limit)
+
+    def run_factor_metrics(self, run_id: str) -> dict[str, Any]:
+        """读取 Factor 评价聚合指标。"""
+        run_path = self.registry.get_run_path(run_id)
+        require_artifacts(run_path, ["factor_metrics.json"])
+        path = run_path / "factor_metrics.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"Run 没有 Factor 评价工件: {run_id}")
+        metrics = read_json(path)
+        if metrics.get("schema_version") == "3.0":
+            results = [
+                ResearchMetric.model_validate(item) for item in metrics["results"]
+            ]
+            keys = [
+                (
+                    item.output_key,
+                    item.stage,
+                    item.label_key,
+                    item.segment,
+                    item.method,
+                    item.metric,
+                )
+                for item in results
+            ]
+            if len(keys) != len(set(keys)):
+                raise ValueError("研究数值工件含重复结果维度")
+        return metrics
+
+    def run_factor_view(
+        self,
+        run_id: str,
+        view: str,
+        *,
+        output_key: str | None = None,
+        stage: str | None = None,
+        label_key: str | None = None,
+        segment: str | None = None,
+        method: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        instrument_id: str | None = None,
+        left_output_key: str | None = None,
+        right_output_key: str | None = None,
+        offset: int = 0,
+        limit: int = 1000,
+    ) -> dict[str, Any]:
+        """读取具名因子研究视图，并在后端完成筛选、排序和分页。"""
+        if view == "plots":
+            from .factor_plots import factor_plots
+
+            return factor_plots(
+                self,
+                run_id,
+                output_key,
+                stage,
+                label_key,
+                segment,
+                method,
+                start,
+                end,
+                instrument_id,
+            )
+        names = {
+            "values": "factors.parquet",
+            "periods": "factor_periods.parquet",
+            "quantiles": "factor_quantiles.parquet",
+            "relations": "factor_relations.parquet",
+            "combination": "factor_combination.parquet",
+            "events": "factor_events.parquet",
+        }
+        if view == "summary":
+            if left_output_key is not None or right_output_key is not None:
+                raise ValueError("组件对筛选仅适用于关系明细")
+            summary = self.run_factor_metrics(run_id)
+            modern = summary.get("schema_version") == "3.0"
+            if any(item is not None for item in (start, end, instrument_id)):
+                raise ValueError("汇总只支持冻结的输出、阶段、标签、分段和方法筛选")
+            if not modern and any(
+                item is not None for item in (stage, label_key, segment, method)
+            ):
+                raise ValueError("旧汇总缺少完整维度，不能推测阶段、标签或分段")
+            if output_key is not None and output_key not in summary.get(
+                "output_keys", summary.get("outputs", {})
+            ):
+                raise ValueError(f"无效研究输出: {output_key}")
+            if modern:
+                results = [
+                    ResearchMetric.model_validate(item).model_dump(mode="json")
+                    for item in summary["results"]
+                ]
+                for field, selected in [
+                    ("output_key", output_key),
+                    ("stage", stage),
+                    ("label_key", label_key),
+                    ("segment", segment),
+                    ("method", method),
+                ]:
+                    if selected is not None:
+                        if not any(item[field] == selected for item in results):
+                            raise ValueError(f"无效报告引用 {field}={selected}")
+                        results = [item for item in results if item[field] == selected]
+                summary = {**summary, "results": results}
+            scoreboard = factor_scoreboard(summary) if modern else []
+            return FactorRunView(
+                schema_version="3.0" if modern else "2.0",
+                run_id=run_id,
+                view="summary",
+                total_rows=1,
+                returned_rows=1,
+                offset=0,
+                limit=1,
+                statistics_scope="完整冻结样本",
+                sampling_rule="未抽样",
+                summary=summary,
+                default_selection=default_selection(summary, scoreboard)
+                if modern
+                else None,
+                scoreboard=scoreboard,
+            ).model_dump(mode="json")
+        if view not in names:
+            raise ValueError(f"未知 Factor 视图: {view}")
+        if offset < 0 or limit < 1 or limit > 50_000:
+            raise ValueError("offset 必须非负，limit 必须位于 1 到 50000")
+        run_path = self.registry.get_run_path(run_id)
+        summary = (
+            self.run_factor_metrics(run_id)
+            if (run_path / "factor_metrics.json").is_file()
+            else {}
+        )
+        if summary.get("schema_version") == "3.0":
+            results = summary["results"]
+            candidates = results
+            for field, selected in [
+                ("output_key", output_key),
+                ("stage", stage),
+                ("label_key", label_key),
+                ("segment", segment),
+                ("method", method),
+            ]:
+                if selected is not None and not any(
+                    item[field] == selected for item in results
+                ):
+                    raise ValueError(f"无效冻结报告引用 {field}={selected}")
+                if selected is not None:
+                    candidates = [
+                        item for item in candidates if item[field] == selected
+                    ]
+            if not candidates:
+                raise ValueError("所选输出、阶段、标签、分段和方法没有共同声明的结果")
+            if instrument_id is not None and instrument_id not in {
+                "us_equity:" + symbol for symbol in summary["data"]["symbols"]
+            }:
+                raise ValueError("资产不属于冻结范围")
+            if (
+                output_key is not None
+                and stage is not None
+                and not any(
+                    item["output_key"] == output_key and item["stage"] == stage
+                    for item in results
+                )
+            ):
+                raise ValueError("输出没有声明该阶段")
+        require_artifacts(run_path, [names[view]])
+        path = run_path / names[view]
+        source_output = output_key
+        shared_value = False
+        references_path = run_path / "factor_value_refs.json"
+        if view == "values" and references_path.is_file():
+            if stage is None:
+                raise ValueError("含共享原始值的 Run 请显式选择 raw 或 processed 阶段")
+            if stage == "raw":
+                if output_key is None:
+                    raise ValueError("读取共享原始值需要明确 output_key")
+                references = read_json(references_path)["references"]
+                item = next(
+                    (item for item in references if item["factor_key"] == output_key),
+                    None,
+                )
+                if item is not None:
+                    from qrs.data.assets.contracts import DatasetRef
+                    from qrs.data.assets.paths import resolve_dataset
+                    from qrs.experiment.artifacts.factor_values import (
+                        FactorValuesRef,
+                        validate_factor_values_reference,
+                    )
+
+                    ref = item["reference"]
+                    record = read_yaml(run_path / "run.yaml")["resolved_config"]
+                    instance = next(
+                        instance
+                        for instance in record["research_specification"]["factors"]
+                        if instance["factor_key"] == output_key
+                    )
+                    validate_factor_values_reference(
+                        self.settings,
+                        FactorValuesRef.model_validate(ref),
+                        instance["factor_id"],
+                        instance["parameters"],
+                        DatasetRef.model_validate(record["data"]),
+                        record["code_revision"],
+                        pit_panel=record["research_specification"].get("pit_panel"),
+                    )
+                    directory = resolve_dataset(
+                        self.settings,
+                        ref["source_id"],
+                        ref["dataset_id"],
+                        ref["revision"],
+                    )
+                    path = directory / "values.parquet"
+                    published = read_json(directory / "manifest.json")
+                    if path.stat().st_size != published["files"][0]["bytes"]:
+                        raise ValueError("共享原始值完整性损坏")
+                    source_output = ref["output_key"]
+                    shared_value = True
+        if not path.is_file():
+            raise FileNotFoundError(f"Run 未声明或缺少 {view} 分析: {run_id}")
+        dataset = pads.dataset(path, format="parquet")
+        schema_names = set(dataset.schema.names)
+        filters: list[pads.Expression] = []
+        if shared_value:
+            config = read_yaml(run_path / "run.yaml")["resolved_config"]["data"]
+            filters.extend(
+                [
+                    pads.field("instrument_id").isin(
+                        config["symbols"]
+                        + ["us_equity:" + symbol for symbol in config["symbols"]]
+                    ),
+                    pads.field("date")
+                    >= self._arrow_time_scalar(
+                        dataset.schema.field("date"), config["start"]
+                    ),
+                    pads.field("date")
+                    < self._arrow_time_scalar(
+                        dataset.schema.field("date"), config["end_exclusive"]
+                    ),
+                ]
+            )
+        for field, selected in [
+            ("left_output_key", left_output_key),
+            ("right_output_key", right_output_key),
+        ]:
+            if selected is not None:
+                if view != "relations" or field not in schema_names:
+                    raise ValueError("组件对筛选仅适用于关系明细")
+                if selected not in summary.get(
+                    "output_keys", summary.get("outputs", {})
+                ):
+                    raise ValueError(f"无效关系组件: {selected}")
+                filters.append(pads.field(field) == selected)
+        for field, selected in [
+            ("output_key", source_output),
+            ("stage", stage),
+            ("instrument_id", instrument_id),
+            ("label_key", label_key),
+            ("segment", segment),
+            ("method", method),
+        ]:
+            if selected is not None:
+                if field not in schema_names:
+                    raise ValueError(f"视图 {view} 缺少 {field} 维度，不能应用该筛选")
+                if field == "stage" and selected not in {
+                    "raw",
+                    "processed",
+                    "combined",
+                }:
+                    raise ValueError("阶段必须为 raw、processed 或 combined")
+                if field == "segment" and selected not in {
+                    "all",
+                    "training",
+                    "validation",
+                    "final_observation",
+                }:
+                    raise ValueError("无效样本分段")
+                filters.append(pads.field(field) == selected)
+        date_column = next(
+            (name for name in ["decision_at", "date"] if name in schema_names), None
+        )
+        date_field = dataset.schema.field(date_column) if date_column else None
+        date_expression = pads.field(date_column) if date_column else None
+        if (
+            date_field is not None
+            and date_column == "date"
+            and pa.types.is_string(date_field.type)
+        ):
+            # 历史因子工件的 ISO 日期以字符串存储；显式转换后按日期比较并拒绝坏值。
+            date_field = pa.field(date_column, pa.date32())
+            date_expression = date_expression.cast(pa.date32())
+        if date_column and start:
+            filters.append(
+                date_expression >= self._arrow_time_scalar(date_field, start)
+            )
+        if date_column and end:
+            filters.append(date_expression < self._arrow_time_scalar(date_field, end))
+        expression = filters[0] if filters else None
+        for item in filters[1:]:
+            expression &= item
+        total = dataset.count_rows(filter=expression)
+        event_summary = (
+            self._event_summary(dataset.scanner(filter=expression, batch_size=8192))
+            if view == "events"
+            else None
+        )
+        records = self._arrow_page(
+            dataset.scanner(filter=expression, batch_size=max(1024, limit)),
+            offset,
+            limit,
+        )
+        if source_output != output_key:
+            for record in records:
+                record["output_key"] = output_key
+                record["factor_key"] = output_key
+        payload: dict[str, Any] = {
+            "schema_version": "3.0" if "segment" in schema_names else "2.0",
+            "run_id": run_id,
+            "view": view,
+            "total_rows": total,
+            "returned_rows": len(records),
+            "offset": offset,
+            "limit": limit,
+            "statistics_scope": "当前筛选范围内的完整冻结样本；不受 offset/limit 影响",
+            "sampling_rule": "稳定排序后的 offset/limit 分页，未抽样",
+            "event_summary": event_summary,
+            view: records,
+        }
+        return FactorRunView.model_validate(payload).model_dump(mode="json")
+
+    def _factor_summary(
+        self, definition: Any, progress: dict[str, Any] | None = None
+    ) -> FactorSummary:
+        """用一次聚合的实际进度构造因子目录。"""
+        if progress is None:
+            progress = self.registry.factor_progress().get(definition.factor_id, {})
+        values = definition.model_dump(mode="json")
+        fields = FactorSummary.model_fields
+        return FactorSummary(
+            **{key: value for key, value in values.items() if key in fields},
+            **{
+                key: progress[key]
+                for key in (
+                    "research_count",
+                    "completed_run_count",
+                    "failed_run_count",
+                    "latest_research_at",
+                )
+                if key in progress
+            },
+        )
+
+    def _factor_research_references(
+        self, factor_id: str
+    ) -> list[FactorResearchReference]:
+        """按 Experiment 聚合一个公式的局部实例与执行事实。"""
+        grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in self.registry.list_factor_instances(factor_id):
+            grouped[str(row["experiment_id"])].append(row)
+        result: list[FactorResearchReference] = []
+        summaries = {
+            item["experiment_id"]: item
+            for item in self.registry.factor_experiment_summaries(factor_id)
+        }
+        for experiment_id, instances in grouped.items():
+            item = summaries[experiment_id]
+            result.append(
+                FactorResearchReference(
+                    experiment_id=experiment_id,
+                    experiment_name=item["name"],
+                    hypothesis=item["hypothesis"],
+                    mode=item["mode"],
+                    status=item["status"],
+                    created_at=item["created_at"],
+                    factor_keys=[str(row["factor_key"]) for row in instances],
+                    parameters=[
+                        {
+                            "factor_key": row["factor_key"],
+                            "parameters": row["parameters"],
+                            "processing": row["processing"],
+                        }
+                        for row in instances
+                    ],
+                    completed_run_count=item["completed_run_count"],
+                    failed_run_count=item["failed_run_count"],
+                    latest_run_at=item["latest_run_at"],
+                )
+            )
+        return result
+
+    def _event_summary(self, scanner: pads.Scanner) -> dict[str, Any]:
+        """按批聚合完整事件样本，汇总不受明细分页影响。"""
+        event_ids: set[str] = set()
+        trigger_grid: set[tuple[str, str]] = set()
+        path_totals: dict[int, tuple[float, int]] = {}
+        observable_count = 0
+        overlap_policy = "—"
+        for batch in scanner.to_batches():
+            frame = batch.to_pandas()
+            for row in frame.itertuples(index=False):
+                event_id = str(row.event_id)
+                event_ids.add(event_id)
+                trigger_grid.add((str(row.instrument_id), str(row.event_at)))
+                period = int(row.relative_period)
+                total, count = path_totals.get(period, (0.0, 0))
+                path_totals[period] = (total + float(row.path_return), count + 1)
+                observable_count = max(observable_count, int(row.observable_count))
+                if overlap_policy == "—":
+                    overlap_policy = str(row.overlap_policy)
+        return {
+            "event_count": len(event_ids),
+            "trigger_grid_count": len(trigger_grid),
+            "observable_count": observable_count,
+            "overlap_policy": overlap_policy,
+            "statistics_scope": (
+                "当前筛选范围内的完整冻结样本；不受明细 offset/limit 影响"
+            ),
+            "path": [
+                {
+                    "relative_period": period,
+                    "mean_path_return": total / count,
+                    "sample_count": count,
+                }
+                for period, (total, count) in sorted(path_totals.items())
+            ],
+        }

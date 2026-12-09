@@ -1,0 +1,16 @@
+{
+  "strategy_id": "synthetic-mt5-example",
+  "program": "SyntheticMt5Example",
+  "parameters": {
+    "Lookback": {
+      "name": "lookback",
+      "kind": "int",
+      "description": "模拟信号使用的回看柱数"
+    },
+    "UseFilter": {
+      "name": "use_filter",
+      "kind": "bool",
+      "description": "合成样例中的过滤开关"
+    }
+  }
+}

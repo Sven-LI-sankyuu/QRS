@@ -1,0 +1,113 @@
+"""在隔离账户核验网页控制的入口认证、账户范围和公开只读合同。"""
+
+import hashlib
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from qrs.api.app import create_app
+from qrs.config import Settings
+from qrs.deployment.definition.deployment_registry import Deployment, Deployments
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    """使用全新存储和无私有配置的后端根目录。"""
+    monkeypatch.delenv("QRS_ACCESS_MODE", raising=False)
+    monkeypatch.setenv("QRS_CONTROL_TOKEN", "t" * 64)
+    settings = Settings(tmp_path / "backend", tmp_path / "storage")
+    settings.ensure_directories()
+    digest = hashlib.sha256(b"synthetic-account").hexdigest()[:20]
+    for identity in ("first", "second"):
+        Deployments(settings).create(
+            Deployment(
+                deployment_id=identity,
+                name=identity,
+                environment="paper",
+                account_digest=digest,
+                currency="USD",
+                started_at=datetime.now(UTC),
+                baseline_at=datetime(2020, 1, 1, tzinfo=UTC),
+            )
+        )
+        if identity == "first":
+            Deployments(settings).transition("first", "ended", "隔离账户交接")
+    return settings, digest
+
+
+def test_control_requires_trusted_entry_and_persists(workspace):
+    """伪报工作区无效，同账户停单一致，重启后状态和审计仍存在。"""
+    settings, digest = workspace
+    headers = {"x-qrs-control-token": "t" * 64}
+    with TestClient(create_app(settings)) as client:
+        denied = client.post("/api/deployments/first/halt", json={"reason": "test"})
+        assert denied.status_code == 403
+        halted = client.post(
+            "/api/deployments/first/halt", json={"reason": "隔离停单"}, headers=headers
+        )
+        assert halted.status_code == 200, halted.text
+        assert halted.json()["kill_switch"]["operator"].startswith("web:")
+        shared = client.get("/api/deployments/second/control").json()
+        assert shared["kill_switch"]["state"] == "halted"
+        assert len(shared["affected_deployments"]) == 2
+    with TestClient(create_app(settings)) as client:
+        assert (
+            client.get("/api/deployments/first/control").json()["kill_switch"]["state"]
+            == "halted"
+        )
+        wrong = client.post(
+            "/api/deployments/first/resume",
+            headers=headers,
+            json={"confirm": True, "account_digest": "0" * 20},
+        )
+        assert wrong.status_code == 409
+        resumed = client.post(
+            "/api/deployments/first/resume",
+            headers=headers,
+            json={"confirm": True, "account_digest": digest},
+        )
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["kill_switch"]["state"] == "armed"
+        assert Deployments(settings).control("first")["state"] == "ended"
+        status = client.get("/api/deployments/first/status").json()
+        assert status["execution_gate"]["state"] == "disarmed"
+
+
+@pytest.mark.parametrize("fixed_mode", [False, True])
+def test_all_business_writes_forbidden(workspace, monkeypatch, fixed_mode):
+    """固定公开服务与公开代理头均返回 403，伪造工作区头不能突破固定模式。"""
+    settings, digest = workspace
+    if fixed_mode:
+        monkeypatch.setenv("QRS_ACCESS_MODE", "public_readonly")
+    headers = {
+        "x-quant-reader": "workspace" if fixed_mode else "public",
+        "x-qrs-control-token": "t" * 64,
+    }
+    with TestClient(create_app(settings)) as client:
+        for route, body in (
+            ("/api/preferences", {"market_color_convention": "red_up"}),
+            ("/api/deployments/first/halt", {"reason": "test"}),
+            (
+                "/api/deployments/first/resume",
+                {"confirm": True, "account_digest": digest},
+            ),
+            ("/api/runs/missing/rehydrate", {}),
+        ):
+            response = client.post(route, json=body, headers=headers)
+            assert response.status_code == 403, (route, response.text)
+        config = client.get("/api/runtime-config", headers=headers).json()
+        assert config["access_mode"] == "public_readonly"
+        assert config["allow_controls"] is False
+
+
+def test_empty_workspace_normal_startup_and_safe_health(tmp_path):
+    """正常 lifespan 在空目录成功，诊断没有路径、账号或代理地址。"""
+    settings = Settings(tmp_path / "backend", tmp_path / "storage")
+    settings.ensure_directories()
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/api/data-health")
+        assert response.status_code == 200, response.text
+        assert "storage_root" not in response.text
+        assert str(tmp_path) not in response.text
+        assert client.get("/api/deployments").json() == []

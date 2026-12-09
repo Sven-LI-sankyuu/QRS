@@ -1,0 +1,15 @@
+.git
+.runtime
+temp
+**/.env
+**/.venv
+**/__pycache__
+backend/storage
+frontend/node_modules
+frontend/dist
+frontend/vendor/next-shadcn-dashboard-starter/.git
+private
+**/.runtime
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache

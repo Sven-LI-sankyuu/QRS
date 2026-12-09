@@ -1,0 +1,58 @@
+---
+name: qrs-deployment
+description: QRS 持续模拟与实盘部署规程：管理 Deployment、Release、下单授权、账户事实、必要进程及故障恢复。适用于策略上线、运行维护、券商对账与告警诊断；历史回测交给 qrs-workflow。
+---
+
+# QRS 部署与运行运维合规规程
+
+本技能属于 **`qrs-*` 平台合规层**，负责统一约束模拟交易（`paper`）与实盘交易（`live`）的部署发版、资金安全闸门、进程运维、券商对账与告警排查（严格执行）。开展研究与回测遵循 `$qrs-workflow`；修改平台核心代码、接口或前端页面须获得明确授权并遵循 `$qrs-development`。
+
+Deployment 管理持续运行，历史回测归 Experiment；本地模拟与券商 paper 账户均可用于持续部署，其事实来源分别为模拟模型与外部回报。用户专属输入和钩子随工作区插件或 Release 管理，通用调度和状态归部署领域，账户与订单接入归 `brokers/`。具体目录分层与归档规则遵循 `$qrs-development`；执行前核对当前 CLI 和实际服务配置，不恢复旧 `trading/` 运行器或临时脚本链路。
+
+## 一、部署上线与发版硬规程（`Strategy -> Release -> Deployment`）
+
+1. **显式创建与不可变身份**：通过 `qrs deployment create` 创建默认处于 `paused` 状态的 `Deployment`，绑定已注册的 `strategy_id`、核验过的账户摘要（`account_digest`）与 `environment=paper|live`。账户与环境身份创建后不可静默更改；同一未结束真实账户保持排他。
+2. **独立发版冻结（`Release`）**：通过 `qrs deployment prepare-release` 冻结部署专属源码、必要资源、依赖、参数和适配入口，默认关闭下单权限且不自动启动服务。修改规则、参数或风控阈值通过新 Release 生效，切换前说明与现行发布的差异。恢复目标必须符合现行架构，失败保持停单，不自动回退归档运行器；沿用用户已有明确授权，不因内部实现选择反复申请许可。
+3. **下单安全闸门（`execution_gate`）**：进程拉起、服务重启与 `lifecycle=active` 均不自动解锁实盘下单授权。有状态交易服务（`tier=trading_stateful`）严格遵守 `never_auto_restart_armed`：一旦进程异常退出进入 `crashed_locked`，必须先查清 `.runtime/logs/<service_id>.log` 根因并核对券商持仓与未结委托，待人工确认后再执行 `qrs ops restart` 或恢复下单权限。
+4. **生命周期启停边界**：通过 `qrs deployment set-state` 切换 `active` / `paused` / `ended`。部署处于 `paused` 或 `ended` 时，通知系统自动静默该部署的全部飞书告警，停机调试不会造成刷屏。
+
+## 二、最简进程拓扑与运维操作（`qrs ops`）
+
+1. **按需要装配进程**：API、前端、可选公开入口及维护任务使用当前受管服务配置，固定服务数量不作为架构要求。持续部署使用统一运行进程，协议需要时另设网关或桥接，本地模拟无需网关。仅消费官方日终报表的观察任务使用维护调度，按来源日历和账户配置同步。同账户最终下单保持单一负责人，禁止每个策略独立写同一账户。
+2. **统一管家启停**：常驻服务的查态、拉起、停止与熔断复位统一通过 `qrs ops status / up / down / restart` 完成，不另起脚本监管链路。新增服务在当前工作区受管清单中填写中文 `display_name`，归属具体部署时声明 `deployment_id`，由统一进程健康入口核验；部署业务状态仍由部署领域投影。
+
+旧部署优先归档，架构重写仅恢复选定代表，测试完成不会自动恢复其现网服务。实际账户交接前核对持仓、挂单、现金、风险基准与停单状态，禁止因新建 Release 重置账面基线；归档旧项无需保持可由新系统启动。
+
+## 三、权威对账、数据刷新与告警排查
+
+1. **账户事实按来源核对**：外部账户以对应券商回报与官方流水为准，例如 IBKR Flex、MT5 成交历史、Alpaca 账户活动；本地模拟以明确的撮合、费用和账务模型产出事实。禁止篡改原始快照、事件账本或已导入原件，禁止常驻手工估算替代权威流水。未知提交、部分成交、迟到费用和重复回报按正式账户合同处理，不能通过重发或补零消除未知。
+2. **通知分级与未知投递核对**：飞书提醒遵循 `docs/design/Notifications.md` 的四级体系（`L0` 资金紧急、`L1` 交易事实、`L2` 运行与数据退化、`L3` 静默入库）与降噪状态机（60 秒确认、120 秒恢复稳定、30 分钟震荡熔断）。排查告警时先查 `qrs notifications status` 与 `qrs notifications list`；遇到单向 Webhook 超时产生的 `unknown` 投递，必须先在飞书群内核对原消息，再决定 `qrs notifications ack` 或 `retry`，严禁盲目重发。
+3. **数据刷新边界核查**：查看 `/deployments/$deploymentId` 顶部身份条即可区分 `实时观察` 与 `官方日终报表（含下次同步时刻）`。排查数据滞后时按 `docs/design/DataFeed.md` 区分研究用 `DataFeed`（严格防历史篡改拦截）与只读展示/基准源（上游微调留痕自动重建）。
+4. **交付附带直达链接**：从实际访问站点或当前受管服务配置取得前端地址，给出 `/deployments/<deployment_id>` 的完整链接并核对页面中的状态、账户和 Release；不猜测默认端口或恢复旧配置别名。
+
+## 四、快速命令参考
+
+```sh
+# 1. 部署列表、状态视图与生命周期管理
+qrs deployment list
+qrs deployment view DEPLOYMENT_ID
+qrs deployment set-state DEPLOYMENT_ID paused --reason "..."
+
+# 2. 进程总览与受控启停（有状态服务先强制停单）
+qrs ops status
+qrs ops restart SERVICE_ID
+qrs ops up SERVICE_ID
+qrs ops down SERVICE_ID
+
+# 3. 券商只读诊断按当前正式帮助选择，不沿用已退场命令
+qrs deployment prepare-release MANIFEST DESTINATION
+qrs deployment observe-release DESTINATION SHA256 --once
+qrs deployment run-release DESTINATION SHA256 --confirm < EVENTS.ndjson
+
+# 4. 通知发件箱状态、历史核对与人工确认
+qrs notifications status
+qrs notifications list
+qrs notifications ack DELIVERY_ID
+```
+
+详细架构与运行合同见 `docs/Principle.md`、`docs/design/RuntimeOps.md`、`docs/design/IBKRTrading.md`、`docs/design/AccountStatements.md` 与 `docs/design/Notifications.md`。

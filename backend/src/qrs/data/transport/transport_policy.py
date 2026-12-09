@@ -1,0 +1,234 @@
+"""按供应商声明网络边界、超时、重试与共享令牌桶，不修改全局代理环境。
+
+配置优先级为环境 JSON、工作区 YAML、供应商默认值；每一跳重定向和重试
+都核验域名并消耗同一工作区的请求额度。凭据与代理认证信息不进入诊断输出。
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+import requests
+from dotenv import dotenv_values
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from qrs.config import Settings
+from qrs.io import read_json, read_yaml, write_json
+
+from .provider_transport import exclusive_lock
+
+
+class ProviderTransportPolicy(BaseModel):
+    """一个供应商的完整传输合同，未知配置必须明确失败。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    mode: Literal["direct", "env_proxy", "explicit_proxy", "proxy_profile"] = "direct"
+    proxy_url: str | None = Field(default=None, repr=False)
+    proxy_profile: str | None = None
+    connect_timeout_s: float = Field(default=10, gt=0)
+    read_timeout_s: float = Field(default=45, gt=0)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    backoff_seconds: float = Field(default=1, ge=0)
+    rate_limit_per_minute: float = Field(default=60, gt=0)
+    allowed_domains: tuple[str, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def profile_mode(cls, values):
+        """仅写档案名时选择档案模式；显式冲突保持校验失败。"""
+        if (
+            isinstance(values, dict)
+            and values.get("proxy_profile")
+            and "mode" not in values
+        ):
+            return {**values, "mode": "proxy_profile"}
+        return values
+
+    @model_validator(mode="after")
+    def valid_route(self):
+        """显式代理须包含有效地址，直连不能携带未生效的代理参数。"""
+        if not self.allowed_domains or any(
+            "/" in x or ":" in x for x in self.allowed_domains
+        ):
+            raise ValueError("供应商必须声明准确域名白名单")
+        if self.mode == "proxy_profile":
+            if not self.proxy_profile or self.proxy_url is not None:
+                raise ValueError("proxy_profile 模式须指定唯一档案且不能提供 proxy_url")
+        elif self.proxy_profile is not None:
+            raise ValueError("proxy_profile 与其他路由模式互斥")
+        if self.mode == "explicit_proxy":
+            parts = urlsplit(self.proxy_url or "")
+            if parts.scheme not in {"http", "https", "socks5h"} or not parts.hostname:
+                raise ValueError("explicit_proxy 必须提供有效 proxy_url")
+        elif self.proxy_url is not None:
+            raise ValueError("proxy_url 仅适用于 explicit_proxy")
+        return self
+
+
+DEFAULTS = {
+    "ibkr_flex": {
+        "allowed_domains": (
+            "ndcdyn.interactivebrokers.com",
+            "gdcdyn.interactivebrokers.com",
+        ),
+        "connect_timeout_s": 5,
+        "read_timeout_s": 20,
+        "rate_limit_per_minute": 9.8,
+    },
+    "yahoo_finance": {
+        "allowed_domains": ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+    },
+    "eastmoney": {
+        "allowed_domains": (
+            "push2his.eastmoney.com",
+            "push2.eastmoney.com",
+            "quote.eastmoney.com",
+        )
+    },
+    "massive": {
+        "allowed_domains": ("api.massive.com", "api.polygon.io"),
+        "rate_limit_per_minute": 4.95,
+    },
+    "alpaca": {
+        "allowed_domains": (
+            "data.alpaca.markets",
+            "paper-api.alpaca.markets",
+            "api.alpaca.markets",
+        ),
+        "rate_limit_per_minute": 190,
+    },
+    "sec": {
+        "allowed_domains": ("www.sec.gov", "data.sec.gov"),
+        "rate_limit_per_minute": 480,
+    },
+    "fred": {"allowed_domains": ("api.stlouisfed.org",)},
+    "deribit": {"allowed_domains": ("www.deribit.com", "history.deribit.com")},
+    "stooq": {"allowed_domains": ("stooq.com", "stooq.pl")},
+    "universe": {"allowed_domains": ("en.wikipedia.org", "raw.githubusercontent.com")},
+}
+
+
+def resolve_transport_policy(
+    provider_id: str, settings: Settings
+) -> ProviderTransportPolicy:
+    """合并显式配置；未登记供应商不能借用任意网络权限。"""
+    import json
+
+    if provider_id not in DEFAULTS:
+        raise ValueError(f"未登记传输策略供应商: {provider_id}")
+    values = dict(DEFAULTS[provider_id])
+    path = Path(
+        os.environ.get(
+            "QRS_TRANSPORT_CONFIG",
+            settings.config_root / "data/transport-policy.yaml",
+        )
+    )
+    if path.exists():
+        values.update(read_yaml(path).get("providers", {}).get(provider_id, {}))
+    key = "QRS_TRANSPORT_" + provider_id.upper()
+    if os.environ.get(key):
+        values.update(json.loads(os.environ[key]))
+    return ProviderTransportPolicy.model_validate(values)
+
+
+class ProviderSession(requests.Session):
+    """在 requests 标准会话上约束每次真实发送，复用现有跨进程限流锁。"""
+
+    def __init__(
+        self, provider_id: str, settings: Settings, policy: ProviderTransportPolicy
+    ):
+        """代理仅绑定会话；直连显式关闭 requests 的环境代理继承。"""
+        super().__init__()
+        self.provider_id, self.settings, self.policy = provider_id, settings, policy
+        self.trust_env = policy.mode == "env_proxy"
+        if policy.mode == "explicit_proxy":
+            self.proxies = {"http": policy.proxy_url, "https": policy.proxy_url}
+        elif policy.mode == "proxy_profile":
+            from .proxy_registry import resolve_proxy_profile
+
+            proxy = resolve_proxy_profile(policy.proxy_profile, settings)
+            url = proxy.proxy_url.get_secret_value()
+            self.proxies = {"http": url, "https": url}
+
+    def request(self, method, url, **kwargs):
+        """未显式传参时应用分离的连接与读取超时。"""
+        kwargs.setdefault(
+            "timeout", (self.policy.connect_timeout_s, self.policy.read_timeout_s)
+        )
+        return super().request(method, url, **kwargs)
+
+    def _take_token(self):
+        """容量为一的共享令牌桶，跨进程禁止突发突破供应商额度。"""
+        root = self.settings.runtime_root / "provider-limits"
+        with exclusive_lock(root / f"{self.provider_id}-policy.lock", wait=True):
+            path = root / f"{self.provider_id}-policy.json"
+            previous = read_json(path)["next_token_at"] if path.exists() else 0
+            delay = max(0, previous - time.time())
+            if delay:
+                time.sleep(delay)
+            write_json(
+                path,
+                {"next_token_at": time.time() + 60 / self.policy.rate_limit_per_minute},
+            )
+
+    def send(self, request, **kwargs):
+        """域名不符、永久 HTTP 错误与解析错误保持原始失败，暂时网络故障有限重试。"""
+        parts = urlsplit(request.url or "")
+        if parts.scheme != "https" or parts.hostname not in self.policy.allowed_domains:
+            raise ValueError(f"{self.provider_id} 请求超出 HTTPS 域名白名单")
+        if self.policy.mode == "direct":
+            kwargs["proxies"] = {}
+        kwargs.setdefault(
+            "timeout", (self.policy.connect_timeout_s, self.policy.read_timeout_s)
+        )
+        attempts = self.policy.max_attempts if request.method in {"GET", "HEAD"} else 1
+        for attempt in range(attempts):
+            self._take_token()
+            try:
+                response = super().send(request, **kwargs)
+            except (requests.ConnectionError, requests.Timeout):
+                if attempt + 1 == attempts:
+                    raise
+            else:
+                if (
+                    response.status_code not in {429, 500, 502, 503, 504}
+                    or attempt + 1 == attempts
+                ):
+                    return response
+                response.close()
+            time.sleep(min(60, self.policy.backoff_seconds * 2**attempt))
+        raise RuntimeError("供应商请求未完成")
+
+
+def build_http_session(
+    provider_id: str, settings: Settings, *, sec_user_agent: str | None = None
+) -> ProviderSession:
+    """创建实际适配器会话；Yahoo 既有有界授权仍逐响应扣减额度。"""
+    policy = resolve_transport_policy(provider_id, settings)
+    if provider_id == "yahoo_finance":
+        path = Path(
+            os.environ.get(
+                "QRS_DATA_APPROVED_PROXY_AUTH",
+                settings.runtime_root / "yahoo-download-authorization.json",
+            )
+        )
+        if path.exists() and not os.environ.get("QRS_TRANSPORT_YAHOO_FINANCE"):
+            from .download_transport import AuthorizedDownloadSession
+
+            return AuthorizedDownloadSession(path, settings=settings, policy=policy)
+    session = ProviderSession(provider_id, settings, policy)
+    if provider_id == "sec":
+        agent = (
+            os.environ.get("SEC_USER_AGENT")
+            or dotenv_values(settings.env_path).get("SEC_USER_AGENT")
+            or sec_user_agent
+        )
+        if not agent or "@" not in agent:
+            session.close()
+            raise ValueError("SEC_USER_AGENT 必须提供含联系邮箱的请求身份")
+        session.headers["User-Agent"] = agent
+    return session

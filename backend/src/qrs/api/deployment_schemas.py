@@ -1,0 +1,154 @@
+"""定义部署目录、状态和访问能力的公开读取合同，供 OpenAPI 生成前端类型。"""
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from qrs.brokers.risk.stop import KillSwitchState
+from qrs.deployment.definition.summary import DeploymentSummary
+from qrs.preferences import MarketColorConvention
+
+
+class AffectedDeployment(BaseModel):
+    """列明同账户受停单影响的部署。"""
+
+    deployment_id: str
+    name: str
+
+
+class AccountControl(BaseModel):
+    """账户停单与运行器下单权限分别表达。"""
+
+    account_digest: str
+    environment: str
+    affected_deployments: list[AffectedDeployment]
+    kill_switch: KillSwitchState
+    scope: Literal["account"]
+    action: Literal["stop_new_orders"]
+
+
+class HaltRequest(BaseModel):
+    """网页停单只接收原因，不接受撤单或平仓参数。"""
+
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
+
+
+class ResumeRequest(BaseModel):
+    """恢复须明确确认账户，不能借此改变执行发布和运行器授权。"""
+
+    model_config = ConfigDict(extra="forbid")
+    confirm: Literal[True]
+    account_digest: str = Field(pattern=r"^[0-9a-f]{20}$")
+
+
+class RuntimeConfig(BaseModel):
+    """按当前入口声明访问权限，浏览器不自行推导权限。"""
+
+    access_mode: Literal["workspace", "public_readonly"]
+    allow_writes: bool
+    allow_controls: bool = False
+    login_required: bool
+    login_path: str | None
+    market_color_convention: MarketColorConvention
+
+
+class DeploymentIssue(BaseModel):
+    """保留统一问题身份及来源扩展证据。"""
+
+    model_config = ConfigDict(extra="allow")
+    source: str
+    code: str
+    message: str
+    observed_at: str | None = None
+    recovery_phase: str | None = None
+
+
+class GateReason(BaseModel):
+    """保存阻断订单的明确业务原因。"""
+
+    code: str
+    message: str
+
+
+class ExecutionGate(BaseModel):
+    """执行门禁与健康分别投影。"""
+
+    state: Literal["armed", "disarmed", "blocked"]
+    block_reasons: list[GateReason]
+
+
+class DeploymentHealth(BaseModel):
+    """保存当前问题、独立警告与观察时刻。"""
+
+    status: Literal["ok", "degraded", "stale", "offline"]
+    active_issues: list[DeploymentIssue]
+    observer_updated_at: str | None
+    warnings: list[str]
+
+
+class ExtensionField(BaseModel):
+    """以名称和值表达部署适配器提供的事实。"""
+
+    label: str
+    value: Any
+
+
+class DeploymentExtension(BaseModel):
+    """保存一个命名事实分区。"""
+
+    key: str
+    title: str
+    fields: list[ExtensionField]
+
+
+class NotificationStatus(BaseModel):
+    """保存通知管道的独立状态。"""
+
+    status: str
+    as_of: str | None
+
+
+class DeploymentCapabilities(BaseModel):
+    """声明当前部署是否具备候选观察内容。"""
+
+    candidates: bool
+
+
+class DeploymentStatus(BaseModel):
+    """高频状态只返回身份、权限、健康及内容版本，不携带历史明细。"""
+
+    strategy_name: str
+    deployment_id: str
+    name: str
+    strategy_id: str | None
+    environment: str
+    observation_source: Literal["execution", "statement", "broker"]
+    lifecycle: Literal["active", "paused", "ended"]
+    execution_gate: ExecutionGate
+    health: DeploymentHealth
+    revision: int
+    data_revision: str
+    view_revision: str
+    generated_at: str
+    as_of: str | None
+    extensions: list[DeploymentExtension]
+    notification: NotificationStatus
+    capabilities: DeploymentCapabilities
+
+
+class DeploymentDirectoryEntry(DeploymentSummary):
+    """在同一部署身份上增加目录所需的轻量实际账户摘要。"""
+
+    deployment_id: str
+    strategy_name: str
+    lifecycle: Literal["active", "paused", "ended"]
+    published: bool
+    status: DeploymentStatus
+    latest_equity: float | None
+    initial_equity: float | None
+    change_percent: float | None
+    return_verified: bool
+    latest_fact_at: str | None
+    started_at: str
+    currency: str

@@ -1,0 +1,75 @@
+"""读取本机 MT5 策略登记，并按既有策略合同校验原生参数。"""
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, create_model
+
+from qrs.config import get_settings
+from qrs.contracts import RunMode, StrictModel
+from qrs.io import read_json
+from qrs.strategy.definition.contracts import StrategyDefinition
+
+
+class Mt5Parameter(StrictModel):
+    """保存一个原生输入到平台参数的映射。"""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    kind: Literal["int", "float", "bool", "str"]
+    description: str = Field(min_length=1)
+
+
+class Mt5Registration(StrictModel):
+    """本机策略目录中的可导入定义。"""
+
+    definition: StrategyDefinition
+    program: str = Field(min_length=1)
+    parameters: dict[str, Mt5Parameter] = Field(default_factory=dict)
+    label_parameter: str | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
+
+    def registration(self) -> tuple[StrategyDefinition, type, type[BaseModel]]:
+        """生成 Pydantic 模型，未知值留空且未知键被拒绝。"""
+        kinds = {"int": int, "float": float, "bool": bool, "str": str}
+        fields: dict[str, Any] = {
+            field.name: (
+                kinds[field.kind] | None,
+                Field(None, description=field.description),
+            )
+            for field in self.parameters.values()
+        }
+        model = create_model(
+            f"{self.definition.strategy_id}_parameters", __base__=StrictModel, **fields
+        )
+        return self.definition, Mt5ImportedStrategy, model
+
+
+class Mt5ImportedStrategy:
+    """保证导入定义无法进入平台本机执行。"""
+
+    def __init__(self) -> None:
+        """本策略的 Run 必须来自 MT5 测试器。"""
+        raise ValueError("MT5 策略通过已完成的测试器结果登记")
+
+
+def mt5_registrations() -> dict[str, Mt5Registration]:
+    """只从忽略提交的本机存储目录读取配置。"""
+    path = get_settings().storage_root / "mt5_strategies.json"
+    if not path.is_file():
+        return {}
+    result: dict[str, Mt5Registration] = {}
+    for value in read_json(path)["strategies"]:
+        item = Mt5Registration.model_validate(value)
+        definition = item.definition
+        if (
+            definition.strategy_id in result
+            or "mt5" not in definition.backtest_engines
+            or definition.compatibility.modes != [RunMode.BACKTEST]
+        ):
+            raise ValueError(f"无效或重复的本机 MT5 策略: {definition.strategy_id}")
+        names = {field.name for field in item.parameters.values()}
+        if len(names) != len(item.parameters) or (
+            item.label_parameter is not None and item.label_parameter not in names
+        ):
+            raise ValueError(f"本机 MT5 参数映射无效: {definition.strategy_id}")
+        result[definition.strategy_id] = item
+    return result

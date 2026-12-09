@@ -1,0 +1,4 @@
+interface:
+  display_name: "QRS 部署运维规程"
+  short_description: "持续模拟与实盘部署：发布冻结、下单授权、必要进程、账户事实与恢复核验"
+  default_prompt: "使用 $qrs-deployment 遵守 QRS 部署与运维合规规程，核查进程状态、下单安全门禁、券商对账与通知回执。"

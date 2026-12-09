@@ -1,0 +1,25 @@
+services:
+  backend:
+    build:
+      context: .
+      target: backend
+    volumes:
+      - workspace:/workspace
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  frontend:
+    build:
+      context: .
+      target: frontend
+    ports:
+      - '127.0.0.1:16888:16888'
+    volumes:
+      - workspace:/workspace:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+volumes:
+  workspace:

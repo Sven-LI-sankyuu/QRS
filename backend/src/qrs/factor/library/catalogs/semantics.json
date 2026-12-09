@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "baseline_dtype": "float64",
+  "old_expression_semantics": "panel-expression-1.0 unchanged",
+  "qlib_alpha158": {
+    "semantics_version": "qlib-alpha158-8a165037-v1",
+    "reference_commit": "8a165037314818e6d6b93dc165841e5582063a74",
+    "min_periods": 1,
+    "standard_deviation_ddof": 1,
+    "rank": "average ties; percentile; exact values; missing observations skipped",
+    "ref_zero": "first value of frozen history prefix",
+    "greater_less": "elementwise maximum/minimum",
+    "correlation_and_rsquare": "official absolute std guard 2e-5; centered float64 arithmetic",
+    "quantile": "linear interpolation",
+    "regression": "intercept; original bar positions retained when observations missing",
+    "validation": "locked official Python operators and official compiled rolling regression kernels; independent process"
+  },
+  "worldquant_alpha101": {
+    "semantics_version": "formulaic-alphas-1601.00991v3-v2",
+    "reference": "1601.00991v3 Appendix A; paper-formula implementation",
+    "windows": "floor decimal windows; positive integer bars; complete finite window",
+    "standard_deviation_ddof": 0,
+    "covariance_ddof": 1,
+    "rank": "average percentile ties after dividing by maximum absolute finite value of the ranked row/window and rounding to 12 decimal places; zero scale becomes 1",
+    "extrema_positions": "oldest position is 1; first tied extremum; same relative rounding as rank",
+    "constant_windows": "detected by exact finite input range before centering; correlation undefined; covariance zero",
+    "correlation_boundary": "values within 16 float64 eps of +1/-1 snap to that exact boundary",
+    "industry": "demean within the named PIT hierarchy level and eligible membership",
+    "adv": "rolling mean of actual currency turnover amt",
+    "returns": "same-basis close / previous close - 1",
+    "signed_power": "sign(x)*abs(x)**p; ordinary power preserves ordinary real-domain meaning",
+    "min_max_overload": "numeric literal second argument is a rolling window; panel second argument is elementwise min/max",
+    "undefined_paper_details": "rank normalization/ties, ddof and index origin are frozen QRS paper-implementation conventions; no claim to a proprietary author engine",
+    "rights": "WorldQuant retains rights in Appendix A; local implementation does not assert a redistribution license"
+  },
+  "factorminer": {
+    "semantics_version": "factorminer-2602.14670v1-paper-v2",
+    "reference": "2602.14670v1 Appendix P; paper-formula implementation; corresponding author engine not verified",
+    "frequency": "10m native; windows count complete closed bars",
+    "greater_less": "logical > and <; Min2/Max2 are elementwise extrema",
+    "min_periods": "complete finite window",
+    "standard_deviation_ddof": 0,
+    "covariance_ddof": 1,
+    "skew": "population third standardized central moment",
+    "kurtosis": "population excess kurtosis; fourth standardized central moment minus 3",
+    "rank_and_extrema_ties": "same relative 12-decimal convention as Alpha101 v2",
+    "EMA": "alpha=2/(n+1); adjust=False; ignore_na=False; min_periods=n; missing current bar stays missing; full prefix state",
+    "SMA": "simple rolling arithmetic mean",
+    "WMA": "linear weights 1..n from oldest to newest",
+    "signed_power": "sign(x)*abs(x)**p",
+    "undefined_paper_details": "EMA initialization, ddof, excess kurtosis, tie normalization and index origin are explicit QRS conventions; original paper does not fix those numerical details"
+  },
+  "common": {
+    "unknown_condition": "NaN propagates through logical operators, Sign and IfElse; Qlib ordinary comparisons follow official NumPy behavior",
+    "invalid_math": "nonfinite intermediate and final values become NaN; no epsilon is inserted unless present in the original formula",
+    "membership": "applied at each cross-sectional node; legal pre-entry history remains available to time-series nodes",
+    "asset_order": "canonical sorted instrument order internally; caller column order restored at output",
+    "source_identity": "369 source entries remain distinct even when computations coincide",
+    "frequency_override": "explicit input_frequency parameter freezes a bar-based research reinterpretation; native frequency metadata remains unchanged",
+    "cpu_gpu_tolerance": {"atol": 1e-9, "rtol": 1e-8, "valid_mask": "identical", "discrete_outputs": "identical"}
+  }
+}

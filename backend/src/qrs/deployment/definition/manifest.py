@@ -1,0 +1,174 @@
+"""读取单一部署清单，按声明装配券商及可选终端。"""
+
+import re
+import sys
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from qrs.brokers.configuration import BrokerConfiguration
+from qrs.brokers.risk.limits import AccountRiskLimits
+from qrs.config import Settings
+from qrs.deployment.controls.execution_policy import ExecutionPolicy
+from qrs.deployment.runtime.mt5_service import (
+    mt5_service_spec,
+)
+from qrs.io import read_yaml
+from qrs.ops.contracts import HealthCheckSpec, RestartPolicy, ServiceSpec
+
+from .deployments import DailyRestartWindow
+
+
+class ManifestObservation(BaseModel):
+    """统一声明观察频率及访问范围，访问范围仅由当前清单授予。"""
+
+    model_config = ConfigDict(extra="forbid")
+    public: bool = False
+    poll_seconds: float = Field(default=5, ge=1, le=60)
+
+
+class DeploymentManifest(BaseModel):
+    """一个清单对应一个稳定部署及已冻结 Release 身份。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    schema_version: Literal["1.0"] = "1.0"
+    deployment_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    strategy_id: str | None = Field(default=None, min_length=1)
+    release_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    deployment_hook: str | None = Field(default=None, min_length=1)
+    strategy_parameters: dict[str, Any] = Field(default_factory=dict)
+    symbols: tuple[str, ...] = ()
+    environment: Literal["paper", "live"] = "paper"
+    account_digest: str = Field(pattern=r"^[0-9a-f]{20}$")
+    broker: BrokerConfiguration
+    execution_policy: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
+    risk_limits: AccountRiskLimits
+    observation_only: bool = True
+    observation: ManifestObservation = Field(default_factory=ManifestObservation)
+    daily_restart_window: DailyRestartWindow | None = None
+
+    @model_validator(mode="after")
+    def valid_environment(self):
+        """模拟券商不能冒充实盘，特殊路径标识直接拒绝。"""
+        if self.strategy_id is None and (
+            not self.observation_only
+            or self.execution_policy.allow_order_submission
+            or self.deployment_hook
+            or self.strategy_parameters
+        ):
+            raise ValueError(
+                "纯观察任务只读取账户或行情，不接受策略参数、执行钩子与下单权限"
+            )
+        if self.deployment_id in {".", ".."}:
+            raise ValueError("部署身份无效")
+        self.broker.validate_environment(self.environment)
+        return self
+
+    def create_broker(self, settings: Settings, **injected):
+        """只在建立会话时读取秘密；测试和既有行情可显式注入回调。"""
+        return self.broker.open(
+            settings,
+            self.environment,
+            self.execution_policy.allow_order_submission and not self.observation_only,
+            **injected,
+        )
+
+
+def load_deployment_manifest(path: Path | str) -> DeploymentManifest:
+    """相对文件路径统一相对于清单，不依赖启动目录。"""
+    path = Path(path).expanduser().resolve()
+    manifest = DeploymentManifest.model_validate(read_yaml(path))
+    return manifest.model_copy(
+        update={"broker": manifest.broker.resolve_paths(path.parent)}
+    )
+
+
+def find_deployment_manifest(settings: Settings, deployment_id: str) -> Path:
+    """从正式部署元数据或固定配置目录定位唯一清单，拒绝模糊来源。"""
+    from .deployment_registry import Deployments
+
+    deployment = Deployments(settings).get(deployment_id)
+    declared = deployment.metadata.get("broker_manifest")
+    if declared:
+        path = Path(declared).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError("登记的部署清单不存在")
+        return path
+    root = settings.config_root / "deployments"
+    candidates = [
+        path
+        for path in (
+            root / deployment_id / "deployment.yaml",
+            root / f"{deployment_id}.yaml",
+        )
+        if path.is_file()
+    ]
+    if len(candidates) != 1:
+        raise ValueError("需要通过 --manifest 指定唯一部署清单")
+    return candidates[0]
+
+
+def manifest_services(paths: list[Path], settings: Settings):
+    """仅生成明确登记清单的 MT5 服务，冲突在加载时拒绝。"""
+    specs, prefixes, ports, displays, identities, magics = (
+        [],
+        set(),
+        set(),
+        set(),
+        set(),
+        set(),
+    )
+    for path in paths:
+        manifest = load_deployment_manifest(path)
+        if manifest.deployment_id in identities:
+            raise ValueError("部署清单身份重复")
+        identities.add(manifest.deployment_id)
+        config = manifest.broker.headless
+        if config:
+            key = (config.login, config.magic)
+            if (
+                config.wine_prefix in prefixes
+                or config.bridge_port in ports
+                or config.display in displays
+                or key in magics
+            ):
+                raise ValueError("MT5 前缀、端口、显示或账户魔术号重复")
+            prefixes.add(config.wine_prefix)
+            ports.add(config.bridge_port)
+            displays.add(config.display)
+            magics.add(key)
+            specs.append(
+                mt5_service_spec(
+                    manifest.deployment_id,
+                    path.resolve(),
+                    config,
+                    settings.backend_root,
+                )
+            )
+        identity = re.sub("[^a-z0-9_]", "_", manifest.deployment_id.lower())
+        command = [sys.executable, "-m", "qrs.cli.app"]
+        specs.append(
+            ServiceSpec(
+                service_id=f"deployment_runtime_{identity}",
+                display_name=f"券商账户观察 {manifest.deployment_id}",
+                deployment_id=manifest.deployment_id,
+                tier="trading_stateful",
+                command=[*command, "deployment", "observe-broker", str(path.resolve())],
+                cwd=str(settings.backend_root),
+                env_file=str(config.env_file) if config else None,
+                healthcheck=HealthCheckSpec(type="process"),
+                restart_policy=RestartPolicy(
+                    mode="never_auto_restart_armed",
+                    disarm_command=[
+                        *command,
+                        "deployment",
+                        "halt",
+                        manifest.deployment_id,
+                        "--reason",
+                        "ops_broker_restart",
+                    ],
+                ),
+            )
+        )
+    return specs
