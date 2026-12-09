@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from threading import Thread
+from threading import Lock, Thread
 from typing import Annotated, Any
 
 from fastapi import (
@@ -32,6 +32,7 @@ from qrs.data.assets.market_watch import MarketWatchSnapshot, WatchMarket
 from qrs.data.query.benchmark_models import BenchmarkOverlay
 from qrs.data.query.market_watch import MarketWatchQuery
 from qrs.deployment.query.deployment_history import (
+    DeploymentHistoryQuery,
     DeploymentReadView,
 )
 from qrs.experiment.artifacts.lifecycle import WarmArtifactsUnavailable
@@ -67,14 +68,28 @@ from .distribution import DistributionInfo, distribution_info
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """用显式或默认配置创建查询与冷态恢复 API。"""
-    active_settings = settings or get_settings()
-    query_service = QueryService(active_settings, Registry(active_settings))
-    deployment_queries = query_service.deployment_query.history
-    notification_query = NotificationQuery(active_settings)
+    active_settings: Settings
+    query_service: QueryService
+    deployment_queries: DeploymentHistoryQuery
+    notification_query: NotificationQuery
+    startup_lock = Lock()
+
+    def bind_workspace() -> None:
+        """服务首次启动或直接接收请求时绑定工作区；并发入口共用一次初始化。"""
+        nonlocal active_settings, query_service, deployment_queries, notification_query
+        with startup_lock:
+            if hasattr(application.state, "settings"):
+                return
+            active_settings = settings or get_settings()
+            query_service = QueryService(active_settings, Registry(active_settings))
+            deployment_queries = query_service.deployment_query.history
+            notification_query = NotificationQuery(active_settings)
+            application.state.settings = active_settings
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        """服务重启时接管已落盘的冷态恢复请求，计算不阻塞查询。"""
+        """服务启动时核验配置并接管已落盘的冷态恢复请求。"""
+        bind_workspace()
         if os.environ.get("QRS_ACCESS_MODE") == "public_readonly":
             yield
             return
@@ -110,11 +125,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description="QRS 只读查询接口，以及冷态确定性回测的受限恢复入口。",
     )
 
-    application.state.settings = active_settings
+    if settings is not None:
+        bind_workspace()
 
     @application.middleware("http")
     async def published_scope(request: Request, call_next):
         """公开请求在接触业务查询之前按发布范围分派。"""
+        if not hasattr(application.state, "settings"):
+            bind_workspace()
         request.state.deployments = None
         if public_readonly(request):
             from .public_view import public_response

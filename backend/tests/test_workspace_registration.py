@@ -1,7 +1,9 @@
 """验证工作区登记与查询之间的边界，覆盖未跟踪资源、定义去重和公开范围。"""
 
 import json
+import os
 import subprocess
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -83,3 +85,30 @@ def test_public_scope_rejects_hidden_relation():
                 }
             }
         )
+
+
+def test_api_import_before_workspace_init(tmp_path):
+    """干净安装可以导入查询与读取接口合同，启动服务时才要求已初始化工作区。"""
+    workspace = tmp_path / "missing"
+    script = """
+from pathlib import Path
+from fastapi.testclient import TestClient
+from qrs.api import app
+from qrs.api.app import app as default_app
+from qrs.api.queries import QueryService
+import os
+import pytest
+
+root = Path(os.environ["QRS_WORKSPACE"])
+assert app is default_app and "/health" in app.openapi()["paths"]
+assert not root.exists()
+with pytest.raises(ValueError, match="工作区尚未初始化"):
+    with TestClient(app):
+        pass
+assert not root.exists()
+"""
+    subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "QRS_WORKSPACE": str(workspace)},
+        check=True,
+    )

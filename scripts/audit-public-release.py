@@ -5,8 +5,8 @@
 
 import argparse
 import hashlib
-import json
 import ipaddress
+import json
 import os
 import re
 import subprocess
@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 PATTERNS = {
@@ -136,6 +137,25 @@ def audit_licenses(root: Path) -> list:
     return issues
 
 
+class ReadmeImages(HTMLParser):
+    """提取 README 中图片及按主题、分辨率选择的候选资源。"""
+
+    def __init__(self):
+        """使用标准 HTML 解析器读取图片地址。"""
+        super().__init__()
+        self.targets = []
+
+    def handle_starttag(self, tag, attrs):
+        """记录 img 和 source 的本地资源引用，交给文档链接检查。"""
+        if tag in {"img", "source"}:
+            attributes = dict(attrs)
+            if target := attributes.get("src"):
+                self.targets.append(target)
+            for candidate in (attributes.get("srcset") or "").split(","):
+                if candidate.strip():
+                    self.targets.append(candidate.split()[0])
+
+
 def audit_links(root: Path) -> list:
     """公开文档与技能的相对链接必须指向同一公开树中的可达材料。"""
     issues = []
@@ -153,7 +173,13 @@ def audit_links(root: Path) -> list:
             issues.append(
                 {"file": str(path.relative_to(root)), "reason": "unclosed_code_fence"}
             )
-        for target in re.findall(r"\]\(([^)]+)\)", source):
+        targets = re.findall(r"\]\(([^)]+)\)", source)
+        if path == root / "README.md":
+            images = ReadmeImages()
+            images.feed(source)
+            images.close()
+            targets.extend(images.targets)
+        for target in targets:
             target = target.strip("<>").split("#")[0]
             if not target or re.match(r"\w+://|mailto:", target):
                 continue

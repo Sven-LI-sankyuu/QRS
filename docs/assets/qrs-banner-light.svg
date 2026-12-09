@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" fill="none" role="img" aria-label="QRS · Quant Research System">
+  <defs>
+    <clipPath id="qrs-banner-clip-light">
+      <rect x="0.5" y="0.5" width="959" height="219" rx="12" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#qrs-banner-clip-light)">
+    <!-- 整体纯白画布与右栏极浅灰底 -->
+    <rect x="0" y="0" width="960" height="220" fill="#ffffff" />
+    <rect x="612" y="0" width="348" height="220" fill="#fafafa" />
+
+    <!-- 左栏极细建筑辅助线 -->
+    <line x1="612" y1="0" x2="612" y2="220" stroke="#e4e4e7" stroke-width="1" />
+    <line x1="0" y1="164" x2="612" y2="164" stroke="#f4f4f5" stroke-width="1" />
+
+    <!-- 左栏品牌与定位文案 -->
+    <text
+      x="44"
+      y="46"
+      fill="#71717a"
+      font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+      font-size="11"
+      letter-spacing="1.6"
+    >QUANT RESEARCH SYSTEM  /  AGENT-NATIVE HARNESS</text>
+
+    <text
+      x="42"
+      y="108"
+      fill="#09090b"
+      font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif"
+      font-size="52"
+      font-weight="700"
+      letter-spacing="-1.6"
+    >QRS</text>
+
+    <text
+      x="44"
+      y="142"
+      fill="#3f3f46"
+      font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif"
+      font-size="16"
+      font-weight="400"
+    >面向人类研究者与 coding agent 协作的多市场量化研究和交易平台</text>
+
+    <!-- 左栏底部四对象单色索引（策略优先） -->
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">
+      <text x="44" y="195" fill="#71717a">01</text>
+      <text x="64" y="195" fill="#09090b" font-weight="600">Strategy</text>
+
+      <text x="166" y="195" fill="#71717a">02</text>
+      <text x="186" y="195" fill="#09090b" font-weight="600">Factor</text>
+
+      <text x="274" y="195" fill="#71717a">03</text>
+      <text x="294" y="195" fill="#09090b" font-weight="600">Experiment</text>
+
+      <text x="414" y="195" fill="#71717a">04</text>
+      <text x="434" y="195" fill="#09090b" font-weight="600">Deployment</text>
+    </g>
+
+    <!-- 右栏 Dual-Weight Weave 几何蓝图 -->
+    <g stroke="#e4e4e7" stroke-width="0.9">
+      <line x1="652" y1="110" x2="920" y2="110" stroke-dasharray="3 4" />
+      <line x1="786" y1="22" x2="786" y2="198" stroke-dasharray="3 4" />
+      <circle cx="786" cy="110" r="64" fill="none" />
+      <rect x="754" y="78" width="64" height="64" fill="none" transform="rotate(45 786 110)" opacity="0.7" />
+    </g>
+
+    <!-- Branding.md 精确双轨编织几何路径 -->
+    <g
+      transform="translate(720 44) scale(5.5)"
+      fill="none"
+      stroke="#09090b"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <g transform="rotate(45 12 12)" stroke-width="2.55">
+        <path d="M17.498 8.244A3.85 3.85 0 0 1 16.65 15.85H9.8" />
+        <path d="M6.502 15.756A3.85 3.85 0 0 1 7.35 8.15H14.2" />
+      </g>
+      <g transform="rotate(135 12 12)" stroke-width="1.15">
+        <path d="M18.226 8.488A3.85 3.85 0 0 1 16.65 15.85H10.55" />
+        <path d="M5.774 15.512A3.85 3.85 0 0 1 7.35 8.15H13.45" />
+      </g>
+    </g>
+
+    <!-- 右栏四角工程标尺文字 -->
+    <g fill="#71717a" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">
+      <text x="634" y="34">DUAL-WEIGHT WEAVE</text>
+      <text x="886" y="34">45° / 135°</text>
+      <text x="634" y="196">STRATEGY 2.55</text>
+      <text x="870" y="196">FACTOR 1.15</text>
+    </g>
+  </g>
+
+  <!-- 1px 外框细线 -->
+  <rect x="0.5" y="0.5" width="959" height="219" rx="12" stroke="#e4e4e7" stroke-width="1" />
+</svg>

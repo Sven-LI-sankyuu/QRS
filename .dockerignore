@@ -411,6 +411,8 @@
 !backend/uv.lock
 !docs/Architecture.md
 !docs/Principle.md
+!docs/assets/qrs-banner-dark.svg
+!docs/assets/qrs-banner-light.svg
 !docs/design/BacktestEngineCanonical.md
 !docs/design/BrokerDeployment.md
 !docs/design/DataFeed.md

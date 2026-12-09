@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "5d2c9d38ff84a12fe948c428c93a08080c67c819f5ad92b0f125072c990ad753",
+  "manifest_sha256": "f82f028fb3a315394e8ca4ebdabdc97e7cd13e765d16d313b3d61196c452a35d",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -226,7 +226,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "39ead11e413e28fc61f70fc2d5ccee898a8bf77c1e200916a0bcb0d13679a75a"
+      "sha256": "826dd030d563429866959bbdd04f0dc6b22fd6ddaf1ad299accf4bd35ec34ac0"
     },
     {
       "path": ".githooks/pre-commit",
@@ -306,7 +306,7 @@
     },
     {
       "path": "backend/src/qrs/api/app.py",
-      "sha256": "ea4376235fa4254611ab777a85cbad3aab2fc9c2815785ddcf256db28a3d5cce"
+      "sha256": "812e43d97fa80e2b8a7ecfc13836fea03068531d02d6d76c8625f8524c3daec1"
     },
     {
       "path": "backend/src/qrs/api/deployment_schemas.py",
@@ -2022,7 +2022,7 @@
     },
     {
       "path": "backend/tests/test_workspace_registration.py",
-      "sha256": "4dc6de307c174cfaf423f75ffcc877686872e3c9c8aa70d19c6c6c018cd97809"
+      "sha256": "3a37249f0ea3a37a52ebe98c004e58ba1cab4265de3a336745ee2a5dc28157b2"
     },
     {
       "path": "backend/uv.lock",
@@ -2039,6 +2039,14 @@
     {
       "path": "docs/Principle.md",
       "sha256": "701f5cb95c9c3fffc9c6400bd606716a5bef064d6a8a1c269460df99529c5506"
+    },
+    {
+      "path": "docs/assets/qrs-banner-dark.svg",
+      "sha256": "ec407eb23d9411818f671f13e6e885dd421ea90a1e7e002e4d8d08ad56342c0d"
+    },
+    {
+      "path": "docs/assets/qrs-banner-light.svg",
+      "sha256": "ae280270be24de959d492d811e39c8521c65db82ed00c82c639b2034e24b06f8"
     },
     {
       "path": "docs/design/BacktestEngineCanonical.md",
@@ -5758,7 +5766,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "5d2c9d38ff84a12fe948c428c93a08080c67c819f5ad92b0f125072c990ad753"
+      "sha256": "f82f028fb3a315394e8ca4ebdabdc97e7cd13e765d16d313b3d61196c452a35d"
     },
     {
       "path": "release/rights-review.json",
@@ -5770,7 +5778,7 @@
     },
     {
       "path": "scripts/audit-public-release.py",
-      "sha256": "466ede27268699981adccc6dd40d3df33eda17922300370aa1930c759d9b8945"
+      "sha256": "f6b95110259c7918f5ca8d43c63dc427f377be09ee4a26c41e0e4d3034d17f5d"
     },
     {
       "path": "scripts/build-release-sbom.py",
