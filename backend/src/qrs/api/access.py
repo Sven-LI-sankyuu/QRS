@@ -19,10 +19,12 @@ def public_readonly(request: Request) -> bool:
     )
 
 
-def control_token() -> str | None:
+def control_token(settings=None) -> str | None:
     """从显式环境或初始化工作区的私有文件读取入口凭据。"""
     token = os.environ.get("QRS_CONTROL_TOKEN")
-    workspace = os.environ.get("QRS_WORKSPACE")
+    from qrs.config import get_settings
+
+    workspace = (settings or get_settings()).workspace_root
     if token is None and workspace:
         path = Path(workspace).expanduser() / ".qrs/control-token"
         if path.is_file():
@@ -43,7 +45,7 @@ def readonly_guard(request: Request) -> None:
 def control_operator(request: Request) -> str:
     """核验受信入口秘密，并以服务端账户留下审计身份。"""
     readonly_guard(request)
-    expected = control_token()
+    expected = control_token(request.app.state.settings)
     supplied = request.headers.get("x-qrs-control-token", "")
     if expected is None or not secrets.compare_digest(expected, supplied):
         raise HTTPException(403, "账户控制需要受信工作区入口")

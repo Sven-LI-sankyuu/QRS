@@ -24,6 +24,17 @@ class BrokerConfiguration(BaseModel):
     @model_validator(mode="after")
     def valid_binding(self):
         """拒绝重复参数来源及无效终端归属。"""
+        confidential = {
+            "token",
+            "password",
+            "api_key",
+            "api_secret",
+            "secret_key",
+            "access_token",
+            "bridge_token",
+        }
+        if any(key.lower() in confidential for key in self.parameters):
+            raise ValueError("券商凭据须通过 environment_variables 引用")
         if set(self.parameters) & set(self.environment_variables):
             raise ValueError("券商参数与环境引用不能重名")
         if self.headless is not None and self.kind != "mt5":

@@ -511,9 +511,10 @@ STRATEGIES: dict[
 }
 
 
-def list_strategies() -> list[StrategyDefinition]:
+def list_strategies(settings=None) -> list[StrategyDefinition]:
     """按本机登记文件身份缓存定义；实验与运行计数仍每次查询。"""
-    path = get_settings().storage_root / "mt5_strategies.json"
+    settings = settings or get_settings()
+    path = settings.storage_root / "mt5_strategies.json"
     if path.is_file():
         stat = path.stat()
         identity = (
@@ -527,14 +528,19 @@ def list_strategies() -> list[StrategyDefinition]:
         identity = (str(path),)
     catalog = Path(__file__).with_name("catalog.json")
     identity += (catalog.stat().st_mtime_ns, catalog.stat().st_size)
-    from qrs.plugins import plugin_entries
+    from qrs.storage.workspace_sources import records
 
-    plugins = plugin_entries("qrs.strategy_plugins")
-    if overlap := plugins.keys() & (STRATEGIES.keys() | mt5_registrations().keys()):
+    plugins = records(settings, "qrs.strategy_plugins")
+    if overlap := plugins.keys() & (
+        STRATEGIES.keys() | mt5_registrations(settings).keys()
+    ):
         raise ValueError(f"插件策略身份冲突: {sorted(overlap)}")
     return [
         *_strategy_definitions(identity, tuple(STRATEGIES.items())),
-        *(get_strategy(name)[0] for name in sorted(plugins)),
+        *(
+            StrategyDefinition.model_validate(row["plugin"]["definition"])
+            for row in plugins.values()
+        ),
     ]
 
 
@@ -543,7 +549,7 @@ def _strategy_definitions(
     identity: tuple[object, ...], factories: tuple[tuple[str, Any], ...]
 ) -> tuple[StrategyDefinition, ...]:
     """复用原有登记解析，文件或内置注册变化时重新校验全部定义。"""
-    local = mt5_registrations()
+    local = mt5_registrations(path=Path(identity[0]))
     if overlaps := local.keys() & STRATEGIES.keys():
         raise ValueError(f"本机 MT5 策略与代码注册冲突: {sorted(overlaps)}")
     from qrs.io import read_json, sha256_file
@@ -580,7 +586,9 @@ class StrategyNotFoundError(ValueError):
     """表示当前代码注册表缺少策略，并兼容既有 ValueError 调用合同。"""
 
 
-def strategy_descriptor(strategy_id: str) -> tuple[StrategyDefinition, dict]:
+def strategy_descriptor(
+    strategy_id: str, settings=None
+) -> tuple[StrategyDefinition, dict]:
     """从源码校验过的目录读取定义与参数说明，查询不加载可选执行引擎。"""
     from qrs.io import read_json, sha256_file
 
@@ -599,6 +607,15 @@ def strategy_descriptor(strategy_id: str) -> tuple[StrategyDefinition, dict]:
         return StrategyDefinition.model_validate(definition), catalog[
             "parameter_schemas"
         ][strategy_id]
+    from qrs.storage.workspace_sources import records
+
+    row = records(settings or get_settings(), "qrs.strategy_plugins").get(strategy_id)
+    if row:
+        return StrategyDefinition.model_validate(row["plugin"]["definition"]), row[
+            "plugin"
+        ]["parameter_schema"]
+    if strategy_id not in STRATEGIES and strategy_id not in mt5_registrations(settings):
+        raise StrategyNotFoundError(f"未知 strategy_id: {strategy_id}")
     definition, _, parameters = get_strategy(strategy_id)
     return definition, parameters.model_json_schema()
 
@@ -644,7 +661,7 @@ def strategy_read_descriptor(settings, strategy_id: str):
     from qrs.storage.sqlite_index import SQLiteIndex
 
     try:
-        return strategy_descriptor(strategy_id)
+        return strategy_descriptor(strategy_id, settings)
     except StrategyNotFoundError:
         rows = SQLiteIndex(settings)._rows(
             "SELECT path FROM experiments WHERE strategy_id=? "

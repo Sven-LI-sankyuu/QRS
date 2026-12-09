@@ -75,10 +75,52 @@ def plugin_entries(group: str) -> dict:
     frozen = frozen_plugin_manifest()
     if os.environ.get("QRS_RELEASE_ROOT") and frozen is None:
         return {}
-    return _discover(
+    installed = _discover(
         os.environ.get("QRS_PLUGIN_PATHS", ""),
         str(frozen) if frozen else "",
     )[group]
+    if frozen:
+        return installed
+    from qrs.config import get_settings
+    from qrs.storage.workspace_sources import records
+
+    settings = get_settings()
+    result = dict(installed)
+    for name, row in records(settings, group).items():
+        if name in installed and row["plugin"].get("spec") is not None:
+            raise ValueError(f"工作区入口与安装插件冲突：{name}")
+        result[name] = RegisteredEntry(settings, row)
+    return result
+
+
+class RegisteredEntry:
+    """受信执行动作从已登记快照加载指定入口。"""
+
+    def __init__(self, settings, row):
+        """保存快照引用，枚举入口时不读取或执行源码。"""
+        self.settings = settings
+        self.row = row
+        self.name = row["plugin"]["name"]
+        self.group = row["plugin"]["group"]
+
+    def load(self):
+        """核对快照后定位模块，避免将当前编辑目录加入导入路径。"""
+        from qrs.storage.plugin_snapshots import verify_plugin_snapshot
+        from qrs.storage.workspace_sources import snapshot_root
+
+        root = snapshot_root(self.settings) / self.row["snapshot"]
+        data = verify_plugin_snapshot(root / "manifest.json")
+        item = next(
+            i
+            for i in data["plugins"]
+            if (i["group"], i["name"]) == (self.group, self.name)
+        )
+        src = str(root / "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        return metadata.EntryPoint(
+            name=self.name, group=self.group, value=item["entrypoint"]
+        ).load()
 
 
 def load_plugin(group: str, name: str):

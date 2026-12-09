@@ -115,6 +115,7 @@ export const experimentPageSchema = z.object({
 export const experimentDetailSchema = z.object({
   ...experimentBase,
   description: z.string().nullable(),
+  plugin_snapshot: z.string().nullable().optional(),
   code_revision: z.string(),
   data: z.record(z.string(), z.unknown()),
   strategy_parameters: z.record(z.string(), z.unknown()),
@@ -171,6 +172,7 @@ const strategyBase = {
 
 export const strategySummarySchema = z.object(strategyBase)
 export const strategyDetailSchema = z.object({
+  definition_version: z.string().nullable().optional(),
   deployments: z.array(z.lazy(() => deploymentSummarySchema)),
   ...strategyBase,
   parameter_schema: z
@@ -454,6 +456,7 @@ const factorBase = {
 
 export const factorSchema = z.object(factorBase)
 export const factorDetailSchema = z.object({
+  definition_version: z.string().nullable().optional(),
   experiments: z.array(experimentSummarySchema),
   ...factorBase,
   formula: z.string(),

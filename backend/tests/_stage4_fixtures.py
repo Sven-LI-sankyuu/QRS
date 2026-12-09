@@ -26,7 +26,8 @@ def registered_manifest(tmp_path):
     settings = Settings(tmp_path / "backend", tmp_path / "storage")
     settings.backend_root.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC)
-    digest = hashlib.sha256(b"stage4-paper").hexdigest()[:20]
+    account_id = "stage4-" + tmp_path.name
+    digest = hashlib.sha256(account_id.encode()).hexdigest()[:20]
     deployment = Deployment(
         deployment_id="stage4-paper",
         name="阶段四模拟验收",
@@ -49,7 +50,7 @@ def registered_manifest(tmp_path):
             "kind": "paper_sim",
             "parameters": {
                 "database": str(tmp_path / "paper.sqlite3"),
-                "account_id": "stage4-paper",
+                "account_id": account_id,
                 "initial_cash": "1000",
                 "symbols": {"TEST": symbol_spec().model_dump(mode="json")},
             },

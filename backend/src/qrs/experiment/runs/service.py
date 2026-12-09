@@ -586,7 +586,9 @@ def _execute_experiment(
         raise ValueError("artifact_profile 必须为 full 或 compact")
     if artifact_profile == "compact" and contract.mode is not RunMode.BACKTEST:
         raise ValueError("compact 仅适用于确定性回测；因子研究须保留全部工件")
-    current_revision = detect_code_revision(settings.backend_root)
+    current_revision = detect_code_revision(
+        settings.backend_root, workspace=settings.workspace_root is not None
+    )
     if current_revision != contract.code_revision:
         raise RuntimeError(
             "当前代码与冻结 Experiment 的 code_revision 不一致；请恢复代码或注册新实验"

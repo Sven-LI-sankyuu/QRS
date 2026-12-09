@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from threading import Thread
@@ -30,7 +31,6 @@ from qrs.config import Settings, get_settings
 from qrs.data.assets.market_watch import MarketWatchSnapshot, WatchMarket
 from qrs.data.query.benchmark_models import BenchmarkOverlay
 from qrs.data.query.market_watch import MarketWatchQuery
-from qrs.deployment.definition.deployments import visible_deployments
 from qrs.deployment.query.deployment_history import (
     DeploymentReadView,
 )
@@ -72,38 +72,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     deployment_queries = query_service.deployment_query.history
     notification_query = NotificationQuery(active_settings)
 
-    def public_trading_scope(request: Request) -> None:
-        """公网代理指定固定读者身份；在真实路由参数上核对 Trading 和券商 Run。"""
-        request.state.deployments = None
-        if not public_readonly(request):
-            return
-        route = request.scope["route"].path
-        if not route.startswith(
-            (
-                "/api/deployments",
-                "/api/strategies",
-                "/api/notifications",
-            )
-        ):
-            return
-        allowed = visible_deployments(active_settings)
-        request.state.deployments = allowed
-        deployment_id = request.path_params.get("deployment_id")
-        if deployment_id and deployment_id not in allowed:
-            raise HTTPException(404, "交易实例不存在")
-        if "account_key" in request.path_params:
-            permitted = {
-                f"{i.environment}-{i.account_digest}"
-                for i in (
-                    deployment_queries.registry.get(identity) for identity in allowed
-                )
-            }
-            if request.path_params["account_key"] not in permitted:
-                raise HTTPException(404, "交易账户不存在")
-
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         """服务重启时接管已落盘的冷态恢复请求，计算不阻塞查询。"""
+        if os.environ.get("QRS_ACCESS_MODE") == "public_readonly":
+            yield
+            return
         from qrs.data.assets.market_watch import MARKETS
         from qrs.data.pipelines.market_watch import WatchCalendar
 
@@ -130,11 +104,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application = FastAPI(
         lifespan=lifespan,
-        dependencies=[Depends(readonly_guard), Depends(public_trading_scope)],
+        dependencies=[Depends(readonly_guard)],
         title="QRS Read API",
         version="0.1.0",
         description="QRS 只读查询接口，以及冷态确定性回测的受限恢复入口。",
     )
+
+    application.state.settings = active_settings
+
+    @application.middleware("http")
+    async def published_scope(request: Request, call_next):
+        """公开请求在接触业务查询之前按发布范围分派。"""
+        request.state.deployments = None
+        if public_readonly(request):
+            from .public_view import public_response
+
+            result = public_response(request, active_settings)
+            if result is not None:
+                return result
+        return await call_next(request)
 
     @application.get("/api/runtime-config", response_model=RuntimeConfig)
     def runtime_config(request: Request) -> dict[str, Any]:
@@ -143,7 +131,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "access_mode": "public_readonly" if public else "workspace",
             "allow_writes": not public,
-            "allow_controls": not public and control_token() is not None,
+            "allow_controls": not public and control_token(active_settings) is not None,
             "login_required": public,
             "login_path": "/login" if public else None,
             "market_color_convention": load_preferences(

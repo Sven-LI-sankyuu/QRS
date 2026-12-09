@@ -54,6 +54,8 @@ class FactorSummary(QueryModel):
 class FactorDetail(FactorSummary):
     """返回当前定义、参数 Schema 和关联研究。"""
 
+    definition_version: str | None = None
+
     formula: str
     update_rule: str
     field_units: dict[str, str]

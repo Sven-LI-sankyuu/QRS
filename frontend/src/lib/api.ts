@@ -244,6 +244,8 @@ export const api = {
       z.array(
         z.object({
           release_id: z.string(),
+          workspace_commit: z.string().nullable().optional(),
+          plugin_snapshot: z.string().nullable().optional(),
           source_experiment_id: z.string().nullable(),
           execution_policy: z.record(z.string(), z.boolean()),
           deployment_hook: z.string().nullable(),

@@ -51,9 +51,9 @@ class Mt5ImportedStrategy:
         raise ValueError("MT5 策略通过已完成的测试器结果登记")
 
 
-def mt5_registrations() -> dict[str, Mt5Registration]:
+def mt5_registrations(settings=None, *, path=None) -> dict[str, Mt5Registration]:
     """只从忽略提交的本机存储目录读取配置。"""
-    path = get_settings().storage_root / "mt5_strategies.json"
+    path = path or (settings or get_settings()).storage_root / "mt5_strategies.json"
     if not path.is_file():
         return {}
     result: dict[str, Mt5Registration] = {}

@@ -70,26 +70,51 @@ class BrokerDeploymentSession(AccountOrderSession):
                 "CREATE TABLE IF NOT EXISTS broker_runtime_status "
                 "(id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
             )
-            digest = hashlib.sha256(
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS account_owner "
+                "(id INTEGER PRIMARY KEY, binding TEXT NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS active_sender (id INTEGER PRIMARY KEY, "
+                "deployment TEXT, release TEXT, journal TEXT, ledger TEXT)"
+            )
+            from qrs.deployment.definition.manifest import frozen_manifest
+
+            original_digest = hashlib.sha256(
                 json.dumps(manifest.model_dump(mode="json"), sort_keys=True).encode()
+            ).hexdigest()
+            digest = hashlib.sha256(
+                json.dumps(frozen_manifest(manifest, settings), sort_keys=True).encode()
             ).hexdigest()
             row = db.execute(
                 "SELECT manifest_sha256 FROM broker_manifest_releases "
                 "WHERE release_id=?",
                 (manifest.release_id,),
             ).fetchone()
-            if row and row[0] != digest:
+            if row and row[0] not in {digest, original_digest}:
                 raise ValueError("frozen_release_manifest_conflict")
             db.execute(
                 "INSERT OR IGNORE INTO broker_manifest_releases VALUES (?,?)",
                 (manifest.release_id, digest),
             )
 
-    def connect(self):
+    def connect(self, *, receiving=False):
         """连接后验证账户摘要，新会话保持禁止下单。"""
         if self._writer is not None:
             raise RuntimeError("请先关闭已启用的账户会话")
         self.armed = False
+        ledger = self.manifest.broker.parameters.get("database")
+        if ledger:
+            from pathlib import Path
+
+            with closing(sqlite3.connect(self.database)) as db:
+                active = db.execute(
+                    "SELECT ledger FROM active_sender WHERE id=1"
+                ).fetchone()
+            if active:
+                state = Path(ledger).stat()
+                if not receiving and f"{state.st_dev}:{state.st_ino}" != active[0]:
+                    raise PermissionError("模拟账本与活动账户绑定不符")
         self.broker.connect()
         snapshot = self.broker.account_snapshot()
         digest = (
@@ -102,7 +127,7 @@ class BrokerDeploymentSession(AccountOrderSession):
             raise PermissionError("broker_account_identity_mismatch")
         self.observe()
 
-    def arm(self, *, confirm: bool):
+    def arm(self, *, confirm: bool, switch_from=None, recover=None):
         """人工启用要求当前会话、活动部署、执行合同与账户锁全部通过。"""
         if (
             confirm is not True
@@ -114,10 +139,45 @@ class BrokerDeploymentSession(AccountOrderSession):
         ):
             raise PermissionError("deployment_not_executable")
         if self._writer is None:
-            writer = exclusive_lock(self.database.with_suffix(".writer.lock"))
+            from qrs.deployment.controls.account_owner import writer_lock
+
+            writer = writer_lock(self)
             writer.__enter__()
             self._writer = writer
         try:
+            from qrs.deployment.controls.account_owner import settled
+
+            with closing(sqlite3.connect(self.database)) as db, db:
+                dep, release = self.manifest.deployment_id, self.manifest.release_id
+                active = db.execute(
+                    "SELECT deployment, release, journal, ledger "
+                    "FROM active_sender WHERE id=1"
+                ).fetchone()
+                ledger = self.manifest.broker.parameters.get("database", "")
+                if ledger:
+                    from pathlib import Path
+
+                    stat = Path(ledger).stat()
+                    ledger = f"{stat.st_dev}:{stat.st_ino}"
+                if active and (active[0] != dep or active[3] != ledger):
+                    raise PermissionError("账户发送者或模拟账本与已绑定状态不符")
+                switching = active is not None and active[1] != release
+                if switching and (switch_from != active[1] or recover is None):
+                    raise PermissionError("切换须指定原活动发布并核对检查点")
+                if switch_from and not switching:
+                    raise ValueError("预期交出的发布与当前发布不符")
+                if switching:
+                    settled(self, db)
+                journal = active[2] if active else release
+                if recover:
+                    journal_path = self.registry.directory(dep) / "journals" / journal
+                    if active and not (journal_path / "events.sqlite3").is_file():
+                        raise ValueError("活动发布的持续日志缺失")
+                    recover(journal, switching)
+                db.execute(
+                    "INSERT OR REPLACE INTO active_sender VALUES(1,?,?,?,?)",
+                    (dep, release, journal, ledger),
+                )
             self.armed = True
             self._runtime_status()
         except BaseException:

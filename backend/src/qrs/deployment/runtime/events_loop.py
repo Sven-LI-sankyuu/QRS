@@ -39,7 +39,7 @@ class DeploymentEvent(BaseModel):
     decision: DecisionInput | None = None
 
 
-def run_events(settings, manifest, events, *, confirm: bool):
+def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
     """从账户原状态恢复；未完成的外部动作需先核对，禁止重发。"""
     if manifest.observation_only or manifest.strategy_id is None:
         raise ValueError("纯观察发布禁止执行策略")
@@ -60,32 +60,57 @@ def run_events(settings, manifest, events, *, confirm: bool):
         raise ValueError("策略未实现可部署的中性决策合同")
     session = BrokerDeploymentSession(settings, manifest)
     registry = session.registry
-    identity = JournalIdentity(
-        deployment_id=manifest.deployment_id,
-        release_id=manifest.release_id,
-        strategy_id=manifest.strategy_id,
-        created_at=registry.get(manifest.deployment_id).baseline_at,
-    )
-    store = EventJournal(
-        identity,
-        registry.directory(manifest.deployment_id) / "journals" / manifest.release_id,
-    )
-    try:
-        session.connect()
-        session.arm(confirm=confirm)
-        runtime = GenericStrategyRuntimeAdapter(
-            core, session, store, symbols=manifest.symbols
+
+    def recover(journal, switching):
+        """在发送锁内核对事件、账户和新策略能否接续原检查点。"""
+        nonlocal store, runtime
+        path = registry.directory(manifest.deployment_id) / "journals" / journal
+        others = {p.parent.name for p in path.parent.glob("*/events.sqlite3")}
+        if others and journal not in others:
+            raise ValueError("存在其他发布的持续日志，需要先核对原活动发布")
+        if switching and not (path / "events.sqlite3").is_file():
+            raise ValueError("原发布的持续日志缺失")
+        identity = JournalIdentity(
+            deployment_id=manifest.deployment_id,
+            release_id=journal,
+            strategy_id=manifest.strategy_id,
+            created_at=registry.get(manifest.deployment_id).baseline_at,
         )
-        pending_inputs = {
+        store = EventJournal(identity, path)
+        pending = {
             e.event_id.removeprefix("input:")
             for e in store.iter_kind_events({"deployment_input"})
         }
-        pending_inputs -= {
+        pending -= {
             e.event_id.removeprefix("complete:")
             for e in store.iter_kind_events({"deployment_complete"})
         }
-        if pending_inputs:
+        if pending:
             raise ValueError("上次部署事件中断，需核对券商事实与事件日志")
+        runtime = GenericStrategyRuntimeAdapter(
+            core, session, store, symbols=manifest.symbols
+        )
+        if switching:
+            from qrs.strategy.definition.core import core_state
+
+            checkpoint = store.latest_payload("generic_checkpoint")
+            if runtime.pending or (
+                checkpoint and checkpoint["state"] != core_state(core)
+            ):
+                raise ValueError("检查点未结或新策略无法完整恢复原状态")
+            baseline = store.latest_payload("deployment_contract")
+            if not baseline or baseline["symbols"] != list(manifest.symbols):
+                raise ValueError("检查点标的与新发布不一致")
+        store.append(
+            "deployment_contract",
+            {"symbols": list(manifest.symbols), "release": manifest.release_id},
+            "release:" + manifest.release_id,
+        )
+
+    store = runtime = None
+    try:
+        session.connect()
+        session.arm(confirm=confirm, switch_from=switch_from, recover=recover)
         for line in events:
             event = DeploymentEvent.model_validate_json(line)
             key = event.event_id
@@ -136,6 +161,7 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("sha256")
     parser.add_argument("--confirm", action="store_true")
+    parser.add_argument("--switch-from")
     args = parser.parse_args()
     release = args.directory.resolve()
     if not Path(__file__).resolve().is_relative_to(release / "backend/src"):
@@ -146,6 +172,7 @@ def main():
         load_deployment_manifest(release / "deployment.yaml"),
         sys.stdin,
         confirm=args.confirm,
+        switch_from=args.switch_from,
     )
 
 

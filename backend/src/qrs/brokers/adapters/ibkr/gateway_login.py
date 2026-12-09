@@ -518,10 +518,11 @@ def inspect_gateway_window(profile: IbkrConnectionProfile) -> dict[str, Any]:
 
 
 def _credentials(profile: IbkrConnectionProfile) -> tuple[str, str]:
-    """从用户明确维护的 backend/.env 读取对应账户字段，并先核对账户路由。"""
+    """从用户明确维护的 工作区 .env 读取对应账户字段，并先核对账户路由。"""
     private_connection(profile)
-    installation, _ = _resources(profile)
-    path = installation.parent.parent / "backend/.env"
+    from qrs.config import get_settings
+
+    path = get_settings().env_path
     _private_file(path)
     prefix = _layout(profile)["credential_prefix"]
     values = dotenv_values(path)

@@ -630,16 +630,56 @@ class Registry(FactorIndex, DataIndex):
             )
         self.refresh_experiment_summary(str(row[0]["experiment_id"]))
 
-    def rebuild(self) -> dict[str, int]:
+    def rebuild(self, *, previous_storage: Path | None = None) -> dict[str, int]:
         """校验事实工件后，在单个事务中完整重建派生索引。"""
         try:
             with file_lock(self.run_lock_path):
+                if previous_storage is not None:
+                    self._relocate_paths(previous_storage)
                 self._recover_interrupted_runs()
                 return self._rebuild()
         except BlockingIOError as exc:
             raise RuntimeError(
                 "有 Run 正在执行或维护，请待提交后再重建 Registry"
             ) from exc
+
+    def _relocate_paths(self, previous: Path) -> None:
+        """移动存储后在一个事务中核对并重定位派生路径，冻结合同保持原样。"""
+        from qrs.io import sha256_file
+
+        if not previous.is_absolute():
+            raise ValueError("原存储位置必须是绝对路径")
+        current = self.settings.storage_root.resolve()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for table, index_key, descriptor in (
+                ("experiments", "experiment_id", "experiment.yaml"),
+                ("runs", "run_id", "run.yaml"),
+                ("datasets", "revision", "manifest.json"),
+                ("feed_revisions", "revision", "manifest.json"),
+            ):
+                for row in db.execute(f"SELECT * FROM {table}").fetchall():
+                    old = Path(row["path"])
+                    if not old.is_relative_to(previous):
+                        continue
+                    destination = current / old.relative_to(previous)
+                    evidence = destination / descriptor
+                    if destination != destination.resolve() or not evidence.is_file():
+                        raise ValueError(
+                            f"迁移的事实文件缺失或路径含链接：{destination}"
+                        )
+                    body = read_yaml(evidence)
+                    if body.get(index_key) != row[index_key]:
+                        raise ValueError(f"迁移的事实身份不匹配：{destination}")
+                    if (
+                        table == "feed_revisions"
+                        and sha256_file(evidence) != row["manifest_sha256"]
+                    ):
+                        raise ValueError("标准数据版本摘要不匹配")
+                    db.execute(
+                        f"UPDATE {table} SET path=? WHERE path=?",
+                        (str(destination), str(old)),
+                    )
 
     def _rebuild(self) -> dict[str, int]:
         """从最终目录构建索引，调用方持有独占 Run 提交锁。"""

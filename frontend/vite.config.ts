@@ -1,6 +1,10 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+// @ts-expect-error 原生 Node 构建检查同时供独立命令使用。
+import { checkBuildInputs } from './server/check-build-inputs.mjs'
+
+checkBuildInputs()
 
 const backendHost = process.env.QRS_BACKEND_HOST ?? '127.0.0.1'
 const backendPort = process.env.QRS_BACKEND_PORT ?? '18999'

@@ -1,7 +1,6 @@
 """集中解析工作区路径配置。
 
-源码工作区默认写入 backend/storage，wheel 安装默认写入用户数据目录；
-环境变量可覆盖存储根目录，业务路径始终与当前命令目录无关。
+用户工作区保存配置及持久事实；节点可用私有绝对路径映射接续既有存储。
 """
 
 from __future__ import annotations
@@ -84,8 +83,41 @@ class Settings:
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
 
 
-def get_settings() -> Settings:
+def default_workspace_path() -> Path:
+    """源码开发与独立安装使用各自固定的位置，显式工作区优先。"""
+    if configured := os.environ.get("QRS_WORKSPACE"):
+        workspace = Path(configured).expanduser()
+        if not workspace.is_absolute():
+            raise ValueError("QRS_WORKSPACE 必须使用绝对路径")
+        return workspace.resolve()
+    development_root = Path(__file__).resolve().parents[2]
+    installed = not (development_root / "src/qrs").is_dir()
+    project = os.environ.get("QRS_PROJECT_ROOT")
+    repository = (
+        Path(project).expanduser().resolve() if project else development_root.parent
+    )
+    return (
+        (repository / "workspace")
+        if not installed or project
+        else (
+            Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+            / "qrs/workspace"
+        )
+    )
+
+
+def get_settings(*, for_init: bool = False) -> Settings:
     """从固定默认值和环境变量构造路径配置。"""
+    if not for_init:
+        for key in (
+            "QRS_WORKSPACE",
+            "QRS_PROJECT_ROOT",
+            "QRS_STORAGE_ROOT",
+            "QRS_RUNTIME_ROOT",
+        ):
+            value = os.environ.get(key)
+            if value and not Path(value).expanduser().is_absolute():
+                raise ValueError(f"{key} 必须使用绝对路径")
     package = Path(__file__).resolve().parent
     development_root = package.parents[1]
     installed = not (development_root / "src/qrs").is_dir()
@@ -93,13 +125,28 @@ def get_settings() -> Settings:
     configured_storage = os.environ.get("QRS_STORAGE_ROOT")
     workspace = os.environ.get("QRS_WORKSPACE")
     project = os.environ.get("QRS_PROJECT_ROOT")
-    workspace_root = (
-        Path(workspace).expanduser().resolve()
-        if workspace
-        else Path(project).expanduser().resolve() / "backend"
-        if project
-        else None
-    )
+    workspace_root = None
+    local_paths = {}
+    if not for_init:
+        if workspace or project or not configured_storage:
+            workspace_root = default_workspace_path()
+        if workspace_root is not None:
+            import json
+
+            marker = workspace_root / "qrs-workspace.json"
+            if (
+                not marker.is_file()
+                or json.loads(marker.read_text()).get("schema_version") != "1.0"
+            ):
+                raise ValueError(f"工作区尚未初始化或格式无效：{workspace_root}")
+            mapping = workspace_root / ".qrs/paths.json"
+            if mapping.is_file():
+                local_paths = json.loads(mapping.read_text())
+                if set(local_paths) - {"storage", "runtime"} or any(
+                    not Path(v).is_absolute() for v in local_paths.values()
+                ):
+                    raise ValueError("本地存储映射必须是明确的绝对路径")
+    configured_storage = configured_storage or local_paths.get("storage")
     storage_root = (
         Path(configured_storage).expanduser().resolve()
         if configured_storage
@@ -109,8 +156,8 @@ def get_settings() -> Settings:
         if installed
         else backend_root / "storage"
     )
-    runtime = os.environ.get("QRS_RUNTIME_ROOT")
-    if project and not workspace and not runtime:
+    runtime = os.environ.get("QRS_RUNTIME_ROOT") or local_paths.get("runtime")
+    if project and not workspace_root and not runtime:
         runtime = str(Path(project).expanduser().resolve() / ".runtime")
     settings = Settings(
         backend_root=backend_root,
@@ -118,5 +165,6 @@ def get_settings() -> Settings:
         workspace_root=workspace_root,
         runtime_override=Path(runtime).expanduser().resolve() if runtime else None,
     )
-    settings.ensure_directories()
+    if not for_init:
+        settings.ensure_directories()
     return settings

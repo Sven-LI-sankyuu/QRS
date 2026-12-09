@@ -2,6 +2,8 @@
 
 本文定义持续部署的券商边界、统一配置、账户停单和可选 MT5 无头终端；研究对象与发布约束遵循 `../Principle.md`，进程监督遵循 `RuntimeOps.md`。历史回测继续使用既有回测引擎合同。
 
+编辑 `workspace/deployments/实例/deployment.yaml` 后显式准备 Release。每份发布固定实际代码、参数、依赖、风控与账户身份。首次启用前用 `qrs deployment account-owner 清单 claim --confirm` 核对并认领账户；发送时持续持有主机账户锁与账本写锁。新发布通过 `run-release 发布目录 摘要 --confirm --switch-from 原发布` 接续。启动器在同一锁内核对未结或未知订单、事件进度和新核心恢复的检查点，再更新活动发布。模拟账户沿用原账本，重启保留基线、订单和停单状态。跨机器交接先停旧发送者，在接收节点运行 `qrs deployment account-owner-host` 获取标识，原工作区用 `account-owner 清单 release --confirm --ticket 文件 --recipient 接收方标识` 定向交出。同机同一系统用户和登记目录下可省略接收方标识。将完整账本和单次交接文件安全交给接收端，用 `claim --confirm --ticket 文件` 核对接收。外部券商跨主机交接还须在券商端撤销旧连接的发送权。
+
 ## 业务边界
 
 Deployment 绑定稳定策略、账户摘要和 `paper | live` 环境。`broker_kind` 选择 `paper_sim | alpaca | ibkr | mt5`，环境继续独立声明；`paper_sim` 仅接受 `paper`。新增模拟券商沿用 `venue_kind=broker`，既有预留执行端名称保持原合同。

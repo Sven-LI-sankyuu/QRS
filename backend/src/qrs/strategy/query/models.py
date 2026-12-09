@@ -31,6 +31,8 @@ class StrategySummary(QueryModel):
 class StrategyDetail(StrategySummary):
     """增加参数 Schema 和关联实验摘要。"""
 
+    definition_version: str | None = None
+
     parameter_schema: dict[str, Any]
     experiments: list[ExperimentSummary]
 

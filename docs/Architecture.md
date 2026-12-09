@@ -133,6 +133,8 @@ Run 的参数属于 `resolved_config.strategy.parameters`。新注册实验只�
 
 策略目录与参数说明由注册源码生成 `strategy/definition/catalog.json`，目录保存来源摘要；查询核验摘要后读取描述，执行仍由原工厂显式加载可选依赖。更新注册源码后运行 `python scripts/contracts/export_strategy_catalog.py` 同步派生目录。该文件不增加另一份人工维护的策略定义。
 
+工作区在 `qrs-workspace.json` 的 `entries.strategy`、`entries.factor`、`entries.hook` 下以业务身份声明 `source`，可选 `factory` 和 `files`。单文件和常规包都可登记，本地代码之间使用相对导入，额外模块和资源列入 `files`。显式登记在所属领域的 `registrations/身份/` 发布版本描述并切换当前指针。查询读取记录，可信执行从内容快照载入工厂。编辑后再登记会生成版本，已有实验和部署保留原快照。
+
 外部策略与因子通过 `qrs.strategy_plugins`、`qrs.factor_plugins` 入口登记，`QRS_PLUGIN_PATHS` 可指定已安装包目录。实验的 `source_ref.json` 关联内容寻址插件快照，覆盖源码、包内资源、入口、分发版本与精确依赖条件；运行使用冻结内容，校验失败拒绝执行。Release 将相同插件快照随发布冻结。回测原件转换和标准包验账工具随平台安装，入库技能调用安装包的入口。
 
 公开树由 `release/public-manifest.yaml` 逐文件白名单生成，私有历史不进入公开 Git 对象。导出器记录输入与输出摘要，按分发许可选择公式资源，沿用同一套平台注册与加载代码。机器扫描、来源核验、许可证据与真实只读接口验收分别形成门禁。第三方致谢原文和物料证据同时服务仓库与“设置 → 关于”。自有代码和文档采用 `AGPL-3.0-only`，第三方条款继续独立适用。

@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from qrs.brokers.adapters.simulated.broker import PaperSimBroker
 from qrs.brokers.contracts import BrokerOrderRequest, BrokerQuote
+from qrs.deployment.controls.account_owner import change_owner, recipient_id
 from qrs.deployment.controls.kill_switch import deployment_kill_switch
 from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
 
@@ -138,6 +139,7 @@ def test_zero_account_deployment_session_restart_and_halt(tmp_path):
     settings, manifest = registered_manifest(tmp_path)
     session = BrokerDeploymentSession(settings, manifest)
     session.connect()
+    change_owner(session, "claim", None)
     session.arm(confirm=True)
     session.broker.process_quote(
         BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=datetime.now(UTC))
@@ -172,11 +174,35 @@ def test_zero_account_deployment_session_restart_and_halt(tmp_path):
     assert report["account"]["cash"] == "900"
 
 
+def test_account_handover_only_accepts_named_host(tmp_path, monkeypatch):
+    """同一账本与交接文件在未指定的主机登记处无法取得发送权。"""
+    settings, manifest = registered_manifest(tmp_path)
+    session = BrokerDeploymentSession(settings, manifest)
+    session.connect()
+    try:
+        change_owner(session, "claim", None)
+        with monkeypatch.context() as target:
+            target.setenv("XDG_STATE_HOME", str(tmp_path / "recipient"))
+            destination = recipient_id()
+        ticket = tmp_path / "handover"
+        change_owner(session, "release", ticket, recipient=destination)
+        with monkeypatch.context() as other:
+            other.setenv("XDG_STATE_HOME", str(tmp_path / "other-host"))
+            with pytest.raises(PermissionError, match="接收节点"):
+                change_owner(session, "claim", ticket)
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "recipient"))
+        assert change_owner(session, "claim", ticket)["status"] == "owned"
+        session.arm(confirm=True)
+    finally:
+        session.disconnect()
+
+
 def test_unknown_submission_survives_restart_without_resend(tmp_path, monkeypatch):
     """模拟券商已成交但回包丢失；重启后不能用同一客户身份再次发送。"""
     settings, manifest = registered_manifest(tmp_path)
     session = BrokerDeploymentSession(settings, manifest)
     session.connect()
+    change_owner(session, "claim", None)
     session.arm(confirm=True)
     session.broker.process_quote(
         BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=datetime.now(UTC))
@@ -273,6 +299,7 @@ def test_paper_manifest_reaches_existing_web_queries(tmp_path, monkeypatch):
     registry.transition(manifest.deployment_id, "active", "隔离网页验收")
     session = BrokerDeploymentSession(settings, manifest)
     session.connect()
+    change_owner(session, "claim", None)
     session.arm(confirm=True)
     now = datetime.now(UTC)
     session.broker.process_quote(

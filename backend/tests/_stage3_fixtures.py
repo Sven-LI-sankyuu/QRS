@@ -51,7 +51,8 @@ def runtime_factory(tmp_path):
         settings = Settings(tmp_path / name / "backend", tmp_path / name / "storage")
         settings.backend_root.mkdir(parents=True)
         settings.ensure_directories()
-        digest = hashlib.sha256(name.encode()).hexdigest()[:20]
+        account_id = f"{tmp_path.name}-{name}"
+        digest = hashlib.sha256(account_id.encode()).hexdigest()[:20]
         deployment = Deployment(
             deployment_id=name,
             name=name,
@@ -70,7 +71,7 @@ def runtime_factory(tmp_path):
             tmp_path / name / "paper.db",
             symbols,
             initial_cash=cash,
-            account_id=name,
+            account_id=account_id,
             clock=clock,
             **parameters,
         )
@@ -92,6 +93,9 @@ def runtime_factory(tmp_path):
         )
         session = BrokerDeploymentSession(settings, manifest, broker, clock=clock)
         session.connect()
+        from qrs.deployment.controls.account_owner import change_owner
+
+        change_owner(session, "claim", None)
         session.arm(confirm=True)
         config = JournalIdentity(
             deployment_id=name,

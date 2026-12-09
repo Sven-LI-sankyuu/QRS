@@ -29,7 +29,7 @@ class StrategyQuery:
     def _strategy_summaries(self) -> list[StrategySummary]:
         """读取一次 SQL 聚合，避免按实验反复查询 Run。"""
         progress = self.registry.strategy_progress()
-        definitions = list_strategies()
+        definitions = list_strategies(self.settings)
         missing = set(progress) - {item.strategy_id for item in definitions}
         definitions.extend(
             item[0] for item in self._historical_descriptors(missing).values()
@@ -71,7 +71,7 @@ class StrategyQuery:
     ) -> dict[str, Any]:
         """读取策略定义、参数 Schema 和关联实验。"""
         try:
-            definition, schema = strategy_descriptor(strategy_id)
+            definition, schema = strategy_descriptor(strategy_id, self.settings)
         except StrategyNotFoundError:
             historical = self._historical_descriptors({strategy_id})
             if strategy_id not in historical:
@@ -89,7 +89,11 @@ class StrategyQuery:
                 break
         progress = self.registry.strategy_progress().get(strategy_id, {})
         summary = self._strategy_summary(definition, progress)
+        from qrs.storage.workspace_sources import records
+
+        row = records(self.settings, "qrs.strategy_plugins").get(strategy_id)
         return StrategyDetail(
+            definition_version=row["snapshot"] if row else None,
             **summary.model_dump(),
             parameter_schema=schema,
             experiments=experiments,

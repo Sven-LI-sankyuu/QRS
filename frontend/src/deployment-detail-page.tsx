@@ -65,6 +65,7 @@ function ReleaseAudit({ view }: { view: BrokerView }) {
             },
           },
           { accessorKey: 'created_at', header: '创建时间' },
+          { accessorKey: 'workspace_commit', header: '工作区提交', cell: ({ row }) => row.original.workspace_commit?.slice(0, 12) ?? '未记录' },
           { accessorKey: 'sha256', header: '冻结发布摘要' },
         ]}
         data={releases.data ?? []}

@@ -46,7 +46,7 @@ def visible_deployments(settings: Settings) -> set[str]:
     visible: set[str] = set()
     from .manifest import find_deployment_manifest, load_deployment_manifest
 
-    root = settings.config_root / "deployments"
+    root = (settings.workspace_root or settings.config_root) / "deployments"
     for deployment in registry.all():
         identity = deployment.deployment_id
         if not deployment.metadata.get("broker_manifest") and not any(

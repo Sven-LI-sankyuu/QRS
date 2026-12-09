@@ -90,7 +90,7 @@ class FactorIndex:
                     "processing": json.loads(str(row["processing_json"])),
                 }
             )
-        definitions = list_factors()
+        definitions = list_factors(self.settings)
         active = {item.factor_id for item in definitions}
         for path in self.settings.factors_root.glob("*/*/index.json"):
             if read_json(path)["factor_id"] not in active:

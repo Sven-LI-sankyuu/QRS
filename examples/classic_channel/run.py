@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+
 from qrs.brokers.contracts import BrokerQuote, BrokerSymbolSpec
 from qrs.config import get_settings
 from qrs.data.assets.feeds import get_feed
@@ -25,8 +26,8 @@ from qrs.experiment.backtest.engines.qrs_parity.parity_runner import (
 from qrs.experiment.definition.index import Registry
 from qrs.experiment.definition.service import register_experiment
 from qrs.experiment.runs.service import execute_experiment
-from qrs.io import write_json, write_yaml
-from qrs.strategy.implementations.donchian_breakout import DonchianBreakoutStrategy
+from qrs.io import read_yaml, write_json, write_yaml
+from qrs.strategy.definition.registry import get_strategy
 
 PARAMETERS = dict(
     entry_window=2, exit_window=2, capital=1000.0, gross_exposure=0.5, price_add=0.0
@@ -65,7 +66,7 @@ def research(root, settings, prices):
             "schedule": "manual",
         }
     )
-    path = root / "feed.json"
+    path = root / "data_sources/classic-feed.json"
     write_json(path, definition.model_dump(mode="json"))
     cli("data", "register-feed", path)
     left, right = prices.index[0].date(), prices.index[-1].date() + timedelta(days=1)
@@ -116,7 +117,7 @@ def research(root, settings, prices):
         settings, FEED, list(prices), left, right, offline, eligibility="research"
     )
     assert reused["revision"] == saved["revision"] and not reused["requests"]
-    config = root / "factor-study.yaml"
+    config = root / "experiments/factor-study.yaml"
     write_yaml(
         config,
         dict(
@@ -135,7 +136,7 @@ def research(root, settings, prices):
                 factors=[
                     dict(factor_key=key, factor_id=identity, parameters={"lookback": 2})
                     for key, identity in [
-                        ("momentum", "price_momentum"),
+                        ("momentum", "example_momentum"),
                         ("breakout", "first_breakout"),
                     ]
                 ],
@@ -214,13 +215,13 @@ def backtest(root, settings, prices, revision):
     stream = list(events(prices))
     at = stream[0].at
     runtime = core_replay_session(
-        DonchianBreakoutStrategy(**PARAMETERS),
+        get_strategy("example_channel")[1](**PARAMETERS),
         native_run_id="classic-channel-history",
-        strategy_id="donchian_breakout",
+        strategy_id="example_channel",
         at=at,
         symbols={"TEST": SPEC},
         capital=1000,
-        directory=root / "historical-account",
+        directory=root / "storage/classic-channel/historical-account",
     )
     plan = dict(
         schema_version="1.1",
@@ -228,7 +229,7 @@ def backtest(root, settings, prices, revision):
         hypothesis="合成样本首次突破时持有半仓，向下突破时平仓。",
         description="同一计算核心与公开的合成日线分别进入历史引擎和模拟账户，核对下一报价成交、整股数量和现金。",
         engine_id="qrs_parity",
-        strategy_id="donchian_breakout",
+        strategy_id="example_channel",
         parameters=PARAMETERS,
         market="us_equity",
         symbols=["TEST"],
@@ -243,14 +244,18 @@ def backtest(root, settings, prices, revision):
             execution_model="frozen_event_limit", costs="zero_commission_zero_slippage"
         ),
         model_sha256=hashlib.sha256(
-            inspect.getsource(DonchianBreakoutStrategy).encode()
+            inspect.getsource(get_strategy("example_channel")[1]).encode()
         ).hexdigest(),
         dataset_id=FEED + "@" + revision,
         performance=dict(periods_per_year=252, annual_risk_free_rate=0),
     )
-    registered = register_external_experiment(settings, Registry(settings), plan)
+    plan_path = root / "experiments/channel-backtest.json"
+    write_json(plan_path, plan)
+    registered = register_external_experiment(
+        settings, Registry(settings), plan, plan_path=plan_path
+    )
     runner = ParityBacktestRunner(runtime)
-    result = runner.run(stream, output=root / "history")
+    result = runner.run(stream, output=root / "storage/classic-channel/history")
     identity = {
         **plan,
         "native_run_id": "classic-channel-history",
@@ -260,7 +265,7 @@ def backtest(root, settings, prices, revision):
         result,
         identity=identity,
         specs=runtime.session.broker.symbols,
-        output=root / "bundle",
+        output=root / "storage/classic-channel/bundle",
         expected_sessions=[day.date().isoformat() for day in prices.index],
     )
     assert (
@@ -268,7 +273,9 @@ def backtest(root, settings, prices, revision):
         and float(result["daily"][-1]["equity"]) == 836
     )
     run = runner.publish(
-        root / "bundle", settings=settings, experiment_id=registered["experiment_id"]
+        root / "storage/classic-channel/bundle",
+        settings=settings,
+        experiment_id=registered["experiment_id"],
     )
     return dict(experiment=registered["experiment_id"], run=run["run_id"], equity=836)
 
@@ -277,39 +284,14 @@ def simulate(root, settings, prices):
     """冻结本地模拟发布、核对成交与停单锁，并创建独立的只读观察任务。"""
     from qrs.deployment.definition.manifest import load_deployment_manifest
 
-    account = "classic-channel-paper"
-    account_hash = hashlib.sha256(account.encode()).hexdigest()[:20]
-    manifest = dict(
-        deployment_id=account,
-        release_id="classic-v1",
-        strategy_id="donchian_breakout",
-        strategy_parameters=PARAMETERS,
-        symbols=["TEST"],
-        account_digest=account_hash,
-        broker=dict(
-            kind="paper_sim",
-            parameters=dict(
-                database=str(root / "paper.db"),
-                account_id=account,
-                initial_cash="1000",
-                symbols={"TEST": SPEC.model_dump(mode="json")},
-            ),
-        ),
-        risk_limits=dict(
-            max_order_notional=1000,
-            max_quote_age_seconds=300,
-            max_daily_loss_fraction=0.9,
-            max_drawdown_fraction=0.9,
-        ),
-        observation_only=False,
-        execution_policy=dict(allow_order_submission=True),
-    )
-    path = root / "paper.yaml"
-    write_yaml(path, manifest)
+    path = root / "deployments/channel_paper/deployment.yaml"
+    manifest = read_yaml(path)
+    account = manifest["deployment_id"]
     cli("deployment", "register-manifest", path, "--name", "经典通道模拟")
     cli("deployment", "set-state", account, "active", "--reason", "合成账户验收")
-    release = root / "release"
+    release = root / "storage/classic-channel/release"
     receipt = json.loads(cli("deployment", "prepare-release", path, release))
+    cli("deployment", "account-owner", path, "claim", "--confirm")
     origin = datetime.now(UTC) - timedelta(seconds=1)
     feed = []
     for i, e in enumerate(events(prices, origin)):
@@ -344,7 +326,7 @@ def simulate(root, settings, prices):
             "parameters": {
                 **manifest["broker"]["parameters"],
                 "account_id": "classic-observation",
-                "database": str(root / "observer.db"),
+                "database": "../../storage/classic-channel/observer.db",
             },
         },
         "observation_only": True,
@@ -352,7 +334,7 @@ def simulate(root, settings, prices):
     }
     for key in ("strategy_id", "strategy_parameters"):
         del raw[key]
-    observer = root / "observation.yaml"
+    observer = root / "deployments/channel_observation/deployment.yaml"
     write_yaml(observer, raw)
     cli("deployment", "register-manifest", observer, "--name", "经典通道账户观察")
     cli("deployment", "observe-broker", observer, "--once")
@@ -382,18 +364,79 @@ def simulate(root, settings, prices):
         broker.disconnect()
 
 
+def publish_definitions(root, settings):
+    """只公开两项示例定义，公开研究计数与本次选入的实验集合一致。"""
+    from qrs.api.queries import QueryService
+    from qrs.strategy.query.models import StrategySummary
+    from qrs.factor.query.models import FactorSummary
+
+    query = QueryService(settings, Registry(settings))
+    strategy = query.strategy("example_channel")
+    factor = query.factor("example_momentum")
+    strategy.update(
+        experiments=[],
+        deployments=[],
+        experiment_count=0,
+        completed_run_count=0,
+        failed_run_count=0,
+        last_experiment_at=None,
+    )
+    factor.update(
+        experiments=[],
+        research=[],
+        research_count=0,
+        completed_run_count=0,
+        failed_run_count=0,
+        latest_research_at=None,
+        module_path="",
+        source_metadata={},
+    )
+    view = {
+        "strategies": {
+            "example_channel": {
+                "summary": StrategySummary.model_validate(
+                    {k: strategy[k] for k in StrategySummary.model_fields}
+                ).model_dump(mode="json"),
+                "detail": strategy,
+            }
+        },
+        "factors": {
+            "example_momentum": {
+                "summary": FactorSummary.model_validate(
+                    {k: factor[k] for k in FactorSummary.model_fields}
+                ).model_dump(mode="json"),
+                "detail": factor,
+            }
+        },
+    }
+    path = root / "configs/public-objects.json"
+    write_json(path, view)
+    cli("workspace", "publish-view", path)
+
+
 def main():
     """在全新工作区运行，完成后输出网页可查询的实验、执行和部署身份。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    root = parser.parse_args().workspace.resolve()
-    root.mkdir(parents=True, exist_ok=False)
+    parser.add_argument("--publish-view", action="store_true", help="公开两项示例定义")
+    args = parser.parse_args()
+    root = args.workspace.resolve()
+    from qrs.workspace import initialize_workspace
+
+    if not (root / "qrs-workspace.json").is_file():
+        initialize_workspace(root, with_examples=True)
+    if (root / "storage/classic-channel").exists():
+        raise FileExistsError("此工作区已有通道案例结果")
     os.environ.update(
         QRS_WORKSPACE=str(root),
         QRS_STORAGE_ROOT=str(root / "storage"),
         QRS_RUNTIME_ROOT=str(root / ".runtime"),
     )
     settings = get_settings()
+    cli("workspace", "register", "factor", "example_momentum")
+    cli("workspace", "register", "strategy", "example_channel")
+    products = root / "storage/classic-channel"
+    products.mkdir(parents=True)
     prices = pd.read_csv(
         Path(__file__).with_name("prices.csv"), index_col="date", parse_dates=True
     )
@@ -403,7 +446,9 @@ def main():
         backtest=backtest(root, settings, prices, factors["feed_revision"]),
         paper=simulate(root, settings, prices),
     )
-    write_json(root / "result.json", result)
+    if args.publish_view:
+        publish_definitions(root, settings)
+    write_json(root / "storage/classic-channel/result.json", result)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

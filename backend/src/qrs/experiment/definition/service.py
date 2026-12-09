@@ -230,7 +230,9 @@ def register_experiment(
         ).model_dump()
     else:
         contract_values["performance"] = None
-    code_revision = detect_code_revision(settings.backend_root)
+    code_revision = detect_code_revision(
+        settings.backend_root, workspace=settings.workspace_root is not None
+    )
     from qrs.experiment.artifacts.factor_values import (
         FactorValuesRef,
         validate_factor_values_reference,
@@ -299,7 +301,9 @@ def register_experiment(
         write_yaml(directory / "experiment.yaml", contract.model_dump(mode="json"))
         from qrs.storage.source_snapshots import write_source_reference
 
-        write_source_reference(settings, directory, code_revision)
+        write_source_reference(
+            settings, directory, code_revision, plan_path=config_path
+        )
         (directory / "runs").mkdir()
         registry.register_experiment(contract, directory)
     except Exception:

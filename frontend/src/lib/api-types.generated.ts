@@ -1819,6 +1819,8 @@ export interface components {
             performance: {
                 [key: string]: unknown;
             } | null;
+            /** Plugin Snapshot */
+            plugin_snapshot?: string | null;
             /** Portfolio */
             portfolio: {
                 [key: string]: unknown;
@@ -1986,6 +1988,8 @@ export interface components {
             default_parameters: {
                 [key: string]: number | string | boolean;
             };
+            /** Definition Version */
+            definition_version?: string | null;
             /** Dependency Scope */
             dependency_scope: string;
             /** Description */
@@ -2757,6 +2761,8 @@ export interface components {
             default_parameters: {
                 [key: string]: unknown;
             };
+            /** Definition Version */
+            definition_version?: string | null;
             /** Deployments */
             deployments?: {
                 [key: string]: unknown;

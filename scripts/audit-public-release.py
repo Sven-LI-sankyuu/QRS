@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
@@ -239,6 +240,54 @@ print(json.dumps({"status": "passed", "routes": results}))
         return json.loads(result.stdout)
 
 
+def artifact_files(path):
+    """按成员读取 wheel 和源码包；拒绝链接、越界名称与包内运行状态。"""
+    if path.name.endswith(".tar.gz"):
+        with tarfile.open(path, "r:gz") as archive:
+            for member in archive:
+                relative = Path(member.name)
+                if (
+                    relative.is_absolute()
+                    or ".." in relative.parts
+                    or not (member.isfile() or member.isdir())
+                ):
+                    raise ValueError("源码包成员越界或含特殊文件")
+                if member.isdir():
+                    continue
+                name = Path(*relative.parts[1:]).as_posix()
+                if not (
+                    name.startswith(("src/qrs/", "examples/", "release/licenses/"))
+                    or name
+                    in {
+                        "PKG-INFO",
+                        "pyproject.toml",
+                        "uv.lock",
+                        "hatch_build.py",
+                        "LICENSE",
+                        "THIRD_PARTY_NOTICES.md",
+                        ".gitignore",
+                    }
+                ):
+                    raise ValueError(f"源码包包含非发行文件：{name}")
+                yield (
+                    ("backend/" + name if name.startswith("src/") else name),
+                    archive.extractfile(member).read(),
+                )
+    else:
+        with zipfile.ZipFile(path) as archive:
+            if archive.testzip() is not None:
+                raise ValueError("构建产物压缩格式损坏")
+            for name in archive.namelist():
+                yield (
+                    (
+                        "backend/src/" + name
+                        if name.startswith("qrs/")
+                        else "artifact:" + name
+                    ),
+                    archive.read(name),
+                )
+
+
 def main() -> None:
     """写出独立审计回执，扫描、许可、来源或真实接口任一失败均返回非零。"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -261,16 +310,8 @@ def main() -> None:
     for name, data in source_files(root):
         scan_text(name, data, gates, private_pattern)
     for artifact in args.artifact:
-        with zipfile.ZipFile(artifact) as archive:
-            if archive.testzip() is not None:
-                raise ValueError("构建产物压缩格式损坏")
-            for name in archive.namelist():
-                scan_name = (
-                    "backend/src/" + name
-                    if name.startswith("qrs/")
-                    else "artifact:" + name
-                )
-                scan_text(scan_name, archive.read(name), gates, private_pattern)
+        for name, data in artifact_files(artifact):
+            scan_text(name, data, gates, private_pattern)
     frontend_files = []
     if args.frontend_dist:
         if not (args.frontend_dist / "index.html").is_file():

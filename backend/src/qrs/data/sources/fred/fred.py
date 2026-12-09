@@ -129,7 +129,7 @@ def fetch_history(
     if not isinstance(query, FredHistoryQuery):
         raise ValueError("FRED 历史入口要求 fred_history")
     if not secrets.get("FRED_API_KEY"):
-        raise ValueError("缺少 FRED_API_KEY，请配置 backend/.env 或环境变量")
+        raise ValueError("缺少 FRED_API_KEY，请配置 工作区 .env 或环境变量")
     base = {
         "api_key": secrets["FRED_API_KEY"],
         "file_type": "json",

@@ -131,6 +131,7 @@ class ExperimentDetail(ExperimentSummary):
     """返回冻结研究合同、参数方案和执行记录。"""
 
     description: str | None = None
+    plugin_snapshot: str | None = None
     code_revision: str
     data: dict[str, Any]
     strategy_parameters: dict[str, Any]

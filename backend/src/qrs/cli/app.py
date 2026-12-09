@@ -107,15 +107,45 @@ def _print(value: object) -> None:
     typer.echo(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
 
 
+workspace_app = typer.Typer(help="显式登记用户工作区入口")
+app.add_typer(workspace_app, name="workspace")
+
+
+@workspace_app.command("register")
+def register_workspace_entry(kind: str, name: str):
+    """登记或刷新单个策略、因子或部署钩子，保留已有版本。"""
+    from qrs.workspace import register
+
+    _print(register(get_settings(), kind, name))
+
+
+@workspace_app.command("publish-view")
+def workspace_publish_view(path: Path) -> None:
+    """将已审阅的公开摘要和详情发布到当前工作区。"""
+    from qrs.api.public_view import publish_public_view
+
+    _print(publish_public_view(get_settings(), path))
+
+
 @app.command("init")
 def workspace_init(
-    directory: Path = typer.Option(Path("."), "--dir", help="空白工作区目录"),
+    directory: Path | None = typer.Option(None, "--dir", help="空白工作区目录"),
+    with_examples: bool = typer.Option(
+        False, "--with-examples", help="复制公开研究案例"
+    ),
     with_demo: bool = typer.Option(False, "--with-demo", help="发布离线合成演示"),
 ) -> None:
     """初始化独立配置、私有入口凭据与可选的工程模拟部署清单。"""
+    from qrs.config import default_workspace_path
     from qrs.workspace import initialize_workspace
 
-    _print(initialize_workspace(directory, with_demo=with_demo))
+    _print(
+        initialize_workspace(
+            directory or default_workspace_path(),
+            with_demo=with_demo,
+            with_examples=with_examples,
+        )
+    )
 
 
 def _load_ingest_request(config: Path, symbols_file: Path | None = None) -> Any:
@@ -1093,10 +1123,10 @@ def trade_doctor(
 
 
 @registry_app.command("rebuild")
-def registry_rebuild() -> None:
+def registry_rebuild(previous_storage: Path | None = None) -> None:
     """从 Dataset、Experiment 与 Run 事实工件重建索引。"""
     _, registry, _ = _services()
-    _print(registry.rebuild())
+    _print(registry.rebuild(previous_storage=previous_storage))
 
 
 @storage_app.command("report")

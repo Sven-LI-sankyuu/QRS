@@ -13,7 +13,7 @@ from qrs.experiment.artifacts.lifecycle import require_artifacts
 from qrs.experiment.artifacts.tables import RunTableReader
 from qrs.experiment.definition.index import Registry
 from qrs.experiment.query.models import ExperimentSummary
-from qrs.factor.definition.registry import get_factor, list_factors
+from qrs.factor.definition.registry import factor_descriptor, list_factors
 from qrs.factor.evaluation.metric import ResearchMetric
 from qrs.factor.query.factor_summary import default_selection, factor_scoreboard
 from qrs.factor.query.models import (
@@ -46,7 +46,7 @@ class FactorQuery(RunTableReader):
         progress = self.registry.factor_progress()
         summaries = [
             self._factor_summary(item, progress.get(item.factor_id, {}))
-            for item in list_factors()
+            for item in list_factors(self.settings)
         ]
         if primary_kind:
             summaries = [
@@ -103,16 +103,20 @@ class FactorQuery(RunTableReader):
 
     def factor(self, factor_id: str) -> dict[str, Any]:
         """读取当前公式定义、严格参数 Schema 和关联研究。"""
-        registration = get_factor(factor_id)
-        summary = self._factor_summary(registration.definition)
+        definition, schema = factor_descriptor(self.settings, factor_id)
+        summary = self._factor_summary(definition)
+        from qrs.storage.workspace_sources import records
+
+        row = records(self.settings, "qrs.factor_plugins").get(factor_id)
         return FactorDetail(
+            definition_version=row["snapshot"] if row else None,
             **summary.model_dump(),
-            formula=registration.definition.formula,
-            update_rule=registration.definition.update_rule,
-            field_units=registration.definition.field_units,
-            time_rule=registration.definition.time_rule,
-            module_path=registration.definition.module_path,
-            parameter_schema=registration.parameter_model.model_json_schema(),
+            formula=definition.formula,
+            update_rule=definition.update_rule,
+            field_units=definition.field_units,
+            time_rule=definition.time_rule,
+            module_path=definition.module_path,
+            parameter_schema=schema,
             research=self._factor_research_references(factor_id),
             experiments=[
                 {

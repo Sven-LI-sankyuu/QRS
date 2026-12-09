@@ -1420,6 +1420,17 @@
             ],
             "title": "Performance"
           },
+          "plugin_snapshot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Snapshot"
+          },
           "portfolio": {
             "anyOf": [
               {
@@ -1992,6 +2003,17 @@
             },
             "title": "Default Parameters",
             "type": "object"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Version"
           },
           "dependency_scope": {
             "title": "Dependency Scope",
@@ -4141,6 +4163,17 @@
             "additionalProperties": true,
             "title": "Default Parameters",
             "type": "object"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Version"
           },
           "deployments": {
             "items": {

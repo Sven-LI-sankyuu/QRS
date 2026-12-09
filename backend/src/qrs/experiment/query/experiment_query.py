@@ -36,8 +36,8 @@ from qrs.io import read_json, read_yaml
 from qrs.strategy.definition.contracts import StrategyDefinition
 from qrs.strategy.definition.registry import (
     StrategyNotFoundError,
-    get_strategy,
     list_strategies,
+    strategy_descriptor,
 )
 
 
@@ -108,7 +108,9 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
             ExperimentSummary.model_validate(row)
             for row in self.registry.list_experiment_summaries(limit=limit)
         ]
-        available = {definition.strategy_id for definition in list_strategies()}
+        available = {
+            definition.strategy_id for definition in list_strategies(self.settings)
+        }
         for summary in summaries:
             if summary.variant_count == 1 and summary.completed_variant_count == 1:
                 summary.selection_status = "single"
@@ -125,7 +127,9 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
     def experiment_page(self, **filters: Any) -> dict[str, Any]:
         """返回网页专用轻量分页，同时核对当页策略归属。"""
         page = self.registry.experiment_page(**filters)
-        available = {definition.strategy_id for definition in list_strategies()}
+        available = {
+            definition.strategy_id for definition in list_strategies(self.settings)
+        }
         for item in page["items"]:
             item["integrity_status"] = (
                 "ok"
@@ -210,18 +214,16 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
         self, experiment_id: str, strategy_id: str
     ) -> StrategyDefinition:
         """按实验明确的策略 ID 查询定义，附上归属失败的实验身份。"""
-        try:
-            return get_strategy(strategy_id)[0]
-        except StrategyNotFoundError as exc:
-            from qrs.storage.plugin_snapshots import frozen_strategy_descriptor
+        from qrs.storage.plugin_snapshots import frozen_strategy_descriptor
 
-            frozen = frozen_strategy_descriptor(
-                self.settings,
-                self.registry.get_experiment_path(experiment_id),
-                strategy_id,
-            )
-            if frozen is not None:
-                return StrategyDefinition.model_validate(frozen[0])
+        frozen = frozen_strategy_descriptor(
+            self.settings, self.registry.get_experiment_path(experiment_id), strategy_id
+        )
+        if frozen is not None:
+            return StrategyDefinition.model_validate(frozen[0])
+        try:
+            return strategy_descriptor(strategy_id, self.settings)[0]
+        except StrategyNotFoundError as exc:
             raise StrategyNotFoundError(
                 f"实验 {experiment_id} 引用了当前后端未登记的策略: {strategy_id}"
             ) from exc
@@ -454,7 +456,11 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
             "representative_variant": representative,
             "browser_variant": browser_variant,
         }
+        from qrs.storage.plugin_snapshots import plugin_snapshot_reference
+
+        plugins = plugin_snapshot_reference(experiment_path)
         return ExperimentDetail(
+            plugin_snapshot=plugins["sha256"] if plugins else None,
             **common,
             engine=engine,
             description=contract.description,

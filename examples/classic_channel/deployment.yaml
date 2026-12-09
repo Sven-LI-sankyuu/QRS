@@ -1,0 +1,35 @@
+# 公开合成账户；初始化时为每个工作区分配独立的模拟账户身份。
+deployment_id: classic-channel-paper
+release_id: classic-v1
+strategy_id: example_channel
+strategy_parameters:
+  entry_window: 2
+  exit_window: 2
+  capital: 1000.0
+  gross_exposure: 0.5
+  price_add: 0.0
+symbols:
+- TEST
+account_digest: 523c5a7e7585264b0433
+broker:
+  kind: paper_sim
+  parameters:
+    database: ../../storage/classic-channel/paper.db
+    account_id: classic-channel-example
+    initial_cash: '1000'
+    symbols:
+      TEST:
+        symbol: TEST
+        contract_size: '1'
+        volume_min: '1'
+        volume_step: '1'
+        price_tick: '0.01'
+        currency: USD
+risk_limits:
+  max_order_notional: 1000
+  max_quote_age_seconds: 300
+  max_daily_loss_fraction: 0.9
+  max_drawdown_fraction: 0.9
+observation_only: false
+execution_policy:
+  allow_order_submission: true

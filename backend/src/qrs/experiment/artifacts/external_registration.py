@@ -250,7 +250,7 @@ def _load_plan(
     plan_file = root / "experiment.yaml"
     contract = ExperimentContract.model_validate(read_yaml(plan_file))
     if (
-        set(frozen)
+        (set(frozen) - {"source"})
         not in (
             {"plan", "mt5_program"},
             {"plan", "mt5_program", "plugins", "qrs_code_revision"},
@@ -272,7 +272,11 @@ def _load_plan(
 
 
 def register_external_experiment(
-    settings: Settings, registry: Registry, plan: dict[str, Any]
+    settings: Settings,
+    registry: Registry,
+    plan: dict[str, Any],
+    *,
+    plan_path: Path | None = None,
 ) -> dict[str, Any]:
     """原子发布实验计划、登记标准查询摘要；相同计划重试保留原登记时间。"""
     from qrs.experiment.artifacts.publication import (
@@ -290,7 +294,13 @@ def register_external_experiment(
     plugins = freeze_plugins(settings, identities=plugin_references(normalized))
     if plugins:
         frozen["plugins"] = plugins
-        frozen["qrs_code_revision"] = detect_code_revision(settings.backend_root)
+        frozen["qrs_code_revision"] = detect_code_revision(
+            settings.backend_root, workspace=settings.workspace_root is not None
+        )
+    if settings.workspace_root:
+        from qrs.workspace_git import freeze_evidence
+
+        frozen["source"] = freeze_evidence(settings, plan_path, plugins)
     pending = _planned_contract(frozen, datetime.now(UTC))
     root = settings.experiments_root
     destination = root / pending.experiment_id
@@ -317,7 +327,10 @@ def register_external_experiment(
                     )
 
                     write_source_reference(
-                        settings, staging, frozen["qrs_code_revision"]
+                        settings,
+                        staging,
+                        frozen["qrs_code_revision"],
+                        plan_path=plan_path,
                     )
                     if read_json(staging / "source_ref.json").get("plugins") != plugins:
                         raise ValueError("冻结期间插件定义发生变化")

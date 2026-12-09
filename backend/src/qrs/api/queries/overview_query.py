@@ -307,7 +307,7 @@ class OverviewQuery:
             paths.append(wal)
         identity = (
             tuple(file_identity(path) for path in paths),
-            tuple(id(item) for item in list_strategies()),
+            tuple(id(item) for item in list_strategies(self.settings)),
             recent_limit,
         )
         cached = getattr(self, "_overview_index_cache", None)
@@ -315,7 +315,7 @@ class OverviewQuery:
             return cached[1]
         strategies = self._strategy_summaries()
         strategy_ids = {item.strategy_id for item in strategies}
-        definitions = list_factors()
+        definitions = list_factors(self.settings)
         factor_progress = self.registry.factor_progress()
         experiments = {}
         for mode in ("backtest", "research"):

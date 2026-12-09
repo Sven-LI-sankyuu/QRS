@@ -20,3 +20,5 @@ python scripts/analyze.py --instrument DEMO --run-id synthetic --currency USD --
 ```
 
 打开输出的 `tables.html` 和全部 PNG，核对图中曲线末值与 CSV、刻度和图例单位、缺失状态及异常时段。以图定位问题，以表和成交记录确定数值。
+
+归因方法或样本有重要更新时，可在批量实验前保存本地版本。在 QRS 中执行时，登记、冻结与版本归属遵循 qrs-workflow。

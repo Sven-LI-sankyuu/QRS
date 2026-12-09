@@ -36,9 +36,22 @@ uv pip install --python .venv/bin/python ./backend
 export QRS_WORKSPACE="$PWD/workspace"
 .venv/bin/qrs demo stage3 --no-with-lightgbm
 .venv/bin/qrs factor screen --demo --json
-.venv/bin/qrs deployment register-manifest workspace/deployment.yaml --name "合成模拟账户"
-.venv/bin/qrs deployment observe-broker workspace/deployment.yaml --once
+.venv/bin/qrs deployment register-manifest workspace/deployments/demo-paper/deployment.yaml --name "合成模拟账户"
+.venv/bin/qrs deployment observe-broker workspace/deployments/demo-paper/deployment.yaml --once
 ```
+
+源码仓库和用户工作区分别使用 Git。仓库根与 `backend/` 下运行 `qrs init` 均初始化仓库根的 `workspace/`。独立安装默认使用用户数据目录下的 `qrs/workspace`，也可用 `--dir` 指定空目录。初始化会建立本地 Git，已有作者身份时生成首次提交，默认远端为空。工作区选定后，CLI、网页和运行器读取同一份配置。
+
+```bash
+qrs init --dir ./channel-workspace --with-examples
+export QRS_WORKSPACE="$PWD/channel-workspace"
+qrs workspace register factor example_momentum
+qrs workspace register strategy example_channel
+git -C "$QRS_WORKSPACE" status --short
+python "$QRS_WORKSPACE/examples/classic_channel/run.py" "$QRS_WORKSPACE"
+```
+
+示例正式源文件归 `examples/`。初始化将选用的示例复制到工作区，因子、策略和模拟部署可独立编辑。重要修改后或批量实验前，用 `git -C "$QRS_WORKSPACE" add -- 路径` 和 `git -C "$QRS_WORKSPACE" commit` 保存版本。平台仓库整体忽略 `/workspace/`。源码开发可用 `git config --local core.hooksPath .githooks` 启用与持续集成相同的暂存检查。
 
 在前端执行 `pnpm install --frozen-lockfile` 与 `pnpm build`；在两个前台进程分别执行 `.venv/bin/qrs api serve` 和 `pnpm --dir frontend start`，两者继承同一 `QRS_WORKSPACE`。打开 `http://127.0.0.1:16888`，研究、部署和数据页面读取同一工作区；“设置 → 关于”提供实际安装版本、来源致谢和许可全文。API 默认只监听回环地址。控制秘密保存在工作区 `.qrs/control-token`，由前端入口转发；公开服务用 `QRS_ACCESS_MODE=public_readonly` 固定只读模式，会话认证与业务权限分别验证。
 
@@ -46,13 +59,13 @@ export QRS_WORKSPACE="$PWD/workspace"
 
 外部插件模板位于 `examples/custom_factor_plugin/` 和 `examples/custom_strategy_plugin/`，安装命令为 `uv pip install --python .venv/bin/python ./examples/custom_factor_plugin ./examples/custom_strategy_plugin`。入口组为 `qrs.factor_plugins` 与 `qrs.strategy_plugins`，可选 `QRS_PLUGIN_PATHS` 指向已安装插件目录。实验冻结插件代码、资源、分发版本及精确依赖，`qrs experiment run` 在独立进程使用对应冻结内容。
 
-在已安装 QRS 的 Python 环境运行 `python examples/classic_channel/run.py ./classic-workspace`。案例从十个交易日的合成价格发布数据，登记两日动量与首次突破研究，再用同一通道策略做历史回放和本地模拟。预期买入和卖出各 41 股，期末现金与权益均为 836 美元。案例将实验、执行与部署身份写入工作区 `result.json`。启动 `QRS_WORKSPACE="$PWD/classic-workspace" qrs api serve` 后可在网页打开这些记录。
+在已安装 QRS 的 Python 环境运行 `python examples/classic_channel/run.py ./classic-workspace`。案例从十个交易日的合成价格发布数据，登记两日动量与首次突破研究，再用同一通道策略做历史回放和本地模拟。预期买入和卖出各 41 股，期末现金与权益均为 836 美元。案例将实验、执行与部署身份写入工作区 `storage/classic-channel/result.json`。启动 `QRS_WORKSPACE="$PWD/classic-workspace" qrs api serve` 后可在网页打开这些记录。
 
 数据源按需配置；`qrs init` 生成的 `.env.example` 列出环境变量与申请入口，未配置的数据源保持关闭。基础安装支持合成数据、自有 CSV/Parquet、时点数据读取和数值因子计算，可选数据扩展继续使用现有 OpenBB 路径。三套来源库共有 369 项，包含按公开学术资料复现的 Alpha101（101 项）、Qlib Alpha158（158 项）与 FactorMiner（110 项）。Alpha101 用 QRS 算子表达论文的数学规则，作者、版本与数值约定见第三方告知和来源目录。
 
 ## 本地部署
 
-Python 分发名为 `qrs-sven`，要求 Python 3.13，命令仍为 `qrs`。基础安装支持离线样本、因子筛选、因子消融、数据体检和本地模拟交易，无需 VN.py、QLib 或 Torch。当前可从仓库或已构建的 wheel 安装；本次改动未向 PyPI 发布版本。在仓库根目录执行：
+Python 分发名为 `qrs-sven`，要求 Python 3.13，初始化工作区还需要 Git，命令为 `qrs`。基础安装支持离线样本、因子筛选、因子消融、数据体检和本地模拟交易，无需 VN.py、QLib 或 Torch。当前可从仓库或已构建的 wheel 安装；本次改动未向 PyPI 发布版本。在仓库根目录执行：
 
 ```bash
 python3.13 -m venv .venv
@@ -70,7 +83,7 @@ QRS_STORAGE_ROOT=temp/demo-storage .venv/bin/qrs factor screen --demo --json
 | `qrs-sven[gpu]` | 369 项来源公式的可选 PyTorch CUDA 双精度计算 | `python -m pip install './backend[gpu]'` |
 | `qrs-sven[full]` | 汇总数据接入、研究、盈透网关和模型扩展 | `python -m pip install './backend[full]'` |
 
-表中命令应在已激活的虚拟环境运行。显式调用缺少的扩展会返回安装指引。wheel 安装默认存储在 `$XDG_DATA_HOME/qrs`（未配置时为 `~/.local/share/qrs`），源码开发沿用 `backend/storage`；两者均可通过 `QRS_STORAGE_ROOT` 指定目录。wheel 保留运行源码及项目与锁文件，支持正式冻结实验。`bash scripts/verify-minimal-install.sh` 会构建 wheel，在全新基础环境验证完整离线闭环，回执保存在 `temp/minimal-install-pit/`。
+表中命令应在已激活的虚拟环境运行。显式调用缺少的扩展会返回安装指引。独立安装默认工作区为 `$XDG_DATA_HOME/qrs/workspace`（未配置时为 `~/.local/share/qrs/workspace`），源码开发默认使用仓库根的 `workspace/`。新工作区将事实写入其 `storage/`；可用 `QRS_STORAGE_ROOT` 显式选择独立存储。wheel 保留运行源码及项目与锁文件，支持正式冻结实验。`bash scripts/verify-minimal-install.sh` 会构建 wheel，在全新基础环境验证完整离线闭环，回执保存在 `temp/minimal-install-pit/`。
 
 直接把部署任务交给你的 coding agent：
 

@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import compression from 'compression'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 import sirv from 'sirv'
-import { publicAuthPath } from './auth-path.mjs'
+import { publicAuthPath, selectedWorkspace } from './auth-path.mjs'
 
 /** 验证监听与上游端口，配置错误直接中止启动。 */
 function port(name, defaultValue) {
@@ -25,8 +25,8 @@ const host = process.env.QRS_FRONTEND_HOST ?? '127.0.0.1'
 const apiHost = process.env.QRS_BACKEND_HOST ?? '127.0.0.1'
 const apiPort = port('QRS_BACKEND_PORT', '18999')
 const authPath = publicAuthPath()
-const tokenPath = process.env.QRS_WORKSPACE
-  ? `${process.env.QRS_WORKSPACE}/.qrs/control-token` : null
+const workspace = selectedWorkspace()
+const tokenPath = workspace ? `${workspace}/.qrs/control-token` : null
 let controlToken = process.env.QRS_CONTROL_TOKEN
 if (!controlToken && tokenPath && existsSync(tokenPath)) {
   if (statSync(tokenPath).mode & 0o077) throw new Error('控制凭据权限必须仅允许所有者访问')

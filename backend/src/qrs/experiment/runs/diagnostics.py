@@ -1224,7 +1224,9 @@ def export_run_diagnostics(
             "schema_version": "run-diagnostics-1.0",
             "run_id": run_id,
             "generated_at": datetime.now(UTC).isoformat(),
-            "generator_code_revision": detect_code_revision(settings.backend_root),
+            "generator_code_revision": detect_code_revision(
+                settings.backend_root, workspace=settings.workspace_root is not None
+            ),
             "source": result.summary["source"],
             "benchmark_references": benchmark_references,
             "price_context_reference": price_reference,

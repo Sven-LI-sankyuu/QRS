@@ -144,8 +144,10 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def detect_code_revision(backend_root: Path) -> str:
+def detect_code_revision(backend_root: Path, *, workspace: bool = False) -> str:
     """优先使用干净 Git 提交，否则对源代码和锁文件计算诚实的内容身份。"""
+    if workspace:
+        return f"source-sha256:{source_digest(backend_root)}"
     project_root = backend_root.parent
     try:
         # 存储目录中的冻结副本必须使用自身内容身份，不能继承外围仓库的提交。

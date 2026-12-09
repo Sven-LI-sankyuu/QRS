@@ -139,7 +139,7 @@ def _massive(
 ) -> dict[str, Any]:
     """逐页保存完整聚合结果，并拒绝页循环与供应商身份冲突。"""
     if "MASSIVE_API_KEY" not in secrets:
-        raise ValueError("缺少 MASSIVE_API_KEY，请配置 backend/.env 或环境变量")
+        raise ValueError("缺少 MASSIVE_API_KEY，请配置 工作区 .env 或环境变量")
     client = MassiveHttp(
         settings,
         secrets["MASSIVE_API_KEY"],
@@ -191,7 +191,7 @@ def _massive_security_master(
 ) -> dict[str, Any]:
     """分页获取单日完整目录或冻结的公司证券类型子集。"""
     if "MASSIVE_API_KEY" not in secrets:
-        raise ValueError("缺少 MASSIVE_API_KEY，请配置 backend/.env 或环境变量")
+        raise ValueError("缺少 MASSIVE_API_KEY，请配置 工作区 .env 或环境变量")
     query = request.query
     if not isinstance(query, MassiveSecurityMasterQuery):
         raise TypeError("Massive 证券目录获取器只接受 MassiveSecurityMasterQuery")
@@ -280,7 +280,7 @@ def _massive_ticker_details(
 ) -> dict[str, Any]:
     """获取单个历史 Ticker Overview，并严格核对请求身份。"""
     if "MASSIVE_API_KEY" not in secrets:
-        raise ValueError("缺少 MASSIVE_API_KEY，请配置 backend/.env 或环境变量")
+        raise ValueError("缺少 MASSIVE_API_KEY，请配置 工作区 .env 或环境变量")
     query = request.query
     if not isinstance(query, MassiveTickerDetailsQuery):
         raise TypeError("Massive Ticker Overview 获取器收到错误查询类型")
@@ -321,7 +321,7 @@ def _massive_news(
 ) -> dict[str, Any]:
     """分页获取一个自然月的全市场新闻，保留完整供应商响应。"""
     if "MASSIVE_API_KEY" not in secrets:
-        raise ValueError("缺少 MASSIVE_API_KEY，请配置 backend/.env 或环境变量")
+        raise ValueError("缺少 MASSIVE_API_KEY，请配置 工作区 .env 或环境变量")
     query = request.query
     if not isinstance(query, MassiveNewsQuery):
         raise TypeError("Massive 新闻获取器收到错误查询类型")
@@ -489,7 +489,7 @@ async def _openbb_call(
         from openbb_fred.models.series import FredSeriesFetcher
 
         if "FRED_API_KEY" not in secrets:
-            raise ValueError("缺少 FRED_API_KEY，请配置 backend/.env 或环境变量")
+            raise ValueError("缺少 FRED_API_KEY，请配置 工作区 .env 或环境变量")
         params.update(symbol=chunk.subject, limit=100000)
         call = FredSeriesFetcher.fetch_data(
             params, {"fred_api_key": secrets["FRED_API_KEY"]}

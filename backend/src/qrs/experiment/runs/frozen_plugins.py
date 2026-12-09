@@ -59,6 +59,11 @@ Path(sys.argv[4]).write_text(json.dumps([record.run_id for record in records]))
             ],
             env=dict(
                 os.environ,
+                **(
+                    {"QRS_WORKSPACE": str(settings.workspace_root)}
+                    if settings.workspace_root
+                    else {}
+                ),
                 QRS_STORAGE_ROOT=str(settings.storage_root.resolve()),
                 **environment,
             ),

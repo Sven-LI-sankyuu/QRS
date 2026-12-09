@@ -1,6 +1,8 @@
 FROM python:3.13-slim AS backend
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY backend /app/backend
+COPY examples /app/examples
 COPY .agents/skills/qrs-backtest-ingest/scripts /app/.agents/skills/qrs-backtest-ingest/scripts
 COPY THIRD_PARTY_NOTICES.md /app/THIRD_PARTY_NOTICES.md
 COPY release/licenses/standard/CC-BY-4.0.txt /app/release/licenses/standard/CC-BY-4.0.txt

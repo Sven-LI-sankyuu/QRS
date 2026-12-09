@@ -62,6 +62,7 @@ export function StrategyDetailPage() {
             <DescriptionTable
               columns={2}
               rows={[
+                ...(strategy.definition_version ? [['登记版本', <code>{strategy.definition_version.slice(0, 12)}</code>]] as [string, React.ReactNode][] : []),
                 ['稳定标识', <code>{strategy.strategy_id}</code>],
                 [
                   '功能类型',

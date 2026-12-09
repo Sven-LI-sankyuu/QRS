@@ -310,7 +310,9 @@ def run_pit_research(parsed, settings, *, data_ref=None):
                 instance.factor_id,
                 instance.parameters,
                 data_ref,
-                detect_code_revision(settings.backend_root),
+                detect_code_revision(
+                    settings.backend_root, workspace=settings.workspace_root is not None
+                ),
                 instance.factor_key,
                 pit_panel=parsed.pit_panel.model_dump(mode="json"),
             )

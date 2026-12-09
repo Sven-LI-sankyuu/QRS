@@ -193,7 +193,12 @@ def register_commands(app: typer.Typer) -> None:
                 calendar=calendar,
                 timezone=timezone,
                 metadata={
-                    "broker_manifest": str(path.resolve()),
+                    "broker_manifest": (
+                        str(path.resolve().relative_to(settings.workspace_root))
+                        if settings.workspace_root
+                        and path.resolve().is_relative_to(settings.workspace_root)
+                        else str(path.resolve())
+                    ),
                     "broker_kind": config.broker.kind,
                     "observation_source": "execution",
                 },
@@ -269,14 +274,52 @@ def register_commands(app: typer.Typer) -> None:
 
         start_release(get_settings(), directory, sha256, once=once)
 
+    @app.command("account-owner-host")
+    def account_owner_host():
+        """显示接收节点标识，供原账户所有者定向交出发送权。"""
+        from qrs.deployment.controls.account_owner import recipient_id
+
+        output({"recipient": recipient_id()})
+
+    @app.command("account-owner")
+    def account_owner(
+        path: Path,
+        action: Literal["claim", "release"],
+        confirm: bool = False,
+        ticket: Path | None = None,
+        recipient: str | None = None,
+    ):
+        """核对账户并认领发送权；交出时使用仅所有者可读的单次交接文件。"""
+        from qrs.deployment.controls.account_owner import change_owner
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+
+        if not confirm:
+            raise typer.BadParameter("变更账户归属需要 --confirm")
+        session = BrokerDeploymentSession(
+            get_settings(), load_deployment_manifest(path)
+        )
+        try:
+            session.connect(receiving=action == "claim" and ticket is not None)
+            output(change_owner(session, action, ticket, recipient=recipient))
+        finally:
+            session.disconnect()
+
     @app.command("run-release")
-    def run_release(directory: Path, sha256: str, confirm: bool = False) -> None:
+    def run_release(
+        directory: Path,
+        sha256: str,
+        confirm: bool = False,
+        switch_from: str | None = None,
+    ) -> None:
         """从标准输入逐行读取事件，显式启用冻结策略及账户下单门禁。"""
         from qrs.deployment.releases.releases import start_release
 
         if not confirm:
             raise typer.BadParameter("实际启动策略需要 --confirm")
-        start_release(get_settings(), directory, sha256, execute=True)
+        start_release(
+            get_settings(), directory, sha256, execute=True, switch_from=switch_from
+        )
 
     @app.command("set-state")
     def set_state(

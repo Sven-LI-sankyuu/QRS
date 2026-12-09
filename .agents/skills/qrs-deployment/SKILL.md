@@ -9,6 +9,8 @@ description: QRS 持续模拟与实盘部署规程：管理 Deployment、Release
 
 Deployment 管理持续运行，历史回测归 Experiment；本地模拟与券商 paper 账户均可用于持续部署，其事实来源分别为模拟模型与外部回报。用户专属输入和钩子随工作区插件或 Release 管理，通用调度和状态归部署领域，账户与订单接入归 `brokers/`。具体目录分层与归档规则遵循 `$qrs-development`；执行前核对当前 CLI 和实际服务配置，不恢复旧 `trading/` 运行器或临时脚本链路。
 
+在用户工作区修改部署方案；发布核对实际源码、依赖、方案与冻结回执，可按需做本地提交。账户发送权先显式认领，切换发布核对在途订单、检查点与既有授权；切分支只改变编辑材料。交接命令见 docs/design/BrokerDeployment.md。
+
 ## 一、部署上线与发版硬规程（`Strategy -> Release -> Deployment`）
 
 1. **显式创建与不可变身份**：通过 `qrs deployment create` 创建默认处于 `paused` 状态的 `Deployment`，绑定已注册的 `strategy_id`、核验过的账户摘要（`account_digest`）与 `environment=paper|live`。账户与环境身份创建后不可静默更改；同一未结束真实账户保持排他。

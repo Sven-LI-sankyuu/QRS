@@ -76,7 +76,9 @@ def refuse_network(*args, **kwargs):
     raise AssertionError('离线核心验收尝试建立网络连接')
 socket.socket.connect = refuse_network
 ''')
-environment = dict(os.environ, QRS_STORAGE_ROOT=str(root / 'storage'), PYTHONPATH=str(guard))
+environment = dict(os.environ, QRS_WORKSPACE=str(root / 'workspace'), QRS_STORAGE_ROOT=str(root / 'workspace/storage'), XDG_STATE_HOME=str(root / 'host-state'), PYTHONPATH=str(guard))
+for key in ('QRS_PROJECT_ROOT', 'QRS_RUNTIME_ROOT'):
+    environment.pop(key, None)
 for key in list(environment):
     if key == 'QRS_PROXY_CONFIG' or key.startswith('QRS_TRANSPORT_'):
         environment.pop(key)
@@ -99,6 +101,7 @@ def run(name, arguments, *, guarded=True):
 
 qrs = str(root / 'venv/bin/qrs')
 assert 'QRS' in run('help', [qrs, '--help'])
+run('init', [qrs, 'init', '--dir', environment['QRS_WORKSPACE']])
 seed = json.loads(run('seed', [qrs, 'demo', 'seed']))
 assert seed['synthetic'] is True and seed['universe'] and seed['feeds']
 screen = json.loads(run('screen', [qrs, 'factor', 'screen', '--demo', '--json']))
@@ -128,14 +131,17 @@ probe = textwrap.dedent('''
     from qrs.deployment.definition.deployment_registry import Deployments
     from qrs.deployment.definition.manifest import load_deployment_manifest
     root=Path(sys.argv[1])
-    raw=dict(deployment_id='minimal-paper',strategy_id='donchian_breakout',release_id='minimal-core',account_digest=hashlib.sha256(b'minimal-paper').hexdigest()[:20],broker=dict(kind='paper_sim',parameters=dict(database=str(root/'paper.sqlite3'),initial_cash='1000',account_id='minimal-paper',symbols={'TEST':dict(symbol='TEST',contract_size=1,volume_min=1,volume_step=1,price_tick='0.01',currency='USD')})),risk_limits=dict(max_order_notional=200),execution_policy=dict(allow_order_submission=True),observation_only=False)
-    path=root/'deployment.yaml'
+    raw=dict(deployment_id='minimal-paper',strategy_id='donchian_breakout',release_id='minimal-core',account_digest=hashlib.sha256(b'minimal-paper').hexdigest()[:20],broker=dict(kind='paper_sim',parameters=dict(database=str(root/'storage/paper.sqlite3'),initial_cash='1000',account_id='minimal-paper',symbols={'TEST':dict(symbol='TEST',contract_size=1,volume_min=1,volume_step=1,price_tick='0.01',currency='USD')})),risk_limits=dict(max_order_notional=200),execution_policy=dict(allow_order_submission=True),observation_only=False)
+    path=root/'deployments/minimal-paper/deployment.yaml'
+    path.parent.mkdir()
     path.write_text(yaml.safe_dump(raw))
     runner=CliRunner()
     created=runner.invoke(app,['deployment','register-manifest',str(path),'--name','最小安装模拟验收'])
     assert created.exit_code==0,created.output
     settings=get_settings()
     Deployments(settings).transition('minimal-paper','active','隔离工程模拟')
+    owner=runner.invoke(app,['deployment','account-owner',str(path),'claim','--confirm'])
+    assert owner.exit_code==0,owner.output
     broker=BrokerDeploymentSession(settings,load_deployment_manifest(path))
     broker.connect()
     broker.arm(confirm=True)
@@ -153,7 +159,7 @@ probe = textwrap.dedent('''
     restored.disconnect()
     print(json.dumps(dict(cash='900',quantity='1',halt_persisted=True)))
 ''')
-paper = json.loads(run('paper', [sys.executable, '-c', probe, str(root)]))
+paper = json.loads(run('paper', [sys.executable, '-c', probe, environment['QRS_WORKSPACE']]))
 assert paper == {'cash': '900', 'quantity': '1', 'halt_persisted': True}
 negative = textwrap.dedent('''
     """显式选择 VN.py 策略时必须给出可操作的安装指引。"""

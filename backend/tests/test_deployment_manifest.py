@@ -5,6 +5,7 @@ import yaml
 from _stage4_fixtures import registered_manifest
 from pydantic import ValidationError
 
+from qrs.deployment.controls.account_owner import change_owner
 from qrs.deployment.definition.deployments import visible_deployments
 from qrs.deployment.definition.manifest import (
     DeploymentManifest,
@@ -86,6 +87,7 @@ def test_release_audit_binds_code_and_refuses_a_second_writer(tmp_path):
     first.connect()
     second.connect()
     try:
+        change_owner(first, "claim", None)
         first.arm(confirm=True)
         with pytest.raises(RuntimeError, match="已有写入者"):
             second.arm(confirm=True)

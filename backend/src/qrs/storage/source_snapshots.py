@@ -67,7 +67,13 @@ def frozen_source_tree(settings, experiment: Path, revision: str, **options):
             )
 
 
-def write_source_reference(settings: Settings, experiment: Path, revision: str) -> None:
+def write_source_reference(
+    settings: Settings,
+    experiment: Path,
+    revision: str,
+    *,
+    plan_path: Path | None = None,
+) -> None:
     """登记轻量来源指针，同一内容在跨进程锁内只发布一次。"""
     reference: dict[str, Any] = {
         "schema_version": "1.0",
@@ -79,6 +85,11 @@ def write_source_reference(settings: Settings, experiment: Path, revision: str) 
     plugins = freeze_plugins(
         settings,
         identities=plugin_references(read_yaml(experiment / "experiment.yaml")),
+    )
+    from qrs.workspace_git import freeze_evidence
+
+    reference["source"] = freeze_evidence(
+        settings, plan_path, plugins, destination=experiment
     )
     if plugins:
         reference["plugins"] = plugins
@@ -134,6 +145,13 @@ def resolve_source(
     reference = read_json(reference_path) if reference_path.is_file() else None
     if reference is not None and reference.get("code_revision") != revision:
         raise ValueError("源码指针与冻结代码身份不一致")
+    if reference is not None:
+        for name, digest in reference.get("source", {}).get("inputs", {}).items():
+            if (
+                name not in {"pyproject.toml", "uv.lock", "plan"}
+                or sha256_file(experiment / "workspace-inputs" / name) != digest
+            ):
+                raise ValueError("冻结的工作区方案或依赖声明校验失败")
     if reference is not None and reference.get("plugins"):
         from qrs.storage.plugin_snapshots import frozen_plugin_environment
 

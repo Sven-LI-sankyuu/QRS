@@ -226,9 +226,22 @@ def test_release_fee_delay_and_partial_fill_jointly_reconcile(runtime_factory):
         session.arm(confirm=True)
     rt.session.disconnect()
     session.connect()
-    session.arm(confirm=True)
-    second = GenericStrategyRuntimeAdapter(
-        RegisteredMultiFactorCore(k=2, buffer=0), session, rt.store, symbols=rt.symbols
+
+    def recover(journal, switching):
+        """从原事件日志恢复且核对在途计划已结束。"""
+        nonlocal second
+        assert switching and journal == rt.store.config.release_id
+        second = GenericStrategyRuntimeAdapter(
+            RegisteredMultiFactorCore(k=2, buffer=0),
+            session,
+            rt.store,
+            symbols=rt.symbols,
+        )
+        assert not second.pending
+
+    second = None
+    session.arm(
+        confirm=True, switch_from=rt.session.manifest.release_id, recover=recover
     )
     second.decide(
         features={

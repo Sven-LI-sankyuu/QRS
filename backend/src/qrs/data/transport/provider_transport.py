@@ -91,7 +91,7 @@ def install_shared_proxy(env_path: Path | None = None) -> None:
 
 
 def credentials(settings: Settings) -> dict[str, str]:
-    """读取环境及 backend/.env 的所需键，环境变量优先且不打印值。"""
+    """读取环境及 工作区 .env 的所需键，环境变量优先且不打印值。"""
     local = dotenv_values(settings.env_path)
     result = {}
     for key in (

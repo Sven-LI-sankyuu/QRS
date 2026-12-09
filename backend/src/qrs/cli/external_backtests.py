@@ -50,6 +50,7 @@ def register_commands(run: typer.Typer, experiment: typer.Typer) -> None:
                 settings,
                 Registry(settings),
                 json.loads(plan.read_text(encoding="utf-8")),
+                plan_path=plan,
             )
         )
 

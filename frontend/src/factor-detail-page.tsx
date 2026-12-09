@@ -53,6 +53,7 @@ export function FactorDetailPage() {
             <DescriptionTable
               columns={2}
               rows={[
+                ...(factor.definition_version ? [['登记版本', <code>{factor.definition_version.slice(0, 12)}</code>]] as [string, React.ReactNode][] : []),
                 ['稳定标识', <code>{factor.factor_id}</code>],
                 ['唯一主类', <Badge variant="secondary">{humanLabel(factor.primary_kind)}</Badge>],
                 ['经济主题', <TagList values={factor.tags.theme} />],

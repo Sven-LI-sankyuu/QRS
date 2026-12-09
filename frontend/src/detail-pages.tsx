@@ -494,6 +494,7 @@ export function ExperimentDetailPage() {
             experiment.variant_count > 1 ? '，历史结果仅供切换浏览' : '',
           ].join(''),
         ],
+        ...(experiment.plugin_snapshot ? [['冻结插件版本', <code>{experiment.plugin_snapshot.slice(0, 12)}</code>]] as [string, React.ReactNode][] : []),
         ['代码版本', <code>{experiment.code_revision}</code>],
         ['运行模式', humanLabel(experiment.mode)],
         ...experiment.engine.configuration.map(

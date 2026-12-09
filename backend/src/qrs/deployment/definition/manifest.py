@@ -75,10 +75,43 @@ class DeploymentManifest(BaseModel):
         )
 
 
+def frozen_manifest(manifest, settings):
+    """把工作区内模拟账本固定为工作区相对引用，外部资源保留原绑定。"""
+    content = manifest.model_dump(mode="json")
+    parameters = content["broker"]["parameters"]
+    if (
+        settings.workspace_root
+        and manifest.broker.kind == "paper_sim"
+        and "database" in parameters
+    ):
+        ledger = Path(parameters["database"]).resolve()
+        if ledger.is_relative_to(settings.workspace_root):
+            parameters["database"] = (
+                "workspace:" + ledger.relative_to(settings.workspace_root).as_posix()
+            )
+    return content
+
+
 def load_deployment_manifest(path: Path | str) -> DeploymentManifest:
     """相对文件路径统一相对于清单，不依赖启动目录。"""
     path = Path(path).expanduser().resolve()
-    manifest = DeploymentManifest.model_validate(read_yaml(path))
+    raw = read_yaml(path)
+    parameters = raw.get("broker", {}).get("parameters", {})
+    database = parameters.get("database")
+    if isinstance(database, str) and database.startswith("workspace:"):
+        from qrs.config import get_settings
+
+        root = get_settings().workspace_root
+        relative = Path(database.removeprefix("workspace:"))
+        if (
+            root is None
+            or relative.is_absolute()
+            or ".." in relative.parts
+            or not relative.parts
+        ):
+            raise ValueError("冻结模拟账本需要有效的工作区相对路径")
+        parameters["database"] = str(root / relative)
+    manifest = DeploymentManifest.model_validate(raw)
     return manifest.model_copy(
         update={"broker": manifest.broker.resolve_paths(path.parent)}
     )
@@ -91,11 +124,16 @@ def find_deployment_manifest(settings: Settings, deployment_id: str) -> Path:
     deployment = Deployments(settings).get(deployment_id)
     declared = deployment.metadata.get("broker_manifest")
     if declared:
-        path = Path(declared).expanduser().resolve()
+        path = Path(declared).expanduser()
+        if not path.is_absolute():
+            if not settings.workspace_root or ".." in path.parts:
+                raise ValueError("相对部署清单需要明确工作区")
+            path = settings.workspace_root / path
+        path = path.resolve()
         if not path.is_file():
             raise FileNotFoundError("登记的部署清单不存在")
         return path
-    root = settings.config_root / "deployments"
+    root = (settings.workspace_root or settings.config_root) / "deployments"
     candidates = [
         path
         for path in (

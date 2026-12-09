@@ -10,17 +10,19 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
+from platform import python_version
 
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
 from qrs.io import file_lock, read_json, sha256_file, write_json
 from qrs.plugins import GROUPS, frozen_plugin_manifest, plugin_entries
 
 
-def _dependencies(distribution) -> dict:
+def _dependencies(distribution, extras=()) -> dict:
     """递归保存当前激活的依赖版本；依赖缺失直接拒绝冻结。"""
-    versions, pending, visited = {}, [(distribution, frozenset())], set()
+    versions, pending, visited = {}, [(distribution, frozenset(extras))], set()
     while pending:
         current, extras = pending.pop()
         identity = (current.metadata["Name"], extras)
@@ -41,13 +43,20 @@ def _dependencies(distribution) -> dict:
     return dict(sorted(versions.items()))
 
 
-def plugin_references(value) -> set[str]:
+def plugin_references(value) -> set[tuple[str, str]]:
     """从完整冻结合同提取已声明的策略和因子身份。"""
     result = set()
     if isinstance(value, dict):
         for key, item in value.items():
             if key in {"strategy_id", "factor_id"} and isinstance(item, str):
-                result.add(item)
+                result.add(
+                    (
+                        "qrs.strategy_plugins"
+                        if key == "strategy_id"
+                        else "qrs.factor_plugins",
+                        item,
+                    )
+                )
             result.update(plugin_references(item))
     elif isinstance(value, list):
         for item in value:
@@ -56,15 +65,81 @@ def plugin_references(value) -> set[str]:
 
 
 def freeze_plugins(
-    settings, *, identities: set[str] | None = None, deployment_hook: str | None = None
+    settings,
+    *,
+    identities: set[str] | set[tuple[str, str]] | None = None,
+    deployment_hook: str | None = None,
+    explicit_entries=None,
 ) -> dict | None:
     """复制所有已显式安装的研究插件，原子发布完整资源和可恢复入口。"""
+    from qrs.storage.workspace_sources import combine, records, source_files
+
+    def requested(group, name):
+        """按领域和身份选择本次合同用到的入口。"""
+        if group == "qrs.deployment_hooks":
+            return name == deployment_hook
+        return identities is None or name in identities or (group, name) in identities
+
+    if explicit_entries is None and frozen_plugin_manifest() is None:
+        selected = []
+        for group in GROUPS:
+            for name, row in records(settings, group).items():
+                if not requested(group, name):
+                    continue
+                plugin = row["plugin"]
+                if "spec" in plugin and settings.workspace_root is not None:
+                    current = read_json(
+                        settings.workspace_root / "qrs-workspace.json"
+                    ).get("entries", {})
+                    kind = {
+                        "qrs.strategy_plugins": "strategy",
+                        "qrs.factor_plugins": "factor",
+                        "qrs.deployment_hooks": "hook",
+                    }[group]
+                    spec = current.get(kind, {}).get(name)
+                    if (
+                        spec != plugin["spec"]
+                        or source_files(settings.workspace_root, spec)[1]
+                        != plugin["workspace_files"]
+                    ):
+                        raise ValueError(f"登记后源码已变化，请显式刷新：{name}")
+                selected.append(row)
+        if selected:
+            import os
+
+            from qrs.plugins import _discover
+
+            names = {(r["plugin"]["group"], r["plugin"]["name"]) for r in selected}
+            installed = _discover(os.environ.get("QRS_PLUGIN_PATHS", ""), "")
+            missing = [
+                e
+                for group in GROUPS
+                for n, e in installed[group].items()
+                if (group, n) not in names and requested(group, n)
+            ]
+            for entry in missing:
+                extra = freeze_plugins(settings, explicit_entries=[entry])
+                selected.append(
+                    {
+                        "snapshot": extra["sha256"],
+                        "plugin": {"name": entry.name, "group": entry.group},
+                    }
+                )
+            if deployment_hook and not any(
+                r["plugin"]["name"] == deployment_hook
+                and r["plugin"]["group"] == "qrs.deployment_hooks"
+                for r in selected
+            ):
+                raise ValueError("部署钩子尚未登记")
+            return combine(settings, selected)
     entries = sorted(
-        (
+        explicit_entries
+        if explicit_entries is not None
+        else (
             entry
             for group in GROUPS
             for entry in plugin_entries(group).values()
-            if group != "qrs.deployment_hooks" or entry.name == deployment_hook
+            if requested(group, entry.name)
         ),
         key=lambda entry: (entry.group, entry.name),
     )
@@ -73,12 +148,6 @@ def freeze_plugins(
     ):
         raise ValueError(f"部署专属钩子未安装: {deployment_hook}")
     if not entries:
-        return None
-    if (
-        deployment_hook is None
-        and identities is not None
-        and not identities.intersection(entry.name for entry in entries)
-    ):
         return None
     root = settings.storage_root / "plugin_snapshots"
     root.mkdir(parents=True, exist_ok=True)
@@ -233,10 +302,13 @@ def verify_plugin_snapshot(
         if item.is_absolute() or ".." in item.parts or item.parts[0] != "src":
             raise ValueError("插件源码路径越界")
         source = path.parent / item
-        if source.is_symlink() or sha256_file(source) != checksum:
+        if source.resolve() != source.absolute() or sha256_file(source) != checksum:
             raise ValueError("插件源码或资源摘要不一致")
     if verify_dependencies:
         for plugin in content["plugins"]:
+            requires = plugin.get("requires_python", "")
+            if python_version() not in SpecifierSet(requires):
+                raise ValueError(f"当前 Python 版本不满足冻结声明：{requires}")
             for name, version in plugin["dependencies"].items():
                 if metadata.version(name) != version:
                     raise ValueError(f"插件依赖环境不一致: {name}=={version}")

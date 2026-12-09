@@ -20,7 +20,7 @@ def test_initialize_with_demo(tmp_path, monkeypatch):
     assert receipt["demo"]["synthetic"] is True
     assert (root / "configs/network/proxy.yaml.example").is_file()
     assert stat.S_IMODE((root / ".qrs/control-token").stat().st_mode) == 0o600
-    manifest = load_deployment_manifest(root / "deployment.yaml")
+    manifest = load_deployment_manifest(root / "deployments/demo-paper/deployment.yaml")
     assert manifest.broker.kind == "paper_sim"
     assert manifest.execution_policy.allow_order_submission is False
     monkeypatch.delenv("QRS_STORAGE_ROOT", raising=False)

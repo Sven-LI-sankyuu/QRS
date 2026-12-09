@@ -383,19 +383,38 @@ FACTORS["model_prediction"] = _registration(
 )
 
 
-def list_factors() -> list[FactorDefinition]:
+def list_factors(settings=None) -> list[FactorDefinition]:
     """返回按稳定 ID 排序的全部 Factor 定义。"""
     for registration in FACTORS.values():
         validate_parameter_descriptions(registration.parameter_model)
-    from qrs.plugins import plugin_entries
+    from qrs.config import get_settings
+    from qrs.storage.workspace_sources import records
 
-    plugins = plugin_entries("qrs.factor_plugins")
+    plugins = records(settings or get_settings(), "qrs.factor_plugins")
     if overlap := plugins.keys() & FACTORS.keys():
         raise ValueError(f"插件因子身份冲突: {sorted(overlap)}")
     return [
         *[FACTORS[key].definition for key in sorted(FACTORS)],
-        *(get_factor(key).definition for key in sorted(plugins)),
+        *(
+            FactorDefinition.model_validate(row["plugin"]["definition"])
+            for row in plugins.values()
+        ),
     ]
+
+
+def factor_descriptor(settings, name):
+    """读取已发布的参数结构与定义，查询路径不调用用户工厂。"""
+    from qrs.storage.workspace_sources import records
+
+    row = records(settings, "qrs.factor_plugins").get(name)
+    if row:
+        return FactorDefinition.model_validate(row["plugin"]["definition"]), row[
+            "plugin"
+        ]["parameter_schema"]
+    if name not in FACTORS:
+        raise ValueError(f"未知 factor_id: {name}")
+    reg = FACTORS[name]
+    return reg.definition, reg.parameter_model.model_json_schema()
 
 
 def get_factor(factor_id: str) -> FactorRegistration:

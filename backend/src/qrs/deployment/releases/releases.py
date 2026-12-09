@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployments
-from qrs.deployment.definition.manifest import load_deployment_manifest
+from qrs.deployment.definition.manifest import frozen_manifest, load_deployment_manifest
 from qrs.io import (
     publish_json,
     read_json,
@@ -78,9 +78,14 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
                 shutil.copytree(
                     settings.storage_root / "plugin_snapshots" / checksum,
                     stage / "backend/src/qrs/_frozen_plugins" / checksum,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
                 )
-            write_yaml(stage / "deployment.yaml", manifest.model_dump(mode="json"))
+            write_yaml(stage / "deployment.yaml", frozen_manifest(manifest, settings))
+            from qrs.workspace_git import freeze_evidence
+
             receipt = dict(
+                sender_protocol=2,
+                source=freeze_evidence(settings, path, plugins, destination=stage),
                 schema_version="1",
                 deployment_id=manifest.deployment_id,
                 release_id=manifest.release_id,
@@ -103,6 +108,10 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
                     binding,
                     {
                         **identity,
+                        "workspace_commit": receipt["source"]
+                        .get("workspace_git", {})
+                        .get("commit"),
+                        "plugin_snapshot": plugins["sha256"] if plugins else None,
                         "created_at": datetime.now(UTC).isoformat(),
                         "source_experiment_id": deployment.source_experiment_id,
                         "execution_policy": manifest.execution_policy.model_dump(
@@ -144,12 +153,15 @@ def start_release(
     *,
     once: bool = False,
     execute: bool = False,
+    switch_from: str | None = None,
 ) -> None:
     """核验完整副本后启动冻结代码，读取当前账户事实并发布观察。"""
     import sys
 
     directory = directory.resolve()
     recorded = verify_release(directory, sha256)
+    if execute and recorded.get("sender_protocol") != 2:
+        raise PermissionError("旧发布缺少账户所有权及检查点切换协议，请准备新发布")
     registry = Deployments(settings)
     deployment = registry.get(recorded["deployment_id"])
     manifest = load_deployment_manifest(directory / "deployment.yaml")
@@ -179,6 +191,9 @@ def start_release(
         QRS_PLUGIN_PATHS="",
         QRS_RELEASE_ROOT=str(directory),
     )
+    if settings.workspace_root:
+        env["QRS_WORKSPACE"] = str(settings.workspace_root)
+    env["QRS_RUNTIME_ROOT"] = str(settings.runtime_root)
     env.pop("QRS_FROZEN_PLUGIN_SNAPSHOT", None)
     os.chdir(source)
     arguments = [
@@ -198,6 +213,8 @@ def start_release(
             sha256,
             "--confirm",
         ]
+        if switch_from:
+            arguments.extend(["--switch-from", switch_from])
     elif once:
         arguments.append("--once")
     os.execve(sys.executable, arguments, env)

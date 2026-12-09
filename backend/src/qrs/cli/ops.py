@@ -91,6 +91,8 @@ def load_config(path: Path) -> tuple[list[ServiceSpec], Path, Path]:
             return (
                 value.replace("{runtime}", str(runtime_root))
                 .replace("{root}", str(root))
+                .replace("{storage}", str(settings.storage_root))
+                .replace("{workspace}", str(settings.workspace_root or root))
                 .replace("{python}", sys.executable)
             )
         if isinstance(value, list):
@@ -126,11 +128,13 @@ def register_commands(parent: typer.Typer) -> None:
 
     @app.command()
     def supervise(
-        config: Annotated[Path, typer.Option("--config")],
+        config: Annotated[Path | None, typer.Option("--config")] = None,
         confirm_disarmed: bool = False,
     ) -> None:
         """启动唯一管家，有状态服务需明确确认门禁已关闭。"""
-        specs, database, runtime = load_config(config)
+        specs, database, runtime = load_config(
+            config or get_settings().config_root / "ops/services.yaml"
+        )
         from qrs.ops.notifications import emit_service_edge
 
         supervisor = Supervisor(

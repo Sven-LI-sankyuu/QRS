@@ -334,7 +334,9 @@ def run_factor_research(
                 instance.factor_id,
                 instance.parameters,
                 data_ref,
-                detect_code_revision(settings.backend_root),
+                detect_code_revision(
+                    settings.backend_root, workspace=settings.workspace_root is not None
+                ),
                 instance.factor_key,
             )
             references.append(
