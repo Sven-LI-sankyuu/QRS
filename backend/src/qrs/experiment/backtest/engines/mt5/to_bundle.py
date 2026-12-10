@@ -15,7 +15,7 @@ import os
 import re
 import tempfile
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from itertools import groupby
 from math import isfinite
@@ -784,6 +784,27 @@ def account_snapshots(rows):
         yield sample, positions
 
 
+def account_profit(value, row, currency, when):
+    """按盈亏发生时的直接双边汇率换算，收益按卖价、亏损按买价。"""
+    foreign = row.get("profit_currency", currency)
+    if foreign == currency:
+        return value
+    if (
+        not re.fullmatch(r"[A-Z]{3}", foreign)
+        or row.get("fx_symbol") != foreign + currency
+    ):
+        fail("缺少盈亏币种到账户币种的直接换汇证据")
+    bid, ask = amount(row["fx_bid"]), amount(row["fx_ask"])
+    # MT5 的两种时间戳都使用同一服务器时钟，在同一基准上比较年龄。
+    milliseconds = int(when.replace(tzinfo=UTC).timestamp()) * 1000
+    if (
+        not 0 < bid <= ask
+        or not -999 <= milliseconds - int(row["fx_time_msc"]) <= 60_000
+    ):
+        fail("盈亏换汇报价倒挂、过期或来自未来时刻")
+    return value * (bid if value >= 0 else ask)
+
+
 def daily_observations(
     samples,
     bars,
@@ -874,6 +895,9 @@ def daily_observations(
                     * amount(row["volume"])
                     * contract
                 )
+                marked_profit = account_profit(
+                    marked_profit, row, identity["currency"], when
+                )
                 if abs(marked_profit - cash[0]) > tolerance:
                     fail("线性合约价格盈亏无法直接换算到账户币种")
             elif key not in entry_prices:
@@ -912,7 +936,15 @@ def daily_observations(
                 profit = amount(row.get("position_profit"))
                 liquidation = bid if lots > 0 else ask
                 if (
-                    abs((liquidation - entry_prices[key]) * lots * contract - profit)
+                    abs(
+                        account_profit(
+                            (liquidation - entry_prices[key]) * lots * contract,
+                            row,
+                            identity["currency"],
+                            moment,
+                        )
+                        - profit
+                    )
                     > tolerance
                 ):
                     fail("仓位原生浮盈与平仓侧报价、开仓价和手数不符")

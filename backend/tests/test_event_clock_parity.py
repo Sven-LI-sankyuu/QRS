@@ -6,21 +6,21 @@ from decimal import Decimal as D
 import pytest
 from _stage3_fixtures import AT, quote, spec
 from _stage3_fixtures import runtime_factory as runtime_factory
-
-from qrs.brokers.contracts import BrokerOrderRequest
-from qrs.brokers.orders.intent import OrderIntent
-from qrs.experiment.backtest.engines.qrs_parity.parity_runner import (
+from replay.driver import (
+    ReplayAccount,
+)
+from replay.parity_runner import (
     ParityBacktestRunner,
     ReplayEvent,
 )
+
+from qrs.brokers.contracts import BrokerOrderRequest
+from qrs.brokers.orders.intent import OrderIntent
 from qrs.strategy.composition.cross_sectional import (
     MultiFactorPortfolioCore,
     TopKBufferConstructor,
 )
 from qrs.strategy.definition.core import ExecutionTimingContract, TargetDecision
-from qrs.strategy.runtime.driver import (
-    GenericStrategyRuntimeAdapter,
-)
 
 
 def timing(at=AT):
@@ -177,9 +177,7 @@ def test_partial_sell_restart(runtime_factory):
     assert rt.activate()[0].filled_quantity == 4
     assert {p.symbol: p.quantity for p in broker.positions()} == {"A": 6}
     assert broker.account_snapshot().cash == 400
-    restarted = GenericStrategyRuntimeAdapter(
-        SwitchCore(), rt.session, rt.store, symbols=rt.symbols
-    )
+    restarted = ReplayAccount(SwitchCore(), rt.session, rt.store, symbols=rt.symbols)
     assert restarted.activate() == []
     assert len(broker.open_orders()) == 1
     rt.clock.advance(AT + timedelta(seconds=11))
@@ -205,12 +203,12 @@ def test_no_future_or_stale_quote(runtime_factory, tmp_path):
 def test_generic_runtime_web_projection(runtime_factory):
     """通用核心产生的成交进入现有网页账户、持仓及成交接口。"""
     from fastapi.testclient import TestClient
+    from replay.multifactor import (
+        RegisteredMultiFactorCore,
+    )
 
     from qrs.api.app import create_app
     from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
-    from qrs.strategy.implementations.multifactor_portfolio_core import (
-        RegisteredMultiFactorCore,
-    )
 
     rt = runtime_factory(RegisteredMultiFactorCore(k=1, buffer=0), name="generic-web")
     for symbol in rt.symbols:
@@ -354,3 +352,6 @@ def test_formal_run_exposes_weight_and_trade_contracts(runtime_factory):
     weights = query.run_weights(run_id)
     assert {row["vt_symbol"] for row in weights} == {"A", "B"}
     assert all(row["target_weight"] == 0 for row in weights)
+
+
+pytestmark = pytest.mark.usefixtures("replay_strategy")

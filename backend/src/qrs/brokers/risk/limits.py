@@ -170,7 +170,11 @@ def check_broker_order(
         remaining = pending.quantity - order.filled_quantity
         pending_spec = broker.symbol_spec(pending.symbol)
         pending_quote = fresh_quote(pending.symbol)
-        pending_price = max(pending.limit_price or pending_quote.ask, pending_quote.ask)
+        pending_price = max(
+            pending.limit_price or pending_quote.ask,
+            pending.stop_price or pending_quote.ask,
+            pending_quote.ask,
+        )
         rate = pending_spec.initial_margin_rate or Decimal(1)
         if not pending.reduce_only:
             reserved += (

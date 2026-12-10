@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
@@ -66,7 +65,7 @@ class StrategyDefinition(StrictModel):
     compatibility: StrategyCompatibility
     data_requirements: list[str] = Field(min_length=1)
     default_parameters: dict[str, JsonValue]
-    backtest_engines: tuple[Literal["vnpy", "mt5", "qrs_parity"], ...] = Field(
+    backtest_engines: tuple[str, ...] = Field(
         default=("vnpy",), min_length=1, description="已有实际实现的回测适配器。"
     )
 

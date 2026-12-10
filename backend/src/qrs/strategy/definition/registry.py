@@ -253,7 +253,7 @@ def _register_donchian_breakout() -> tuple[StrategyDefinition, type, type[BaseMo
     return (
         StrategyDefinition(
             strategy_id="donchian_breakout",
-            backtest_engines=("vnpy", "qrs_parity"),
+            backtest_engines=("vnpy",),
             name="Donchian 通道突破",
             description="突破先前高点入场，跌破先前低点退出。",
             strategy_functional_kind=StrategyFunctionalKind.INDEPENDENT,
@@ -424,39 +424,6 @@ def _register_equal_strategy_combination() -> tuple[
 
 
 @cache
-def _register_multifactor_portfolio_core():
-    """统一核心登记，正式执行使用冻结事件回放和标准包验账。"""
-    from qrs.strategy.implementations.multifactor_portfolio_core import (
-        MultiFactorCoreParameters,
-        RegisteredMultiFactorCore,
-    )
-
-    return (
-        StrategyDefinition(
-            strategy_id="multifactor_portfolio_core",
-            strategy_business_family=StrategyBusinessFamily.PREMIA,
-            name="统一多因子缓冲组合",
-            description="消费当时可知的冻结因子分数，保留缓冲排名内旧仓，再按分数及代码补足固定容量，停牌仓保留实际数量；完整目标在下一可执行时刻分阶段先减仓再开仓，报价过期、约束无解或输入不可知时停止。",
-            strategy_functional_kind=StrategyFunctionalKind.INDEPENDENT,
-            compatibility=StrategyCompatibility(
-                markets=["us_equity", "crypto"],
-                asset_types=["equity", "crypto"],
-                frequencies=["1d"],
-                modes=[RunMode.BACKTEST],
-            ),
-            data_requirements=[
-                "PIT 因子分数和输入版本",
-                "冻结执行日历、报价和成本模型",
-            ],
-            default_parameters=MultiFactorCoreParameters().model_dump(mode="json"),
-            backtest_engines=("qrs_parity",),
-        ),
-        RegisteredMultiFactorCore,
-        MultiFactorCoreParameters,
-    )
-
-
-@cache
 def _register_multi_factor_rank() -> tuple[StrategyDefinition, type, type[BaseModel]]:
     """加载 multi_factor_rank 的定义、完整参数和执行实现。"""
     from qrs.experiment.backtest.engines.vnpy.strategies.multi_factor_rank import (
@@ -507,7 +474,6 @@ STRATEGIES: dict[
     "allocated_momentum": _register_allocated_momentum,
     "equal_strategy_combination": _register_equal_strategy_combination,
     "multi_factor_rank": _register_multi_factor_rank,
-    "multifactor_portfolio_core": _register_multifactor_portfolio_core,
 }
 
 

@@ -252,7 +252,12 @@ class PaperSimBroker:
 
     def capabilities(self):
         """现金账户支持市价、限价及小数数量。"""
-        return BrokerCapabilities(fractional=True, positions_scoped=True)
+        return BrokerCapabilities(
+            fractional=True,
+            positions_scoped=True,
+            order_types=("market", "limit", "stop"),
+            order_modification=True,
+        )
 
     def current_commission_bps(self):
         """按事件时钟读取冻结费率时间表。"""
@@ -349,8 +354,6 @@ class PaperSimBroker:
 
     def submit_order(self, request):
         """客户订单身份幂等；每次提交同步提交全部记账事实。"""
-        if request.order_type == "stop" or request.replaces_order_id is not None:
-            raise ValueError("unsupported_order_capability")
         if not self.connected:
             raise RuntimeError("模拟券商未连接")
         validate_order(request, self.symbol_spec(request.symbol))
@@ -367,6 +370,35 @@ class PaperSimBroker:
                 if existing.request != request:
                     raise ValueError("客户订单身份重复且内容不符")
                 return existing
+            if request.replaces_order_id is not None:
+                previous = db.execute(
+                    "SELECT body FROM paper_orders WHERE id=?",
+                    (request.replaces_order_id,),
+                ).fetchone()
+                if previous is None:
+                    raise ValueError("replace_order_unknown")
+                original = BrokerOrderStatus.model_validate_json(previous[0])
+                if original.state not in {"open", "partially_filled"}:
+                    raise ValueError("replace_order_terminal")
+                if any(
+                    getattr(original.request, key) != getattr(request, key)
+                    for key in (
+                        "symbol",
+                        "side",
+                        "order_type",
+                        "time_in_force",
+                        "reduce_only",
+                    )
+                ):
+                    raise ValueError("replace_order_terms_conflict")
+                if request.quantity <= original.filled_quantity:
+                    raise ValueError("replace_quantity_below_fills")
+                order = original.model_copy(update={"request": request})
+                db.execute(
+                    "UPDATE paper_orders SET client_id=?,body=? WHERE id=?",
+                    (request.client_order_id, order.model_dump_json(), order.order_id),
+                )
+                return self._match(db, order, quote)
             order = BrokerOrderStatus(
                 order_id=uuid4().hex,
                 request=request,
@@ -394,6 +426,19 @@ class PaperSimBroker:
             )
             return rejected
         buy = request.side == "buy"
+        if request.stop_price is not None and order.broker_status != "stop_triggered":
+            touched = (
+                quote.ask >= request.stop_price
+                if buy
+                else quote.bid <= request.stop_price
+            )
+            if not touched:
+                return order
+            order = order.model_copy(update={"broker_status": "stop_triggered"})
+            db.execute(
+                "UPDATE paper_orders SET body=? WHERE id=?",
+                (order.model_dump_json(), order.order_id),
+            )
         price = (quote.ask if buy else quote.bid) * (
             1 + self.slippage_bps / 10000 * (1 if buy else -1)
         )
@@ -511,6 +556,8 @@ class PaperSimBroker:
             commission=fee,
             realized_pnl=realized,
             source="paper_sim",
+            client_order_id=request.client_order_id,
+            order_id=order.order_id,
         )
         db.execute(
             "INSERT INTO paper_statements VALUES (?,?)",
@@ -573,6 +620,13 @@ class PaperSimBroker:
                 BrokerOrderStatus.model_validate_json(row[0])
                 for row in db.execute("SELECT body FROM paper_orders ORDER BY rowid")
             ]
+
+    def order_status(self, order_id, request):
+        """按已持久化的原票返回完整终态，核对当前条款。"""
+        matches = [row for row in self.order_history() if row.order_id == order_id]
+        if len(matches) != 1 or matches[0].request != request:
+            raise ValueError("paper_order_receipt_mismatch")
+        return matches[0]
 
     def cancel_order(self, order_id):
         """撤单保留历史和已完成部分。"""

@@ -416,15 +416,18 @@ def _calculate_run_artifacts(
 ) -> tuple[BacktestResult, pd.DataFrame, StrategyFactorArtifacts | None]:
     """按完整配置计算 VN.py、绩效、基准和因子工件。"""
     definition, implementation, _ = get_strategy(config.strategy_id)
-    if config.engine == "qrs_parity":
-        raise ValueError(
-            "qrs_parity 使用 ParityBacktestRunner 和事前 register-plan 合同执行"
-        )
-    from qrs.experiment.backtest.engines.vnpy import run_portfolio_backtest
-
     benchmark_frame: pd.DataFrame | None = None
     factor: StrategyFactorArtifacts | None = None
-    if hasattr(implementation, "run_sparse_backtest"):
+    if config.engine not in {None, "vnpy"}:
+        from qrs.experiment.backtest.contracts import BacktestResult
+        from qrs.plugins import plugin_entries
+
+        result = plugin_entries("qrs.backtest_engines")[config.engine].load()(
+            settings, config
+        )
+        if not isinstance(result, BacktestResult):
+            raise TypeError("工作区引擎须返回标准 BacktestResult")
+    elif hasattr(implementation, "run_sparse_backtest"):
         if config.execution is None:
             raise ValueError("稀疏回测需要冻结执行配置")
         config.execution.require_stock_units()
@@ -443,6 +446,8 @@ def _calculate_run_artifacts(
                 f"冻结政策 {config.data.availability_policy} 未提供日线数据可用时刻: "
                 f"{missing_availability}。未实测发布时间的数据须另建收盘假设实验"
             )
+        from qrs.experiment.backtest.engines.vnpy import run_portfolio_backtest
+
         result = run_portfolio_backtest(config, frames)
         if benchmark := benchmark_reference(config.data):
             benchmark_frame = load_dataset_frames(settings, benchmark)[

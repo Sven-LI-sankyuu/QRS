@@ -54,6 +54,13 @@ class DonchianBreakoutParameters(BaseModel):
 class DonchianBreakoutStrategy:
     """按先前完整窗口判断入场与退出，在信号后更新最高价和最低价。"""
 
+    @staticmethod
+    def vnpy_template():
+        """延迟加载两端共用的 VN.py 模板，目录查询可独立运行。"""
+        from qrs.strategy.adapters.vnpy.donchian import DonchianEngineStrategy
+
+        return DonchianEngineStrategy
+
     def __init__(self, **parameters):
         """冻结资金、权重、价格偏移和两个窗口的有效参数。"""
         self.parameters = DonchianBreakoutParameters(**parameters)

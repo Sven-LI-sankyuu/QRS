@@ -138,3 +138,86 @@ def test_retirement_preserves_exact_version(tmp_path, monkeypatch):
         snapshot_root(settings) / version / "manifest.json", expected_digest=version
     )
     assert register(settings, "strategy", "example_channel")["version"] == version
+
+
+@pytest.mark.parametrize(
+    "kind,group",
+    [("engine", "qrs.backtest_engines"), ("broker", "qrs.broker_adapters")],
+)
+def test_local_execution_extension_survives_edit(tmp_path, monkeypatch, kind, group):
+    """两类入口分别登记、选择与冻结，在隔离子进程中执行旧版本。"""
+    from qrs.storage.plugin_snapshots import verify_plugin_snapshot
+
+    root = tmp_path / "work"
+    monkeypatch.setenv("QRS_WORKSPACE", str(root))
+    monkeypatch.delenv("QRS_STORAGE_ROOT", raising=False)
+    initialize_workspace(root)
+    settings = get_settings()
+    name = "local_" + kind
+    source = root / "extensions" / (name + ".py")
+    source.parent.mkdir(exist_ok=True)
+    if kind == "broker":
+        implementation = """
+from qrs.brokers.adapters.simulated.broker import PaperSimBroker
+
+class LocalBroker(PaperSimBroker):
+    adapter_id = 'local_broker'
+
+def register(**parameters):
+    return LocalBroker(**parameters)
+"""
+        selected = {"broker": {"kind": name}}
+        check = """
+from qrs.brokers.registry import create_broker
+from qrs.brokers.contracts import BrokerSymbolSpec
+from pathlib import Path
+spec = BrokerSymbolSpec(symbol="A", contract_size=1, volume_min=1, volume_step=1,
+                        price_tick=".01", currency="USD")
+broker=create_broker("local_broker", database=Path(sys.argv[1])/"broker.db",
+                    symbols={"A":spec}, initial_cash=750)
+broker.connect()
+assert broker.adapter_id=="local_broker" and broker.account_snapshot().cash==750
+broker.disconnect()
+"""
+    else:
+        implementation = """from qrs.experiment.backtest.contracts import BacktestResult
+from pandas import DataFrame
+
+def register(settings, config):
+    return BacktestResult({"sample": 42}, *(DataFrame() for _ in range(8)), [])
+"""
+        selected = {"engine": name}
+        check = """
+from qrs.plugins import plugin_entries
+from qrs.experiment.backtest.contracts import BacktestResult
+result=plugin_entries("qrs.backtest_engines")["local_engine"].load()(None,None)
+assert isinstance(result,BacktestResult) and result.metrics["sample"]==42
+"""
+    source.write_text(implementation)
+    path = root / "qrs-workspace.json"
+    spec = json.loads(path.read_text())
+    spec["entries"].setdefault(kind, {})[name] = {
+        "source": str(source.relative_to(root))
+    }
+    path.write_text(json.dumps(spec))
+    register(settings, kind, name)
+    reference = freeze_plugins(settings, identities=plugin_references(selected))
+    snapshot = (
+        settings.storage_root
+        / "plugin_snapshots"
+        / reference["sha256"]
+        / "manifest.json"
+    )
+    assert [
+        (p["name"], p["group"]) for p in verify_plugin_snapshot(snapshot)["plugins"]
+    ] == [(name, group)]
+    source.write_text("raise AssertionError('edited source loaded')")
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-c", "import sys\n" + check, str(tmp_path)],
+        check=True,
+        env={
+            **os.environ,
+            "QRS_FROZEN_PLUGIN_SNAPSHOT": str(snapshot),
+            "QRS_PLUGIN_PATHS": "",
+        },
+    )

@@ -76,3 +76,81 @@ def test_compiler_receipt_freezes_all_native_sources(tmp_path):
     include.unlink()
     with pytest.raises(ValueError, match="缺失"):
         compiler_inputs(log, terminal, "Example")
+
+
+def test_registration_requires_fresh_output_and_binds_all_sources(
+    tmp_path, monkeypatch
+):
+    """编译器样本只接受隔离源码；改过的主程序和头文件均不能借用旧日志。"""
+    import hashlib
+    import json
+    from types import SimpleNamespace
+
+    from qrs.config import Settings
+    from qrs.strategy.definition import mt5_build as build
+
+    sample = (
+        Path(__file__).resolve().parents[2]
+        / ".agents/skills/qrs-backtest-ingest/examples/mt5-synthetic"
+        / "mt5_strategies.json"
+    )
+    record = json.loads(sample.read_text())["strategies"][0]
+    src = tmp_path / "source"
+    src.mkdir()
+    reg = src / "registration.json"
+    reg.write_text(json.dumps(record))
+    main = src / (record["program"] + ".mq5")
+    main.write_text("#include <Rule.mqh>\nvoid OnTick() {}")
+    installation = tmp_path / "terminal"
+    inc = installation / "MQL5/Include/Rule.mqh"
+    inc.parent.mkdir(parents=True)
+    inc.write_text("const int Value=1;")
+    for name in ("MetaEditor64.exe", "terminal64.exe"):
+        (installation / name).write_bytes(
+            b"MZ" + bytes.fromhex("bd04effe000001000000010007000000")
+        )
+    settings = Settings(tmp_path / "backend", tmp_path / "storage")
+    monkeypatch.setattr(
+        build, "_windows", lambda p: str(build.PureWindowsPath("Z:" + str(p)))
+    )
+
+    def compile_sample(args, *, cwd, **kwargs):
+        """只用隔离目录实际内容生成新成功证据。"""
+        new = cwd / "MQL5/Experts" / main.name
+        header = cwd / "MQL5/Include/Rule.mqh"
+        assert (
+            not new.with_suffix(".ex5").exists() and not (cwd / "compile.log").exists()
+        )
+        path = build._windows(new)
+        log = (
+            f"{path} : information: compiling {path}\n"
+            f"{path} : information: including {build._windows(header)}\n"
+            "Result: 0 errors, 0 warnings, 12 ms elapsed\n"
+        )
+        (cwd / "compile.log").write_text(log)
+        new.with_suffix(".ex5").write_bytes(
+            hashlib.sha256(new.read_bytes() + header.read_bytes()).digest()
+        )
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(build.subprocess, "run", compile_sample)
+    receipt = build.register_build(settings, reg, installation)
+    archive = settings.storage_root / "native_models" / receipt["model_sha256"]
+    assert len(build.verify_build(archive, receipt["model_sha256"])) == 6
+    for source in [main, inc]:
+        source.write_text(source.read_text() + "\n// changed")
+        (src / "compile.log").write_bytes((archive / "build/compiler.log").read_bytes())
+        main.with_suffix(".ex5").write_bytes(
+            (archive / (record["program"] + ".ex5")).read_bytes()
+        )
+        with monkeypatch.context() as stale:
+            stale.setattr(
+                build.subprocess,
+                "run",
+                lambda *args, **kwargs: SimpleNamespace(returncode=0),
+            )
+            with pytest.raises(ValueError, match="未生成"):
+                build.register_build(settings, reg, installation)
+        changed = build.register_build(settings, reg, installation)
+        assert changed["model_sha256"] != receipt["model_sha256"]
+        receipt = changed

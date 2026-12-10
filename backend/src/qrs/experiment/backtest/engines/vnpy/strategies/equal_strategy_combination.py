@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from vnpy.trader.object import BarData
 
-from qrs.experiment.backtest.engines.vnpy.base import AuditedTargetStrategy
+from qrs.strategy.adapters.vnpy.targets import AuditedTargetStrategy
 from qrs.strategy.decision_cores import (
     dual_moving_average_weights,
     time_series_momentum_weights,

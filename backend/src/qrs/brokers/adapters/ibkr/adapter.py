@@ -419,6 +419,88 @@ class IBKRBrokerAdapter:
                     raise TimeoutError("IBKR 缺少指定订单的真实确认回报")
                 self.session.condition.wait(min(remaining, 0.1))
 
+    def order_status(self, order_id, request):
+        """核对原票真实回报及条款，订单列表缺席不能充当成交或撤单证据。"""
+        client, ticket = map(int, order_id.split(":"))
+        if client != self.config.client_id:
+            raise ValueError("IBKR 原票客户号不符")
+        if ticket not in self.session.owned:
+            snapshot = self.session.snapshot()
+            matches = [
+                row
+                for row in (
+                    *snapshot["open_orders"],
+                    *snapshot.get("completed_orders", ()),
+                )
+                if row["order_id"] == ticket and row["client_id"] == client
+            ]
+            if len(matches) != 1:
+                raise ValueError("IBKR 缺少原票唯一权威回执")
+            row = matches[0]
+            self.symbol_spec(request.symbol)
+            if (
+                row["contract"]["conId"] != self.instruments[request.symbol].con_id
+                or row["action"].lower() != request.side
+                or not row["order_ref"]
+                or (
+                    request.replaces_order_id is None
+                    and row["order_ref"] != request.client_order_id
+                )
+            ):
+                raise ValueError("IBKR 原票条款或客户身份不符")
+            self.session.register_submission(ticket, row["order_ref"])
+            self.session.snapshot()
+        elif ticket not in self.session.terms:
+            self.session.snapshot()
+        row = self.wait_for_order(
+            order_id,
+            statuses={
+                "Submitted",
+                "PreSubmitted",
+                "Filled",
+                "Cancelled",
+                "ApiCancelled",
+                "Inactive",
+                "Rejected",
+            },
+            stop_price=request.stop_price,
+            quantity=request.quantity,
+        )
+        status = row["status"]
+        if (
+            row["order_type"]
+            != {"market": "MKT", "limit": "LMT", "stop": "STP"}[request.order_type]
+            or row["time_in_force"].lower() != request.time_in_force
+            or (
+                request.limit_price is not None
+                and Decimal(str(row["limit_price"])) != request.limit_price
+            )
+        ):
+            raise ValueError("IBKR 原票类型、有效期或限价未确认")
+        filled = Decimal(str(row["filled_quantity"]))
+        if filled > request.quantity or (
+            status == "Filled" and filled != request.quantity
+        ):
+            raise ValueError("IBKR 累计成交与原票数量不一致")
+        state = (
+            "filled"
+            if status == "Filled"
+            else "canceled"
+            if status in {"Cancelled", "ApiCancelled"}
+            else "rejected"
+            if status in {"Inactive", "Rejected"}
+            else "partially_filled"
+            if filled
+            else "open"
+        )
+        return BrokerOrderStatus(
+            order_id=order_id,
+            request=request,
+            state=state,
+            filled_quantity=filled,
+            broker_status=status,
+        )
+
     def fetch_statement_entries(self, start, end_exclusive):
         """复用部署原 Flex 读取器，严格核验标准流水和时间边界。"""
         validate_interval(start, end_exclusive)

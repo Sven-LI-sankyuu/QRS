@@ -1,0 +1,285 @@
+"""装配一个冻结的原生组合模板。引擎管理回调和活动委托，账户会话管理发送与核对。"""
+
+from concurrent.futures import Future
+from pathlib import Path
+
+from vnpy.event import Event, EventEngine
+from vnpy.trader.constant import Exchange, Interval
+from vnpy.trader.engine import MainEngine
+from vnpy.trader.object import BarData
+from vnpy.trader.utility import TRADER_DIR
+from vnpy_portfoliostrategy.engine import StrategyEngine
+
+from qrs.brokers.accounts.portfolio import account_portfolio
+from qrs.brokers.orders.working import WorkingInstructions
+from qrs.deployment.runtime.vnpy.gateway import AccountGateway
+from qrs.strategy.adapters.vnpy.targets import portfolio_template
+from qrs.strategy.definition.core import StrategyContext
+
+
+class PortfolioEvents(EventEngine):
+    """等待原生事件队列中的回调完成，再持久化对应输入的结果。"""
+
+    def __init__(self):
+        """由原生分发线程执行回调，同步将原始异常传给部署进程。"""
+        super().__init__()
+        self.error = None
+        self.register("qrs.callback", self._invoke)
+
+    def _invoke(self, event):
+        """向等待方返回回调结果及此前异步回报异常。"""
+        future, function, args = event.data
+        try:
+            if self.error:
+                raise self.error
+            future.set_result(function(*args))
+        except BaseException as exc:
+            future.set_exception(exc)
+
+    def _process(self, event):
+        """保留原生路由并使订单或成交回调失败可见。"""
+        try:
+            super()._process(event)
+        except BaseException as exc:
+            self.error = exc
+
+    def call(self, function, *args):
+        """按引擎队列顺序执行，在回调未结束时不推进下一笔输入。"""
+        future = Future()
+        self.put(Event("qrs.callback", (future, function, args)))
+        return future.result()
+
+
+class FrozenPortfolioEngine(StrategyEngine):
+    """只装配发布选中的模板，持久状态由部署事件日志原子记录。"""
+
+    def call_strategy_func(self, strategy, func, params=None):
+        """异常向部署传播，以便触发持久停单。"""
+        if params is None:
+            return func()
+        return func(params)
+
+    def save_strategy_setting(self):
+        """发布清单已经冻结类名和参数。"""
+
+    def sync_strategy_data(self, strategy):
+        """部署在权威回报入队后保存策略变量和委托归属。"""
+
+    @staticmethod
+    def trade_fact(trade):
+        """取出券商逐笔成交及本次回调可知时间。"""
+        return trade.extra["fact"], trade.extra["at"]
+
+    @staticmethod
+    def order_fact(order):
+        """取出单票权威委托回报及观察时间。"""
+        return order.extra["fact"], order.extra["at"]
+
+    def stage_actions(self, strategy, actions):
+        """原生回调依照归属登记后继指令，派发仍由账户会话控制。"""
+        if strategy not in self.strategies.values():
+            raise ValueError("金融动作缺少当前策略归属")
+        self.working.add(actions)
+
+    def close(self):
+        """保持账户保护单，释放原生初始化线程。"""
+        self.init_executor.shutdown(wait=True)
+
+
+class NativePortfolio:
+    """以同一原生模板运行可恢复的美股组合，行情和账户事实分别接入。"""
+
+    def __init__(self, implementation, session, store, *, runtime_identity=None):
+        """从策略登记及本发布的检查点装配原生主引擎、订单管理与组合引擎。"""
+        cls = portfolio_template(implementation)
+        if TRADER_DIR != Path.cwd() or not (Path.cwd() / ".vntrader").is_dir():
+            raise ValueError("VN.py 必须在部署专属进程和状态目录中初始化")
+        caps = session.broker.capabilities()
+        required = set(getattr(cls, "required_order_types", ("limit",)))
+        if not required <= set(caps.order_types):
+            raise ValueError("所选券商与原生模板的订单能力不匹配")
+        if not caps.statements or not callable(
+            getattr(session.broker, "order_status", None)
+        ):
+            raise ValueError("原生部署要求权威委托终态和逐笔成交查询")
+        if (
+            getattr(cls, "requires_order_modification", False)
+            and not caps.order_modification
+        ):
+            raise ValueError("券商尚未实现策略必需的同票修改")
+        self.session, self.store = session, store
+        self.runtime_identity = runtime_identity
+        self.events = PortfolioEvents()
+        self.main = MainEngine(self.events)
+        try:
+            self.gateway = self.main.add_gateway(AccountGateway)
+            self.gateway.connect({"session": session})
+            self.engine = self.main.add_engine(FrozenPortfolioEngine)
+            # 先恢复订单管理器缓存，随后才注册策略回调，避免再次投递旧终态。
+            old = store.latest_payload("vnpy_checkpoint") or {}
+            self.gateway.restore(old.get("tickets", {}))
+            for receipt in self.gateway.tickets.values():
+                self.gateway.on_order(self.gateway.order_data(receipt))
+            self.events.call(lambda: None)
+            self.engine.register_event()
+            self.engine.classes[cls.__name__] = cls
+            self.name = session.manifest.strategy_id
+            self.symbols = [s + ".SMART" for s in session.manifest.symbols]
+            if old and (
+                old["symbols"] != self.symbols
+                or (
+                    old["release"] != session.manifest.release_id
+                    and (
+                        not runtime_identity
+                        or old.get("runtime_identity") != runtime_identity
+                    )
+                )
+            ):
+                raise ValueError("原生检查点需要显式交接")
+            self.seen = set(old.get("fills", ()))
+            self.engine.working = WorkingInstructions(old.get("instructions", {}))
+            self.engine.strategy_data[self.name] = old.get("variables", {})
+            self.events.call(
+                self.engine.add_strategy,
+                cls.__name__,
+                self.name,
+                self.symbols,
+                session.manifest.strategy_parameters,
+            )
+            self.strategy = self.engine.strategies[self.name]
+            for receipt in self.gateway.tickets.values():
+                vt_id = self.gateway.order_data(receipt).vt_orderid
+                self.engine.orderid_strategy_map[vt_id] = self.strategy
+                if receipt.state in {"open", "partially_filled"}:
+                    self.strategy.active_orderids.add(vt_id)
+            self.events.call(self.engine._init_strategy, self.name)
+            if old and hasattr(getattr(self.strategy, "rule", None), "restore_inputs"):
+                self.strategy.rule.restore_inputs(
+                    e.payload for e in store.iter_kind_events({"strategy_input"})
+                )
+            self.refresh()
+            self.events.call(self.engine.start_strategy, self.name)
+            self.last_bar = old.get("last_bar")
+        except BaseException:
+            self.main.close()
+            raise
+
+    def refresh(self):
+        """等待券商实际状态进入原生缓存后再接受下一根行情。"""
+        self.gateway.query_account()
+        self.gateway.query_position()
+        self.gateway.refresh(
+            self.session.manifest.observation.statement_start
+            or self.store.config.created_at,
+            self.seen,
+        )
+        self.events.call(lambda: None)
+
+    def advance(self):
+        """给已生效动作绑定原生回报路由，并以权威流水驱动后继保护。"""
+        self.engine.working.expire(self.session, self.gateway.tickets)
+        for result in self.engine.working.advance(
+            self.session, self.gateway.tickets, self.gateway.symbols
+        ):
+            vt_id = self.gateway.order_data(result).vt_orderid
+            self.engine.orderid_strategy_map[vt_id] = self.strategy
+            if result.state in {"open", "partially_filled"}:
+                self.strategy.active_orderids.add(vt_id)
+        self.refresh()
+
+    def process(self, event):
+        """将同一时点的已知完整行情交给模板，关闭单根行情的发送身份后核对成交。"""
+        self.refresh()
+        self.advance()
+        decision = event.decision
+        if decision and hasattr(self.strategy, "on_market_input"):
+            rule = self.strategy.rule
+            symbols = rule.quote_symbols(decision.features)
+            if not set(symbols) <= self.gateway.symbols:
+                raise ValueError("规则选取了发布范围外的标的")
+            quotes = {s: self.session.broker.latest_quote(s) for s in symbols}
+            context = StrategyContext(
+                decision_at=self.session.clock.now(),
+                available_at=decision.available_at,
+                portfolio=account_portfolio(self.session),
+                quotes=quotes,
+                features=decision.features,
+                input_version=decision.input_version,
+                model_digests=decision.model_digests,
+            )
+            self.store.append(
+                "strategy_input",
+                context.model_dump(mode="json"),
+                "context:" + event.event_id,
+            )
+            self.events.call(self.strategy.on_market_input, context)
+            self.advance()
+        elif decision:
+            if (
+                max(decision.available_at, decision.signal_at)
+                > self.session.clock.now()
+            ):
+                raise ValueError("策略输入超出实际可知时间")
+            at = decision.signal_at
+            if self.last_bar and at.timestamp() <= self.last_bar:
+                raise ValueError("原生组合行情时间重复或倒序")
+            values = decision.features["bars"]
+            if set(values) != set(self.session.manifest.symbols):
+                raise ValueError("原生组合行情标的不完整")
+            bars = {}
+            for symbol, bar in values.items():
+                value = BarData(
+                    symbol=symbol,
+                    exchange=Exchange.SMART,
+                    datetime=at,
+                    interval=Interval.DAILY,
+                    open_price=bar["open"],
+                    high_price=bar["high"],
+                    low_price=bar["low"],
+                    close_price=bar["close"],
+                    volume=bar["volume"],
+                    gateway_name="QRS",
+                )
+                if (
+                    not 0
+                    < value.low_price
+                    <= min(value.open_price, value.close_price)
+                    <= max(value.open_price, value.close_price)
+                    <= value.high_price
+                ):
+                    raise ValueError("原生组合行情价格无效")
+                bars[value.vt_symbol] = value
+            self.gateway.event_id, self.gateway.sequence = event.event_id, 0
+            try:
+                self.events.call(self.strategy.on_bars, bars)
+            finally:
+                self.gateway.event_id = None
+            self.last_bar = at.timestamp()
+            self.refresh()
+        variables = self.strategy.get_variables()
+        for key in ("inited", "trading"):
+            variables.pop(key)
+        self.store.append(
+            "vnpy_checkpoint",
+            {
+                "release": self.session.manifest.release_id,
+                "runtime_identity": self.runtime_identity,
+                "symbols": self.symbols,
+                "variables": variables,
+                "last_bar": self.last_bar,
+                "tickets": {
+                    k: v.model_dump(mode="json")
+                    for k, v in self.gateway.tickets.items()
+                },
+                "instructions": self.engine.working.snapshot(),
+                "fills": sorted(self.seen),
+            },
+        )
+
+    def close(self):
+        """停止接收新输入，保留已登记委托及保护，等待账户所有者下次核对。"""
+        try:
+            self.strategy.trading = False
+            self.events.call(self.strategy.on_stop)
+        finally:
+            self.main.close()

@@ -5,9 +5,8 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
+from qrs.strategy.adapters.vnpy.targets import AuditedTargetStrategy
 from vnpy.trader.object import BarData
-
-from .base import AuditedTargetStrategy
 
 
 class DailyHistoryStrategy(AuditedTargetStrategy):

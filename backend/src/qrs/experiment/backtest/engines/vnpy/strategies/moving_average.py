@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 from vnpy.trader.object import BarData
 
-from qrs.experiment.backtest.engines.vnpy.base import AuditedTargetStrategy
+from qrs.strategy.adapters.vnpy.targets import AuditedTargetStrategy
 
 
 class MovingAverageParameters(BaseModel):

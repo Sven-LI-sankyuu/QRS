@@ -1,6 +1,9 @@
 """在已核验发布中消费带时间戳的输入流，以实际时钟驱动同一策略和账户会话。"""
 
 import argparse
+import hashlib
+import json
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -18,7 +21,6 @@ from qrs.deployment.releases.releases import verify_release
 from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
 from qrs.storage.event_journal import EventJournal
 from qrs.strategy.definition.registry import get_strategy
-from qrs.strategy.runtime.driver import GenericStrategyRuntimeAdapter
 
 
 class DecisionInput(BaseModel):
@@ -67,6 +69,33 @@ def continuous_events(core, session):
         time.sleep(interval)
 
 
+def runtime_identity(manifest):
+    """绑定可恢复的策略、输入源、账户、代码与依赖，允许同一实现更新部署授权。"""
+    release = os.environ.get("QRS_RELEASE_ROOT")
+    if release is None:
+        return None
+    from qrs.io import read_json
+
+    files = read_json(Path(release) / "release.json")["files"]
+    contract = manifest.model_dump(
+        mode="json",
+        include={
+            "strategy_id",
+            "symbols",
+            "broker",
+            "account_digest",
+            "strategy_parameters",
+            "native_model_sha256",
+            "deployment_hook",
+            "environment",
+        },
+    )
+    contract["code"] = {
+        k: v for k, v in files.items() if k.startswith(("backend/", "native_model/"))
+    }
+    return hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
+
+
 def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
     """从账户原状态恢复；未完成的外部动作需先核对，禁止重发。"""
     if manifest.observation_only or manifest.strategy_id is None:
@@ -98,27 +127,25 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
         )
     else:
         _, factory, parameters = get_strategy(manifest.strategy_id)
-        core = factory(
-            **parameters.model_validate(manifest.strategy_parameters).model_dump()
-        )
+        parameters.model_validate(manifest.strategy_parameters)
+        core = factory
+    inputs = None
+    hook = None
     if manifest.deployment_hook:
         from qrs.plugins import plugin_entries
 
         hook = plugin_entries("qrs.deployment_hooks")[manifest.deployment_hook].load()
-        core = hook(core)
-    if not callable(getattr(core, "decide", None)) and not callable(
-        getattr(core, "on_bar", None)
-    ):
-        raise ValueError("策略未实现可部署的中性决策合同")
+        if manifest.native_model_sha256:
+            inputs = hook(core)
     continuous = events is None
-    if continuous and not callable(getattr(core, "poll_inputs", None)):
+    if continuous and hook is None:
         raise ValueError("连续运行需要已冻结的 poll_inputs 输入适配器")
     session = BrokerDeploymentSession(settings, manifest)
     registry = session.registry
 
     def recover(journal, switching):
         """在发送锁内核对事件、账户和新策略能否接续原检查点。"""
-        nonlocal store, runtime
+        nonlocal store, runtime, inputs
         path = registry.directory(manifest.deployment_id) / "journals" / journal
         others = {p.parent.name for p in path.parent.glob("*/events.sqlite3")}
         if others and journal not in others:
@@ -142,23 +169,43 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
         }
         if pending:
             raise ValueError("上次部署事件中断，需核对券商事实与事件日志")
-        runtime = GenericStrategyRuntimeAdapter(
-            core, session, store, symbols=manifest.symbols
-        )
-        if switching:
-            from qrs.strategy.definition.core import core_state
+        binding = runtime_identity(manifest)
+        prior = store.latest_payload("deployment_contract") or {}
+        if store.latest_payload("generic_checkpoint") or (
+            switching and (not binding or binding != prior.get("runtime_identity"))
+        ):
+            raise ValueError(
+                "需要先核对原发布状态、委托及保护单，当前执行端禁止自动移交"
+            )
+        if manifest.native_model_sha256:
+            from qrs.deployment.runtime.mt5.signals import TerminalSignals
 
-            checkpoint = store.latest_payload("generic_checkpoint")
-            if runtime.pending or (
-                checkpoint and checkpoint["state"] != core_state(core)
-            ):
-                raise ValueError("检查点未结或新策略无法完整恢复原状态")
-            baseline = store.latest_payload("deployment_contract")
-            if not baseline or baseline["symbols"] != list(manifest.symbols):
-                raise ValueError("检查点标的与新发布不一致")
+            if not callable(getattr(inputs, "on_bar", None)):
+                raise ValueError("原生终端缺少已冻结的目标转换入口")
+            runtime = TerminalSignals(inputs, session, store)
+        else:
+            from qrs.deployment.runtime.vnpy.portfolio import NativePortfolio
+
+            runtime = NativePortfolio(
+                core,
+                session,
+                store,
+                runtime_identity=binding,
+            )
+            if hook:
+                inputs = hook(getattr(runtime.strategy, "rule", runtime.strategy))
+                checkpoint = store.latest_payload("market_input_state")
+                if checkpoint:
+                    inputs.load_state(checkpoint["state"])
+        if continuous and not callable(getattr(inputs, "poll_inputs", None)):
+            raise ValueError("工作区输入入口缺少 poll_inputs")
         store.append(
             "deployment_contract",
-            {"symbols": list(manifest.symbols), "release": manifest.release_id},
+            {
+                "symbols": list(manifest.symbols),
+                "release": manifest.release_id,
+                "runtime_identity": binding,
+            },
             "release:" + manifest.release_id,
         )
 
@@ -166,8 +213,15 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
     try:
         session.connect()
         session.arm(confirm=confirm, switch_from=switch_from, recover=recover)
+        if continuous and callable(getattr(inputs, "bind_inputs", None)):
+            from qrs.deployment.runtime.input_resources import MarketInputResources
+
+            inputs.bind_inputs(
+                MarketInputResources(session.broker, manifest.symbols),
+                session.clock.now(),
+            )
         stream = (
-            continuous_events(core, session)
+            continuous_events(inputs, session)
             if continuous
             else (DeploymentEvent.model_validate_json(line) for line in events)
         )
@@ -182,7 +236,6 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
                     continue
                 raise ValueError("部署事件中断，需核对账户与日志后恢复")
             store.append("deployment_input", payload, "input:" + key)
-            runtime.expire_pending()
             for quote in event.quotes:
                 if not isinstance(session.broker, PaperSimBroker):
                     raise ValueError("外部券商会话只使用已授权的实时报价")
@@ -192,28 +245,44 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
                 ):
                     raise ValueError("报价标的或可知时间无效")
                 session.broker.process_quote(quote)
-            for _ in range(3):
-                orders = runtime.activate()
-                if not orders or any(
-                    order.state in {"open", "partially_filled"} for order in orders
-                ):
-                    break
-            if event.decision:
-                decision = event.decision
-                if decision.signal_at > session.clock.now():
-                    raise ValueError("外部策略输入时间边界无效")
-                runtime.decide(
-                    features=decision.features,
-                    input_version=decision.input_version,
-                    available_at=decision.available_at,
-                    decision_at=None if continuous else decision.signal_at,
-                    model_digests=decision.model_digests,
-                    decision_id=key,
-                )
-            runtime.observe()
+            if event.decision and event.decision.signal_at > session.clock.now():
+                raise ValueError("外部策略输入时间边界无效")
+            runtime.process(event)
+            if (
+                inputs is not None
+                and not manifest.native_model_sha256
+                and hasattr(inputs, "dump_state")
+            ):
+                store.append("market_input_state", {"state": inputs.dump_state()})
+            session.observe(publish=True)
             store.append("deployment_complete", {"event_id": key}, "complete:" + key)
+    except BaseException as error:
+        if session.armed or runtime is not None:
+            session.kill_switch.halt("strategy_runtime_failed", type(error).__name__)
+            registry.transition(
+                manifest.deployment_id,
+                "paused",
+                "策略运行失败，保留原始事件与待核对动作",
+            )
+        raise
     finally:
-        session.disconnect()
+        try:
+            try:
+                if runtime is not None:
+                    runtime.close()
+            finally:
+                if continuous and (session.armed or runtime is not None):
+                    session.kill_switch.halt(
+                        "strategy_session_finished_requires_review", "session_end"
+                    )
+                    if registry.control(manifest.deployment_id)["state"] == "active":
+                        registry.transition(
+                            manifest.deployment_id,
+                            "paused",
+                            "本次持续会话已结束，等待核对及新授权",
+                        )
+        finally:
+            session.disconnect()
 
 
 def main():
@@ -229,9 +298,20 @@ def main():
     if not Path(__file__).resolve().is_relative_to(release / "backend/src"):
         raise ValueError("策略必须从冻结发布启动")
     verify_release(release, args.sha256)
+    manifest = load_deployment_manifest(release / "deployment.yaml")
+    if not manifest.native_model_sha256:
+        state = (
+            get_settings().runtime_root
+            / "vnpy"
+            / manifest.account_digest
+            / manifest.deployment_id
+            / manifest.release_id
+        )
+        (state / ".vntrader").mkdir(parents=True, exist_ok=True)
+        os.chdir(state)
     run_events(
         get_settings(),
-        load_deployment_manifest(release / "deployment.yaml"),
+        manifest,
         None if args.continuous else sys.stdin,
         confirm=args.confirm,
         switch_from=args.switch_from,

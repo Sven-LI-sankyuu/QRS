@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -16,7 +16,7 @@ class BrokerConfiguration(BaseModel):
     """普通参数与环境变量凭据引用分开，清单中不保存秘密。"""
 
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["paper_sim", "alpaca", "ibkr", "mt5"]
+    kind: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]*$")
     parameters: dict[str, Any] = Field(default_factory=dict)
     environment_variables: dict[str, str] = Field(default_factory=dict)
     headless: MT5HeadlessConfig | None = None
@@ -91,6 +91,12 @@ class BrokerConfiguration(BaseModel):
                     raise ValueError("MT5 连接与无头终端身份不符")
                 parameters.update(expected)
             parameters["allow_orders"] = allow_orders
+        from .registry import ADAPTERS
+
+        if self.kind not in ADAPTERS:
+            if {"allow_orders", "environment"} & parameters.keys():
+                raise ValueError("工作区券商的环境和发送权由部署授予")
+            parameters.update(environment=environment, allow_orders=allow_orders)
         if set(parameters) & set(injected):
             raise ValueError("券商注入参数与清单重名")
         return create_broker(self.kind, **parameters, **injected)

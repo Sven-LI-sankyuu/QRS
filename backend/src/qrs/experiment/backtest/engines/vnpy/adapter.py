@@ -131,7 +131,7 @@ def _inject_history(
         raise RuntimeError("VN.py 回测至少需要三个交易日：初始化、下单和成交各需一天")
 
 
-def _trade_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
+def trade_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
     """把 VN.py 成交对象转换为公共表格。"""
     rows = [
         {
@@ -161,7 +161,7 @@ def _trade_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
     )
 
 
-def _order_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
+def order_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
     """把 VN.py 委托对象转换为公共表格。"""
     rows = [
         {
@@ -193,7 +193,7 @@ def _order_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
     )
 
 
-def _position_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
+def position_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
     """从 VN.py 每日结算结果展开日末持仓。"""
     rows: list[dict[str, object]] = []
     for daily in engine.get_all_daily_results():
@@ -213,7 +213,7 @@ def _position_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
     )
 
 
-def _enrich_daily_ledger(daily: pd.DataFrame, positions: pd.DataFrame) -> pd.DataFrame:
+def enrich_daily_ledger(daily: pd.DataFrame, positions: pd.DataFrame) -> pd.DataFrame:
     """补充日末持仓市值与现金，并核对账户恒等式。"""
     result = daily.reset_index()
     market_value = (
@@ -230,7 +230,7 @@ def _enrich_daily_ledger(daily: pd.DataFrame, positions: pd.DataFrame) -> pd.Dat
     return result
 
 
-def _empty_daily_result(engine: CapturingBacktestingEngine) -> pd.DataFrame:
+def empty_daily_result(engine: CapturingBacktestingEngine) -> pd.DataFrame:
     """为合法无成交策略建立 VN.py 已接收日历上的零盈亏账户事实。"""
     rows = []
     for day in sorted(engine.daily_results):
@@ -263,7 +263,7 @@ def _apply_financing_contract(
     if portfolio is None:
         raise RuntimeError("交易回测缺少 portfolio")
     engine.calculate_statistics(daily, output=False)
-    enriched = _enrich_daily_ledger(daily, positions)
+    enriched = enrich_daily_ledger(daily, positions)
     minimum_cash = float(enriched["cash"].min())
     if minimum_cash < -1e-6 and not portfolio.allow_financing:
         raise RuntimeError(
@@ -291,7 +291,7 @@ def _apply_financing_contract(
     daily["borrow_cost"] = borrow_cost.to_numpy()
     daily["net_pnl"] -= daily["financing_cost"] + daily["borrow_cost"]
     metrics = engine.calculate_statistics(daily, output=False)
-    final = _enrich_daily_ledger(daily, positions)
+    final = enrich_daily_ledger(daily, positions)
     final["financing_cost"] = daily["financing_cost"].to_numpy()
     final["borrow_cost"] = daily["borrow_cost"].to_numpy()
     return final, metrics
@@ -305,10 +305,9 @@ def run_portfolio_backtest(
         raise RuntimeError("交易回测缺少资金、成本或执行配置")
     config.execution.require_stock_units()
     _, strategy_class, _ = get_strategy(config.strategy_id)
-    from .donchian import DonchianBreakoutStrategy, DonchianEngineStrategy
+    from qrs.strategy.adapters.vnpy.targets import portfolio_template
 
-    if strategy_class is DonchianBreakoutStrategy:
-        strategy_class = DonchianEngineStrategy
+    strategy_class = portfolio_template(strategy_class)
     strategy_frames = {symbol: frames[symbol] for symbol in config.data.symbols}
     symbols = [
         str(strategy_frames[symbol]["vt_symbol"].iloc[0])
@@ -341,8 +340,8 @@ def run_portfolio_backtest(
         raise RuntimeError("VN.py 策略执行失败：" + " | ".join(engine.system_logs[-3:]))
     daily = engine.calculate_result()
     if daily is None or daily.empty:
-        daily = _empty_daily_result(engine)
-    trades = _trade_frame(engine)
+        daily = empty_daily_result(engine)
+    trades = trade_frame(engine)
     strategy = engine.strategy
     signals = pd.DataFrame(
         getattr(strategy, "signal_records", []),
@@ -363,7 +362,7 @@ def run_portfolio_backtest(
         ],
     )
     optimizer_diagnostics = pd.DataFrame(getattr(strategy, "optimizer_records", []))
-    positions = _position_frame(engine)
+    positions = position_frame(engine)
     equity, metrics = _apply_financing_contract(engine, daily, positions, config)
     strategy_targets = pd.DataFrame(
         getattr(strategy, "target_records", []),
@@ -380,7 +379,7 @@ def run_portfolio_backtest(
         metrics=metrics,
         equity=equity,
         trades=trades,
-        orders=_order_frame(engine),
+        orders=order_frame(engine),
         positions=positions,
         signals=signals,
         weights=weights,

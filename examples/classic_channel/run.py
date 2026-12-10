@@ -2,7 +2,6 @@
 
 import argparse
 import hashlib
-import inspect
 import json
 import os
 import subprocess
@@ -16,18 +15,10 @@ from qrs.brokers.contracts import BrokerQuote, BrokerSymbolSpec
 from qrs.config import get_settings
 from qrs.data.assets.feeds import get_feed
 from qrs.data.pipelines.daily_collection import collect_daily
-from qrs.experiment.artifacts.external_registration import register_external_experiment
-from qrs.experiment.backtest.engines.qrs_parity.core_session import core_replay_session
-from qrs.experiment.backtest.engines.qrs_parity.parity_bundle import write_parity_bundle
-from qrs.experiment.backtest.engines.qrs_parity.parity_runner import (
-    ParityBacktestRunner,
-    ReplayEvent,
-)
 from qrs.experiment.definition.index import Registry
 from qrs.experiment.definition.service import register_experiment
 from qrs.experiment.runs.service import execute_experiment
 from qrs.io import read_yaml, write_json, write_yaml
-from qrs.strategy.definition.registry import get_strategy
 
 PARAMETERS = dict(
     entry_window=2, exit_window=2, capital=1000.0, gross_exposure=0.5, price_add=0.0
@@ -171,113 +162,46 @@ def research(root, settings, prices):
     )
 
 
-def events(prices, origin=None):
-    """历史用真实收盘日期，模拟端压缩时钟，两端看到同样的行情、决策和下一笔成交价。"""
-    for i, (day, price) in enumerate(prices.TEST.items()):
-        at = (
-            origin + timedelta(milliseconds=20 * i)
-            if origin
-            else (day.tz_localize("America/New_York") + pd.Timedelta(hours=16))
-            .to_pydatetime()
-            .astimezone(UTC)
-        )
-        active = at + timedelta(milliseconds=1)
-        timing = dict(
-            calendar="XNYS",
-            signal_at=at.isoformat(),
-            quote_visible_until=at.isoformat(),
-            effective_at=active.isoformat(),
-            expires_at=(at + timedelta(seconds=100)).isoformat(),
-        )
-        features = dict(
-            timing=timing,
-            sizing_basis="initial_capital",
-            bars={"TEST": dict(high=price, low=price, close=price)},
-        )
-        quote = BrokerQuote(symbol="TEST", bid=price, ask=price, observed_at=at)
-        yield ReplayEvent(
-            at,
-            (quote,),
-            input_version=day.date().isoformat(),
-            available_at=at,
-            features=features,
-            decision_id=str(i),
-        )
-        yield ReplayEvent(
-            active,
-            (quote.model_copy(update={"observed_at": active}),),
-            session_date=day.date().isoformat(),
-        )
-
-
 def backtest(root, settings, prices, revision):
-    """先冻结指定引擎和模型的实验，再回放行情，逐日验账后入库。"""
-    stream = list(events(prices))
-    at = stream[0].at
-    runtime = core_replay_session(
-        get_strategy("example_channel")[1](**PARAMETERS),
-        native_run_id="classic-channel-history",
-        strategy_id="example_channel",
-        at=at,
-        symbols={"TEST": SPEC},
-        capital=1000,
-        directory=root / "storage/classic-channel/historical-account",
-    )
-    plan = dict(
-        schema_version="1.1",
-        name="两日 Donchian 通道",
-        hypothesis="合成样本首次突破时持有半仓，向下突破时平仓。",
-        description="同一计算核心与公开的合成日线分别进入历史引擎和模拟账户，核对下一报价成交、整股数量和现金。",
-        engine_id="qrs_parity",
-        strategy_id="example_channel",
-        parameters=PARAMETERS,
-        market="us_equity",
-        symbols=["TEST"],
-        timeframe="1d",
-        requested_start=at.isoformat(),
-        requested_end=(stream[-1].at + timedelta(seconds=1)).isoformat(),
-        time_basis="utc",
-        initial_capital="1000",
-        currency="USD",
-        currency_decimals=8,
-        cost_model=dict(
-            execution_model="frozen_event_limit", costs="zero_commission_zero_slippage"
+    """冻结合成数据与原生策略模板，用逐笔成交和日终现金核对历史端。"""
+    config = root / "experiments/channel-backtest.yaml"
+    write_yaml(
+        config,
+        dict(
+            name="两日通道原生组合",
+            hypothesis="首次上破买入半仓，下破退出",
+            description="使用公开十个交易日的合成价格，核验通道窗口、整股限价单和下一日撮合。账户以美元计价，忽略手续费和滑点，仅用于检查两端的订单、成交与现金。",
+            strategy_id="example_channel",
+            mode="backtest",
+            engine="vnpy",
+            strategy_parameters={
+                k: v
+                for k, v in PARAMETERS.items()
+                if k not in {"capital", "gross_exposure"}
+            },
+            data=dict(
+                feed_id=FEED,
+                revision=revision,
+                symbols=["TEST"],
+                start=str(prices.index[0].date()),
+                end_exclusive=str(prices.index[-1].date() + timedelta(days=1)),
+            ),
+            portfolio=dict(capital=1000, gross_exposure=0.5),
+            cost=dict(commission_rate=0, slippage=0),
+            execution=dict(contract_size=1, price_tick=0.01),
         ),
-        model_sha256=hashlib.sha256(
-            inspect.getsource(get_strategy("example_channel")[1]).encode()
-        ).hexdigest(),
-        dataset_id=FEED + "@" + revision,
-        performance=dict(periods_per_year=252, annual_risk_free_rate=0),
     )
-    plan_path = root / "experiments/channel-backtest.json"
-    write_json(plan_path, plan)
-    registered = register_external_experiment(
-        settings, Registry(settings), plan, plan_path=plan_path
-    )
-    runner = ParityBacktestRunner(runtime)
-    result = runner.run(stream, output=root / "storage/classic-channel/history")
-    identity = {
-        **plan,
-        "native_run_id": "classic-channel-history",
-        "native_metrics": {},
-    }
-    verified = write_parity_bundle(
-        result,
-        identity=identity,
-        specs=runtime.session.broker.symbols,
-        output=root / "storage/classic-channel/bundle",
-        expected_sessions=[day.date().isoformat() for day in prices.index],
-    )
-    assert (
-        verified.daily_equity is not None
-        and float(result["daily"][-1]["equity"]) == 836
-    )
-    run = runner.publish(
-        root / "storage/classic-channel/bundle",
-        settings=settings,
-        experiment_id=registered["experiment_id"],
-    )
-    return dict(experiment=registered["experiment_id"], run=run["run_id"], equity=836)
+    registry = Registry(settings)
+    contract = register_experiment(settings, registry, config)
+    (run,) = execute_experiment(settings, registry, contract.experiment_id)
+    if run.status.value != "completed":
+        raise RuntimeError(run.error)
+    directory = registry.get_run_path(run.run_id)
+    trades = pd.read_parquet(directory / "trades.parquet")
+    equity = pd.read_parquet(directory / "equity.parquet")
+    assert list(zip(trades.price, trades.volume, strict=True)) == [(12, 41), (8, 41)]
+    assert equity.iloc[-1]["cash"] == 836
+    return dict(experiment=contract.experiment_id, run=run.run_id, equity=836)
 
 
 def simulate(root, settings, prices):
@@ -294,26 +218,35 @@ def simulate(root, settings, prices):
     cli("deployment", "account-owner", path, "claim", "--confirm")
     origin = datetime.now(UTC) - timedelta(seconds=1)
     feed = []
-    for i, e in enumerate(events(prices, origin)):
-        item = dict(
-            event_id=str(i), quotes=[q.model_dump(mode="json") for q in e.quotes]
-        )
-        if e.decision_id is not None:
-            item["decision"] = dict(
-                signal_at=e.at.isoformat(),
-                available_at=e.at.isoformat(),
-                input_version=e.input_version,
-                features=e.features,
+    for i, (day, price) in enumerate(prices.TEST.items()):
+        at = origin + timedelta(milliseconds=20 * i)
+        bar = dict(open=price, high=price, low=price, close=price, volume=10000)
+        quote = BrokerQuote(symbol="TEST", bid=price, ask=price, observed_at=at)
+        feed.append(
+            json.dumps(
+                dict(
+                    event_id=str(i),
+                    quotes=[quote.model_dump(mode="json")],
+                    decision=dict(
+                        signal_at=at.isoformat(),
+                        available_at=at.isoformat(),
+                        input_version=day.date().isoformat(),
+                        features={"bars": {"TEST": bar}},
+                    ),
+                )
             )
-        feed.append(json.dumps(item))
-    cli(
-        "deployment",
-        "run-release",
-        release,
-        receipt["sha256"],
-        "--confirm",
-        stream="\n".join(feed) + "\n",
-    )
+        )
+    # 在持仓中间以同一冻结发布重新启用，再送一次上一事件以检查去重。
+    split = len(feed) // 2
+    for batch in (feed[:split], feed[split - 1 :]):
+        cli(
+            "deployment",
+            "run-release",
+            release,
+            receipt["sha256"],
+            "--confirm",
+            stream="\n".join(batch) + "\n",
+        )
     stopped = json.loads(cli("deployment", "halt", account, "--reason", "模拟账户核对"))
     resumed = json.loads(cli("deployment", "resume", account, "--confirm"))
     assert stopped["state"] == "halted" and resumed["state"] == "armed"
@@ -367,8 +300,8 @@ def simulate(root, settings, prices):
 def publish_definitions(root, settings):
     """只公开两项示例定义，公开研究计数与本次选入的实验集合一致。"""
     from qrs.api.queries import QueryService
-    from qrs.strategy.query.models import StrategySummary
     from qrs.factor.query.models import FactorSummary
+    from qrs.strategy.query.models import StrategySummary
 
     query = QueryService(settings, Registry(settings))
     strategy = query.strategy("example_channel")

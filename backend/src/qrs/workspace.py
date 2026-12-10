@@ -187,9 +187,14 @@ def register(settings, kind, name):
     if kind not in DOMAINS or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
         raise ValueError("登记类型或身份无效")
     domain, group = DOMAINS[kind]
+    from qrs.brokers.registry import ADAPTERS
     from qrs.factor.definition.registry import FACTORS
     from qrs.strategy.definition.registry import STRATEGIES, mt5_registrations
 
+    if (kind == "broker" and name in ADAPTERS) or (
+        kind == "engine" and name in {"vnpy", "qrs_parity", "mt5"}
+    ):
+        raise ValueError("扩展身份与内置实现冲突")
     if (kind == "factor" and name in FACTORS) or (
         kind == "strategy"
         and (name in STRATEGIES or name in mt5_registrations(settings))

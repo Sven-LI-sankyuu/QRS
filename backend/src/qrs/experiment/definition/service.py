@@ -89,7 +89,14 @@ def register_experiment(
                 experiment_input.engine = supported[0]
             if experiment_input.engine not in supported:
                 raise ValueError(f"本实验必须选择已实现的回测引擎 {supported}")
-            if experiment_input.engine in {"qrs_parity", "mt5"}:
+            if experiment_input.engine not in {"vnpy", "mt5"}:
+                from qrs.plugins import plugin_entries
+
+                if experiment_input.engine not in plugin_entries(
+                    "qrs.backtest_engines"
+                ):
+                    raise ValueError("选定的工作区回测引擎尚未登记")
+            if experiment_input.engine == "mt5":
                 raise ValueError(
                     "此引擎通过 register-plan 冻结计划，再导入已核验的标准包"
                 )

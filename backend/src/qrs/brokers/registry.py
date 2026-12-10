@@ -16,7 +16,15 @@ ADAPTERS = {
 def create_broker(broker_kind: str, **parameters) -> BrokerAdapter:
     """未知类型直接拒绝，不推测券商或回退到模拟账户。"""
     if broker_kind not in ADAPTERS:
-        raise ValueError(f"未登记券商类型: {broker_kind}")
+        from qrs.plugins import plugin_entries
+
+        entry = plugin_entries("qrs.broker_adapters").get(broker_kind)
+        if entry is None:
+            raise ValueError(f"未登记券商类型: {broker_kind}")
+        broker = entry.load()(**parameters)
+        if not isinstance(broker, BrokerAdapter) or broker.adapter_id != broker_kind:
+            raise ValueError("工作区券商实现与登记合同不符")
+        return broker
     module, name = ADAPTERS[broker_kind]
     try:
         factory = getattr(import_module(f"qrs.brokers.{module}"), name)

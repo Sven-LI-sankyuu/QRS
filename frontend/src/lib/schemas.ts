@@ -163,7 +163,7 @@ const strategyBase = {
   }),
   data_requirements: z.array(z.string()),
   default_parameters: z.record(z.string(), z.unknown()),
-  backtest_engines: z.array(z.enum(['vnpy', 'mt5', 'qrs_parity'])),
+  backtest_engines: z.array(z.string().min(1)),
   experiment_count: z.number(),
   completed_run_count: z.number(),
   failed_run_count: z.number(),

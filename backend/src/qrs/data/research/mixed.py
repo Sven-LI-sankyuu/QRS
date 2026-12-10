@@ -30,6 +30,7 @@ class MixedDataContract:
     files: frozenset[str]
     first_bar_summary_key: str
     last_bar_summary_key: str
+    session_table: str | None = None
 
 
 def declared_contracts(factory):
@@ -46,7 +47,11 @@ def declared_contracts(factory):
             raise ValueError("跨频输入合同身份或类型无效")
         read_data_kind(contract.data_kind)
         if (
-            not contract.schema_versions
+            (
+                contract.session_table is not None
+                and f"{contract.session_table}.parquet" not in contract.files
+            )
+            or not contract.schema_versions
             or not contract.files
             or any(
                 Path(file).name != file or not file.endswith(".parquet")
@@ -196,8 +201,12 @@ class DerivedMixedAdapter(MixedDataSourceAdapter):
             file_name = f"{name}.parquet"
             if len(frame) != rows[file_name]:
                 raise RuntimeError(f"跨频输入读取行数与 manifest 不一致: {file_name}")
-        bars = tables.get("five_minute_bars", tables.get("one_minute_bars"))
-        if bars is None:
+        bars = (
+            tables[contract.session_table]
+            if contract.session_table
+            else tables.get("five_minute_bars", tables.get("one_minute_bars"))
+        )
+        if bars is None or bars.empty:
             raise RuntimeError("跨频合同缺少分钟行情表")
         dates = pd.to_datetime(bars["session_date"], errors="raise").dt.date
         if dates.min() != reference.start or dates.max() >= reference.end_exclusive:

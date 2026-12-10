@@ -25,9 +25,9 @@ class ReplayEvent:
 
 
 class ParityBacktestRunner:
-    """只使用 GenericStrategyRuntimeAdapter 的决策、发送、回调和观察路径。"""
+    """只使用 ReplayAccount 的决策、发送、回调和观察路径。"""
 
-    engine_id = "qrs_parity"
+    engine_id = "fixture_replay"
 
     def __init__(self, runtime):
         """注入已冻结并使用 SimulationClock 的隔离模拟会话。"""

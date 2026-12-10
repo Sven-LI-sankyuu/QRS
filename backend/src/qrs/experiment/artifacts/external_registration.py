@@ -189,6 +189,12 @@ def _frozen_registration(settings: Settings, plan: dict[str, Any]) -> str | None
         plan["parameters"]
     ) or any(item is None for item in plan["parameters"].values()):
         raise ValueError("MT5 计划须显式给出全部由登记模型校验的实际参数")
+    from qrs.strategy.definition.mt5_build import verify_build
+
+    folder = settings.storage_root / "native_models" / plan["model_sha256"]
+    verify_build(folder, plan["model_sha256"])
+    if type(native).model_validate(read_json(folder / "registration.json")) != native:
+        raise ValueError("事前实验的原生构建与登记身份不一致")
     return native.program
 
 
@@ -284,6 +290,8 @@ def register_external_experiment(
     )
 
     normalized = _normalized_plan(plan)
+    if normalized["engine_id"] == "qrs_parity":
+        raise ValueError("该回放引擎已归档，历史实验可继续查询")
     frozen = {
         "plan": normalized,
         "mt5_program": _frozen_registration(settings, normalized),

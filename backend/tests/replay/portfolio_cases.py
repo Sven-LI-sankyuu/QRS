@@ -19,12 +19,6 @@ from qrs.data.assets.demo.demo_fixture import seed_demo
 from qrs.data.research.pit_panel import PITDataPanel, PITPanelRequest
 from qrs.experiment.artifacts.external_registration import register_external_experiment
 from qrs.experiment.artifacts.factor_values import publish_factor_values
-from qrs.experiment.backtest.engines.qrs_parity.core_session import core_replay_session
-from qrs.experiment.backtest.engines.qrs_parity.parity_bundle import write_parity_bundle
-from qrs.experiment.backtest.engines.qrs_parity.parity_runner import (
-    ParityBacktestRunner,
-    ReplayEvent,
-)
 from qrs.experiment.definition.index import Registry
 from qrs.experiment.query.experiment_query import ExperimentQuery
 from qrs.experiment.research.forecasting import (
@@ -34,8 +28,14 @@ from qrs.experiment.research.forecasting import (
 )
 from qrs.io import write_json
 from qrs.strategy.definition.core import ExecutionTimingContract
-from qrs.strategy.implementations.multifactor_portfolio_core import (
+from replay.core_session import core_replay_session
+from replay.multifactor import (
     RegisteredMultiFactorCore,
+)
+from replay.parity_bundle import write_parity_bundle
+from replay.parity_runner import (
+    ParityBacktestRunner,
+    ReplayEvent,
 )
 
 STRATEGY_ID = "multifactor_portfolio_core"
@@ -247,21 +247,22 @@ def _run_stage3_cases(settings, include_lightgbm):
         universe_revision=request.universe,
         survivorship_bias="point_in_time",
     )
-    package = Path(__file__).parents[2]
+    package = Path(__file__).resolve().parents[2] / "src/qrs"
+    fixtures = Path(__file__).parent
     engine_digest = hashlib.sha256(
         b"".join(
             (package / name).read_bytes()
             for name in (
-                "experiment/backtest/engines/qrs_parity/parity_runner.py",
-                "experiment/backtest/engines/qrs_parity/parity_accounting.py",
-                "experiment/backtest/engines/qrs_parity/parity_bundle.py",
+                fixtures / "parity_runner.py",
+                fixtures / "parity_accounting.py",
+                fixtures / "parity_bundle.py",
                 "brokers/adapters/simulated/broker.py",
                 "brokers/adapters/simulated/accounting.py",
-                "strategy/runtime/driver.py",
+                fixtures / "driver.py",
                 "brokers/risk/limits.py",
                 "brokers/orders/session.py",
-                "experiment/backtest/engines/qrs_parity/core_session.py",
-                "strategy/runtime/intent_translator.py",
+                fixtures / "core_session.py",
+                fixtures / "intent_translator.py",
                 "experiment/artifacts/forecast_artifacts.py",
             )
         )
@@ -278,9 +279,7 @@ def _run_stage3_cases(settings, include_lightgbm):
     source_digest = hashlib.sha256(
         Path(__file__).read_bytes()
         + (package / "strategy/definition/core.py").read_bytes()
-        + (
-            package / "strategy/implementations/multifactor_portfolio_core.py"
-        ).read_bytes()
+        + (package / fixtures / "multifactor.py").read_bytes()
         + (package / "strategy/composition/cross_sectional.py").read_bytes()
         + (package / "experiment/research/forecasting.py").read_bytes()
     ).hexdigest()
@@ -291,7 +290,7 @@ def _run_stage3_cases(settings, include_lightgbm):
             name="stage3-" + method,
             hypothesis="在同一PIT样本和次交易日开盘执行规则下，核对滚动预测与估值质量组合的可复现性及真实持仓退市损失。",
             description="固定种子的合成行情、延迟财报和历史成员；模型只在清洗后的训练子集拟合，验证集选参，下一测试窗推断。收益仅支持本合成样本的工程验收。",
-            engine_id="qrs_parity",
+            engine_id="fixture_replay",
             strategy_id=STRATEGY_ID,
             parameters={"k": 12 if method == "fundamental" else 5, "buffer": 1},
             market="us_equity",

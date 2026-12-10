@@ -9,7 +9,7 @@ description: QRS 持续模拟与实盘部署规程：管理 Deployment、Release
 
 Deployment 管理持续运行，历史回测归 Experiment；本地模拟与券商 paper 账户均可用于持续部署，其事实来源分别为模拟模型与外部回报。用户专属输入和钩子随工作区插件或 Release 管理，通用调度和状态归部署领域，账户与订单接入归 `brokers/`。具体目录分层与归档规则遵循 `$qrs-development`；执行前核对当前 CLI 和实际服务配置，不恢复旧 `trading/` 运行器或临时脚本链路。
 
-MT5 原生发布先用 `qrs strategy register-mt5` 归档完整编译输入。在交易结果未知时停单，通过 `qrs deployment reconcile-submission 只读清单 客户订单身份` 核对原单。保留原始账本、客户端身份和平台/券商回执，四个查询都没有记录时仍须保持停单。
+MT5 原生发布先用 `qrs strategy register-mt5 REGISTRATION INSTALLATION` 在空目录受控编译并冻结实际输入、工具和原生产物。在交易结果未知时停单，通过 `qrs deployment reconcile-submission 只读清单 客户订单身份` 核对原单。保留原始账本、客户端身份和平台/券商回执，四个查询都没有记录时仍须保持停单。
 
 主回测与实盘引擎采用 VN.py，优先复用其同策略双端运行；现有部署按能力核验和账户交接切换，不能仅因主路线变更重启或替换活动发布。MT5 原生程序可绕过 VN.py，由正式原生运行适配落实账户授权、风险、停单、状态恢复及标准事实，不强制经 Python 重发每笔订单；该控制能力须独立验证，结果导入或 Python 桥接不能代替。专属定制归 `workspace/extensions/<用途>/` 并随 Release 冻结，旧实现先原样归档，现行入口不保留兼容分支。
 
@@ -27,6 +27,8 @@ MT5 原生发布先用 `qrs strategy register-mt5` 归档完整编译输入。�
 4. **生命周期启停边界**：通过 `qrs deployment set-state` 切换 `active` / `paused` / `ended`。部署处于 `paused` 或 `ended` 时，通知系统自动静默该部署的全部飞书告警，停机调试不会造成刷屏。
 
 MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生仓位模式及整账户敞口。按实际合约乘数和直接外汇对计算最小一手或最小分数手的基币名义金额，保存新鲜报价与适用时钟区间。将模型摘要写入发布清单，分别验收真实账户观察与自然开平仓。
+
+首次可能下单前，按 [StrategyCoreParity.md](../../../docs/design/StrategyCoreParity.md) 核验策略、所选引擎和券商的必要能力组合，覆盖入场之后的保护、撤改、终态查询和恢复需求。缺少必需能力时保持零新增订单；只读观察按自身需要核验。具体业务规则留在工作区，公共能力核验由平台承担。
 
 ## 二、最简进程拓扑与运维操作（`qrs ops`）
 

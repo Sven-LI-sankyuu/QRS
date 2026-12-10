@@ -4,6 +4,9 @@ import hashlib
 from datetime import UTC, datetime
 
 import pytest
+from replay.driver import (
+    ReplayAccount,
+)
 
 from qrs.brokers.adapters.simulated.broker import PaperSimBroker
 from qrs.brokers.contracts import BrokerQuote, BrokerSymbolSpec
@@ -14,9 +17,6 @@ from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.deployment.definition.manifest import DeploymentManifest
 from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
 from qrs.storage.event_journal import EventJournal
-from qrs.strategy.runtime.driver import (
-    GenericStrategyRuntimeAdapter,
-)
 
 AT = datetime(2024, 1, 2, 20, tzinfo=UTC)
 
@@ -42,7 +42,7 @@ def quote(symbol="A", price=100, at=AT, volume=None):
 
 
 @pytest.fixture
-def runtime_factory(tmp_path):
+def runtime_factory(tmp_path, replay_strategy):
     """每次调用生成独立的正式模拟部署与 TradingStateStore。"""
 
     def build(core, *, name="paper", symbols=None, cash="1000", **parameters):
@@ -108,9 +108,7 @@ def runtime_factory(tmp_path):
             session.registry.directory(name) / "journals" / manifest.release_id,
             clock=clock,
         )
-        return GenericStrategyRuntimeAdapter(
-            core, session, store, symbols=tuple(symbols), clock=clock
-        )
+        return ReplayAccount(core, session, store, symbols=tuple(symbols), clock=clock)
 
     return build
 
@@ -127,13 +125,23 @@ def full_research_cases(tmp_path_factory):
         from pathlib import Path
         from unittest.mock import patch
 
-        from qrs.experiment.research.portfolio_cases import run_stage3_cases
+        from replay.portfolio_cases import run_stage3_cases
 
         root = tmp_path_factory.mktemp("stage3-formal-research")
         settings = Settings(Path(__file__).resolve().parents[1], root / "storage")
         settings.ensure_directories()
-        with patch(
-            "socket.socket.connect", side_effect=AssertionError("离线研究禁止网络")
+        from replay.multifactor import _register_multifactor_portfolio_core
+
+        from qrs.strategy.definition.registry import STRATEGIES
+
+        with (
+            patch.dict(
+                STRATEGIES,
+                {"multifactor_portfolio_core": _register_multifactor_portfolio_core},
+            ),
+            patch(
+                "socket.socket.connect", side_effect=AssertionError("离线研究禁止网络")
+            ),
         ):
             receipt = run_stage3_cases(
                 settings,

@@ -14,10 +14,9 @@ from qrs.optional_dependencies import optional_import_error
 from qrs.strategy.composition import StrategyTarget
 
 try:
-    from vnpy_portfoliostrategy import StrategyTemplate
-
     from vnpy.trader.constant import Direction
     from vnpy.trader.object import BarData
+    from vnpy_portfoliostrategy import StrategyTemplate
 except ModuleNotFoundError as error:
     raise optional_import_error(error, "vnpy") from None
 
@@ -234,3 +233,12 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         if direction is Direction.LONG:
             return reference + self.price_add
         return max(reference - self.price_add, 0.01)
+
+
+def portfolio_template(implementation):
+    """已登记实现可直接提供原生模板，或显式返回共用模板。"""
+    factory = getattr(implementation, "vnpy_template", None)
+    cls = factory() if factory else implementation
+    if not isinstance(cls, type) or not issubclass(cls, StrategyTemplate):
+        raise ValueError("策略未声明已实现的 VN.py 组合模板")
+    return cls

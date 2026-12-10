@@ -14,8 +14,8 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 from vnpy.trader.object import BarData
 
-from qrs.experiment.backtest.engines.vnpy.base import AuditedTargetStrategy
 from qrs.factor.library.classic.momentum import momentum_series
+from qrs.strategy.adapters.vnpy.targets import AuditedTargetStrategy
 
 
 class MomentumParameters(BaseModel):

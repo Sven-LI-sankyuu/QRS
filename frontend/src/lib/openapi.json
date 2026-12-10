@@ -386,12 +386,6 @@
           "broker_kind": {
             "anyOf": [
               {
-                "enum": [
-                  "paper_sim",
-                  "alpaca",
-                  "mt5",
-                  "ibkr"
-                ],
                 "type": "string"
               },
               {
@@ -4189,11 +4183,6 @@
         "properties": {
           "backtest_engines": {
             "items": {
-              "enum": [
-                "vnpy",
-                "mt5",
-                "qrs_parity"
-              ],
               "type": "string"
             },
             "title": "Backtest Engines",
@@ -4327,11 +4316,6 @@
         "properties": {
           "backtest_engines": {
             "items": {
-              "enum": [
-                "vnpy",
-                "mt5",
-                "qrs_parity"
-              ],
               "type": "string"
             },
             "title": "Backtest Engines",

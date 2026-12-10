@@ -27,7 +27,7 @@ def write_parity_bundle(
 
     output = Path(output)
     meta = {k: v for k, v in identity.items() if k != "name"}
-    if meta["engine_id"] != "qrs_parity":
+    if meta["engine_id"] != "fixture_replay":
         raise ValueError("回放结果的正式引擎身份必须为 qrs_parity")
     from .parity_accounting import allocate_currency_rounding, pair_accounting
 

@@ -833,17 +833,11 @@ def universe_export_symbols(universe_id: str, revision: str, destination: Path) 
 
 
 @strategy_app.command("register-mt5")
-def register_mt5_build(
-    registration: Path, mql5_directory: Path, compiler_log: Path, terminal_build: int
-):
+def register_mt5_build(registration: Path, installation: Path):
     """登记本机终端编译的程序、依赖源码和终端版本，供实验与部署共用。"""
     from qrs.strategy.definition.mt5_build import register_build
 
-    _print(
-        register_build(
-            get_settings(), registration, mql5_directory, compiler_log, terminal_build
-        )
-    )
+    _print(register_build(get_settings(), registration, installation))
 
 
 @strategy_app.command("list")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import Field
 
@@ -21,7 +21,7 @@ class StrategySummary(QueryModel):
     compatibility: dict[str, list[str]]
     data_requirements: list[str]
     default_parameters: dict[str, Any]
-    backtest_engines: tuple[Literal["vnpy", "mt5", "qrs_parity"], ...]
+    backtest_engines: tuple[str, ...]
     experiment_count: int = 0
     completed_run_count: int = 0
     failed_run_count: int = 0

@@ -18,19 +18,6 @@ def register_commands(
     demo = typer.Typer(help="无需密钥的离线研究样本")
     app.add_typer(demo, name="demo")
 
-    @demo.command("stage3")
-    def stage3(with_lightgbm: bool = True):
-        """先登记再执行滚动预测和PIT组合，保存正式Run及派生Factor。"""
-        from qrs.experiment.research.portfolio_cases import run_stage3_cases
-
-        typer.echo(
-            json.dumps(
-                run_stage3_cases(get_settings(), include_lightgbm=with_lightgbm),
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-
     @demo.command("seed")
     def demo_seed(
         storage_root: Path | None = None,

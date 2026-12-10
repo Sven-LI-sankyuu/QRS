@@ -11,7 +11,7 @@ from qrs.brokers.risk.limits import AccountRiskLimits
 from qrs.brokers.risk.stop import KillSwitchStore
 from qrs.data.instruments.clock import SimulationClock
 from qrs.storage.event_journal import EventJournal
-from qrs.strategy.runtime.driver import GenericStrategyRuntimeAdapter
+from replay.driver import ReplayAccount
 
 
 class ReplayConfig(BaseModel):
@@ -69,7 +69,7 @@ def core_replay_session(
     session.armed = True
     session.check_account_risk(broker.account_snapshot())
     journal = EventJournal(config, directory / "journal", clock=clock)
-    return GenericStrategyRuntimeAdapter(
+    return ReplayAccount(
         core,
         session,
         journal,

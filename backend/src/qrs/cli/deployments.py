@@ -75,6 +75,25 @@ def register_commands(app: typer.Typer) -> None:
             finally:
                 session.disconnect()
 
+    @app.command("reconcile-cancellation")
+    def reconcile_cancellation(manifest: Path, order_id: str):
+        """只读核对原撤单终态，结清未知记录后仍保持账户停单。"""
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+
+        config = load_deployment_manifest(manifest)
+        if (
+            not config.observation_only
+            or config.execution_policy.allow_order_submission
+        ):
+            raise ValueError("核对撤单需要同账户的只读清单")
+        session = BrokerDeploymentSession(get_settings(), config)
+        try:
+            session.connect()
+            output(session.reconcile_cancellation(order_id).model_dump(mode="json"))
+        finally:
+            session.disconnect()
+
     @app.command("reconcile-submission")
     def reconcile_submission(manifest: Path, client_order_id: str):
         """用只读连接核对原订单回执，保留人工停单与当前生命周期。"""

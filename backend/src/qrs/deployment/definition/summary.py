@@ -18,7 +18,7 @@ class DeploymentSummary(BaseModel):
     strategy_id: str | None
     environment: Literal["paper", "live"]
     venue_kind: Literal["broker", "local_sim"] = "broker"
-    broker_kind: Literal["paper_sim", "alpaca", "mt5", "ibkr"] | None = None
+    broker_kind: str | None = None
     shadow_of: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     source_experiment_id: str | None = None

@@ -3,6 +3,7 @@
 from datetime import timedelta
 from decimal import Decimal
 
+import pytest
 from _stage3_fixtures import AT, quote
 from _stage3_fixtures import runtime_factory as runtime_factory
 from test_event_clock_parity import FutureCore
@@ -78,12 +79,12 @@ def test_missing_evidence(runtime_factory):
 
 def test_recorded_execution_replay(runtime_factory):
     """实际部分成交与费率通过同一行情路径归因，CLI无需预制贡献值。"""
+    from replay.multifactor import (
+        RegisteredMultiFactorCore,
+    )
     from test_event_clock_parity import timing
 
     from qrs.deployment.observation.shadow_diff import replay_recorded_shadow
-    from qrs.strategy.implementations.multifactor_portfolio_core import (
-        RegisteredMultiFactorCore,
-    )
 
     rt = runtime_factory(RegisteredMultiFactorCore(k=1, buffer=0), commission_bps="10")
     for symbol in rt.symbols:
@@ -120,13 +121,13 @@ def test_shadow_cli_reads_real_replay(runtime_factory, monkeypatch):
     """CLI按正式部署和Run日志找到真实证据，缺少末值时明确不可判定。"""
     import json
 
+    from replay.multifactor import (
+        RegisteredMultiFactorCore,
+    )
     from test_event_clock_parity import timing
     from typer.testing import CliRunner
 
     from qrs.cli.app import app
-    from qrs.strategy.implementations.multifactor_portfolio_core import (
-        RegisteredMultiFactorCore,
-    )
 
     rt = runtime_factory(RegisteredMultiFactorCore(k=1, buffer=0), name="shadow-cli")
     for symbol in rt.symbols:
@@ -160,17 +161,17 @@ def test_shadow_cli_reads_real_replay(runtime_factory, monkeypatch):
 def test_release_fee_delay_and_partial_fill_jointly_reconcile(runtime_factory):
     """真实部分成交、迟到报价、冻结费率变更和发布切换在同一日志区间精确对平。"""
     import pytest
+    from replay.driver import (
+        ReplayAccount,
+    )
+    from replay.multifactor import (
+        RegisteredMultiFactorCore,
+    )
     from test_event_clock_parity import timing
 
     from qrs.brokers.contracts import BrokerOrderRequest
     from qrs.deployment.observation.shadow_diff import replay_recorded_shadow
     from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
-    from qrs.strategy.implementations.multifactor_portfolio_core import (
-        RegisteredMultiFactorCore,
-    )
-    from qrs.strategy.runtime.driver import (
-        GenericStrategyRuntimeAdapter,
-    )
 
     rt = runtime_factory(
         RegisteredMultiFactorCore(k=1, buffer=0),
@@ -231,7 +232,7 @@ def test_release_fee_delay_and_partial_fill_jointly_reconcile(runtime_factory):
         """从原事件日志恢复且核对在途计划已结束。"""
         nonlocal second
         assert switching and journal == rt.store.config.release_id
-        second = GenericStrategyRuntimeAdapter(
+        second = ReplayAccount(
             RegisteredMultiFactorCore(k=2, buffer=0),
             session,
             rt.store,
@@ -269,3 +270,6 @@ def test_release_fee_delay_and_partial_fill_jointly_reconcile(runtime_factory):
         report["total_difference"]
     )
     assert abs(Decimal(report["components"]["unexplained_residual"])) < Decimal("1e-20")
+
+
+pytestmark = pytest.mark.usefixtures("replay_strategy")

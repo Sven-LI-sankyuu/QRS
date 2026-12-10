@@ -5,17 +5,16 @@ from decimal import Decimal
 
 from qrs.brokers.orders.intent import OrderIntent
 from qrs.strategy.definition.core import (
-    PortfolioView,
     StrategyContext,
     TargetDecision,
     TargetWeightCore,
     core_state,
     restore_core,
 )
-from qrs.strategy.runtime.intent_translator import translate_targets_to_intents
+from replay.intent_translator import translate_targets_to_intents
 
 
-class GenericStrategyRuntimeAdapter:
+class ReplayAccount:
     """使用 BrokerDeploymentSession 唯一发送路径，重启恢复输入和未完成决策。"""
 
     def __init__(
@@ -37,6 +36,13 @@ class GenericStrategyRuntimeAdapter:
             raise ValueError("流水读取起点不能早于账户期初")
         self.since = declared or store.config.created_at
         restore_core(core, checkpoint.get("state", {}))
+        hydrate = getattr(core, "restore_inputs", None)
+        if callable(hydrate):
+            hydrate(
+                event.payload["context"]
+                for event in store.iter_kind_events({"generic_decision"})
+            )
+        self.quote_symbols = self.symbols
 
     @property
     def execution_identity(self):
@@ -60,46 +66,10 @@ class GenericStrategyRuntimeAdapter:
         )
 
     def portfolio(self):
-        """每次从券商事实重建真实组合，禁止按提交单估算现金。"""
-        snapshot = self.session.broker.account_snapshot()
-        positions = self.session.broker.positions()
-        quantities, values = {}, {}
-        for position in positions:
-            symbol = position.symbol
-            quote = self.session.broker.latest_quote(symbol)
-            contract = self.session.broker.symbol_spec(symbol)
-            rate = Decimal(1)
-            if contract.currency != snapshot.currency:
-                from qrs.brokers.contracts import BrokerCurrencyQuote
+        """按真实账户事实估值。"""
+        from qrs.brokers.accounts.portfolio import account_portfolio
 
-                conversion = BrokerCurrencyQuote.model_validate(
-                    self.session.broker.currency_quote(
-                        contract.currency, snapshot.currency
-                    )
-                )
-                if (conversion.base, conversion.counter) != (
-                    contract.currency,
-                    snapshot.currency,
-                ) or not 0 <= (
-                    self.clock.now() - conversion.observed_at
-                ).total_seconds() <= self.session.limits.max_quote_age_seconds:
-                    raise ValueError("unverified_currency_conversion")
-                rate = conversion.bid if position.quantity >= 0 else conversion.ask
-            price = quote.bid if position.quantity >= 0 else quote.ask
-            quantities[symbol] = quantities.get(symbol, Decimal(0)) + position.quantity
-            values[symbol] = (
-                values.get(symbol, Decimal(0))
-                + position.quantity * price * contract.contract_size * rate
-            )
-        return PortfolioView(
-            equity=snapshot.equity,
-            cash=snapshot.cash,
-            available_funds=snapshot.available_funds,
-            currency=snapshot.currency,
-            positions=tuple(positions),
-            quantities=quantities,
-            position_values=values,
-        )
+        return account_portfolio(self.session)
 
     def _fills(self):
         """成交回调由不可变流水去重，回调后的核心状态与水位一起冻结。"""
@@ -155,7 +125,13 @@ class GenericStrategyRuntimeAdapter:
             return existing.payload
         if self.pending is not None:
             raise ValueError("前一决策尚未完成")
-        quotes = {s: self.session.broker.latest_quote(s) for s in self.symbols}
+        selected = getattr(self.core, "quote_symbols", None)
+        self.quote_symbols = (
+            tuple(selected(features)) if callable(selected) else self.symbols
+        )
+        if not set(self.quote_symbols) <= set(self.symbols):
+            raise ValueError("策略请求了未冻结的报价标的")
+        quotes = {s: self.session.broker.latest_quote(s) for s in self.quote_symbols}
         portfolio = self.portfolio()
         context = StrategyContext(
             decision_at=decision_at or self.clock.now(),
@@ -329,11 +305,11 @@ class GenericStrategyRuntimeAdapter:
                 portfolio=self.portfolio().model_dump(mode="json"),
                 quotes={
                     s: self.session.broker.latest_quote(s).model_dump(mode="json")
-                    for s in self.symbols
+                    for s in self.quote_symbols
                 },
                 specs={
                     s: self.session.broker.symbol_spec(s).model_dump(mode="json")
-                    for s in self.symbols
+                    for s in self.quote_symbols
                 },
                 **self.execution_identity,
             ),

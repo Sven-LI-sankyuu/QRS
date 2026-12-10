@@ -1424,7 +1424,7 @@ export interface components {
                 [key: string]: unknown;
             };
             /** Broker Kind */
-            broker_kind?: ("paper_sim" | "alpaca" | "mt5" | "ibkr") | null;
+            broker_kind?: string | null;
             /** Change Percent */
             change_percent: number | null;
             /** Currency */
@@ -2759,7 +2759,7 @@ export interface components {
          */
         StrategyDetail: {
             /** Backtest Engines */
-            backtest_engines: ("vnpy" | "mt5" | "qrs_parity")[];
+            backtest_engines: string[];
             /** Compatibility */
             compatibility: {
                 [key: string]: string[];
@@ -2816,7 +2816,7 @@ export interface components {
          */
         StrategySummary: {
             /** Backtest Engines */
-            backtest_engines: ("vnpy" | "mt5" | "qrs_parity")[];
+            backtest_engines: string[];
             /** Compatibility */
             compatibility: {
                 [key: string]: string[];

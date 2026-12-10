@@ -48,6 +48,14 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
         manifest.account_digest,
     ):
         raise ValueError("发布与部署登记不符")
+    from qrs.brokers.registry import ADAPTERS
+    from qrs.plugins import plugin_entries
+
+    if (
+        manifest.broker.kind not in ADAPTERS
+        and manifest.broker.kind not in plugin_entries("qrs.broker_adapters")
+    ):
+        raise ValueError("部署所选券商尚未登记")
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     releases = Deployments(settings).directory(manifest.deployment_id) / "releases"
@@ -171,6 +179,12 @@ def start_release(
     registry = Deployments(settings)
     deployment = registry.get(recorded["deployment_id"])
     manifest = load_deployment_manifest(directory / "deployment.yaml")
+    if execute and (
+        manifest.observation_only
+        or not manifest.execution_policy.allow_order_submission
+        or manifest.strategy_id is None
+    ):
+        raise PermissionError("release_order_submission_disabled")
     if not (
         deployment.account_digest == manifest.account_digest
         and deployment.strategy_id == manifest.strategy_id

@@ -353,8 +353,10 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def _authorize_order(self, request, now):
         """每次发送前重新检查运行授权与维护窗口。"""
-        if not self.armed or not self.registry.permits_submission(
-            self.manifest.deployment_id, now
+        protecting = request.reduce_only and request.order_type == "stop"
+        if not self.armed or (
+            not self.registry.permits_submission(self.manifest.deployment_id, now)
+            and not protecting
         ):
             raise PermissionError("deployment_not_armed")
         expires = self.manifest.execution_policy.authorization_expires_at

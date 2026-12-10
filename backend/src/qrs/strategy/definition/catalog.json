@@ -221,8 +221,7 @@
     },
     {
       "backtest_engines": [
-        "vnpy",
-        "qrs_parity"
+        "vnpy"
       ],
       "compatibility": {
         "asset_types": [
@@ -450,40 +449,6 @@
       "strategy_business_family": "premia",
       "strategy_functional_kind": "independent",
       "strategy_id": "multi_factor_rank"
-    },
-    {
-      "backtest_engines": [
-        "qrs_parity"
-      ],
-      "compatibility": {
-        "asset_types": [
-          "equity",
-          "crypto"
-        ],
-        "frequencies": [
-          "1d"
-        ],
-        "markets": [
-          "us_equity",
-          "crypto"
-        ],
-        "modes": [
-          "backtest"
-        ]
-      },
-      "data_requirements": [
-        "PIT 因子分数和输入版本",
-        "冻结执行日历、报价和成本模型"
-      ],
-      "default_parameters": {
-        "buffer": 1,
-        "k": 5
-      },
-      "description": "消费当时可知的冻结因子分数，保留缓冲排名内旧仓，再按分数及代码补足固定容量，停牌仓保留实际数量；完整目标在下一可执行时刻分阶段先减仓再开仓，报价过期、约束无解或输入不可知时停止。",
-      "name": "统一多因子缓冲组合",
-      "strategy_business_family": "premia",
-      "strategy_functional_kind": "independent",
-      "strategy_id": "multifactor_portfolio_core"
     }
   ],
   "factories": {
@@ -496,7 +461,6 @@
     "macd_cross": "_register_macd_cross",
     "moving_average_trend": "_register_moving_average_trend",
     "multi_factor_rank": "_register_multi_factor_rank",
-    "multifactor_portfolio_core": "_register_multifactor_portfolio_core",
     "short_term_reversal": "_register_short_term_reversal",
     "time_series_momentum": "_register_time_series_momentum",
     "volatility_scaled_trend": "_register_volatility_scaled_trend"
@@ -1094,28 +1058,6 @@
       "title": "MultiFactorRankParameters",
       "type": "object"
     },
-    "multifactor_portfolio_core": {
-      "additionalProperties": false,
-      "description": "完整冻结组合容量及缓冲排名带宽。",
-      "properties": {
-        "buffer": {
-          "default": 1,
-          "description": "旧仓可以保留的额外排名范围。",
-          "minimum": 0,
-          "title": "Buffer",
-          "type": "integer"
-        },
-        "k": {
-          "default": 5,
-          "description": "组合最大持仓标的数，停牌仓占用容量。",
-          "exclusiveMinimum": 0,
-          "title": "K",
-          "type": "integer"
-        }
-      },
-      "title": "MultiFactorCoreParameters",
-      "type": "object"
-    },
     "short_term_reversal": {
       "additionalProperties": false,
       "description": "校验反转窗口、持仓比例和调仓参数。",
@@ -1285,5 +1227,5 @@
       "type": "object"
     }
   },
-  "registry_sha256": "fe5268f3187f8be10beec457de82c1f9c1bedb228e59c893ae931abd4aca5ff8"
+  "registry_sha256": "6d17265b9da49b55d424a60a117650bea283d46bc8e6a951e5bd6583685864da"
 }

@@ -12,7 +12,7 @@
 
 Deployment 绑定稳定策略、账户摘要和 `paper | live` 环境。`broker_kind` 选择 `paper_sim | alpaca | ibkr | mt5`，环境继续独立声明；`paper_sim` 仅接受 `paper`。新增模拟券商沿用 `venue_kind=broker`，既有预留执行端名称保持原合同。
 
-当前 Python 部署路径通过 `BrokerDeploymentSession` 调用 `BrokerAdapter`。IBKR 复用正式券商层的官方会话与订单构造器，旧部署运行器保持只读归档。策略专属算法和输入配置进入工作区，经登记与独立 Release 冻结后执行；共同调度和状态由所选运行路径负责，账户风险、发送权、委托幂等和停单具有唯一负责人。切换到 VN.py 主路线或原生终端时显式交接，避免并行运行两套策略驱动。
+VN.py 部署网关把委托交给 `BrokerDeploymentSession`，会话核对账户、发送权、预算和可用资金后调用所选 `BrokerAdapter`。工作区券商用 `qrs workspace register broker NAME` 登记，部署通过 `broker.kind` 选择并冻结。IBKR 复用正式券商层的官方会话与订单构造器，旧部署运行器保持只读归档。策略专属算法和输入配置进入工作区，经登记与独立 Release 冻结后执行；共同调度和状态由所选运行路径负责，账户风险、发送权、委托幂等和停单具有唯一负责人。切换到 VN.py 主路线或原生终端时显式交接，避免并行运行两套策略驱动。
 
 ```mermaid
 flowchart LR
@@ -44,13 +44,15 @@ flowchart LR
 
 `BrokerAdapter` 提供连接、健康、规格、报价、账户、持仓、开放委托、提交、撤单与半开区间流水查询。工厂延迟导入具体实现，未知券商直接失败。能力只声明实际实现的订单类型和账户模式。
 
+选用持续订单动作的核心还需要 `order_status(order_id, request)`，按原票核对当前条款和真实终态。IBKR 与本地模拟提供该能力；其他适配器在装配时明确拒绝此运行方式。本地模拟支持止损触发、部分成交后继续执行及同票改单，成交流水保存原客户身份和券商票号。这些模拟事实用于受控验证。
+
 `BrokerPosition` 可同时提供账户估值价格、市值、币种和实际接收时刻，四项必须齐备。IBKR 将同份快照的 `position` 数量与 `updatePortfolio` 估值逐合约核对后发布。账户观察采用这份估值，避免展示依赖独立行情订阅；未提供账户估值的适配器继续按既有报价合同估值。名义敞口仍由数量、估值价格和合约乘数计算；账户估值不作为下单可交易报价，下单时继续独立检查买卖价、时间和权限。
 
 `BrokerStatementEntry.cash_amount` 表示账户币种下的有符号现金变化；`commission` 表示已确认费用支出，未提供时保持未知并显示待确认，`swap` 保留隔夜现金方向，`notional` 仅保存有证据的历史名义金额。MT5 衍生品现金变化使用原生成交盈亏、佣金、费用和隔夜利息之和；整账户入出金等非交易活动标记 `source=mt5_account`。这些账户活动不能分配为某一 magic 的策略收入。历史乘数或币种换算缺失时，名义成交额保持未知。
 
 | 券商 | 已实现范围 | 权威来源 |
 | --- | --- | --- |
-| `paper_sim` | 无融资多头现金账户，市价、限价、部分成交、DAY 到期、GTC 保留 | 自身 SQLite 撮合账本 |
+| `paper_sim` | 显式现金或保证金净额账户，市价、限价、止损、部分成交、同票改单、DAY 到期、GTC 保留 | 自身 SQLite 撮合账本 |
 | `alpaca` | 美股整数数量，模拟及显式授权实盘，REST 分页 | 账户、订单、持仓和账户活动 API |
 | `ibkr` | 按已登记 profile 装配，整数数量市价、限价、保护止损及同票改单 | 官方账户快照与实时双边报价；当日原生成交、独立费用回报，历史报表可显式注入 |
 | `mt5` | 原生手数、净额与对冲账户、市场与限价订单 | 官方 MetaTrader5 包及历史成交 |
@@ -97,6 +99,8 @@ MT5 交易桥接记录原生发送前的客户订单身份摘要、调用阶段�
 
 发送前记录稳定客户订单身份与请求，收到结果后再保存回执。若发送结果未知，该身份持续阻断重发，并锁定账户；普通恢复命令不能抹除未知发送记录。实际券商核对是后续恢复的前提。
 
+撤单前同样保存原票记录。`qrs deployment reconcile-cancellation 只读清单 券商票号` 在原账户、原请求和 `filled | canceled` 权威终态一致时结清未知撤单，不重发，也不解除停单；原单仍开放或证据缺失时保持阻塞。已有买入止损按触发价、限价和当前卖价的上界预留，只计尚未成交量。关闭下单的冻结发布在启动子进程和连接券商前拒绝 `run-release`。
+
 ```sh
 qrs deployment validate-manifest PATH
 qrs deployment register-manifest PATH --name NAME
@@ -104,6 +108,7 @@ qrs deployment observe-broker PATH --once
 qrs deployment halt ID --reason TEXT
 qrs deployment halt ID --reason TEXT --cancel-open-orders --manifest PATH
 qrs deployment kill-switch-status ID
+qrs deployment reconcile-cancellation READONLY_MANIFEST BROKER_ORDER_ID
 qrs deployment resume ID --confirm
 ```
 

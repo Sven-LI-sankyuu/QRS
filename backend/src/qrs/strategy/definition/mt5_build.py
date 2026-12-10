@@ -1,7 +1,10 @@
 """登记 MetaEditor 原生编译产物、编译记录及实际使用的 MQL5 源文件。"""
 
+import os
 import re
 import shutil
+import struct
+import subprocess
 import tempfile
 from pathlib import Path, PureWindowsPath
 
@@ -36,6 +39,16 @@ def compiler_inputs(log, terminal, program):
         actual = terminal / relative
         if actual.resolve() != actual or not actual.is_file():
             raise ValueError("实际编译源文件缺失或含链接")
+        content = actual.read_bytes()
+        encoding = (
+            "utf-16" if content.startswith((b"\xff\xfe", b"\xfe\xff")) else "latin-1"
+        )
+        if re.search(
+            r"^\s*#\s*(?:resource|import)\b", content.decode(encoding), re.MULTILINE
+        ):
+            raise ValueError(
+                "该程序需要额外资源或外部库，当前构建证据只覆盖源码和头文件"
+            )
         inputs[relative] = actual
         if kind == "compiling":
             roots.append(relative)
@@ -44,12 +57,100 @@ def compiler_inputs(log, terminal, program):
     return roots[0], inputs
 
 
-def register_build(settings, registration, terminal, compiler_log, terminal_build):
-    """完整归档后才发布策略目录，同一模型摘要只接受相同的编译证据。"""
+def _windows(path):
+    """返回传给 MetaEditor 的绝对 Windows 路径。"""
+    return str(PureWindowsPath(path if os.name == "nt" else "Z:" + path.as_posix()))
+
+
+def _tool_identity(path):
+    """从可执行文件的固定版本资源取得实际版本，并记录整份文件摘要。"""
+    data = path.read_bytes()
+    marker = bytes.fromhex("bd04effe00000100")
+    if data[:2] != b"MZ" or data.count(marker) != 1:
+        raise ValueError("工具链缺少唯一的 Windows 固定版本资源")
+    high, low = struct.unpack_from("<II", data, data.index(marker) + len(marker))
+    return {
+        "version": [high >> 16, high & 65535, low >> 16, low & 65535],
+        "sha256": sha256_file(path),
+    }
+
+
+def register_build(settings, registration, installation):
+    """在空目录运行指定 MetaEditor，只登记本次调用生成的文件。"""
+    record = Mt5Registration.model_validate(read_json(registration))
+    installation = installation.resolve(strict=True)
+    source = registration.resolve().parent
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        terminal = work / "MQL5"
+        experts = terminal / "Experts"
+        experts.mkdir(parents=True)
+        main = experts / (record.program + ".mq5")
+        shutil.copyfile(source / main.name, main)
+        for directory, dest in (
+            (installation / "MQL5/Include", terminal / "Include"),
+            (source, experts),
+        ):
+            for header in directory.rglob("*.mqh"):
+                if header.is_symlink() or header.resolve() != header:
+                    raise ValueError("编译输入含有链接")
+                target = dest / header.relative_to(directory)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(header, target)
+        editor = work / "MetaEditor64.exe"
+        shutil.copyfile(installation / editor.name, editor)
+        tools = {
+            "compiler": _tool_identity(editor),
+            "terminal": _tool_identity(installation / "terminal64.exe"),
+        }
+        log = work / "compile.log"
+        prefix = [] if os.name == "nt" else ["wine"]
+        run = subprocess.run(
+            [
+                *prefix,
+                str(editor),
+                "/portable",
+                "/compile:" + _windows(main),
+                "/inc:" + _windows(terminal),
+                "/log:" + _windows(log),
+            ],
+            cwd=work,
+            timeout=180,
+            capture_output=True,
+        )
+        # MetaEditor 部分版本成功时返回 1，须同时取得本次成功回执和产物。
+        if (
+            run.returncode not in (0, 1)
+            or not log.exists()
+            or not main.with_suffix(".ex5").is_file()
+        ):
+            raise ValueError(
+                f"MetaEditor 未生成成功回执和产物，退出码 {run.returncode}"
+            )
+        raw = log.read_bytes()
+        document = raw.decode(
+            "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        )
+        names = re.findall(
+            r" : information: (?:compiling|including) ([^\r\n]+)", document
+        )
+        if any(
+            not PureWindowsPath(name).is_relative_to(_windows(terminal))
+            for name in names
+        ):
+            raise ValueError("编译器读取了冻结目录以外的源文件")
+        log.write_text(
+            document.replace(_windows(terminal), r"C:\MQL5"), encoding="utf-8"
+        )
+        return _publish_build(settings, record, registration, terminal, log, tools)
+
+
+def _publish_build(settings, record, registration, terminal, compiler_log, toolchain):
+    """将隔离编译取得的源码、工具链身份及产物一同发布。"""
     from qrs.plugins import plugin_entries
     from qrs.strategy.definition.registry import STRATEGIES
 
-    record = Mt5Registration.model_validate(read_json(registration))
+    terminal_build = toolchain["terminal"]["version"][-1]
     strategy = record.definition.strategy_id
     terminal = terminal.resolve(strict=True)
     if (
@@ -96,7 +197,12 @@ def register_build(settings, registration, terminal, compiler_log, terminal_buil
             raise ValueError("复制期间模型或源码改变")
         write_json(
             stage / "build/manifest.json",
-            {"terminal_build": terminal_build, "files": hashes},
+            {
+                "schema": 2,
+                "toolchain": toolchain,
+                "terminal_build": terminal_build,
+                "files": hashes,
+            },
         )
         with file_lock(catalog.with_suffix(".lock")):
             rows = mt5_registrations(settings)
@@ -113,13 +219,10 @@ def register_build(settings, registration, terminal, compiler_log, terminal_buil
                 for relative in (main.name, binary.name, "registration.json"):
                     if sha256_file(directory / relative) != hashes[relative]:
                         raise ValueError("已有模型摘要关联了不同来源")
-                if (directory / "build").exists():
-                    if read_json(directory / "build/manifest.json") != read_json(
-                        stage / "build/manifest.json"
-                    ):
-                        raise ValueError("已有模型编译记录冲突")
-                else:
-                    (stage / "build").rename(directory / "build")
+                if read_json(directory / "build/manifest.json") != read_json(
+                    stage / "build/manifest.json"
+                ):
+                    raise ValueError("已有模型摘要关联了不同编译证据")
             else:
                 stage.rename(directory)
             verify_build(directory, digest)
@@ -137,6 +240,16 @@ def verify_build(directory, digest):
     directory = directory.resolve(strict=True)
     proof = read_json(directory / "build/manifest.json")
     record = Mt5Registration.model_validate(read_json(directory / "registration.json"))
+    if proof.get("schema") != 2:
+        raise ValueError("新发布需要受控编译证据，请重新编译")
+    for name in ("compiler", "terminal"):
+        tool = proof["toolchain"][name]
+        if len(tool["version"]) != 4 or not re.fullmatch(
+            "[0-9a-f]{64}", tool["sha256"]
+        ):
+            raise ValueError("工具链身份不完整")
+    if proof["terminal_build"] != proof["toolchain"]["terminal"]["version"][-1]:
+        raise ValueError("终端版本不符")
     files = proof["files"]
     required = {
         record.program + ".mq5",
@@ -159,4 +272,13 @@ def verify_build(directory, digest):
             or sha256_file(path) != expected
         ):
             raise ValueError("原生编译工件与摘要不符")
+    main, inputs = compiler_inputs(
+        directory / "build/compiler.log", directory / "build/MQL5", record.program
+    )
+    expected = required | {f"build/MQL5/{path.as_posix()}" for path in inputs}
+    if (
+        set(files) != expected
+        or files[main.name] != files[f"build/MQL5/{main.as_posix()}"]
+    ):
+        raise ValueError("编译回执与归档的实际输入不符")
     return files

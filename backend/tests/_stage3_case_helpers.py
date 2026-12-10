@@ -4,13 +4,14 @@ import hashlib
 import inspect
 from datetime import timedelta
 
-from qrs.brokers.contracts import BrokerQuote
-from qrs.experiment.artifacts.external_registration import register_external_experiment
-from qrs.experiment.backtest.engines.qrs_parity.parity_bundle import write_parity_bundle
-from qrs.experiment.backtest.engines.qrs_parity.parity_runner import (
+from replay.parity_bundle import write_parity_bundle
+from replay.parity_runner import (
     ParityBacktestRunner,
     ReplayEvent,
 )
+
+from qrs.brokers.contracts import BrokerQuote
+from qrs.experiment.artifacts.external_registration import register_external_experiment
 from qrs.experiment.definition.index import Registry
 from qrs.strategy.definition.core import ExecutionTimingContract, TargetDecision
 
@@ -34,7 +35,7 @@ def formal_case(runtime, *, name, weights, prices, model_paths=()):
         name=name,
         hypothesis="核对冻结纯策略核心在同一事件时钟下的成交与日终会计恒等式。",
         description="合成行情和冻结目标的工程验收；结果只支持此合成样本，不声明真实市场收益。",
-        engine_id="qrs_parity",
+        engine_id="fixture_replay",
         strategy_id="multifactor_portfolio_core",
         parameters={"k": 2, "buffer": 1},
         market="us_equity",

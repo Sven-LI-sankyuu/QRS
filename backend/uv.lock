@@ -657,18 +657,19 @@ wheels = [
 
 [[package]]
 name = "empyrical-reloaded"
-version = "0.5.12"
+version = "0.5.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bottleneck" },
     { name = "numpy" },
     { name = "pandas" },
-    { name = "peewee" },
+    { name = "pandas-datareader" },
     { name = "scipy" },
+    { name = "yfinance" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/43/2dd510760e12fb9a07d2ab4dcf67f263e6eb103c73285d040005fe3d5da9/empyrical_reloaded-0.5.12.tar.gz", hash = "sha256:e01f0bbf24f0aaab2767c85a7dee8f05a59d25355cf50c3371efda056613e323", size = 84272, upload-time = "2025-06-01T23:17:11.118Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a9/5b/698127a554057c15b7d552448a29cac6008f2188673bd3469c962e666136/empyrical-reloaded-0.5.9.tar.gz", hash = "sha256:9d8163e301bdff411adef5e604547958a3a17122fc1274f6c9ae906f14ee5fb7", size = 81910, upload-time = "2023-01-10T22:32:09.309Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/54/23d8f6d36c66575b8d31e354c8bba2c857f9ca41e4b76388c6ca53938fd8/empyrical_reloaded-0.5.12-py3-none-any.whl", hash = "sha256:1bd8b53810c760ae5a12a03f2cefc6af0e905f854b71e7d99074b673abdd4fd6", size = 33048, upload-time = "2025-06-01T23:17:09.958Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/0c/bb2a677e02b96e006ed6d7e1fb59e21143978098086f37751b4f4ba16f99/empyrical_reloaded-0.5.9-py3-none-any.whl", hash = "sha256:d1ffd695f2f4685c385c1c70716adbee56a6283ddd077ba589e01c2f82955ec5", size = 32403, upload-time = "2023-01-10T22:32:08.042Z" },
 ]
 
 [[package]]
@@ -1987,6 +1988,21 @@ wheels = [
 ]
 
 [[package]]
+name = "pandas-datareader"
+version = "0.11.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "lxml" },
+    { name = "pandas" },
+    { name = "requests" },
+    { name = "setuptools" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/58/86/288382815ce0b52585e8fbcdd8167cdbc056e2d750dea84fcc2ba5c36748/pandas_datareader-0.11.1.tar.gz", hash = "sha256:e1eadb6d2ccaa4b7a876a1c81b6ff0307fa7a08b56f7799862a50207c2e65a05", size = 206210, upload-time = "2026-06-24T14:18:47.052Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fc/2d/2e39dec8f88329ca20cdd5913b549a2c8f32551a415a3775f6d6b3b054ca/pandas_datareader-0.11.1-py3-none-any.whl", hash = "sha256:adec218aa38c0f20606328fcc6517a0d1a735469c7635b91d3e85bb7336f297f", size = 65904, upload-time = "2026-06-24T14:18:39.091Z" },
+]
+
+[[package]]
 name = "pandas-stubs"
 version = "2.3.3.260113"
 source = { registry = "https://pypi.org/simple" }
@@ -2056,9 +2072,12 @@ wheels = [
 
 [[package]]
 name = "peewee"
-version = "3.17.3"
+version = "4.5.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7a/b1/2331e6b1fc8c61686dd9276f34142265462640eb0dd431246e30c4461065/peewee-3.17.3.tar.gz", hash = "sha256:ef15f90b628e41a584be8306cdc3243c51f73ce88b06154d9572f6d0284a0169", size = 2953258, upload-time = "2024-04-17T15:29:44.345Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6f/85/8142c26b9942e2993fdcd9163089a8531ac255aecef1ca4cc1b611e8d193/peewee-4.5.3.tar.gz", hash = "sha256:434576afaf806428a01f84af74c42fde59372c4f6a6eba26d9b5372113344a8a", size = 821823, upload-time = "2026-10-07T11:49:35.855Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/e3/1f3847b62db730a58c6f6d689c060d7228721f3a66e612a27cda297e875a/peewee-4.5.3-py3-none-any.whl", hash = "sha256:4c5db9d2a3c4ae9a5725b229c29af51dbd063193f3a6c03b837974a90e44548c", size = 194532, upload-time = "2026-10-07T11:49:34.153Z" },
+]
 
 [[package]]
 name = "pexpect"
@@ -2755,6 +2774,7 @@ full = [
     { name = "vnpy" },
     { name = "vnpy-ib" },
     { name = "vnpy-portfoliostrategy" },
+    { name = "vnpy-sqlite" },
 ]
 gpu = [
     { name = "torch" },
@@ -2764,6 +2784,7 @@ ibkr = [
     { name = "vnpy" },
     { name = "vnpy-ib" },
     { name = "vnpy-portfoliostrategy" },
+    { name = "vnpy-sqlite" },
 ]
 ml = [
     { name = "lightgbm" },
@@ -2777,6 +2798,7 @@ vnpy = [
     { name = "polars" },
     { name = "vnpy" },
     { name = "vnpy-portfoliostrategy" },
+    { name = "vnpy-sqlite" },
 ]
 
 [package.dev-dependencies]
@@ -2824,6 +2846,7 @@ requires-dist = [
     { name = "vnpy", marker = "extra == 'vnpy'", specifier = "==4.4.0" },
     { name = "vnpy-ib", marker = "extra == 'ibkr'", specifier = ">=10,<11" },
     { name = "vnpy-portfoliostrategy", marker = "extra == 'vnpy'", specifier = "==1.0.5" },
+    { name = "vnpy-sqlite", marker = "extra == 'vnpy'", specifier = "==1.1.3" },
     { name = "websockets", specifier = ">=15,<17" },
 ]
 provides-extras = ["gpu", "vnpy", "ibkr", "ml", "full", "data", "research"]
@@ -3534,6 +3557,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e9/53/e2a97452be941f2586d68f1cf2fea042de030bbef639ddec82070bbbf16d/vnpy_portfoliostrategy-1.0.5.tar.gz", hash = "sha256:da97d8e2a2b22628134ad0bc60f9d52e0c59ab3f4ec597466fe740ecef973356", size = 36162, upload-time = "2023-04-21T00:34:46.549Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/24/37/e91601b3dfc2196c1f69e5b9b8e256b08286bb71e51c25a296af9a26bfa5/vnpy_portfoliostrategy-1.0.5-py3-none-any.whl", hash = "sha256:c940dd0df58298774ab9ba17314a8f8ff1aa6ae7c3e1e3c7966aedc3635b46b0", size = 42358, upload-time = "2023-04-21T00:34:43.516Z" },
+]
+
+[[package]]
+name = "vnpy-sqlite"
+version = "1.1.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "peewee" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/87/76/39b4c7207ed8603354530ac1228f6ad8073db8fcb1a200c5b5b4b02bebff/vnpy_sqlite-1.1.3.tar.gz", hash = "sha256:ed7d76f255b1acd335f479bb8a5ff14931eeec436147ef275ed834208bfd592c", size = 6592, upload-time = "2025-10-02T14:42:21.39Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/81/5acf1010985d725e0733c40f591f89a60cf752311ef22e6bb06f37d19af0/vnpy_sqlite-1.1.3-py3-none-any.whl", hash = "sha256:50f80c45737ef9a491aeebb9bfac0cec57f087461b6d7867838ef678cfbe67bb", size = 6482, upload-time = "2025-10-02T14:42:20.118Z" },
 ]
 
 [[package]]

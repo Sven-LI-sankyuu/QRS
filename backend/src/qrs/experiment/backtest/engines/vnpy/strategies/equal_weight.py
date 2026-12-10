@@ -9,7 +9,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 from vnpy.trader.object import BarData
 
-from qrs.experiment.backtest.engines.vnpy.base import AuditedTargetStrategy
+from qrs.strategy.adapters.vnpy.targets import AuditedTargetStrategy
 
 DESCRIPTION = """等额买入并持有固定标的，提供透明基准并验证回测链路。
 

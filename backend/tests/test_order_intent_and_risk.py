@@ -6,6 +6,7 @@ from decimal import Decimal as D
 import pytest
 from _stage3_fixtures import AT, quote, spec
 from _stage3_fixtures import runtime_factory as runtime_factory
+from replay.intent_translator import translate_targets_to_intents
 
 from qrs.brokers.orders.intent import OrderIntent
 from qrs.brokers.risk.limits import check_broker_order
@@ -14,7 +15,6 @@ from qrs.strategy.definition.core import (
     PortfolioView,
     TargetDecision,
 )
-from qrs.strategy.runtime.intent_translator import translate_targets_to_intents
 
 
 def timing():

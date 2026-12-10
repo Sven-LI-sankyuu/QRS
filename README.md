@@ -36,7 +36,7 @@ uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python ./backend
 .venv/bin/qrs init --dir workspace --with-demo
 export QRS_WORKSPACE="$PWD/workspace"
-.venv/bin/qrs demo stage3 --no-with-lightgbm
+.venv/bin/python examples/classic_channel/run.py ./classic-workspace
 .venv/bin/qrs factor screen --demo --json
 .venv/bin/qrs deployment register-manifest workspace/deployments/demo-paper/deployment.yaml --name "合成模拟账户"
 .venv/bin/qrs deployment observe-broker workspace/deployments/demo-paper/deployment.yaml --once
@@ -64,7 +64,7 @@ python "$QRS_WORKSPACE/examples/classic_channel/run.py" "$QRS_WORKSPACE"
 
 外部插件模板位于 `examples/custom_factor_plugin/` 和 `examples/custom_strategy_plugin/`，安装命令为 `uv pip install --python .venv/bin/python ./examples/custom_factor_plugin ./examples/custom_strategy_plugin`。入口组为 `qrs.factor_plugins` 与 `qrs.strategy_plugins`，可选 `QRS_PLUGIN_PATHS` 指向已安装插件目录。实验冻结插件代码、资源、分发版本及精确依赖，`qrs experiment run` 在独立进程使用对应冻结内容。
 
-在已安装 QRS 的 Python 环境运行 `python examples/classic_channel/run.py ./classic-workspace`。案例从十个交易日的合成价格发布数据，登记两日动量与首次突破研究，再用同一通道策略做历史回放和本地模拟。预期买入和卖出各 41 股，期末现金与权益均为 836 美元。案例将实验、执行与部署身份写入工作区 `storage/classic-channel/result.json`。启动 `QRS_WORKSPACE="$PWD/classic-workspace" qrs api serve` 后可在网页打开这些记录。
+在已安装 QRS 的 Python 环境运行 `python examples/classic_channel/run.py ./classic-workspace`。案例从十个交易日的合成价格发布数据，登记两日动量与首次突破研究，再用同一 VN.py 原生组合模板做历史回测和本地模拟，中途重启一次并重放上一条输入。预期买入和卖出各 41 股，期末现金与权益均为 836 美元。案例将实验、执行与部署身份写入工作区 `storage/classic-channel/result.json`。启动 `QRS_WORKSPACE="$PWD/classic-workspace" qrs api serve` 后可在网页打开这些记录。
 
 数据源按需配置；`qrs init` 生成的 `.env.example` 列出环境变量与申请入口，未配置的数据源保持关闭。基础安装支持合成数据、自有 CSV/Parquet、时点数据读取和数值因子计算，可选数据扩展继续使用现有 OpenBB 路径。三套来源库共有 369 项，包含按公开学术资料复现的 Alpha101（101 项）、Qlib Alpha158（158 项）与 FactorMiner（110 项）。Alpha101 用 QRS 算子表达论文的数学规则，作者、版本与数值约定见第三方告知和来源目录。
 
@@ -167,10 +167,10 @@ flowchart LR
 | `qrs factor` | `list` / `show` / `validate` / `show-run` / `screen` / `ablation` / `benchmark` | 查询因子，校验公式；按来源整库筛选、消融，或运行完整 369 项工程性能样本 |
 | `qrs demo` | `seed` | 在指定存储生成包含拆股、退市、股数与延迟财报的离线合成研究样本 |
 | `qrs deployment shadow-diff ID --json` | `--start` / `--end` | 读取决策与执行证据，重算信号、约束、成交和费用差异；缺证据返回不可判定 |
-| `qrs demo stage3` | `--no-with-lightgbm` | 离线生成等权、滚动预测和PIT估值质量组合的正式实验；默认要求 `[ml]`，可显式排除LightGBM |
+| `qrs workspace register` | `engine NAME`、`broker NAME` | 登记工作区引擎或券商，按实验的 engine 或部署的 broker.kind 选择并冻结 |
 | `qrs experiment` | `register` / `register-batch` / `register-plan` / `run` / `run-batch` / `show` | 冻结注册单次或批量实验、执行回测（支持 `--artifact-profile full\|compact`） |
 | `qrs run` | `verify-bundle` / `ingest-bundle` / `attach-observations` | 校验并导入 MT5 及其他回测引擎的标准回测包 |
-| `qrs strategy register-mt5` | `REGISTRATION MQL5_DIRECTORY COMPILER_LOG TERMINAL_BUILD` | 核对实际编译的源码与包含文件，登记终端构建号和原生程序摘要 |
+| `qrs strategy register-mt5` | `REGISTRATION INSTALLATION` | 用指定安装目录内的 MetaEditor 从空目录编译，登记实际源码、工具版本和程序摘要 |
 | `qrs deployment reconcile-submission` | `READ_ONLY_MANIFEST CLIENT_ORDER_ID` | 以只读清单核对结果未知的订单，继续保留账户停单锁 |
 | `qrs deployment` | `register-manifest MANIFEST --name NAME` / `prepare-release MANIFEST DEST` / `observe-release DEST SHA256 --once` | 用真实账户期初登记暂停部署；冻结发布并核对摘要后读取账户观察 |
 | `qrs data` | `feeds` / `merge` / `import-feeds` / `audit` / `publish-factor-values` | 管理标准数据源、四步校验合并、发布派生因子数据集 |

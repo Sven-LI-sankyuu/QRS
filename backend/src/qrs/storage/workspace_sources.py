@@ -22,6 +22,8 @@ DOMAINS = {
     "strategy": ("strategies", "qrs.strategy_plugins"),
     "factor": ("factors", "qrs.factor_plugins"),
     "data_contract": ("data_contracts", "qrs.mixed_data_contracts"),
+    "engine": ("backtest_engines", "qrs.backtest_engines"),
+    "broker": ("broker_adapters", "qrs.broker_adapters"),
     "hook": ("deployments", "qrs.deployment_hooks"),
 }
 
@@ -210,9 +212,13 @@ def local_snapshot(settings, group, name, spec):
         sys.path.insert(0, str(src))
         try:
             loaded = metadata.EntryPoint(name=name, value=target, group=group).load()
-            if group.endswith("hooks"):
+            if group in {
+                "qrs.deployment_hooks",
+                "qrs.backtest_engines",
+                "qrs.broker_adapters",
+            }:
                 if not callable(loaded):
-                    raise ValueError("部署钩子必须可调用")
+                    raise ValueError("登记的运行入口必须可调用")
             elif group == "qrs.mixed_data_contracts":
                 from qrs.data.research.mixed import declared_contracts
 

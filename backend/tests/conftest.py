@@ -11,3 +11,15 @@ def isolated_host(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "host-state"))
     if not os.environ.get("QRS_WORKSPACE") and not os.environ.get("QRS_STORAGE_ROOT"):
         monkeypatch.setenv("QRS_STORAGE_ROOT", str(tmp_path / "qrs-storage"))
+
+
+@pytest.fixture
+def replay_strategy(monkeypatch):
+    """仅为受控回放验账登记合成样本的测试策略。"""
+    from replay.multifactor import _register_multifactor_portfolio_core
+
+    from qrs.strategy.definition.registry import STRATEGIES
+
+    monkeypatch.setitem(
+        STRATEGIES, "multifactor_portfolio_core", _register_multifactor_portfolio_core
+    )

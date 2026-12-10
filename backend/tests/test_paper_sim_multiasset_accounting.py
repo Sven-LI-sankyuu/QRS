@@ -112,15 +112,14 @@ def test_explicit_unsupported(tmp_path):
 def test_nonfill_events_pass_canonical_accounting(runtime_factory, tmp_path, scenario):
     """原生盯市融资、拆股分红和零价退市经独立验账器逐日对平。"""
     from _stage3_case_helpers import FixtureTargetCore
-    from test_event_clock_parity import FutureCore, timing
-
-    from qrs.experiment.backtest.engines.qrs_parity.parity_bundle import (
+    from replay.parity_bundle import (
         write_parity_bundle,
     )
-    from qrs.experiment.backtest.engines.qrs_parity.parity_runner import (
+    from replay.parity_runner import (
         ParityBacktestRunner,
         ReplayEvent,
     )
+    from test_event_clock_parity import FutureCore, timing
 
     is_future = scenario == "futures"
     symbols = (
@@ -210,7 +209,7 @@ def test_nonfill_events_pass_canonical_accounting(runtime_factory, tmp_path, sce
     )
     result = ParityBacktestRunner(rt).run(events, output=tmp_path / "native-cash")
     identity = dict(
-        engine_id="qrs_parity",
+        engine_id="fixture_replay",
         strategy_id="multifactor_portfolio_core",
         native_run_id=scenario,
         parameters={"k": 2, "buffer": 1},
@@ -270,7 +269,7 @@ def test_nonfill_events_pass_canonical_accounting(runtime_factory, tmp_path, sce
 
 def test_average_cost_fragments_reconcile_daily_cash(tmp_path):
     """100和110各买一份，120卖一份时兑现15，130清仓后累计兑现40。"""
-    from qrs.experiment.backtest.engines.qrs_parity.parity_bundle import (
+    from replay.parity_bundle import (
         write_parity_bundle,
     )
 
@@ -304,7 +303,7 @@ def test_average_cost_fragments_reconcile_daily_cash(tmp_path):
     order(broker, "close", "sell", 1)
     daily.append(snapshot())
     result = dict(
-        engine_id="qrs_parity",
+        engine_id="fixture_replay",
         account_type="equity_cash",
         events=[],
         daily=daily,
@@ -316,7 +315,7 @@ def test_average_cost_fragments_reconcile_daily_cash(tmp_path):
         ],
     )
     identity = dict(
-        engine_id="qrs_parity",
+        engine_id="fixture_replay",
         strategy_id="multifactor_portfolio_core",
         native_run_id="average",
         parameters={"k": 2, "buffer": 1},
@@ -353,3 +352,6 @@ def test_average_cost_fragments_reconcile_daily_cash(tmp_path):
             output=tmp_path / "damaged-bundle",
             expected_sessions=[row["session_date"] for row in daily],
         )
+
+
+pytestmark = pytest.mark.usefixtures("replay_strategy")

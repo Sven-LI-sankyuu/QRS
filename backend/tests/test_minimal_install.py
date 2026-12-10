@@ -36,7 +36,7 @@ def test_core_commands_and_query_do_not_import_optional_engines(tmp_path):
         assert query.strategies()
         assert query.strategy('multi_factor_rank')['parameter_schema']
         engines = get_strategy('donchian_breakout')[0].backtest_engines
-        assert engines == ('vnpy', 'qrs_parity')
+        assert engines == ('vnpy',)
         assert 'factor_evaluation' not in {r['strategy_id'] for r in query.strategies()}
         runner=CliRunner()
         commands = [

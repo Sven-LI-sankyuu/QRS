@@ -256,6 +256,65 @@ class AccountOrderSession:
             )
             return result
 
+    def order_status(self, ticket, request):
+        """核对查询票号与原客户条款，拒绝将别的订单回报用于释放资金。"""
+        result = BrokerOrderStatus.model_validate(
+            self.broker.order_status(ticket, request)
+        )
+        if result.order_id != ticket or result.request != request:
+            raise ValueError("原票查询返回了其他订单的条款")
+        return result
+
+    def reconcile_cancellation(self, order_id):
+        """按原票权威终态结清未知撤单，保持账户停单和人工授权独立。"""
+        lookup = getattr(self.broker, "order_status", None)
+        if not callable(lookup):
+            raise ValueError("券商缺少原票状态核对能力")
+        with exclusive_lock(self.database.with_suffix(".submission.lock"), wait=False):
+            with closing(sqlite3.connect(self.database)) as db:
+                cancellation = db.execute(
+                    "SELECT result FROM broker_cancellations WHERE order_id=?",
+                    (order_id,),
+                ).fetchone()
+                rows = db.execute(
+                    "SELECT request,result FROM broker_submissions "
+                    "WHERE result IS NOT NULL ORDER BY rowid DESC"
+                ).fetchall()
+            if cancellation is None:
+                raise ValueError("账户账本没有该撤单身份")
+            if cancellation[0]:
+                saved = json.loads(cancellation[0])
+                if "request" in saved:
+                    return BrokerOrderStatus.model_validate(saved)
+            original = next(
+                (
+                    request
+                    for request, result in rows
+                    if json.loads(result)["order_id"] == order_id
+                ),
+                None,
+            )
+            if original is None:
+                raise ValueError("撤单缺少原始下单回执")
+            request = BrokerOrderRequest.model_validate_json(original)
+            result = BrokerOrderStatus.model_validate(lookup(order_id, request))
+            if (
+                result.order_id != order_id
+                or result.request != request
+                or result.state not in {"filled", "canceled"}
+                or result.filled_quantity > request.quantity
+                or result.state == "filled"
+                and result.filled_quantity != request.quantity
+            ):
+                raise ValueError("原撤单缺少可唯一关联的权威终态，结果仍未知")
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute(
+                    "UPDATE broker_cancellations SET result=? "
+                    "WHERE order_id=? AND result IS NULL",
+                    (result.model_dump_json(), order_id),
+                )
+            return result
+
     def cancel_order(self, order_id):
         """停单状态仍允许撤单，券商负责最终归属核验。"""
         with exclusive_lock(self.database.with_suffix(".submission.lock"), wait=False):

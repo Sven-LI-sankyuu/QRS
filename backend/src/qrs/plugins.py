@@ -13,6 +13,8 @@ GROUPS = (
     "qrs.strategy_plugins",
     "qrs.factor_plugins",
     "qrs.deployment_hooks",
+    "qrs.backtest_engines",
+    "qrs.broker_adapters",
     "qrs.mixed_data_contracts",
 )
 

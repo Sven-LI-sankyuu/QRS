@@ -50,9 +50,16 @@ def plugin_references(value) -> set[tuple[str, str]]:
         for key, item in value.items():
             groups = {
                 "strategy_id": "qrs.strategy_plugins",
+                "engine": "qrs.backtest_engines",
                 "factor_id": "qrs.factor_plugins",
                 "data_contract": "qrs.mixed_data_contracts",
             }
+            if (
+                key == "broker"
+                and isinstance(item, dict)
+                and isinstance(item.get("kind"), str)
+            ):
+                result.add(("qrs.broker_adapters", item["kind"]))
             if key in groups and isinstance(item, str):
                 result.add((groups[key], item))
             result.update(plugin_references(item))
@@ -106,6 +113,8 @@ def freeze_plugins(
                     kind = {
                         "qrs.strategy_plugins": "strategy",
                         "qrs.factor_plugins": "factor",
+                        "qrs.backtest_engines": "engine",
+                        "qrs.broker_adapters": "broker",
                         "qrs.deployment_hooks": "hook",
                         "qrs.mixed_data_contracts": "data_contract",
                     }[group]
@@ -204,7 +213,11 @@ def freeze_plugins(
                     "dependencies": _dependencies(distribution),
                 }
             )
-            if entry.group == "qrs.deployment_hooks":
+            if entry.group in {
+                "qrs.deployment_hooks",
+                "qrs.backtest_engines",
+                "qrs.broker_adapters",
+            }:
                 if not callable(entry.load()):
                     raise ValueError("部署钩子必须可接收策略实例")
             elif entry.group == "qrs.mixed_data_contracts":

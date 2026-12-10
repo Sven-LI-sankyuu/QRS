@@ -1,0 +1,216 @@
+"""将原生委托交给已取得发送权的账户会话，并把真实回报送入 VN.py 订单管理引擎。"""
+
+from datetime import timedelta
+from decimal import Decimal
+from hashlib import sha256
+
+from vnpy.trader.constant import Direction, Exchange, Offset, OrderType, Product, Status
+from vnpy.trader.gateway import BaseGateway
+from vnpy.trader.object import (
+    AccountData,
+    ContractData,
+    OrderData,
+    PositionData,
+    TradeData,
+)
+
+from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+
+
+class AccountGateway(BaseGateway):
+    """美股组合代表使用 SMART 路由，所有价格、数量和回报来自所选券商。"""
+
+    default_name = "QRS"
+    exchanges = [Exchange.SMART]
+
+    def connect(self, setting):
+        """绑定已验证会话，向原生引擎报告每个已选合约。"""
+        self.session = setting["session"]
+        self.tickets = {}
+        self.reported = {}
+        self.position_symbols = set()
+        self.event_id = None
+        self.sequence = 0
+        self.symbols = set(self.session.manifest.symbols)
+        for symbol in self.symbols:
+            spec = self.session.broker.symbol_spec(symbol)
+            if (
+                spec.currency != "USD"
+                or spec.contract_size != 1
+                or spec.volume_step != 1
+            ):
+                raise ValueError("当前原生组合部署要求美元计价的整股合约")
+            self.on_contract(
+                ContractData(
+                    symbol=symbol,
+                    exchange=Exchange.SMART,
+                    name=symbol,
+                    product=Product.EQUITY,
+                    size=1,
+                    pricetick=float(spec.price_tick),
+                    min_volume=float(spec.volume_min),
+                    gateway_name=self.gateway_name,
+                )
+            )
+
+    def subscribe(self, req):
+        """订阅由发布选定的输入源供给，拒绝扩大标的范围。"""
+        if req.symbol not in self.symbols or req.exchange != Exchange.SMART:
+            raise ValueError("原生行情订阅越出冻结范围")
+
+    def send_order(self, req):
+        """按发布、输入和序号固定客户身份，只允许经账户风控发送。"""
+        if (
+            not self.event_id
+            or req.type != OrderType.LIMIT
+            or req.symbol not in self.symbols
+        ):
+            raise ValueError("原生委托缺少有效输入或超出能力范围")
+        self.sequence += 1
+        identity = [self.session.manifest.release_id, self.event_id, str(self.sequence)]
+        key = sha256("\0".join(identity).encode()).hexdigest()[:40]
+        request = BrokerOrderRequest(
+            client_order_id=key,
+            symbol=req.symbol,
+            quantity=Decimal(str(req.volume)),
+            side="buy" if req.direction == Direction.LONG else "sell",
+            order_type="limit",
+            limit_price=Decimal(str(req.price)),
+            reduce_only=req.offset == Offset.CLOSE,
+        )
+        result = self.session.submit_order(request)
+        self.tickets[result.order_id] = result
+
+        return f"{self.gateway_name}.{result.order_id}"
+
+    def cancel_order(self, req):
+        """撤单只接受本策略已知票号，并保留未知撤单的账户锁。"""
+        if req.orderid not in self.tickets:
+            raise ValueError("撤单票号不属于本策略")
+        self.session.cancel_order(req.orderid)
+
+    def order_data(self, receipt):
+        """原生缓存保留实际累计成交数量。"""
+        request = receipt.request
+        order = OrderData(
+            symbol=request.symbol,
+            exchange=Exchange.SMART,
+            orderid=receipt.order_id,
+            type={
+                "limit": OrderType.LIMIT,
+                "stop": OrderType.STOP,
+                "market": OrderType.MARKET,
+            }[request.order_type],
+            direction=Direction.LONG if request.side == "buy" else Direction.SHORT,
+            offset=Offset.CLOSE if request.reduce_only else Offset.OPEN,
+            price=float(request.limit_price or request.stop_price or 0),
+            volume=float(request.quantity),
+            traded=float(receipt.filled_quantity),
+            status={
+                "open": Status.NOTTRADED,
+                "partially_filled": Status.PARTTRADED,
+                "filled": Status.ALLTRADED,
+                "canceled": Status.CANCELLED,
+                "rejected": Status.REJECTED,
+            }[receipt.state],
+            datetime=receipt.submitted_at,
+            gateway_name=self.gateway_name,
+        )
+        order.extra = {"fact": receipt, "at": self.session.clock.now()}
+        return order
+
+    def refresh(self, since, seen):
+        """以持久票号和逐笔成交核对策略归属，重复回执不会重复更新仓位。"""
+        for ticket, prior in self.tickets.items():
+            if prior.state in {"open", "partially_filled"}:
+                self.tickets[ticket] = self.session.broker.order_status(
+                    ticket, prior.request
+                )
+
+        until = self.session.clock.now()
+        # 券商读取半开区间；Python 时间的下一微秒使已发生在当前时刻的成交可见。
+        entries = (
+            self.session.broker.fetch_statement_entries(
+                since, until + timedelta(microseconds=1)
+            )
+            if since <= until
+            else ()
+        )
+        for entry in entries:
+            if (
+                entry.kind != "fill"
+                or entry.order_id not in self.tickets
+                or entry.entry_id in seen
+            ):
+                continue
+            order = self.order_data(self.tickets[entry.order_id])
+            if (
+                entry.symbol != order.symbol
+                or entry.quantity is None
+                or not entry.quantity
+                or not entry.price
+                or (entry.quantity > 0) != (order.direction == Direction.LONG)
+            ):
+                raise ValueError("成交回报缺少核验所需的标的、数量或价格")
+            trade = TradeData(
+                symbol=entry.symbol,
+                exchange=order.exchange,
+                orderid=entry.order_id,
+                tradeid=entry.entry_id,
+                direction=order.direction,
+                offset=order.offset,
+                price=float(entry.price),
+                volume=float(abs(entry.quantity)),
+                datetime=entry.occurred_at,
+                gateway_name=self.gateway_name,
+            )
+            trade.extra = {"fact": entry, "at": until}
+            self.on_trade(trade)
+            seen.add(entry.entry_id)
+
+        for ticket, receipt in self.tickets.items():
+            if self.reported.get(ticket) != receipt:
+                self.on_order(self.order_data(receipt))
+                self.reported[ticket] = receipt
+
+    def restore(self, receipts):
+        """重建已知委托归属，用券商查询恢复活动票号。"""
+        self.tickets = {
+            k: BrokerOrderStatus.model_validate(v) for k, v in receipts.items()
+        }
+
+        self.reported = self.tickets.copy()
+
+    def query_account(self):
+        """把整账户净值送入订单管理引擎。"""
+        snapshot = self.session.broker.account_snapshot()
+        self.on_account(
+            AccountData(
+                accountid=snapshot.account_id,
+                balance=float(snapshot.equity),
+                frozen=float(snapshot.equity - snapshot.available_funds),
+                gateway_name=self.gateway_name,
+            )
+        )
+
+    def query_position(self):
+        """推送券商实际持仓，策略自己的仓位只由所属成交更新。"""
+        positions = {
+            p.symbol: p.quantity
+            for p in self.session.broker.positions()
+            if p.symbol in self.symbols
+        }
+        for symbol in self.position_symbols | positions.keys():
+            self.on_position(
+                PositionData(
+                    symbol=symbol,
+                    exchange=Exchange.SMART,
+                    direction=Direction.NET,
+                    volume=float(positions.get(symbol, 0)),
+                    gateway_name=self.gateway_name,
+                )
+            )
+        self.position_symbols = set(positions)
+
+    def close(self):
+        """外层账户会话在释放发送锁时关闭连接。"""

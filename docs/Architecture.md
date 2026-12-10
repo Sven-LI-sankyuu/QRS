@@ -10,7 +10,7 @@
 
 系统采用 Monorepo（单一代码仓库）管理后端、前端、策略与文档。CLI 是研究与交易控制入口，Web 主要负责浏览，FastAPI 提供查询及已有冷态回测的受限恢复接口。VN.py、MT5 和 QRS 回放发布标准回测事实，查询按运行身份读取，纯研究直接执行策略声明的计算与评价。
 
-引擎选型以 VN.py 为主：交易策略默认复用其回测与实盘引擎，QRS 装配工作区、冻结发布、账户控制及事实适配，同一部署只启用一套策略驱动与发送链。MT5 原生程序可直接连接自身测试器和终端，Python 的 MT5 桥接与原生部署控制分别声明能力。`qrs_parity` 用于明确需要的受控回放或验证，纯因子研究独立选择计算后端；当前主路线收口与原生部署缺口按计划验收，不由本文默认宣告已完成。
+引擎选型以 VN.py 为主：交易策略默认复用其回测与实盘引擎，QRS 装配工作区、冻结发布、账户控制及事实适配，同一部署只启用一套策略驱动与发送链。MT5 原生程序可直接连接自身测试器和终端，Python 的 MT5 桥接与原生部署控制分别声明能力。离线对照回放位于测试夹具。纯因子研究独立选择计算后端。
 
 ```mermaid
 flowchart TD
@@ -288,11 +288,11 @@ Experiment 结果页是交易诊断的唯一主页面，回测按紧凑实验身
 
 ## 统一核心与滚动预测的数据流
 
-`strategy/definition/core.py` 定义纯输入和目标合同，`intent_translator.py` 以 Decimal 分阶段推进减仓与开仓；`strategy/runtime/driver.py` 复用标准券商会话和事件日志，`experiment/backtest/engines/qrs_parity/parity_runner.py` 在同一事件时钟下驱动回放，`parity_bundle.py` 经独立验账后接入既有 Run 发布与查询。账户会计集中在 `brokers/adapters/simulated/broker.py` 与 `paper_accounting.py`，通用风控仍由账户领域维护。
+`strategy/adapters/vnpy/` 的组合模板由历史引擎和部署共同装配。历史撮合与日结在 `experiment/backtest/engines/vnpy/`，部署的 `deployment/runtime/vnpy/` 将原生订单交给账户会话，并把权威委托与逐笔成交送回模板。账户预算、发送权与未知撤单按券商账户持久化。
 
 `experiment/research/forecasting.py` 管理三段清洗、训练和标准预测输出，`model_artifacts.py` 管理所属 Run 的内容摘要引用与真实可用时刻；组合构建及矩阵估计分别位于 `strategy/composition/cross_sectional.py` 和 `experiment/backtest/screening/cross_sectional.py`。业务、字段与当前能力边界集中见 `design/StrategyCoreParity.md`，不新增一级模型实体。
 
-`experiment/research/portfolio_cases.py` 编排事前冻结、PIT特征、滚动模型、账户回放和正式研究发布，CLI入口为 `qrs demo stage3`。`experiment/backtest/engines/qrs_parity/core_session.py` 创建隔离模拟会话，`experiment/artifacts/forecast_artifacts.py` 将已验账的预测原件恢复为既有Run因子工件，再复用派生值发布和Factor关联实验索引。该路径保持来源精确版本、模型字节摘要和每行可用时刻可追溯。
+历史阶段的多因子回放及合成资产会计用例保存在测试夹具中。生产实验从显式登记的引擎读取结果，已冻结的运行和因子工件仍按原身份查询。
 
 ## 账户控制与运行安全
 
