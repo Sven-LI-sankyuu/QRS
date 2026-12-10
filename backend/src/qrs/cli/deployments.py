@@ -70,8 +70,7 @@ def register_commands(app: typer.Typer) -> None:
             session = BrokerDeploymentSession(settings, config)
             try:
                 session.connect()
-                for order in session.broker.open_orders():
-                    session.cancel_order(order.order_id)
+                session.cancel_working_orders()
             finally:
                 session.disconnect()
 

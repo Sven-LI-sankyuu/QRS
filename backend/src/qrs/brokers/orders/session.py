@@ -207,6 +207,32 @@ class AccountOrderSession:
                 )
             return result
 
+    def recorded_submission(self, client_id):
+        """读取账户已保存的原提交，未知结果保持禁止重发。"""
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT result FROM broker_submissions WHERE client_id=?", (client_id,)
+            ).fetchone()
+        if row and row[0] is None:
+            raise PermissionError("submission_outcome_unknown_requires_reconciliation")
+        return BrokerOrderStatus.model_validate_json(row[0]) if row else None
+
+    def require_known_outcomes(self):
+        """正式停止只有在账户提交和撤单都已结清时才能签收。"""
+        with closing(sqlite3.connect(self.database)) as db:
+            if db.execute(
+                "SELECT 1 FROM broker_cancellations WHERE result IS NULL LIMIT 1"
+            ).fetchone():
+                raise PermissionError(
+                    "cancellation_outcome_unknown_requires_reconciliation"
+                )
+            if db.execute(
+                "SELECT 1 FROM broker_submissions WHERE result IS NULL LIMIT 1"
+            ).fetchone():
+                raise PermissionError(
+                    "submission_outcome_unknown_requires_reconciliation"
+                )
+
     def reconcile_submission(self, client_id):
         """只采信券商对原请求的正向回执，查询为空时保持原账本和账户锁。"""
         lookup = getattr(self.broker, "lookup_submission", None)

@@ -106,6 +106,10 @@ class BrokerConfiguration(BaseModel):
         parameters = dict(self.parameters)
         if self.kind == "paper_sim" and "database" in parameters:
             parameters["database"] = str((directory / parameters["database"]).resolve())
+        if self.kind == "ibkr" and parameters.get("execution_reports"):
+            parameters["execution_reports"] = str(
+                (directory / parameters["execution_reports"]).resolve()
+            )
         headless = self.headless
         if headless is not None:
             headless = headless.model_copy(

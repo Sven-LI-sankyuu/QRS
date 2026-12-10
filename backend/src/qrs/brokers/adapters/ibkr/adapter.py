@@ -44,6 +44,9 @@ class IBKRBrokerAdapter:
         profile: str | None = None,
         environment: str | None = None,
         allow_orders: bool = True,
+        execution_timezone: str | None = None,
+        execution_reports: str | None = None,
+        report_timezone: str | None = None,
     ):
         """保留显式账户身份；所有查询使用既有 IBKR 屏障。"""
         if (config is None) == (profile is None):
@@ -60,6 +63,13 @@ class IBKRBrokerAdapter:
         self.session = session or BrokerSession(config, queue.Queue())
         from .native_facts import NativeIbkrFacts
 
+        if bool(execution_reports) != bool(report_timezone):
+            raise ValueError("Flex 报表目录与报表时区须同时声明")
+        self.execution_timezone = execution_timezone
+        self.execution_reports, self.report_timezone = (
+            execution_reports,
+            report_timezone,
+        )
         self.native = NativeIbkrFacts(self.session, self)
         self.quote_source = quote_source or self.native.quote
         self.statement_source = statement_source or self.native.statements
@@ -67,6 +77,11 @@ class IBKRBrokerAdapter:
         self.allow_orders = allow_orders
         self.executor = VnpyIbkrOrderExecutor(self.session, {})
         self.specs, self.instruments, self.intents = {}, {}, {}
+
+    def bind_account_history(self, database, clock):
+        """原生成交接入账户现有账本，专属流水源沿用自己的历史覆盖合同。"""
+        if self.statement_source == self.native.statements:
+            self.native.bind_history(database, clock)
 
     def connect(self):
         """调用原会话登录及账户身份核验。"""
@@ -434,6 +449,10 @@ class IBKRBrokerAdapter:
                 )
                 if row["order_id"] == ticket and row["client_id"] == client
             ]
+            if not matches and self.native.history is not None:
+                filled = self.native.history.completed_fill(order_id, request)
+                if filled is not None:
+                    return filled
             if len(matches) != 1:
                 raise ValueError("IBKR 缺少原票唯一权威回执")
             row = matches[0]

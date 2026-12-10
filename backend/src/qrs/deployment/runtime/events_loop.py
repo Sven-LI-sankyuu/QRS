@@ -4,8 +4,9 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import sys
-import time
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -53,11 +54,12 @@ class NativeStrategyInput:
     account_digest: str
 
 
-def continuous_events(core, session):
+def continuous_events(core, session, stop=None):
     """按发布节奏轮询输入；即使策略无信号，也继续核对在途委托和停单状态。"""
     interval = session.manifest.observation.poll_seconds
     expiry = session.manifest.execution_policy.authorization_expires_at
-    while session.registry.permits_submission(
+    stop = stop or threading.Event()
+    while not stop.is_set() and session.registry.permits_submission(
         session.manifest.deployment_id, session.clock.now()
     ):
         now = session.clock.now()
@@ -66,7 +68,7 @@ def continuous_events(core, session):
         events = core.poll_inputs(now)
         yield from (DeploymentEvent.model_validate(item) for item in events)
         yield DeploymentEvent(event_id="poll-" + now.isoformat())
-        time.sleep(interval)
+        stop.wait(interval)
 
 
 def runtime_identity(manifest):
@@ -96,7 +98,9 @@ def runtime_identity(manifest):
     return hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
 
 
-def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
+def run_events(
+    settings, manifest, events, *, confirm: bool, switch_from=None, stop=None
+):
     """从账户原状态恢复；未完成的外部动作需先核对，禁止重发。"""
     if manifest.observation_only or manifest.strategy_id is None:
         raise ValueError("纯观察发布禁止执行策略")
@@ -138,6 +142,7 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
         if manifest.native_model_sha256:
             inputs = hook(core)
     continuous = events is None
+    expires = manifest.execution_policy.authorization_expires_at
     if continuous and hook is None:
         raise ValueError("连续运行需要已冻结的 poll_inputs 输入适配器")
     session = BrokerDeploymentSession(settings, manifest)
@@ -145,7 +150,7 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
 
     def recover(journal, switching):
         """在发送锁内核对事件、账户和新策略能否接续原检查点。"""
-        nonlocal store, runtime, inputs
+        nonlocal store, runtime, inputs, recovering_owner
         path = registry.directory(manifest.deployment_id) / "journals" / journal
         others = {p.parent.name for p in path.parent.glob("*/events.sqlite3")}
         if others and journal not in others:
@@ -167,7 +172,8 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
             e.event_id.removeprefix("complete:")
             for e in store.iter_kind_events({"deployment_complete"})
         }
-        if pending:
+        shutdown = store.latest_payload("vnpy_shutdown") or {}
+        if pending and shutdown.get("state") not in {"pending", "running"}:
             raise ValueError("上次部署事件中断，需核对券商事实与事件日志")
         binding = runtime_identity(manifest)
         prior = store.latest_payload("deployment_contract") or {}
@@ -177,6 +183,7 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
             raise ValueError(
                 "需要先核对原发布状态、委托及保护单，当前执行端禁止自动移交"
             )
+        recovering_owner = not switching
         if manifest.native_model_sha256:
             from qrs.deployment.runtime.mt5.signals import TerminalSignals
 
@@ -192,6 +199,8 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
                 store,
                 runtime_identity=binding,
             )
+            if runtime.stopping:
+                return
             if hook:
                 inputs = hook(getattr(runtime.strategy, "rule", runtime.strategy))
                 checkpoint = store.latest_payload("market_input_state")
@@ -210,9 +219,16 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
         )
 
     store = runtime = None
+    failed = False
+    acquired = False
+    recovering_owner = False
     try:
         session.connect()
         session.arm(confirm=confirm, switch_from=switch_from, recover=recover)
+        acquired = True
+        if getattr(runtime, "stopping", False):
+            runtime.close()
+            raise PermissionError("上次停机已核对，请检查中断事件后重新授权")
         if continuous and callable(getattr(inputs, "bind_inputs", None)):
             from qrs.deployment.runtime.input_resources import MarketInputResources
 
@@ -221,11 +237,20 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
                 session.clock.now(),
             )
         stream = (
-            continuous_events(inputs, session)
+            continuous_events(inputs, session, stop)
             if continuous
             else (DeploymentEvent.model_validate_json(line) for line in events)
         )
         for event in stream:
+            if (
+                (stop and stop.is_set())
+                or (expires and session.clock.now() >= expires)
+                or session.kill_switch.status().state == "halted"
+                or not registry.permits_submission(
+                    manifest.deployment_id, session.clock.now()
+                )
+            ):
+                break
             key = event.event_id
             previous = store.event("input:" + key)
             payload = event.model_dump(mode="json")
@@ -257,8 +282,9 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
             session.observe(publish=True)
             store.append("deployment_complete", {"event_id": key}, "complete:" + key)
     except BaseException as error:
-        if session.armed or runtime is not None:
-            session.kill_switch.halt("strategy_runtime_failed", type(error).__name__)
+        failed = True
+        if session.armed or runtime is not None or recovering_owner:
+            session.kill_switch.halt(f"strategy_runtime_failed:{type(error).__name__}")
             registry.transition(
                 manifest.deployment_id,
                 "paused",
@@ -269,11 +295,26 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
         try:
             try:
                 if runtime is not None:
-                    runtime.close()
+                    if not acquired and hasattr(runtime, "release_resources"):
+                        runtime.release_resources(interrupted=True)
+                    elif (
+                        not continuous
+                        and not failed
+                        and not (stop and stop.is_set())
+                        and (expires is None or session.clock.now() < expires)
+                        and hasattr(runtime, "release_resources")
+                        and session.registry.permits_submission(
+                            manifest.deployment_id, session.clock.now()
+                        )
+                        and session.kill_switch.status().state != "halted"
+                    ):
+                        runtime.release_resources()
+                    else:
+                        runtime.close()
             finally:
                 if continuous and (session.armed or runtime is not None):
                     session.kill_switch.halt(
-                        "strategy_session_finished_requires_review", "session_end"
+                        "strategy_session_finished_requires_review"
                     )
                     if registry.control(manifest.deployment_id)["state"] == "active":
                         registry.transition(
@@ -309,13 +350,32 @@ def main():
         )
         (state / ".vntrader").mkdir(parents=True, exist_ok=True)
         os.chdir(state)
-    run_events(
-        get_settings(),
-        manifest,
-        None if args.continuous else sys.stdin,
-        confirm=args.confirm,
-        switch_from=args.switch_from,
+    stop = threading.Event()
+
+    def request_stop(signum, frame):
+        """等当前金融动作完成后，由事件线程外的部署循环执行正式停机。"""
+        stop.set()
+
+    previous = (
+        {
+            sig: signal.signal(sig, request_stop)
+            for sig in (signal.SIGTERM, signal.SIGINT)
+        }
+        if args.continuous
+        else {}
     )
+    try:
+        run_events(
+            get_settings(),
+            manifest,
+            None if args.continuous else sys.stdin,
+            confirm=args.confirm,
+            switch_from=args.switch_from,
+            stop=stop,
+        )
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":

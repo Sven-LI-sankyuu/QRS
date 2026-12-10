@@ -364,6 +364,7 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
             return
         record = {
             "exec_id": execution.execId,
+            "order_ref": getattr(execution, "orderRef", ""),
             "order_id": execution.orderId,
             "client_id": execution.clientId,
             "perm_id": execution.permId,

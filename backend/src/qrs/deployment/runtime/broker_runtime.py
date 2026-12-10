@@ -98,6 +98,10 @@ class BrokerDeploymentSession(AccountOrderSession):
                 (manifest.release_id, digest),
             )
 
+        bind = getattr(self.broker, "bind_account_history", None)
+        if bind is not None:
+            bind(self.database, self.clock)
+
     def connect(self, *, receiving=False):
         """连接后验证账户摘要，新会话保持禁止下单。"""
         if self._writer is not None:
@@ -188,6 +192,37 @@ class BrokerDeploymentSession(AccountOrderSession):
         except BaseException:
             self._disarm()
             raise
+
+    def cancel_working_orders(self):
+        """手工停机只撤当前发送者已登记的普通票，保护条款取自本地原始请求。"""
+        from qrs.brokers.contracts import BrokerOrderStatus
+        from qrs.deployment.controls.account_owner import writer_lock
+
+        with writer_lock(self), closing(sqlite3.connect(self.database)) as db:
+            sender = db.execute(
+                "SELECT deployment,release FROM active_sender WHERE id=1"
+            ).fetchone()
+            if sender != (self.manifest.deployment_id, self.manifest.release_id):
+                raise PermissionError("手工撤单需要当前账户发送者的发布清单")
+            receipts = {}
+            for (body,) in db.execute(
+                "SELECT result FROM broker_submissions "
+                "WHERE result IS NOT NULL ORDER BY rowid"
+            ):
+                row = BrokerOrderStatus.model_validate_json(body)
+                receipts[row.order_id] = row
+            results = []
+            for order in self.broker.open_orders():
+                owned = receipts.get(order.order_id)
+                if owned is None or (
+                    owned.request.reduce_only and owned.request.order_type == "stop"
+                ):
+                    continue
+                current = self.order_status(order.order_id, owned.request)
+                if current.state in {"open", "partially_filled"}:
+                    self.cancel_order(order.order_id)
+                    results.append(self.reconcile_cancellation(order.order_id))
+            return results
 
     def _disarm(self):
         """归还当前进程持有的账户锁，清除内存授权。"""

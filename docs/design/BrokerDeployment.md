@@ -73,7 +73,7 @@ IBKR 原币现金通过精确账户的 `reqAccountUpdatesMulti` 和完成回调�
 
 `execution_policy.authorization_expires_at` 可限定当前发布新增风险的绝对截止时刻。到期后原已启用进程仅保留明确减仓权限，新进程不能重新 ARM。受管命令使用 `run-release --confirm --continuous --wait-for-authorization` 时，必须冻结截止时刻；启动前停单，随后等待生命周期 active 和显式恢复停单锁。启动与进程重启均不产生授权。
 
-连续运行由已冻结部署钩子的 `serve(session, store)` 消费实际输入，使用平台唯一账户会话，按 `dump_state/load_state` 接续通用检查点。金融动作前追加输入，回执、检查点与完成事实分别留存；故障保持停单，不重放未知动作。未声明钩子的发布不能采用该入口。
+连续运行由平台 `deployment/runtime/events_loop.py` 装配已冻结模板与输入钩子。钩子通过 `bind_inputs(MarketInputResources, now)` 获取只读输入能力，`poll_inputs` 返回带身份和时间的事件，并可通过 `dump_state/load_state` 保存输入状态；它不接收发送会话或账本来另建驱动。平台负责事件去重、账户发送权、订单核对、检查点及恢复，VN.py 原生引擎负责模板回调和订单归属。金融动作前保存输入，未知结果继续停单。详见 [策略双端合同](StrategyCoreParity.md)。
 
 `observation.poll_seconds` 控制 `observe-broker` 的轮询周期；`observation.public` 在固定清单目录或部署元数据已引用清单时控制公开可见范围。`register-manifest` 只读查询真实账户，以该查询时刻登记实际期初并创建暂停部署。`observe-broker` 将标准账户、持仓、委托和流水保存到状态库，再由 `broker_observation.py` 复用既有观察锁、Parquet 历史、同代摘要与净值查询发布网页结果；缺少实际期初时直接失败。
 
@@ -100,6 +100,10 @@ MT5 交易桥接记录原生发送前的客户订单身份摘要、调用阶段�
 发送前记录稳定客户订单身份与请求，收到结果后再保存回执。若发送结果未知，该身份持续阻断重发，并锁定账户；普通恢复命令不能抹除未知发送记录。实际券商核对是后续恢复的前提。
 
 撤单前同样保存原票记录。`qrs deployment reconcile-cancellation 只读清单 券商票号` 在原账户、原请求和 `filled | canceled` 权威终态一致时结清未知撤单，不重发，也不解除停单；原单仍开放或证据缺失时保持阻塞。已有买入止损按触发价、限价和当前卖价的上界预留，只计尚未成交量。关闭下单的冻结发布在启动子进程和连接券商前拒绝 `run-release`。
+
+连续运行器收到暂停或系统终止信号后，由持有发送锁的进程核对本策略普通挂单、晚到成交和止损。挂单全部撤净与账户完成保护是两项独立检查。手工 `halt --cancel-open-orders` 适用于当前发送者已释放账户锁时，按原始下单账本选择普通票，并保留减仓止损及其他来源订单。
+
+IBKR 原生股票执行流水将 `observation.statement_start`（未指定时取部署期初）作为固定起点。`broker.parameters.execution_timezone` 须与账户实际交易日时区一致。当日查询等待 Gateway 成交查询结束，较早区间使用同一账户已签收的 Activity Flex 逐笔报表。报表目录 `execution_reports` 与报表时区 `report_timezone` 同时配置。账户库保存覆盖的起止时刻、报表摘要、原票、成交及独立费用。缺一天、缺逐笔分区、身份冲突或无法归属的离线成交都会阻止交易恢复。原票完全成交时可用已核验的全部逐笔确认终态；部分成交仍需券商原票状态。
 
 ```sh
 qrs deployment validate-manifest PATH

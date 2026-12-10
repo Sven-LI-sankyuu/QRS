@@ -114,10 +114,10 @@ Run 的参数属于 `resolved_config.strategy.parameters`。新注册实验只�
 
 | 模块 | 职责与主要入口 |
 |---|---|
-| `strategy/definition`、`strategy/runtime`、`strategy/composition` | 登记策略、推进决策与检查点、按约束合成目标；Donchian 及多因子缓冲组合均可由中性输入驱动 |
+| `strategy/definition`、`strategy/adapters/vnpy`、`strategy/composition` | 登记策略、提供双端共享的原生薄模板、按约束合成目标；历史推进归实验引擎，持续事件与检查点归部署 |
 | `factor/definition`、`factor/library`、`factor/engine`、`factor/evaluation` | 管理公式库、参数和纯计算；单次研究得到的因子值保存在实验内 |
 | `experiment/definition`、`experiment/runs`、`experiment/research` | 冻结研究条件，登记实验与运行索引，执行研究、发布工件并管理冷热恢复 |
-| `experiment/backtest/engines`、`experiment/artifacts` | VN.py 执行原生回测，MT5 接收测试器原件，QRS 用实验自己的模拟账户回放；标准包在入库前核对成交、费用和日终权益 |
+| `experiment/backtest/engines`、`experiment/artifacts` | VN.py 执行原生回测，MT5 接收测试器原件；选定引擎产生唯一撮合事实，标准包在入库前核对成交、费用和日终权益；旧通用回放只保留测试夹具 |
 | `deployment/definition`、`releases`、`runtime`、`controls`、`observation` | 部署登记与业务期间、冻结发布、账户会话、下单授权、已发布事实和健康状态 |
 | `brokers` | 券商账户、委托、风险控制及协议适配；本地模拟账户可由实验或持续部署使用 |
 | `data` | `instruments` 与 `universe` 负责标的和交易日历，`sources` 与 `transport` 负责来源及传输，`assets`、`quality`、`pipelines` 与 `research` 分别负责版本、资格、更新和时点读取 |
@@ -183,7 +183,9 @@ FRED 历史研究使用 `fred_history` 与 `data/sources/fred/fred.py`，官方�
 
 OpenBB 日线复用来源快照生命周期，由 `openbb_daily.py` 核对拆股与分红两份口径、完整交易日历，并确定性生成标准 Bar；`sources/openbb.py` 只放行通过专用审计且显式冻结收盘可用假设的 DatasetRef。因子与 VN.py 回测继续调用同一 `data/assets/store.py`，不直接访问 OpenBB。获取时刻保留为独立血缘，研究审计通过不改变历史发布时间未验证的事实。
 
-`benchmark_library` 是平台维护的独立 Data Source，业务行情 Dataset 与基准 Dataset 分开版本化。基准目录保存稳定 `benchmark_id` 与当前上游指数或可交易代理的映射，基准 revision 保存原始行情、复权收盘价、交易日历例外、质量警告和内容身份。`data/sources/benchmark.py` 沿用已登记来源，通过重叠窗口核对原始行情、公司行动和复权衔接，按各市场时区与日历生成独立增量版本；CLI 可选择最新 passed 父版本，新版本通过完整审计后登记。Query Service 按 Run 日期读取最新版已审计基准 revision，使用复权收盘价生成累计收益率与回撤，并在响应中返回代理代码和 revision；这项查询不会修改 Run 指标或工件。详细合同见 design/BenchmarkLibrary.md。
+比较基准与看盘进入标准 DataFeed；核心基准为 `benchmark.global_core.1d`。目录保存稳定 `benchmark_id`、上游工具和交易日历，来源适配获取原件，`data/pipelines/display_feeds.py` 审阅后发布不可变版本。Query Service 按 Run 日期读取已审计版本，返回收益、回撤、代理代码和 revision，不改写 Run 工件。历史 Dataset 的读取能力与旧维护记录分别保留，新的维护和扩展使用标准源合同，详见 基准设计。
+
+Universe 独立保存候选集合或带有效区间的成员关系，Instrument Mapping 版本化连接供应商 symbol、内部 `instrument_id`、VN.py `vt_symbol` 和 IBKR ConId 或合约描述。跨频动态候选在 Experiment 前由冻结日线生成 Universe revision，再按候选窗口获取分钟线并发布单一派生 Dataset。`CrossFrequencyDatasetRef` 冻结一个派生 revision、跨频合同和要求的质量等级，窄适配器返回经过哈希与行数复核的具名表；静态日线继续使用原有 `DatasetRef`。具体边界见 [标准数据源设计](design/DataFeed.md)。Factor 可以在 Run 内按需计算，也可以发布为派生 Dataset Revision；字段、可用时间、血缘与评价合同统一见 Factor.md。
 
 运行只能通过 Dataset 读取接口获取研究数据，并验证合同要求的 revision、时间范围、字段和 Universe。完整文件哈希与行情质量检查由显式 `data audit` 执行一次并形成质量报告，Experiment 和 Run 读取已通过的报告并核对身份，不在每次运行时重复扫描整个数据集。缺失数据、重复键、异常时区、日历不一致和公司行为处理状态进入质量报告；超过合同允许范围时运行失败。
 

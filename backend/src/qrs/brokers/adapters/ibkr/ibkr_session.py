@@ -136,6 +136,7 @@ class BrokerSession(MarketApi):
         self.history_send_lock = threading.Lock()
         self.verified_orders: dict[int, int] = {}
         self.pending_statuses: dict[tuple[int, int], dict[str, Any]] = {}
+        self.account_fees: dict[str, dict[str, Any]] = {}
         self.execution_owners: dict[str, bool] = {}
         self.pending_fees: dict[str, dict[str, Any]] = {}
         self.connection_lease: Any = None
@@ -475,6 +476,7 @@ class BrokerSession(MarketApi):
                 ],
                 "completed_orders": copy.deepcopy(self.completed_orders),
                 "executions": copy.deepcopy(list(self.executions.values())),
+                "execution_fees": copy.deepcopy(self.account_fees),
             }
 
     def qualify(
@@ -721,8 +723,10 @@ class BrokerSession(MarketApi):
         super().execDetails(self.execution_request, contract, execution)
         if self.failure is not None:
             raise RuntimeError(self.failure)
+        pending = self.pending_fees.pop(identity, None)
+        if pending is not None:
+            self._account_fee(identity, pending)
         if execution.clientId != self.clientid or execution.orderId not in self.owned:
-            self.pending_fees.pop(identity, None)
             return
         reference = getattr(execution, "orderRef", "")
         if reference and reference != self.owned[execution.orderId]:
@@ -750,9 +754,15 @@ class BrokerSession(MarketApi):
                 contract_month=contract.lastTradeDateOrContractMonth,
             )
         self.emit("broker_execution", payload)
-        pending = self.pending_fees.pop(identity, None)
         if pending is not None:
             self.emit("broker_fee", pending)
+
+    def _account_fee(self, identity, payload):
+        """账户归属已核实后保存费用，即使重连时还未恢复原订单的内存归属。"""
+        with self.condition:
+            prior = self.account_fees.setdefault(identity, payload)
+            if prior != payload:
+                raise ValueError("IBKR 同一成交费用发生冲突")
 
     def commissionAndFeesReport(self, report: Any) -> None:
         """费用按已核验成交身份关联，提前到达时暂存，绝不直接跨账户入队。"""
@@ -766,6 +776,8 @@ class BrokerSession(MarketApi):
             "currency": report.currency,
             "commission": finite(report.commissionAndFees),
         }
+        if self.execution_owners.get(identity):
+            self._account_fee(identity, payload)
         execution = self.executions.get(identity)
         if (
             execution is not None

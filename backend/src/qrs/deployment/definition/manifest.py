@@ -85,22 +85,21 @@ class DeploymentManifest(BaseModel):
 
 
 def frozen_manifest(manifest, settings):
-    """把工作区内模拟账本固定为工作区相对引用，外部资源保留原绑定。"""
+    """把工作区内的模拟账本或账户报表目录固定为可迁移的工作区引用。"""
     content = manifest.model_dump(mode="json")
     if not content["risk_limits"]["quote_currency_order_caps"]:
         del content["risk_limits"]["quote_currency_order_caps"]
     if content["native_model_sha256"] is None:
         del content["native_model_sha256"]
     parameters = content["broker"]["parameters"]
-    if (
-        settings.workspace_root
-        and manifest.broker.kind == "paper_sim"
-        and "database" in parameters
-    ):
-        ledger = Path(parameters["database"]).resolve()
-        if ledger.is_relative_to(settings.workspace_root):
-            parameters["database"] = (
-                "workspace:" + ledger.relative_to(settings.workspace_root).as_posix()
+    resource = {"paper_sim": "database", "ibkr": "execution_reports"}.get(
+        manifest.broker.kind
+    )
+    if settings.workspace_root and resource and parameters.get(resource):
+        path = Path(parameters[resource]).resolve()
+        if path.is_relative_to(settings.workspace_root):
+            parameters[resource] = (
+                "workspace:" + path.relative_to(settings.workspace_root).as_posix()
             )
     return content
 
@@ -110,20 +109,23 @@ def load_deployment_manifest(path: Path | str) -> DeploymentManifest:
     path = Path(path).expanduser().resolve()
     raw = read_yaml(path)
     parameters = raw.get("broker", {}).get("parameters", {})
-    database = parameters.get("database")
-    if isinstance(database, str) and database.startswith("workspace:"):
+    resource = {"paper_sim": "database", "ibkr": "execution_reports"}.get(
+        raw.get("broker", {}).get("kind")
+    )
+    location = parameters.get(resource)
+    if isinstance(location, str) and location.startswith("workspace:"):
         from qrs.config import get_settings
 
         root = get_settings().workspace_root
-        relative = Path(database.removeprefix("workspace:"))
+        relative = Path(location.removeprefix("workspace:"))
         if (
             root is None
             or relative.is_absolute()
             or ".." in relative.parts
             or not relative.parts
         ):
-            raise ValueError("冻结模拟账本需要有效的工作区相对路径")
-        parameters["database"] = str(root / relative)
+            raise ValueError("冻结账户资源需要有效的工作区相对路径")
+        parameters[resource] = str(root / relative)
     manifest = DeploymentManifest.model_validate(raw)
     return manifest.model_copy(
         update={"broker": manifest.broker.resolve_paths(path.parent)}

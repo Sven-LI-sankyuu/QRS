@@ -43,6 +43,7 @@
 !backend/src/qrs/brokers/adapters/ibkr/adapter.py
 !backend/src/qrs/brokers/adapters/ibkr/broker.py
 !backend/src/qrs/brokers/adapters/ibkr/connection_profiles.py
+!backend/src/qrs/brokers/adapters/ibkr/execution_history.py
 !backend/src/qrs/brokers/adapters/ibkr/flex_account.py
 !backend/src/qrs/brokers/adapters/ibkr/gateway_login.py
 !backend/src/qrs/brokers/adapters/ibkr/gateway_session.py

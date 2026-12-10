@@ -1,5 +1,6 @@
 """将原生委托交给已取得发送权的账户会话，并把真实回报送入 VN.py 订单管理引擎。"""
 
+from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -26,6 +27,7 @@ class AccountGateway(BaseGateway):
     def connect(self, setting):
         """绑定已验证会话，向原生引擎报告每个已选合约。"""
         self.session = setting["session"]
+        self.store = setting["store"]
         self.tickets = {}
         self.reported = {}
         self.position_symbols = set()
@@ -78,10 +80,19 @@ class AccountGateway(BaseGateway):
             limit_price=Decimal(str(req.price)),
             reduce_only=req.offset == Offset.CLOSE,
         )
+        self.record_submission(request)
         result = self.session.submit_order(request)
         self.tickets[result.order_id] = result
 
         return f"{self.gateway_name}.{result.order_id}"
+
+    def record_submission(self, request):
+        """发送前记下本策略的稳定客户号，使崩溃后的回执仍可认领。"""
+        self.store.append(
+            "vnpy_submission",
+            {"client_id": request.client_order_id},
+            "vnpy-send:" + request.client_order_id,
+        )
 
     def cancel_order(self, req):
         """撤单只接受本策略已知票号，并保留未知撤单的账户锁。"""
@@ -121,12 +132,6 @@ class AccountGateway(BaseGateway):
 
     def refresh(self, since, seen):
         """以持久票号和逐笔成交核对策略归属，重复回执不会重复更新仓位。"""
-        for ticket, prior in self.tickets.items():
-            if prior.state in {"open", "partially_filled"}:
-                self.tickets[ticket] = self.session.broker.order_status(
-                    ticket, prior.request
-                )
-
         until = self.session.clock.now()
         # 券商读取半开区间；Python 时间的下一微秒使已发生在当前时刻的成交可见。
         entries = (
@@ -136,12 +141,13 @@ class AccountGateway(BaseGateway):
             if since <= until
             else ()
         )
+        for ticket, prior in self.tickets.items():
+            if prior.state in {"open", "partially_filled"}:
+                self.tickets[ticket] = self.session.order_status(ticket, prior.request)
+
+        self.filled = defaultdict(Decimal)
         for entry in entries:
-            if (
-                entry.kind != "fill"
-                or entry.order_id not in self.tickets
-                or entry.entry_id in seen
-            ):
+            if entry.kind != "fill" or entry.order_id not in self.tickets:
                 continue
             order = self.order_data(self.tickets[entry.order_id])
             if (
@@ -152,6 +158,9 @@ class AccountGateway(BaseGateway):
                 or (entry.quantity > 0) != (order.direction == Direction.LONG)
             ):
                 raise ValueError("成交回报缺少核验所需的标的、数量或价格")
+            self.filled[entry.order_id] += abs(entry.quantity)
+            if entry.entry_id in seen:
+                continue
             trade = TradeData(
                 symbol=entry.symbol,
                 exchange=order.exchange,

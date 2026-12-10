@@ -7,11 +7,13 @@
 import math
 import queue
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from qrs.brokers.contracts import BrokerQuote, BrokerStatementEntry
 
+from .execution_history import ExecutionHistory, commission
 from .ibkr_session import execution_time
 
 
@@ -22,8 +24,27 @@ class NativeIbkrFacts:
         """报价请求、费用和其他原始事件均保留稳定身份。"""
         self.session, self.adapter = session, adapter
         self.requests, self.fees, self.events = {}, {}, []
-        self.window_start = datetime.now(UTC).replace(
-            hour=0, minute=0, second=0, microsecond=0
+        self.now = lambda: datetime.now(UTC)
+        self.history = None
+
+    def bind_history(self, database, clock):
+        """部署会话把执行账本绑定到已经隔离的实际账户数据库。"""
+        self.now = clock.now
+        self.history = ExecutionHistory(
+            database,
+            self.adapter,
+            self.adapter.execution_reports,
+            self.adapter.report_timezone,
+        )
+
+    def day_start(self, now):
+        """按已配置的账户交易日时区读取当日窗口。"""
+        if not self.adapter.execution_timezone:
+            raise ValueError("IBKR 原生成交需要 execution_timezone 指定账户交易日时区")
+        return (
+            now.astimezone(ZoneInfo(self.adapter.execution_timezone))
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .astimezone(UTC)
         )
 
     def quote(self, symbol):
@@ -110,26 +131,37 @@ class NativeIbkrFacts:
 
     def statements(self, start, end):
         """使用官方成交回报和独立费用；不把费用缺失写成零。"""
-        if start < self.window_start:
+        now = self.now()
+        boundary = self.day_start(now)
+        if end > now + timedelta(microseconds=1):
+            raise ValueError("IBKR 不能认证未来的成交区间")
+        if start < boundary and self.history is None:
             raise ValueError(
-                "原生会话只覆盖当日成交窗口，历史流水须使用官方报表源；"
-                "当前会话须显式冻结 observation.statement_start"
+                "IBKR 原生会话只覆盖当日成交窗口，缺少历史覆盖 "
+                f"[{start.isoformat()}, {min(end, boundary).isoformat()})"
             )
         self._drain()
-        snapshot = self.session.snapshot()
+        snapshot = self.session.snapshot() if end > boundary else {"executions": []}
         self._drain()
+        if self.day_start(self.now()) != boundary:
+            raise ValueError("IBKR 查询跨过交易日边界，请按新窗口重新核对")
+        for identity, fee in snapshot.get("execution_fees", {}).items():
+            if self.fees.setdefault(identity, fee) != fee:
+                raise ValueError("IBKR 同一成交费用发生冲突")
         result = []
         for raw in snapshot["executions"]:
             at = execution_time(raw["broker_time"])
-            if not start <= at < end:
+            if not max(start, boundary) <= at < end:
                 continue
             if raw["contract"]["secType"] != "STK":
                 raise ValueError("当前标准 IBKR 成交流只开放已验证的股票现金规则")
             quantity, price = Decimal(str(raw["quantity"])), Decimal(str(raw["price"]))
+            if quantity <= 0 or price <= 0 or not raw["exec_id"]:
+                raise ValueError("IBKR 成交数量、价格或执行身份无效")
             sign = {"BOT": 1, "SLD": -1}[raw["side"]]
             identity = raw["exec_id"]
             reference = (
-                self.session.owned.get(raw["order_id"])
+                raw.get("order_ref") or self.session.owned.get(raw["order_id"])
                 if raw["client_id"] == self.adapter.config.client_id
                 else None
             )
@@ -154,19 +186,14 @@ class NativeIbkrFacts:
             if fee is not None:
                 amount = Decimal(str(fee["commission"]))
                 result.append(
-                    BrokerStatementEntry(
-                        entry_id="ibkr-fee:" + identity,
-                        occurred_at=at,
-                        kind="fee",
-                        currency=fee["currency"],
-                        cash_amount=-amount,
-                        commission=amount,
-                        source="ibkr_gateway_commission",
-                        linked_entry_id="ibkr-execution:" + identity,
-                        client_order_id=reference,
-                        order_id=f"{raw['client_id']}:{raw['order_id']}",
+                    commission(
+                        result[-1], amount, fee["currency"], "ibkr_gateway_commission"
                     )
                 )
+        if self.history is not None:
+            return self.history.read(
+                start, end, boundary, result, self.now(), self.fees
+            )
         return result
 
     def close(self):

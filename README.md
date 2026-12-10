@@ -13,13 +13,15 @@
 </p>
 
 ---
-**QRS**（*Quant Research System*，量化研究系统）是一套 Agent 原生的量化研究平台，用于与你的 coding agent 合作开发、验证和运行量化策略。
+**QRS**（*Quant Research System*，量化研究系统）是一套以 **VN.py（VeighNa）为主交易框架**的 Agent 原生量化研究平台，用于与你的 coding agent 合作开发、验证和运行量化策略。
 
 使用 QRS 时，人类不需要学习命令语法或后台表单操作。仓库已经为 coding agent 准备了完整的操作手册、数据校验规则和技能约束；日常只需要在对话里告诉 agent 想研究什么，心里对平台的功能边界、数据流向和运行状态有个大致概念，跑完后打开轻量只读网页复盘图表和明细即可。
 
 初次体验策略回测和因子检验不需要券商账号或付费数据源，用公开免费日线行情（如 Yahoo 数据）即可跑通；接入分钟线、完整美股证券主档或模拟盘、实盘时，再按需配置 Alpaca、Massive、IBKR（盈透证券）等账号，或导入 MT5（MetaTrader 5）回测结果。
 
-引擎选型以 **VN.py 为主回测与实盘引擎**，交易策略研究默认复用其一体化能力；MT5 原生语言与测试器等场景允许绕过 VN.py，具体可执行能力以已验收路径为准。用户专属定制放在工作区 `extensions/`，由自己的 Git 管理，默认不推送平台主仓库；历史实现优先原样归档，需要时按现行框架重新适配。长期边界见 [核心原则](docs/Principle.md)。
+交易策略研究默认复用 VN.py 的策略模板、回测与实时引擎、事件和订单管理。QRS 在此基础上提供工作区、数据池、实验冻结、部署权限、账户事实和统一网页。MT5 原生语言与测试器等场景允许使用自身运行路线，具体可执行能力以已验收路径为准；纯因子统计独立选择计算后端。用户专属定制放在工作区 `extensions/`，由自己的 Git 管理，默认不推送平台主仓库；历史实现优先原样归档，需要时按现行框架重新适配。长期边界见 [核心原则](docs/Principle.md)。
+
+感谢 **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** 的维护者与贡献者，及其策略、交易接口等生态项目。QRS 的主交易路线建立在这些开源成果之上，并优先复用其原生能力；完整来源、复用范围与许可告知见 [第三方项目致谢](THIRD_PARTY_NOTICES.md)。
 
 ## 公开核心发行与离线体验
 
@@ -33,7 +35,7 @@
 git clone https://github.com/Sven-LI-sankyuu/QRS.git
 cd QRS
 uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python ./backend
+uv pip install --python .venv/bin/python './backend[vnpy]'
 .venv/bin/qrs init --dir workspace --with-demo
 export QRS_WORKSPACE="$PWD/workspace"
 .venv/bin/python examples/classic_channel/run.py ./classic-workspace
@@ -146,9 +148,11 @@ flowchart LR
 | **Experiment（实验）** | 冻结代码版本、数据版本、区间、固定参数与成本的研究合同 | `/experiments?mode=backtest` · `/experiments?mode=research` |
 | **Deployment（部署）** | 策略绑定到具体模拟盘或实盘账户的持续运行记录，通过冻结 Release 独立演进 | `/deployments?env=paper` · `/deployments?env=live` |
 
-回测引擎通过统一适配层平权接入（默认内置 VN.py，期货与差价合约推荐 MT5，其余引擎可按规范回测包入库）；研究与交易写入由命令行控制面完成，网页端允许按原冻结合同恢复已归档的回测明细，以及在本地工作区保存涨跌配色偏好；公网读者的配色切换只保存在个人浏览器。
+交易策略默认选择 VN.py；已有 MT5 原生程序或明确引擎需求时选择对应路线，各路线按相同标准验账。研究与交易写入由命令行控制面完成，网页端允许按原冻结合同恢复已归档的回测明细，以及在本地工作区保存涨跌配色偏好；公网读者的配色切换只保存在个人浏览器。
 
 ## 文档入口
+
+Agent 从 `.agents/skills/` 按任务选择 Skill；仓库提供 `AGENTS.md` 时先遵循其任务分流与架构边界。长期合同集中在原则和专题设计中。平台贡献先核对所用版本的 VN.py 能力，新增机制说明具体缺口。各领域只读取相关文档，当前能力用源码、CLI 和实际输出核验。
 
 | 文档位置 | 面向读者 | 内容 |
 |---|---|---|

@@ -14,6 +14,7 @@ class WorkingInstructions:
             for k, v in saved.get("intents", {}).items()
         }
         self.done = dict(saved.get("done", {}))
+        self.retired = set(saved.get("retired", ()))
         self.current = dict(saved.get("current", {}))
 
     def snapshot(self):
@@ -21,6 +22,7 @@ class WorkingInstructions:
         return {
             "intents": {k: v.model_dump(mode="json") for k, v in self.intents.items()},
             "done": self.done.copy(),
+            "retired": sorted(self.retired),
             "current": self.current.copy(),
         }
 
@@ -50,10 +52,28 @@ class WorkingInstructions:
                     raise ValueError("到期委托终态尚未核实")
                 tickets[ticket] = result
 
-    def advance(self, session, tickets, symbols):
+    def stop_pending(self):
+        """永久撤下尚未发送的普通动作，只保留建立或调整减仓止损的指令。"""
+        protection = []
+        for key, intent in self.intents.items():
+            if key in self.done or key in self.retired:
+                continue
+            if (
+                intent.reduce_only
+                and intent.order_type == "stop"
+                and intent.action in {"submit", "replace"}
+            ):
+                protection.append(intent)
+            else:
+                self.retired.add(key)
+        return protection
+
+    def advance(self, session, tickets, symbols, *, stopping=False, before_submit=None):
         """按最新事实推进生效的动作，同票修改的控制权在成功回执后转移。"""
+        if stopping:
+            self.stop_pending()
         for key, intent in list(self.intents.items()):
-            if key in self.done:
+            if key in self.done or key in self.retired:
                 continue
             now = session.clock.now()
             if intent.symbol not in symbols:
@@ -116,7 +136,11 @@ class WorkingInstructions:
                         request = request.model_copy(
                             update={"replaces_order_id": target}
                         )
-                    result = session.submit_order(request)
+                    if before_submit is not None:
+                        before_submit(request)
+                    result = session.submit_order(
+                        request, allow_halted_reduction=stopping
+                    )
                     if target and result.order_id != target:
                         raise ValueError("同票修改返回不同票号，须核对账户")
             tickets[result.order_id] = result

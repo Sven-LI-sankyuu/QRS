@@ -5,6 +5,8 @@ description: QRS 持续模拟与实盘部署规程：管理 Deployment、Release
 
 # QRS 部署与运行运维合规规程
 
+先确认工作区、账户环境、现行发布和已有交易授权，再按 [BrokerDeployment.md](../../../docs/design/BrokerDeployment.md) 核对发送权与恢复条件。策略或引擎接入读 [StrategyCoreParity.md](../../../docs/design/StrategyCoreParity.md)，流水与收益核对读 AccountStatements.md。VN.py 是主交易框架；其原生事件和订单管理与 QRS 的持久账户控制共同构成部署路径，原生引擎启动成功只证明装配完成。
+
 本技能属于 **`qrs-*` 平台合规层**，负责统一约束模拟交易（`paper`）与实盘交易（`live`）的部署发版、资金安全闸门、进程运维、券商对账与告警排查（严格执行）。开展研究与回测遵循 `$qrs-workflow`；修改平台核心代码、接口或前端页面须获得明确授权并遵循 `$qrs-development`。
 
 Deployment 管理持续运行，历史回测归 Experiment；本地模拟与券商 paper 账户均可用于持续部署，其事实来源分别为模拟模型与外部回报。用户专属输入和钩子随工作区插件或 Release 管理，通用调度和状态归部署领域，账户与订单接入归 `brokers/`。具体目录分层与归档规则遵循 `$qrs-development`；执行前核对当前 CLI 和实际服务配置，不恢复旧 `trading/` 运行器或临时脚本链路。
@@ -29,6 +31,10 @@ MT5 原生发布先用 `qrs strategy register-mt5 REGISTRATION INSTALLATION` 在
 MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生仓位模式及整账户敞口。按实际合约乘数和直接外汇对计算最小一手或最小分数手的基币名义金额，保存新鲜报价与适用时钟区间。将模型摘要写入发布清单，分别验收真实账户观察与自然开平仓。
 
 首次可能下单前，按 [StrategyCoreParity.md](../../../docs/design/StrategyCoreParity.md) 核验策略、所选引擎和券商的必要能力组合，覆盖入场之后的保护、撤改、终态查询和恢复需求。缺少必需能力时保持零新增订单；只读观察按自身需要核验。具体业务规则留在工作区，公共能力核验由平台承担。
+
+停止和恢复按金融事实验收：停止时核对普通挂单、晚到成交与剩余仓位保护，跨日恢复时核对券商查询覆盖区间和本地已保存事实。线程退出、停单标记和空订单列表各自只说明一部分状态；未完成核对继续记录缺口，不能通过把历史查询起点推进到今天来丢弃尚未核对的成交或费用。真实模拟账户的自然交易及恢复单独验收，离线案例通过不扩大现有交易授权。
+
+原生部署退出后核对 `vnpy_shutdown`，正式停机应为 `verified` 且账户保持 `halted`。若为 `pending`，先核对原票以及归属成交，再按原发布恢复收尾。IBKR 跨日交接还要检查账户交易日时区、同账户 Flex 报表时区与逐笔覆盖区间，具体配置见 [BrokerDeployment.md](../../../docs/design/BrokerDeployment.md)。
 
 ## 二、最简进程拓扑与运维操作（`qrs ops`）
 
@@ -69,4 +75,4 @@ qrs notifications list
 qrs notifications ack DELIVERY_ID
 ```
 
-详细架构与运行合同见 `docs/Principle.md`、`docs/design/RuntimeOps.md`、`docs/design/IBKRTrading.md`、`docs/design/AccountStatements.md` 与 `docs/design/Notifications.md`。
+详细架构与运行合同见 `docs/Principle.md`、`docs/design/RuntimeOps.md`、`docs/design/BrokerDeployment.md`、`docs/design/AccountStatements.md` 与 `docs/design/Notifications.md`。

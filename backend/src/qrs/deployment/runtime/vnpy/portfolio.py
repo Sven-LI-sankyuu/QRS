@@ -1,6 +1,9 @@
 """装配一个冻结的原生组合模板。引擎管理回调和活动委托，账户会话管理发送与核对。"""
 
+import time
+from collections import defaultdict
 from concurrent.futures import Future
+from decimal import Decimal
 from pathlib import Path
 
 from vnpy.event import Event, EventEngine
@@ -34,6 +37,7 @@ class PortfolioEvents(EventEngine):
                 raise self.error
             future.set_result(function(*args))
         except BaseException as exc:
+            self.error = exc
             future.set_exception(exc)
 
     def _process(self, event):
@@ -109,15 +113,34 @@ class NativePortfolio:
             raise ValueError("券商尚未实现策略必需的同票修改")
         self.session, self.store = session, store
         self.runtime_identity = runtime_identity
+        self.closed = False
+        self.stopping = (store.latest_payload("vnpy_shutdown") or {}).get("state") in {
+            "pending",
+            "running",
+        }
         self.events = PortfolioEvents()
         self.main = MainEngine(self.events)
         try:
             self.gateway = self.main.add_gateway(AccountGateway)
-            self.gateway.connect({"session": session})
+            self.gateway.connect({"session": session, "store": store})
             self.engine = self.main.add_engine(FrozenPortfolioEngine)
             # 先恢复订单管理器缓存，随后才注册策略回调，避免再次投递旧终态。
             old = store.latest_payload("vnpy_checkpoint") or {}
             self.gateway.restore(old.get("tickets", {}))
+            self.engine.working = WorkingInstructions(old.get("instructions", {}))
+            known = self.engine.working.done.keys() | {
+                r.request.client_order_id for r in self.gateway.tickets.values()
+            }
+            for event in store.iter_kind_events({"vnpy_submission"}):
+                client = event.payload["client_id"]
+                if client in known:
+                    continue
+                receipt = session.recorded_submission(client)
+                if receipt:
+                    self.gateway.tickets[receipt.order_id] = receipt
+                    if client in self.engine.working.intents:
+                        self.engine.working.done[client] = receipt.order_id
+                        self.engine.working.current[receipt.order_id] = client
             for receipt in self.gateway.tickets.values():
                 self.gateway.on_order(self.gateway.order_data(receipt))
             self.events.call(lambda: None)
@@ -137,7 +160,6 @@ class NativePortfolio:
             ):
                 raise ValueError("原生检查点需要显式交接")
             self.seen = set(old.get("fills", ()))
-            self.engine.working = WorkingInstructions(old.get("instructions", {}))
             self.engine.strategy_data[self.name] = old.get("variables", {})
             self.events.call(
                 self.engine.add_strategy,
@@ -157,8 +179,12 @@ class NativePortfolio:
                 self.strategy.rule.restore_inputs(
                     e.payload for e in store.iter_kind_events({"strategy_input"})
                 )
+            store.append(
+                "vnpy_shutdown", {"state": "pending" if self.stopping else "running"}
+            )
             self.refresh()
-            self.events.call(self.engine.start_strategy, self.name)
+            if not self.stopping:
+                self.events.call(self.engine.start_strategy, self.name)
             self.last_bar = old.get("last_bar")
         except BaseException:
             self.main.close()
@@ -175,11 +201,21 @@ class NativePortfolio:
         )
         self.events.call(lambda: None)
 
-    def advance(self):
+    def advance(self, *, stopping=False):
         """给已生效动作绑定原生回报路由，并以权威流水驱动后继保护。"""
-        self.engine.working.expire(self.session, self.gateway.tickets)
+        if not stopping:
+            self.engine.working.expire(self.session, self.gateway.tickets)
+        if any(
+            k not in self.engine.working.done and k not in self.engine.working.retired
+            for k in self.engine.working.intents
+        ):
+            self.checkpoint()
         for result in self.engine.working.advance(
-            self.session, self.gateway.tickets, self.gateway.symbols
+            self.session,
+            self.gateway.tickets,
+            self.gateway.symbols,
+            stopping=stopping,
+            before_submit=self.gateway.record_submission,
         ):
             vt_id = self.gateway.order_data(result).vt_orderid
             self.engine.orderid_strategy_map[vt_id] = self.strategy
@@ -189,6 +225,8 @@ class NativePortfolio:
 
     def process(self, event):
         """将同一时点的已知完整行情交给模板，关闭单根行情的发送身份后核对成交。"""
+        if self.stopping or self.closed:
+            raise PermissionError("原生会话已停止接收策略输入")
         self.refresh()
         self.advance()
         decision = event.decision
@@ -256,6 +294,10 @@ class NativePortfolio:
                 self.gateway.event_id = None
             self.last_bar = at.timestamp()
             self.refresh()
+        self.checkpoint()
+
+    def checkpoint(self):
+        """一起保存已消费成交、原票、待执行动作与回调产生的策略状态。"""
         variables = self.strategy.get_variables()
         for key in ("inited", "trading"):
             variables.pop(key)
@@ -276,10 +318,116 @@ class NativePortfolio:
             },
         )
 
-    def close(self):
-        """停止接收新输入，保留已登记委托及保护，等待账户所有者下次核对。"""
-        try:
-            self.strategy.trading = False
-            self.events.call(self.strategy.on_stop)
-        finally:
+    def release_resources(self, *, interrupted=False):
+        """释放当前进程的事件线程，有限输入批次可从原检查点接续。"""
+        if not self.closed:
+            if interrupted:
+                self.stopping = True
+                self.store.append(
+                    "vnpy_shutdown",
+                    {"state": "pending", "error": "sender_not_acquired"},
+                )
+            self.closed = True
             self.main.close()
+            if not self.stopping:
+                self.store.append("vnpy_shutdown", {"state": "detached"})
+
+    def _cancel_ordinary(self):
+        """先按原票查询，撤销本策略的普通在途单；每次只发送一次撤单。"""
+        for ticket, prior in list(self.gateway.tickets.items()):
+            request = prior.request
+            if prior.state not in {"open", "partially_filled"} or (
+                request.reduce_only and request.order_type == "stop"
+            ):
+                continue
+            current = self.session.order_status(ticket, request)
+            if current.state in {"open", "partially_filled"}:
+                try:
+                    self.session.cancel_order(ticket)
+                except ValueError:
+                    # 在两次查询之间全部成交时，券商已没有可撤余量。
+                    if self.session.order_status(ticket, request).state != "filled":
+                        raise
+
+    def _protected(self):
+        """核对已归属逐笔数量、每张普通票终态与策略已声明保护的标的。"""
+        covered = defaultdict(Decimal)
+        symbols = {
+            i.symbol
+            for i in self.engine.working.intents.values()
+            if i.reduce_only and i.order_type == "stop" and i.action != "cancel"
+        }
+        for ticket, receipt in self.gateway.tickets.items():
+            if receipt.filled_quantity != self.gateway.filled[ticket]:
+                return False
+            if receipt.state in {"open", "partially_filled"}:
+                request = receipt.request
+                if not (request.reduce_only and request.order_type == "stop"):
+                    return False
+                symbols.add(request.symbol)
+                left = request.quantity - receipt.filled_quantity
+                if left <= 0 or (request.side == "sell") != (
+                    self.strategy.get_pos(request.symbol + ".SMART") > 0
+                ):
+                    return False
+                covered[request.symbol] += left if request.side == "sell" else -left
+        positions = {p.symbol: p.quantity for p in self.session.broker.positions()}
+        for symbol in symbols:
+            owned = Decimal(str(self.strategy.get_pos(symbol + ".SMART")))
+            account = positions.get(symbol, Decimal(0))
+            if covered[symbol] != owned or (
+                owned and (account * owned <= 0 or abs(account) < abs(owned))
+            ):
+                return False
+        return True
+
+    def close(self, *, timeout=10, wait=time.sleep):
+        """正式停机先持久停单，核对撤单和晚到成交，只允许原策略补足减仓保护。"""
+        if self.closed:
+            return
+        self.stopping = True
+        self.strategy.trading = False
+        try:
+            self.store.append("vnpy_shutdown", {"state": "pending"})
+            self.session.kill_switch.halt("strategy_session_stopping")
+            if (
+                self.session.registry.control(self.session.manifest.deployment_id)[
+                    "state"
+                ]
+                == "active"
+            ):
+                self.session.registry.transition(
+                    self.session.manifest.deployment_id,
+                    "paused",
+                    "原生会话停止，核对挂单与保护",
+                )
+            self.engine.working.stop_pending()
+            # 只有成功投递的回报和变量才可一起进入检查点。
+            if self.events.error is None:
+                self.checkpoint()
+            self._cancel_ordinary()
+            self.events.call(self.strategy.on_stop)
+            deadline = time.monotonic() + timeout
+            while True:
+                self.refresh()
+                self.engine.working.stop_pending()
+                self.checkpoint()
+                self.advance(stopping=True)
+                pending = self.engine.working.stop_pending()
+                self.checkpoint()
+                self.session.require_known_outcomes()
+                if not pending and self._protected():
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        "停止未核实，请核对普通挂单终态、逐笔成交与减仓保护"
+                    )
+                wait(0.05)
+            self.store.append("vnpy_shutdown", {"state": "verified"})
+        except BaseException as exc:
+            self.store.append(
+                "vnpy_shutdown", {"state": "pending", "error": type(exc).__name__}
+            )
+            raise
+        finally:
+            self.release_resources()
