@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from qrs.brokers.adapters.ibkr.ibkr_statements import target_date
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployment
-from qrs.deployment.observation.statement_sync import sync_path, target_date
+from qrs.deployment.observation.statement_sync import sync_path
 from qrs.io import read_json
 
 
@@ -19,6 +20,7 @@ def sync_status(
     if not path.exists():
         return dict(extension=None, issues=[], warnings=[])
     state = read_json(path)
+    disabled = state.get("enabled") is False
     root = settings.storage_root / "trading_statements"
     heartbeat = (
         read_json(root / "maintenance.json")
@@ -39,12 +41,14 @@ def sync_status(
         "waiting_observer": "等待发布",
         "retry_wait": "等待重试",
         "blocked": "更新失败",
+        "disabled": "已关闭",
+        "ready": "等待更新",
     }
     through = state.get("report_through")
     lagging = through is None or through < target_date(now).isoformat()
     issues, warnings = [], []
     failed = state.get("status") in {"blocked", "retry_wait"}
-    if failed or not fresh or lagging:
+    if not disabled and (failed or not fresh or lagging):
         message = (
             "账户报表自动更新调度心跳缺失或过期"
             if not fresh
@@ -69,13 +73,18 @@ def sync_status(
             dict(label="报表截至", value=through),
             dict(
                 label="更新状态",
-                value=labels.get(state.get("status"), state.get("status"))
+                value="已关闭"
+                if disabled
+                else labels.get(state.get("status"), state.get("status"))
                 if fresh
                 else "自动更新未运行",
             ),
             dict(label="最近抓取", value=state.get("last_download_at")),
             dict(label="最近发布", value=state.get("last_success_at")),
-            dict(label="下次更新", value=state.get("next_attempt_at")),
+            dict(
+                label="下次更新",
+                value=None if disabled else state.get("next_attempt_at"),
+            ),
         ],
     )
     return dict(extension=extension, issues=issues, warnings=warnings)

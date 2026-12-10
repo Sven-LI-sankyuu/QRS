@@ -24,6 +24,7 @@ from qrs.io import sha256_file
 from qrs.storage.atomic import atomic_json
 
 from .observation_history import append_history
+from .statement_sources import observe_statement_sources
 
 
 def account_database(settings, instance):
@@ -73,9 +74,14 @@ def publish_broker_observation(settings, deployment_id):
                 ).fetchone()[0]
             )
             missing_fees = db.execute(
-                "SELECT COUNT(*) FROM broker_statement_entries "
-                "WHERE json_extract(body,'$.kind')='fill' "
-                "AND json_extract(body,'$.commission') IS NULL"
+                "SELECT COUNT(*) FROM broker_statement_entries AS fills "
+                "WHERE json_extract(fills.body,'$.kind')='fill' "
+                "AND json_extract(fills.body,'$.commission') IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM broker_statement_entries AS fees "
+                "WHERE json_extract(fees.body,'$.kind')='fee' "
+                "AND json_extract(fees.body,'$.commission') IS NOT NULL "
+                "AND json_extract(fees.body,'$.linked_entry_id')="
+                "json_extract(fills.body,'$.entry_id'))"
             ).fetchone()[0]
         incoming = {}
 
@@ -86,16 +92,22 @@ def publish_broker_observation(settings, deployment_id):
                 instance.end_exclusive and moment >= instance.end_exclusive
             ):
                 return
-            digest = hashlib.sha256(
-                json.dumps(row, sort_keys=True).encode()
-            ).hexdigest()
+            digest = (
+                row["source_digest"]
+                if source == "account-snapshot"
+                else hashlib.sha256(
+                    json.dumps(row, sort_keys=True).encode()
+                ).hexdigest()
+            )
             row = {
                 **row,
                 "source_sequence": sequence,
                 "source_digest": digest,
                 "source_run_id": source,
                 "recorded_at": row.get("recorded_at", row["at"]),
-                "observed_at": row.get("observed_at", row["at"]),
+                "observed_at": row.get(
+                    "observed_at", row.get("recorded_at", row["at"])
+                ),
                 "deployment_id": deployment_id,
                 "row_key": f"{source}:{sequence}:{row['kind']}:{digest}",
             }
@@ -111,7 +123,10 @@ def publish_broker_observation(settings, deployment_id):
                 equity=float(fact["equity"]),
                 cash=float(fact["cash"]),
                 available_funds=float(fact["available_funds"]),
-                cash_by_currency={fact["currency"]: float(fact["cash"])},
+                cash_by_currency={
+                    currency: float(amount)
+                    for currency, amount in (fact.get("cash_by_currency") or {}).items()
+                },
                 currency=fact["currency"],
                 as_of=fact["observed_at"],
                 positions_complete=raw["positions_complete"],
@@ -131,13 +146,16 @@ def publish_broker_observation(settings, deployment_id):
                 "broker-observations",
                 sequence,
             )
-            latest = dict(
-                account=account,
-                positions=positions,
-                as_of=account["as_of"],
-                orders=raw["open_orders"],
-                release_id=raw["release_id"],
-            )
+            if latest is None or datetime.fromisoformat(
+                account["as_of"]
+            ) >= datetime.fromisoformat(latest["as_of"]):
+                latest = dict(
+                    account=account,
+                    positions=positions,
+                    as_of=account["as_of"],
+                    orders=raw["open_orders"],
+                    release_id=raw["release_id"],
+                )
             state["snapshots"] = sequence
         for sequence, body, recorded_at in statements:
             row = json.loads(body)
@@ -188,6 +206,19 @@ def publish_broker_observation(settings, deployment_id):
                         "broker-statements",
                         sequence,
                     )
+            elif row["kind"] == "fee" and row.get("linked_entry_id"):
+                if row["commission"] is None:
+                    raise ValueError("关联成交的费用缺少实际数额")
+                collect(
+                    dict(
+                        **common,
+                        kind="fee",
+                        exec_id=row["linked_entry_id"],
+                        commission=float(row["commission"]),
+                    ),
+                    "broker-statements",
+                    sequence,
+                )
             else:
                 collect(
                     dict(
@@ -203,6 +234,9 @@ def publish_broker_observation(settings, deployment_id):
             state["statements"] = sequence
         if latest is None:
             raise ValueError("标准券商尚无账户观察")
+        official = observe_statement_sources(settings, instance, state)
+        for row in official["rows"]:
+            collect(row, "account-snapshot", 0)
         for partition, rows in incoming.items():
             append_history(directory / "history" / f"{partition}.parquet", rows)
         generated = datetime.now(UTC).isoformat()
@@ -255,12 +289,12 @@ def publish_broker_observation(settings, deployment_id):
                 "broker-observations": {"sequence": state["snapshots"], "digest": None},
                 "broker-statements": {"sequence": state["statements"], "digest": None},
             },
-            snapshot_digests=[],
+            snapshot_digests=official["digests"],
             execution_view=view.model_dump(mode="json"),
             orders=[],
             manual_estimate_source=None,
             execution_handoff=None,
-            statement_sources=[],
+            statement_sources=official["sources"],
             content_clock=session_clock(
                 datetime.now(UTC), instance.calendar, instance.timezone
             ),
@@ -277,7 +311,10 @@ def publish_broker_observation(settings, deployment_id):
                 for row in rows
                 if row["kind"] == "snapshot"
             ],
-            instance.model_dump(mode="json"),
+            dict(
+                instance=instance.model_dump(mode="json"),
+                statement_sources=official["sources"],
+            ),
             datetime.fromisoformat(generated),
             lambda: history._unique_snapshots(deployment_id, published),
         )

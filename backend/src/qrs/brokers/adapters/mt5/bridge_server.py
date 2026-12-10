@@ -5,10 +5,12 @@
 """
 
 import argparse
+import hashlib
 import hmac
 import json
+import logging
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -38,6 +40,7 @@ class BridgeBackend:
         arm_file=None,
         environment="paper",
         allow_live=False,
+        server_clock=None,
     ):
         """必须显式绑定账户及正整数魔术号。"""
         if type(magic) is not int or magic <= 0 or type(login) is not int or login <= 0:
@@ -52,6 +55,51 @@ class BridgeBackend:
         ):
             raise ValueError("invalid_or_unauthorized_environment")
         self.environment = environment
+        self.clock_window = None
+        if server_clock is not None:
+            if set(server_clock) != {"offset_seconds", "valid_from", "valid_until"}:
+                raise ValueError("invalid_server_clock")
+            start, end = (
+                datetime.fromisoformat(server_clock[k])
+                for k in ("valid_from", "valid_until")
+            )
+            seconds = server_clock["offset_seconds"]
+            if (
+                start.utcoffset() is None
+                or end.utcoffset() is None
+                or start >= end
+                or type(seconds) is not int
+                or abs(seconds) > 50400
+            ):
+                raise ValueError("invalid_server_clock")
+            self.clock_window = (start, end, timedelta(seconds=seconds))
+
+    def clock_offset(self, at):
+        """只在发布核验的 UTC 区间内使用服务器钟面偏移。"""
+        if self.clock_window is None:
+            return timedelta(0)
+        start, end, offset = self.clock_window
+        if not start <= at < end:
+            raise ValueError("unverified_server_clock_interval")
+        return offset
+
+    def utc_record(self, row):
+        """保留协议原始时间戳，统一按 UTC 返回有值的毫秒字段。"""
+        if self.clock_window is None:
+            return row
+        row = row.copy()
+        for field in ("time_msc", "time_setup_msc", "time_done_msc"):
+            if not row.get(field):
+                continue
+            raw = row[field]
+            utc = datetime.fromtimestamp(raw / 1000, UTC) - self.clock_window[2]
+            offset = self.clock_offset(utc)
+            row["server_" + field] = raw
+            row[field] = raw - int(offset.total_seconds()) * 1000
+            seconds = field.removesuffix("_msc")
+            if seconds in row:
+                row[seconds] = row[field] // 1000
+        return row
 
     def call(self, name, *args, **kwargs):
         """官方 None 表示错误，空元组表示已核验的空结果。"""
@@ -90,7 +138,15 @@ class BridgeBackend:
         """限定端点及参数集合，所有读写首先校验账户。"""
         account = self.account()
         if (
-            path in {"/health", "/account", "/terminal_info", "/positions", "/orders"}
+            path
+            in {
+                "/health",
+                "/account",
+                "/terminal_info",
+                "/positions",
+                "/orders",
+                "/risk/inventory",
+            }
             and args
         ):
             raise ValueError("unexpected_query_parameters")
@@ -108,10 +164,43 @@ class BridgeBackend:
                 raise ValueError("symbol_required")
             if not self.mt5.symbol_select(args["symbol"], True):
                 raise ValueError("symbol_unavailable")
-            return self.call(
-                "symbol_info" if path == "/symbol_info" else "symbol_info_tick",
+            if path == "/symbol_info":
+                return self.call("symbol_info", args["symbol"])
+            return self.utc_record(self.call("symbol_info_tick", args["symbol"]))
+        if path == "/margin":
+            if set(args) != {"symbol", "side", "quantity", "price"} or args[
+                "side"
+            ] not in {"buy", "sell"}:
+                raise ValueError("invalid_margin_request")
+            volume, price = (Decimal(str(args[k])) for k in ("quantity", "price"))
+            if any(not v.is_finite() or v <= 0 for v in (volume, price)):
+                raise ValueError("invalid_margin_request")
+            amount = self.call(
+                "order_calc_margin",
+                0 if args["side"] == "buy" else 1,
                 args["symbol"],
+                float(volume),
+                float(price),
             )
+            if not Decimal(str(amount)).is_finite() or amount <= 0:
+                raise ValueError("unverified_margin_requirement")
+            return {"amount": str(amount), "currency": account["currency"]}
+        if path == "/risk/inventory":
+            positions = self.owned_positions()
+            all_positions = self.call("positions_get")
+            orders = self.call("orders_get")
+            if {p["ticket"] for p in positions} != {
+                p["ticket"] for p in all_positions
+            } or any(row["magic"] != self.magic for row in (*all_positions, *orders)):
+                raise ValueError("account_has_unmanaged_exposure")
+            sides = {}
+            for position in all_positions:
+                if (
+                    sides.setdefault(position["symbol"], position["type"])
+                    != position["type"]
+                ):
+                    raise ValueError("opposing_hedges_require_gross_ticket_valuation")
+            return {"positions": all_positions, "orders": orders}
         if path == "/positions":
             return self.owned_positions()
         if path == "/orders":
@@ -126,12 +215,12 @@ class BridgeBackend:
                 raise ValueError("invalid_history_interval")
             rows = self.call(
                 "history_deals_get" if path.endswith("deals") else "history_orders_get",
-                start,
-                end,
+                start + self.clock_offset(start),
+                end + self.clock_offset(end - timedelta(microseconds=1)),
             )
             return [
                 r
-                for r in rows
+                for r in map(self.utc_record, rows)
                 if start.timestamp()
                 <= r.get("time_msc", r.get("time_setup_msc", 0)) / 1000
                 < end.timestamp()
@@ -147,16 +236,66 @@ class BridgeBackend:
         if path == "/order/cancel":
             if set(args) != {"order_id"} or type(args["order_id"]) is not int:
                 raise ValueError("invalid_cancel_request")
+            self.authorize_write()
             rows = self.call("orders_get", ticket=args["order_id"])
             if len(rows) != 1 or rows[0]["magic"] != self.magic:
                 raise PermissionError("order_not_owned")
-            return self.call(
-                "order_send",
+            return self.native_write(
                 {"action": 8, "order": args["order_id"], "magic": self.magic},
             )
         if path == "/order/send":
             return self.send(args)
         raise KeyError("unknown_endpoint")
+
+    def authorize_write(self):
+        """只读桥接拒绝全部写入，交易桥接重验当前账户和终端人工开关。"""
+        if not self.allow_orders:
+            raise PermissionError("observation_only")
+        if self.arm_file:
+            if not Path(self.arm_file).is_file():
+                raise PermissionError("human_arm_required")
+            arm = json.loads(Path(self.arm_file).read_text())
+            if arm != {
+                "login": self.login,
+                "magic": self.magic,
+                "allow_order_submission": True,
+            }:
+                raise PermissionError("human_arm_required")
+        terminal = self.call("terminal_info")
+        account = self.account()
+        if (
+            not terminal["trade_allowed"]
+            or terminal["tradeapi_disabled"]
+            or not account["trade_allowed"]
+            or not account["trade_expert"]
+        ):
+            raise PermissionError("terminal_trading_disabled")
+
+    def native_write(self, request):
+        """同步记录调用边界及官方回执，从专属桥接日志核对未知提交。"""
+        identity = str(request.get("comment") or request["order"])
+        digest = hashlib.sha256(identity.encode()).hexdigest()
+        logger = logging.getLogger("qrs.mt5")
+        logger.warning(
+            "order_send begin id_sha256=%s action=%s", digest, request["action"]
+        )
+        result = self.mt5.order_send(request)
+        if result is None:
+            logger.error(
+                "order_send unknown id_sha256=%s sdk_code=%s",
+                digest,
+                self.mt5.last_error()[0],
+            )
+            raise RuntimeError("mt5_order_send_failed")
+        row = plain(result)
+        logger.warning(
+            "order_send result id_sha256=%s retcode=%s order=%s deal=%s",
+            digest,
+            row["retcode"],
+            row.get("order"),
+            row.get("deal"),
+        )
+        return row
 
     def send(self, request):
         """重查实时交易规格与归属，禁止透传原生 magic 或 position 字段。"""
@@ -187,25 +326,8 @@ class BridgeBackend:
             )
         ):
             raise ValueError("invalid_order_request")
-        if not self.allow_orders:
-            raise PermissionError("observation_only")
-        if self.arm_file:
-            arm = json.loads(Path(self.arm_file).read_text())
-            if arm != {
-                "login": self.login,
-                "magic": self.magic,
-                "allow_order_submission": True,
-            }:
-                raise PermissionError("human_arm_required")
-        terminal = self.call("terminal_info")
+        self.authorize_write()
         account = self.account()
-        if (
-            not terminal["trade_allowed"]
-            or terminal["tradeapi_disabled"]
-            or not account["trade_allowed"]
-            or not account["trade_expert"]
-        ):
-            raise PermissionError("terminal_trading_disabled")
         symbol = request["symbol"]
         spec = self.dispatch("/symbol_info", {"symbol": symbol})
         quantity = Decimal(str(request["quantity"]))
@@ -278,7 +400,7 @@ class BridgeBackend:
                 native["type_filling"] = 2
             else:
                 raise ValueError("unsupported_filling_mode")
-        return self.call("order_send", native)
+        return self.native_write(native)
 
 
 def create_server(backend, token, port=0, host="127.0.0.1"):
@@ -362,6 +484,7 @@ def main():
     parser.add_argument("--magic", type=int, required=True)
     parser.add_argument("--login", type=int, required=True)
     parser.add_argument("--terminal", required=True)
+    parser.add_argument("--server-clock", type=json.loads)
     parser.add_argument("--allow-orders", action="store_true")
     parser.add_argument("--arm-file")
     parser.add_argument("--environment", choices=["paper", "live"], default="paper")
@@ -378,6 +501,7 @@ def main():
             args.arm_file,
             args.environment,
             args.allow_live,
+            args.server_clock,
         )
         backend.account()
         create_server(

@@ -74,7 +74,7 @@ export function OverviewDeployments({ items }: { items: Overview['deployments'] 
         { title: '所属策略' },
         { title: '三维状态' },
         { title: '账户权益', numeric: true },
-        { title: '累计收益 / 净资产变化', numeric: true },
+        { title: '累计收益率', numeric: true },
         { title: '最新事实' },
       ]}
     >
@@ -123,7 +123,7 @@ export function OverviewDeployments({ items }: { items: Overview['deployments'] 
           <TableCell className={`${numeric} ${marketChangeClass(item.change_percent)}`}>
             {formatMetric(item.change_percent, 'percent')}
             <div className="text-xs text-muted-foreground">
-              {item.return_verified ? '累计收益率' : '净资产变化率'}
+              {item.return_session_date ?? '收益待核验'}
             </div>
           </TableCell>
           <TableCell

@@ -51,6 +51,7 @@ def _period(statement: Element, currency: str, ref: str) -> ActivityPeriod:
         "CashTransactions",
         "CashReport",
         "EquitySummaryInBase",
+        "ChangeInNAV",
     ):
         if len(statement.findall(name)) > 1:
             raise ValueError(f"报表分区重复：{name}")
@@ -106,6 +107,68 @@ def _period(statement: Element, currency: str, ref: str) -> ActivityPeriod:
         raise ValueError("基础币现金汇总与净资产现金分项不一致")
     information = statement.find("AccountInformation")
     assert information is not None
+    change = statement.find("ChangeInNAV")
+    opening, external, twr, has_external = None, None, None, None
+    if change is not None:
+        if change.get("currency") != currency or any(
+            change.get(key) != statement.get(key) for key in ("fromDate", "toDate")
+        ):
+            raise ValueError("收益率分区的币种或期间与报表不符")
+        opening = money(change, "startingValue")
+        if money(change, "endingValue") != closing.total:
+            raise ValueError("收益率分区期末净资产与账户不符")
+        earlier = [nav for nav in navs if nav.day < start]
+        if earlier and max(earlier, key=lambda nav: nav.day).total != opening:
+            raise ValueError("收益率分区期初净资产与账户不符")
+        twr = money(change, "twr") if change.get("twr") not in {None, ""} else None
+        if twr is not None and twr < -100:
+            raise ValueError("官方时间加权收益率低于负百分之百")
+        if cash_activity is not None and "depositsWithdrawals" in change.attrib:
+            external = sum(
+                (
+                    money(change, key)
+                    for key in (
+                        "depositsWithdrawals",
+                        "internalCashTransfers",
+                        "assetTransfers",
+                        "linkingAdjustments",
+                    )
+                    if key in change.attrib
+                ),
+                Decimal(0),
+            )
+            has_external = (
+                any(
+                    row.kind == "Deposits/Withdrawals" and row.amount != 0
+                    for row in cash_activity
+                )
+                or external != 0
+            )
+            deposits = sum(
+                (
+                    row.amount * row.fx_rate
+                    for row in cash_activity
+                    if row.kind == "Deposits/Withdrawals"
+                ),
+                Decimal(0),
+            )
+            if (
+                "depositsWithdrawals" in change.attrib
+                and money(change, "depositsWithdrawals") != deposits
+            ):
+                raise ValueError("收益率分区入出金与逐笔原币明细不符")
+            if any(
+                money(change, key) != 0
+                for key in (
+                    "paxosTransfers",
+                    "excessFundSweep",
+                    "carbonCredits",
+                    "donations",
+                )
+                if key in change.attrib
+            ):
+                external = None
+                has_external = True
     return ActivityPeriod(
         start,
         end,
@@ -115,6 +178,10 @@ def _period(statement: Element, currency: str, ref: str) -> ActivityPeriod:
         cash_activity,
         transactions,
         information.get("recurringTransactions", ""),
+        opening,
+        external,
+        twr,
+        has_external,
     )
 
 

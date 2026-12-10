@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from qrs.brokers.configuration import BrokerConfiguration
 from qrs.brokers.risk.limits import AccountRiskLimits
@@ -26,6 +26,10 @@ class ManifestObservation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     public: bool = False
     poll_seconds: float = Field(default=5, ge=1, le=60)
+    statement_start: AwareDatetime | None = Field(
+        default=None,
+        description="本会话显式读取执行流水的起点；比赛账户期初和已归档历史保持独立。",
+    )
 
 
 class DeploymentManifest(BaseModel):
@@ -38,6 +42,7 @@ class DeploymentManifest(BaseModel):
     release_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
     deployment_hook: str | None = Field(default=None, min_length=1)
     strategy_parameters: dict[str, Any] = Field(default_factory=dict)
+    native_model_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     symbols: tuple[str, ...] = ()
     environment: Literal["paper", "live"] = "paper"
     account_digest: str = Field(pattern=r"^[0-9a-f]{20}$")
@@ -60,6 +65,10 @@ class DeploymentManifest(BaseModel):
             raise ValueError(
                 "纯观察任务只读取账户或行情，不接受策略参数、执行钩子与下单权限"
             )
+        if self.native_model_sha256 and (
+            not self.strategy_id or self.broker.kind != "mt5"
+        ):
+            raise ValueError("MT5 原生模型需要已登记的策略和终端")
         if self.deployment_id in {".", ".."}:
             raise ValueError("部署身份无效")
         self.broker.validate_environment(self.environment)
@@ -78,6 +87,10 @@ class DeploymentManifest(BaseModel):
 def frozen_manifest(manifest, settings):
     """把工作区内模拟账本固定为工作区相对引用，外部资源保留原绑定。"""
     content = manifest.model_dump(mode="json")
+    if not content["risk_limits"]["quote_currency_order_caps"]:
+        del content["risk_limits"]["quote_currency_order_caps"]
+    if content["native_model_sha256"] is None:
+        del content["native_model_sha256"]
     parameters = content["broker"]["parameters"]
     if (
         settings.workspace_root

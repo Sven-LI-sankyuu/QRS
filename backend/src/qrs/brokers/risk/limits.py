@@ -1,6 +1,8 @@
 """定义账户风险限额，并根据在途订单与权威快照检查新委托。"""
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, StringConstraints
 
 
 class AccountRiskLimits(BaseModel):
@@ -13,13 +15,47 @@ class AccountRiskLimits(BaseModel):
     max_net_exposure_fraction: float = Field(default=1, gt=0)
     max_gross_exposure_fraction: float = Field(default=1, gt=0)
     max_order_notional: float = Field(gt=0)
+    quote_currency_order_caps: dict[
+        Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")], PositiveFloat
+    ] = Field(
+        default_factory=dict, description="按已核验合约计价币种另设的单笔绝对上限。"
+    )
+    max_order_equity_fraction: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="单笔名义金额占实际整账户净资产的上限；与绝对金额同时约束。",
+    )
+    max_allocated_gross_fraction: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="受管持仓及未成交买单合计占实际整账户净资产的上限。",
+    )
+    max_daily_buy_equity_fraction: float | None = Field(
+        default=None,
+        gt=0,
+        le=10,
+        description="当日实际股票买入及未成交买单占账户净资产的上限。",
+    )
+    minimum_available_funds: float = Field(
+        default=0,
+        ge=0,
+        description="新增风险后要求保留的整账户可用资金。",
+    )
+    allocation_excluded_symbols: tuple[str, ...] = Field(
+        default=(),
+        description="明确独立管理的账户底仓；仍计入整账户毛敞口和净敞口。",
+    )
     max_quote_age_seconds: float = Field(default=30, gt=0)
     max_daily_loss_fraction: float = Field(default=0.05, gt=0, le=1)
     max_drawdown_fraction: float = Field(default=0.15, gt=0, le=1)
     max_consecutive_rejects: int = Field(default=3, ge=1)
 
 
-def check_broker_order(request, *, broker, snapshot, limits, now):
+def check_broker_order(
+    request, *, broker, snapshot, limits, now, clock=None, daily_buy_notional=None
+):
     """通用发送前检查：报价、在途占用、多空授权、净敞口和保证金同路径裁决。"""
     from decimal import Decimal
 
@@ -27,45 +63,143 @@ def check_broker_order(request, *, broker, snapshot, limits, now):
 
     spec = broker.symbol_spec(request.symbol)
     validate_order(request, spec)
-    quote = broker.latest_quote(request.symbol)
-    if (
-        not 0
-        <= (now - quote.observed_at).total_seconds()
-        <= limits.max_quote_age_seconds
-    ):
-        raise ValueError("stale_quote")
-    if spec.currency != snapshot.currency:
-        raise ValueError("unverified_currency_conversion")
-    price = max(quote.ask, request.limit_price or quote.ask)
-    notional = price * request.quantity * spec.contract_size
-    if notional > Decimal(str(limits.max_order_notional)):
-        raise ValueError("max_order_notional")
+    if request.order_type not in broker.capabilities().order_types:
+        raise ValueError("unsupported_order_type")
+    quotes = {}
+
+    def fresh_quote(symbol):
+        """本次检查共用每个品种的一条真实双边报价。"""
+        if symbol not in quotes:
+            observed = broker.latest_quote(symbol)
+            quote_now = clock.now() if clock is not None else now
+            if (
+                observed.symbol != symbol
+                or not 0
+                <= (quote_now - observed.observed_at).total_seconds()
+                <= limits.max_quote_age_seconds
+            ):
+                raise ValueError("stale_quote")
+            quotes[symbol] = observed
+        return quotes[symbol]
+
+    quote = fresh_quote(request.symbol)
+    conversions = {}
+
+    def multiplier(contract):
+        """用同次风控内已核验且新鲜的卖价上界计算账户币种名义金额。"""
+        if contract.currency == snapshot.currency:
+            return contract.contract_size
+        if contract.currency not in conversions:
+            from qrs.brokers.contracts import BrokerCurrencyQuote
+
+            fetch = getattr(broker, "currency_quote", None)
+            if not callable(fetch):
+                raise ValueError("unverified_currency_conversion")
+            fx = BrokerCurrencyQuote.model_validate(
+                fetch(contract.currency, snapshot.currency)
+            )
+            observed = clock.now() if clock is not None else now
+            if (fx.base, fx.counter) != (contract.currency, snapshot.currency) or not (
+                0
+                <= (observed - fx.observed_at).total_seconds()
+                <= limits.max_quote_age_seconds
+            ):
+                raise ValueError("unverified_currency_conversion")
+            conversions[contract.currency] = fx
+        return contract.contract_size * conversions[contract.currency].ask
+
+    price = max(
+        quote.ask, request.limit_price or quote.ask, request.stop_price or quote.ask
+    )
     quantities = {}
-    for position in broker.positions():
+    inventory = getattr(broker, "risk_inventory", None)
+    positions, orders = (
+        inventory()
+        if callable(inventory)
+        else (broker.positions(), broker.open_orders())
+    )
+    for position in positions:
         quantities[position.symbol] = (
             quantities.get(position.symbol, Decimal(0)) + position.quantity
         )
     reserved = Decimal(0)
-    orders = broker.open_orders()
+    pending_buys = Decimal(0)
+    effective_quantity = request.quantity
+    if request.replaces_order_id is not None:
+        if not broker.capabilities().order_modification:
+            raise ValueError("unsupported_order_modification")
+        originals = [o for o in orders if o.order_id == request.replaces_order_id]
+        if (
+            len(originals) != 1
+            or originals[0].request.symbol != request.symbol
+            or originals[0].request.side != request.side
+            or originals[0].request.order_type != request.order_type
+            or originals[0].request.time_in_force != request.time_in_force
+            or request.quantity < originals[0].filled_quantity
+        ):
+            raise ValueError("invalid_order_replacement")
+        effective_quantity -= originals[0].filled_quantity
+        if effective_quantity <= 0:
+            raise ValueError("zero_remaining_order_replacement")
+        orders = [o for o in orders if o.order_id != request.replaces_order_id]
+    quote_amount = price * effective_quantity * spec.contract_size
+    if limits.quote_currency_order_caps:
+        cap = limits.quote_currency_order_caps.get(spec.currency)
+        if cap is None or quote_amount > Decimal(str(cap)):
+            raise ValueError("quote_currency_order_cap")
+    notional = price * effective_quantity * multiplier(spec)
+    margin_for = getattr(broker, "initial_margin", None)
+    if notional > Decimal(str(limits.max_order_notional)):
+        raise ValueError("max_order_notional")
+    if limits.max_order_equity_fraction is not None and notional > (
+        snapshot.equity * Decimal(str(limits.max_order_equity_fraction))
+    ):
+        raise ValueError("max_order_equity_fraction")
+    allocated = sum(
+        (
+            abs(quantity)
+            * fresh_quote(symbol).ask
+            * multiplier(broker.symbol_spec(symbol))
+            for symbol, quantity in quantities.items()
+            if symbol not in limits.allocation_excluded_symbols
+        ),
+        Decimal(0),
+    )
     for order in orders:
         pending = order.request
         remaining = pending.quantity - order.filled_quantity
         pending_spec = broker.symbol_spec(pending.symbol)
-        pending_quote = broker.latest_quote(pending.symbol)
+        pending_quote = fresh_quote(pending.symbol)
         pending_price = max(pending.limit_price or pending_quote.ask, pending_quote.ask)
         rate = pending_spec.initial_margin_rate or Decimal(1)
         if not pending.reduce_only:
-            reserved += remaining * pending_price * pending_spec.contract_size * rate
+            reserved += (
+                margin_for(
+                    pending.symbol,
+                    pending.side,
+                    remaining,
+                    pending_price,
+                    snapshot.currency,
+                )
+                if callable(margin_for)
+                else remaining * pending_price * multiplier(pending_spec) * rate
+            )
+        if (
+            pending.side == "buy"
+            and pending.symbol not in limits.allocation_excluded_symbols
+        ):
+            allocated += remaining * pending_price * multiplier(pending_spec)
+            pending_buys += remaining * pending_price * multiplier(pending_spec)
         quantities[pending.symbol] = quantities.get(
             pending.symbol, Decimal(0)
         ) + remaining * (1 if pending.side == "buy" else -1)
     held = quantities.get(request.symbol, Decimal(0))
-    delta = request.quantity * (1 if request.side == "buy" else -1)
+    delta = effective_quantity * (1 if request.side == "buy" else -1)
     reduction = held * delta < 0 and abs(delta) <= abs(held)
     if request.reduce_only:
         scoped = [
             p
-            for p in broker.positions()
+            for p in positions
             if p.symbol == request.symbol
             and (request.position_id is None or p.position_id == request.position_id)
         ]
@@ -74,10 +208,47 @@ def check_broker_order(request, *, broker, snapshot, limits, now):
             not signed
             or signed * delta >= 0
             or abs(delta) > abs(signed)
-            or any(o.request.symbol == request.symbol for o in orders)
+            or effective_quantity
+            > abs(signed)
+            - sum(
+                (
+                    o.request.quantity - o.filled_quantity
+                    for o in orders
+                    if o.request.symbol == request.symbol
+                    and o.request.side == request.side
+                ),
+                Decimal(0),
+            )
         ):
             raise ValueError("invalid_reduce_only_position")
     new = held + delta
+    actual_held = sum(
+        (p.quantity for p in positions if p.symbol == request.symbol),
+        Decimal(0),
+    )
+    actual_reduction = actual_held * delta < 0 and abs(delta) <= abs(actual_held)
+    if (
+        limits.max_allocated_gross_fraction is not None
+        and request.symbol not in limits.allocation_excluded_symbols
+        and not actual_reduction
+    ):
+        projected_allocation = allocated + notional
+        if projected_allocation > snapshot.equity * Decimal(
+            str(limits.max_allocated_gross_fraction)
+        ):
+            raise ValueError("max_allocated_gross_fraction")
+    if (
+        limits.max_daily_buy_equity_fraction is not None
+        and request.side == "buy"
+        and request.symbol not in limits.allocation_excluded_symbols
+    ):
+        if daily_buy_notional is None:
+            raise ValueError("missing_verified_daily_buy_notional")
+        if daily_buy_notional + pending_buys + notional > snapshot.equity * Decimal(
+            str(limits.max_daily_buy_equity_fraction)
+        ):
+            raise ValueError("max_daily_buy_equity_fraction")
+    required_margin = Decimal(0)
     if not reduction:
         if (
             spec.initial_margin_rate is None
@@ -90,13 +261,28 @@ def check_broker_order(request, *, broker, snapshot, limits, now):
             if new < 0
             else Decimal(1)
         )
-        if snapshot.available_funds - reserved < notional * rate:
+        required_margin = (
+            margin_for(
+                request.symbol,
+                request.side,
+                effective_quantity,
+                price,
+                snapshot.currency,
+            )
+            if callable(margin_for)
+            else notional * rate
+        )
+        if snapshot.available_funds - reserved < required_margin:
             raise ValueError("insufficient_available_funds_or_margin")
+        if snapshot.available_funds - reserved - required_margin < Decimal(
+            str(limits.minimum_available_funds)
+        ):
+            raise ValueError("minimum_available_funds")
     quantities[request.symbol] = new
     gross, net, short = Decimal(0), Decimal(0), Decimal(0)
     for symbol, quantity in quantities.items():
-        q, s = broker.latest_quote(symbol), broker.symbol_spec(symbol)
-        value = quantity * (q.bid if quantity >= 0 else q.ask) * s.contract_size
+        q, s = fresh_quote(symbol), broker.symbol_spec(symbol)
+        value = quantity * (q.bid if quantity >= 0 else q.ask) * multiplier(s)
         gross += abs(value)
         net += value
         short += max(-value, Decimal(0))
@@ -113,5 +299,10 @@ def check_broker_order(request, *, broker, snapshot, limits, now):
         "accepted": True,
         "notional": str(notional),
         "reserved": str(reserved),
+        "margin": str(required_margin),
+        "quote_amount": str(quote_amount),
+        "quote_currency": spec.currency,
+        "allocated_gross": str(allocated),
+        "currency_quotes": [q.model_dump(mode="json") for q in conversions.values()],
         "at": now.isoformat(),
     }

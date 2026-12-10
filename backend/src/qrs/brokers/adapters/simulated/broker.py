@@ -349,6 +349,8 @@ class PaperSimBroker:
 
     def submit_order(self, request):
         """客户订单身份幂等；每次提交同步提交全部记账事实。"""
+        if request.order_type == "stop" or request.replaces_order_id is not None:
+            raise ValueError("unsupported_order_capability")
         if not self.connected:
             raise RuntimeError("模拟券商未连接")
         validate_order(request, self.symbol_spec(request.symbol))

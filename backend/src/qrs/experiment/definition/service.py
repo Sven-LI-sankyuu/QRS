@@ -325,15 +325,14 @@ def _base_strategy_parameters(experiment: ExperimentInput) -> dict[str, Any]:
     """合并策略默认值、实验覆盖与账户级组合参数。"""
     if experiment.factor_research is not None:
         return dict(experiment.factor_research)
-    definition, _, _ = get_strategy(experiment.strategy_id)
+    definition, _, parameter_model = get_strategy(experiment.strategy_id)
     parameters = {**definition.default_parameters, **experiment.strategy_parameters}
     if experiment.mode is RunMode.BACKTEST:
         if experiment.portfolio is None:
             raise ValueError("backtest 缺少 portfolio")
-        parameters.update(
-            capital=experiment.portfolio.capital,
-            gross_exposure=experiment.portfolio.gross_exposure,
-        )
+        for field in ("capital", "gross_exposure"):
+            if field in parameter_model.model_fields:
+                parameters[field] = getattr(experiment.portfolio, field)
     return parameters
 
 

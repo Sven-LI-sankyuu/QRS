@@ -16,11 +16,30 @@ class BrokerModel(BaseModel):
 class BrokerCapabilities(BrokerModel):
     """声明实际已实现的订单和账户能力。"""
 
-    order_types: tuple[Literal["market", "limit"], ...] = ("market", "limit")
+    order_types: tuple[Literal["market", "limit", "stop"], ...] = ("market", "limit")
     account_mode: Literal["netting", "hedging"] = "netting"
     statements: bool = True
     fractional: bool = False
     positions_scoped: bool = False
+    order_modification: bool = False
+
+
+class BrokerCurrencyQuote(BrokerModel):
+    """将标的计价币种折算为账户币种的可核验双边价格。"""
+
+    base: str = Field(pattern=r"^[A-Z]{3}$")
+    counter: str = Field(pattern=r"^[A-Z]{3}$")
+    symbol: str = Field(min_length=1)
+    bid: Decimal = Field(gt=0)
+    ask: Decimal = Field(gt=0)
+    observed_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def check_market(self):
+        """拒绝同币种或倒挂的换汇价格。"""
+        if self.base == self.counter or self.bid > self.ask:
+            raise ValueError("无效的换汇报价")
+        return self
 
 
 class BrokerSymbolSpec(BrokerModel):
@@ -62,6 +81,7 @@ class BrokerAccountSnapshot(BrokerModel):
     account_id: str
     currency: str
     cash: Decimal
+    cash_by_currency: dict[str, Decimal] | None = None
     equity: Decimal
     available_funds: Decimal
     observed_at: AwareDatetime
@@ -69,13 +89,32 @@ class BrokerAccountSnapshot(BrokerModel):
 
 
 class BrokerPosition(BrokerModel):
-    """数量带方向；对冲账户保留独立仓位编号。"""
+    """数量带方向；可选账户估值与可交易报价分别记录。"""
 
     position_id: str
     symbol: str
     quantity: Decimal
     average_price: Decimal = Field(ge=0)
     unrealized_pnl: Decimal | None = None
+    market_price: Decimal | None = Field(default=None, gt=0)
+    market_value: Decimal | None = None
+    valuation_currency: str | None = None
+    valuation_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def complete_valuation(self):
+        """账户估值四项同时提供，缺失保持未知并拒绝部分字段。"""
+        fields = (
+            self.market_price,
+            self.market_value,
+            self.valuation_currency,
+            self.valuation_at,
+        )
+        if any(value is not None for value in fields) and not all(
+            value is not None for value in fields
+        ):
+            raise ValueError("账户持仓估值字段不完整")
+        return self
 
 
 class BrokerOrderRequest(BrokerModel):
@@ -85,17 +124,21 @@ class BrokerOrderRequest(BrokerModel):
     symbol: str = Field(min_length=1)
     side: Literal["buy", "sell"]
     quantity: Decimal = Field(gt=0)
-    order_type: Literal["market", "limit"]
+    order_type: Literal["market", "limit", "stop"]
     limit_price: Decimal | None = Field(default=None, gt=0)
+    stop_price: Decimal | None = Field(default=None, gt=0)
     time_in_force: Literal["day", "gtc"] = "day"
     reduce_only: bool = False
     position_id: str | None = None
+    replaces_order_id: str | None = None
 
     @model_validator(mode="after")
     def valid_price(self):
         """只接受与订单类型一致的价格参数。"""
         if (self.order_type == "limit") != (self.limit_price is not None):
             raise ValueError("仅限价单必须提供 limit_price")
+        if (self.order_type == "stop") != (self.stop_price is not None):
+            raise ValueError("仅止损单必须提供 stop_price")
         return self
 
 
@@ -140,6 +183,9 @@ class BrokerStatementEntry(BrokerModel):
     realized_pnl: Decimal | None = None
     notional: Decimal | None = Field(default=None, ge=0)
     source: str
+    client_order_id: str | None = None
+    order_id: str | None = None
+    linked_entry_id: str | None = None
 
 
 class BrokerHealth(BrokerModel):
@@ -158,6 +204,8 @@ def validate_order(request: BrokerOrderRequest, spec: BrokerSymbolSpec) -> None:
     if request.quantity < spec.volume_min or request.quantity % spec.volume_step:
         raise ValueError("invalid_volume_step")
     if request.limit_price is not None and request.limit_price % spec.price_tick:
+        raise ValueError("invalid_price_tick")
+    if request.stop_price is not None and request.stop_price % spec.price_tick:
         raise ValueError("invalid_price_tick")
 
 

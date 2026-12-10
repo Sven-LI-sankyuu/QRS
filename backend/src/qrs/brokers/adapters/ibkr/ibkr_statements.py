@@ -14,7 +14,8 @@ import stat
 import tempfile
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as clock_time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,6 +42,33 @@ FIELDS = (
     "QRS_IBKR_PAPER_FLEX_QUERY_ID",
     "QRS_IBKR_PAPER_FLEX_ACCOUNT_DIGEST",
 )
+
+
+ZONE = ZoneInfo("America/New_York")
+
+
+def target_date(now: datetime) -> date:
+    """美东05:15后取得前一工作日报表，账户利息日不依赖证券交易日历。"""
+    if now.tzinfo is None:
+        raise ValueError("同步时钟必须包含时区")
+    day = (now.astimezone(ZONE) - timedelta(hours=5, minutes=15)).date() - timedelta(
+        days=1
+    )
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
+def next_release(now: datetime) -> str:
+    """返回下一个会增加目标报告日的可用窗口，包含夏令时变化。"""
+    local = now.astimezone(ZONE)
+    for offset in range(9):
+        candidate = datetime.combine(
+            local.date() + timedelta(days=offset), clock_time(5, 15), ZONE
+        )
+        if candidate > now and target_date(candidate) > target_date(now):
+            return candidate.astimezone(UTC).isoformat()
+    raise ValueError("无法确定账户报表下次窗口")
 
 
 @dataclass(frozen=True)

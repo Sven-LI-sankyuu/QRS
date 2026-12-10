@@ -44,12 +44,13 @@ def test_ibkr_adapter_reuses_session_and_flex_boundary():
     from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
 
     config = IbkrConnectionConfig(
-        environment="paper", host="127.0.0.1", port=7497, client_id=8, account="MASKED"
+        environment="paper", host="127.0.0.1", port=7497, client_id=8, account="DUFAKE"
     )
     session = Mock()
+    session.cash_balances.return_value = {"USD": "800"}
     session.snapshot.return_value = dict(
         account={"currency": "USD", "equity": "1000", "available_funds": "900"},
-        account_values={"TotalCashBalance:USD": "800"},
+        account_values={"TotalCashValue:USD": "800"},
         completed_at=datetime.now(UTC).isoformat(),
         positions=[],
         open_orders=[],

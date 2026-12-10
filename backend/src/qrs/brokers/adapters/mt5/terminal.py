@@ -2,7 +2,23 @@
 
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+
+class MT5ServerClock(BaseModel):
+    """冻结券商服务器钟面与 UTC 的实测偏移和适用区间。"""
+
+    model_config = ConfigDict(extra="forbid")
+    offset_seconds: int = Field(ge=-50400, le=50400, strict=True)
+    valid_from: AwareDatetime
+    valid_until: AwareDatetime
+
+    @model_validator(mode="after")
+    def ordered_interval(self):
+        """时钟证据只适用于非空的冻结区间。"""
+        if self.valid_from >= self.valid_until:
+            raise ValueError("无效的服务器时间证据区间")
+        return self
 
 
 class MT5HeadlessConfig(BaseModel):
@@ -20,3 +36,4 @@ class MT5HeadlessConfig(BaseModel):
     login: int = Field(gt=0, strict=True)
     wine_binary: str = "wine"
     xvfb_binary: str = "Xvfb"
+    server_clock: MT5ServerClock | None = None

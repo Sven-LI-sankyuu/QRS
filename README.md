@@ -19,6 +19,8 @@
 
 初次体验策略回测和因子检验不需要券商账号或付费数据源，用公开免费日线行情（如 Yahoo 数据）即可跑通；接入分钟线、完整美股证券主档或模拟盘、实盘时，再按需配置 Alpaca、Massive、IBKR（盈透证券）等账号，或导入 MT5（MetaTrader 5）回测结果。
 
+引擎选型以 **VN.py 为主回测与实盘引擎**，交易策略研究默认复用其一体化能力；MT5 原生语言与测试器等场景允许绕过 VN.py，具体可执行能力以已验收路径为准。用户专属定制放在工作区 `extensions/`，由自己的 Git 管理，默认不推送平台主仓库；历史实现优先原样归档，需要时按现行框架重新适配。长期边界见 [核心原则](docs/Principle.md)。
+
 ## 公开核心发行与离线体验
 
 公开核心仓库为 `https://github.com/Sven-LI-sankyuu/QRS`，Python 源码目录与导入统一为 `backend/src/qrs` 和 `import qrs`，安装分发名为 `qrs-sven`，代码与自有文档采用 [AGPL-3.0-only](LICENSE)，第三方贡献见 [致谢与许可告知](THIRD_PARTY_NOTICES.md)，授权范围与联系入口见 [COMMERCIAL.md](COMMERCIAL.md)。本轮构建安装包并完成本地验证，不向 PyPI、TestPyPI 或镜像仓库上传。中、英、日、韩预留统一入口；当前应用、品牌页和文档支持中文，其他三种语言待支持。
@@ -47,6 +49,9 @@ qrs init --dir ./channel-workspace --with-examples
 export QRS_WORKSPACE="$PWD/channel-workspace"
 qrs workspace register factor example_momentum
 qrs workspace register strategy example_channel
+# 跨频策略可先登记其工作区声明的表合同
+# qrs workspace register data_contract <合同名>
+# qrs workspace retire hook <入口名> <已登记版本摘要>
 git -C "$QRS_WORKSPACE" status --short
 python "$QRS_WORKSPACE/examples/classic_channel/run.py" "$QRS_WORKSPACE"
 ```
@@ -165,6 +170,8 @@ flowchart LR
 | `qrs demo stage3` | `--no-with-lightgbm` | 离线生成等权、滚动预测和PIT估值质量组合的正式实验；默认要求 `[ml]`，可显式排除LightGBM |
 | `qrs experiment` | `register` / `register-batch` / `register-plan` / `run` / `run-batch` / `show` | 冻结注册单次或批量实验、执行回测（支持 `--artifact-profile full\|compact`） |
 | `qrs run` | `verify-bundle` / `ingest-bundle` / `attach-observations` | 校验并导入 MT5 及其他回测引擎的标准回测包 |
+| `qrs strategy register-mt5` | `REGISTRATION MQL5_DIRECTORY COMPILER_LOG TERMINAL_BUILD` | 核对实际编译的源码与包含文件，登记终端构建号和原生程序摘要 |
+| `qrs deployment reconcile-submission` | `READ_ONLY_MANIFEST CLIENT_ORDER_ID` | 以只读清单核对结果未知的订单，继续保留账户停单锁 |
 | `qrs deployment` | `register-manifest MANIFEST --name NAME` / `prepare-release MANIFEST DEST` / `observe-release DEST SHA256 --once` | 用真实账户期初登记暂停部署；冻结发布并核对摘要后读取账户观察 |
 | `qrs data` | `feeds` / `merge` / `import-feeds` / `audit` / `publish-factor-values` | 管理标准数据源、四步校验合并、发布派生因子数据集 |
 | `qrs deployment` | `create` / `prepare-release` / `bind-run` / `set-state` / `list` / `view` | 管理模拟盘与实盘部署身份和冻结发布 |

@@ -121,7 +121,7 @@ function PublishedDeployment({ status }: { status: DeploymentStatus }) {
         <DescriptionTable rows={[
           ['期初权益', facts.initial_equity == null ? '—' : `${formatNumber(facts.initial_equity)} ${facts.currency}`],
           ['最新权益', facts.equity == null ? '—' : `${formatNumber(facts.equity)} ${facts.currency}`],
-          [facts.return_verified ? '收益率' : '权益变化', facts.change_percent == null ? '—' : `${formatNumber(facts.change_percent)}%`],
+          ['累计收益率', facts.change_percent == null ? '—' : `${formatNumber(facts.change_percent)}%`],
           ['事实时间', formatScalar(facts.as_of)],
         ]} />
       </Section>}

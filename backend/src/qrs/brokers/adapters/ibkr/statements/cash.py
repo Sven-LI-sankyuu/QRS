@@ -133,8 +133,35 @@ def _commission_detail(statement: Element, row: Element, base: str) -> Decimal |
     return sum(amounts, Decimal(0)) if rounded == reported else None
 
 
+def _rounding_terms(
+    starting: Decimal, ending: Decimal, changes: tuple[tuple[str, Decimal], ...]
+) -> tuple[tuple[str, Decimal], ...]:
+    """以来源小数位证明现金等式的舍入区间交集，拒绝固定金额容差。
+
+    只处理现金余额已细于分、变动字段仅比余额少一位的格式。按券商 half-even
+    规则计算每个字段的原像区间，临界端点由末位奇偶决定；原金额不作调整。
+    """
+    precision = min(starting.as_tuple().exponent, ending.as_tuple().exponent)
+    if precision >= -2:
+        return ()
+    terms = tuple(
+        (key, Decimal(1).scaleb(value.as_tuple().exponent))
+        for key, value in changes
+        if value and value.as_tuple().exponent == precision + 1
+    )
+    residual = ending - starting - sum((value for _, value in changes), Decimal(0))
+    radius = sum((quantum / 2 for _, quantum in terms), Decimal(0))
+    values = dict(changes)
+    closed = all((values[key] / quantum) % 2 == 0 for key, quantum in terms)
+    return (
+        terms
+        if abs(residual) < radius or abs(residual) == radius and closed and terms
+        else ()
+    )
+
+
 def cash_balances(statement: Element, base: str, ref: str) -> tuple[CashBalance, ...]:
-    """按原币及基币汇总分别精确验账，不把基币汇总当作原币余额。"""
+    """逐原币核验精确等式或来源舍入证明，保留全部原金额和证据。"""
     section = statement.find("CashReport")
     if section is None or not len(section):
         raise ValueError("报表没有现金汇总")
@@ -181,8 +208,13 @@ def cash_balances(statement: Element, base: str, ref: str) -> tuple[CashBalance,
                 corrected = change - money(row, "commissions") + candidate
                 if starting + corrected == ending:
                     detailed, change = candidate, corrected
+        rounding = ()
+        residual = Decimal(0)
         if starting + change != ending:
-            raise ValueError(f"报表现金汇总未对平：{currency}")
+            rounding = _rounding_terms(starting, ending, changes)
+            if not rounding:
+                raise ValueError(f"报表现金汇总未对平：{currency}")
+            residual = ending - starting - change
         result.append(
             CashBalance(
                 currency,
@@ -191,6 +223,8 @@ def cash_balances(statement: Element, base: str, ref: str) -> tuple[CashBalance,
                 changes,
                 detailed,
                 f"{ref}/CashReport/{index}",
+                residual,
+                rounding,
             )
         )
     if "BASE_SUMMARY" not in seen:

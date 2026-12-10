@@ -68,6 +68,10 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
                 )
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
+            if manifest.native_model_sha256:
+                from qrs.strategy.definition.mt5 import freeze_native_model
+
+                freeze_native_model(settings, manifest, stage)
             plugins = freeze_plugins(
                 settings,
                 deployment_hook=manifest.deployment_hook,
@@ -154,6 +158,8 @@ def start_release(
     once: bool = False,
     execute: bool = False,
     switch_from: str | None = None,
+    continuous: bool = False,
+    wait_for_authorization: bool = False,
 ) -> None:
     """核验完整副本后启动冻结代码，读取当前账户事实并发布观察。"""
     import sys
@@ -182,6 +188,14 @@ def start_release(
         registered["sha256"],
     ) != (deployment.deployment_id, manifest.release_id, sha256):
         raise ValueError("发布未在当前部署登记或摘要不符")
+    if wait_for_authorization:
+        if not execute or manifest.observation_only:
+            raise ValueError("只有交易运行可等待发送授权")
+        from qrs.deployment.controls.execution_policy import (
+            wait_for_release_authorization,
+        )
+
+        wait_for_release_authorization(settings, manifest, registry)
     source = directory / "backend/src"
     env = dict(
         os.environ,
@@ -215,6 +229,8 @@ def start_release(
         ]
         if switch_from:
             arguments.extend(["--switch-from", switch_from])
+        if continuous:
+            arguments.append("--continuous")
     elif once:
         arguments.append("--once")
     os.execve(sys.executable, arguments, env)

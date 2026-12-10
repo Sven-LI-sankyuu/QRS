@@ -34,6 +34,20 @@ def _output(value: dict[str, Any]) -> None:
 def register_commands(app: typer.Typer) -> None:
     """把只读报表命令注册到broker 命名空间。"""
 
+    @app.command("statement-updates")
+    def statement_updates(
+        deployment_id: str, enabled: bool = typer.Option(..., "--enable/--disable")
+    ) -> None:
+        """只控制指定账户的报表更新，不改变订单权限或删除历史。"""
+        from qrs.config import get_settings
+        from qrs.deployment.observation.statement_sync import set_statement_updates
+
+        _invoke(
+            lambda: _output(
+                set_statement_updates(get_settings(), deployment_id, enabled)
+            )
+        )
+
     @app.command("statement-sync")
     def sync_statement(deployment_id: str, force: bool = False) -> None:
         """执行一次账户增量同步；--force明确重新核验最新报告日并重试阻塞。"""

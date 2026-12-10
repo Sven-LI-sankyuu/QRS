@@ -113,10 +113,18 @@ app.add_typer(workspace_app, name="workspace")
 
 @workspace_app.command("register")
 def register_workspace_entry(kind: str, name: str):
-    """登记或刷新单个策略、因子或部署钩子，保留已有版本。"""
+    """登记或刷新单个策略、因子、数据合同或部署钩子，保留已有版本。"""
     from qrs.workspace import register
 
     _print(register(get_settings(), kind, name))
+
+
+@workspace_app.command("retire")
+def retire_workspace_entry(kind: str, name: str, version: str):
+    """撤下指定版本的工作区入口，保留历史快照与所有运行事实。"""
+    from qrs.workspace import retire
+
+    _print(retire(get_settings(), kind, name, version))
 
 
 @workspace_app.command("publish-view")
@@ -822,6 +830,20 @@ def universe_export_symbols(universe_id: str, revision: str, destination: Path) 
     settings, _, _ = _services()
     path = export_symbols(settings, universe_id, revision, destination.resolve())
     _print({"path": str(path)})
+
+
+@strategy_app.command("register-mt5")
+def register_mt5_build(
+    registration: Path, mql5_directory: Path, compiler_log: Path, terminal_build: int
+):
+    """登记本机终端编译的程序、依赖源码和终端版本，供实验与部署共用。"""
+    from qrs.strategy.definition.mt5_build import register_build
+
+    _print(
+        register_build(
+            get_settings(), registration, mql5_directory, compiler_log, terminal_build
+        )
+    )
 
 
 @strategy_app.command("list")

@@ -9,6 +9,7 @@ import requests
 from qrs.brokers.contracts import (
     BrokerAccountSnapshot,
     BrokerCapabilities,
+    BrokerCurrencyQuote,
     BrokerHealth,
     BrokerOrderRequest,
     BrokerOrderStatus,
@@ -49,6 +50,8 @@ class MT5Broker:
         circuit_threshold=3,
         environment="paper",
         allow_live=False,
+        conversion_symbols=None,
+        expected_server=None,
     ):
         """令牌只存在会话请求头；默认只读。"""
         self.url = validate_bridge_url(bridge_url)
@@ -59,7 +62,9 @@ class MT5Broker:
             or (environment == "live" and not allow_live)
         ):
             raise ValueError("MT5 环境无效或实盘未授权")
+        self.expected_server = expected_server
         self.environment = environment
+        self.conversion_symbols = dict(conversion_symbols or {})
         if (
             type(magic) is not int
             or magic <= 0
@@ -175,6 +180,11 @@ class MT5Broker:
         row = self._rpc("/account")
         if row["login"] != self.login or row["margin_mode"] not in {0, 1, 2}:
             raise PermissionError("MT5 账户身份或模式不符")
+        if (
+            self.expected_server is not None
+            and row.get("server") != self.expected_server
+        ):
+            raise PermissionError("MT5 服务器与登记不符")
         if row["trade_mode"] not in ({0, 1} if self.environment == "paper" else {2}):
             raise PermissionError("MT5 账户环境不符")
         return BrokerAccountSnapshot(
@@ -208,6 +218,40 @@ class MT5Broker:
             volume_unit="lot",
         )
 
+    def initial_margin(self, symbol, side, quantity, price, account_currency):
+        """按本次方向、手数和价格向原生终端取得账户币种保证金。"""
+        row = self._rpc(
+            "/margin",
+            {
+                "symbol": symbol,
+                "side": side,
+                "quantity": str(quantity),
+                "price": str(price),
+            },
+        )
+        amount = Decimal(row["amount"])
+        if row["currency"] != account_currency or not amount.is_finite() or amount <= 0:
+            raise ValueError("unverified_margin_requirement")
+        return amount
+
+    def currency_quote(self, base, counter):
+        """读取清单指定的直接外汇对，核验券商回报中的基础币和计价币。"""
+        symbol = self.conversion_symbols.get(f"{base}/{counter}")
+        if not symbol:
+            raise ValueError("unverified_currency_conversion")
+        info = self._rpc("/symbol_info", {"symbol": symbol})
+        if (info["currency_base"], info["currency_profit"]) != (base, counter):
+            raise ValueError("unverified_currency_conversion")
+        quote = self.latest_quote(symbol)
+        return BrokerCurrencyQuote(
+            base=base,
+            counter=counter,
+            symbol=symbol,
+            bid=quote.bid,
+            ask=quote.ask,
+            observed_at=quote.observed_at,
+        )
+
     def latest_quote(self, symbol):
         """保留 MT5 原生毫秒时间，不把获取时刻写成行情时间。"""
         row = self._rpc("/tick", {"symbol": symbol})
@@ -220,6 +264,16 @@ class MT5Broker:
 
     def positions(self):
         """对冲账户逐票返回，净额账户由服务端核验完整归属。"""
+        return self._position_rows(self._rpc("/positions"))
+
+    def risk_inventory(self):
+        """从未筛选的整账户记录核验所有仓位与在途委托的风险覆盖。"""
+        rows = self._rpc("/risk/inventory")
+        return self._position_rows(rows["positions"]), self._order_rows(rows["orders"])
+
+    @staticmethod
+    def _position_rows(rows):
+        """保留每个仓位的原生票号和方向。"""
         return [
             BrokerPosition(
                 position_id=str(r["ticket"]),
@@ -228,13 +282,18 @@ class MT5Broker:
                 average_price=str(r["price_open"]),
                 unrealized_pnl=str(r["profit"]),
             )
-            for r in self._rpc("/positions")
+            for r in rows
         ]
 
     def open_orders(self):
         """支持范围内的原生限价委托规范化，未知类型明确失败。"""
+        return self._order_rows(self._rpc("/orders"))
+
+    @staticmethod
+    def _order_rows(rows):
+        """将支持的委托类型转换成统一的数量及剩余量。"""
         result = []
-        for row in self._rpc("/orders"):
+        for row in rows:
             if row["type"] not in {2, 3}:
                 raise ValueError("MT5 开放委托含未实现的订单类型")
             request = BrokerOrderRequest(
@@ -257,14 +316,103 @@ class MT5Broker:
             )
         return result
 
+    def lookup_submission(self, request, start, end):
+        """以当前及历史委托核对原客户身份，成交量和价格必须能逐笔对上。"""
+        interval = {"start": start.isoformat(), "end_exclusive": end.isoformat()}
+        history = self._rpc("/history/orders", interval)
+        current = self._rpc("/orders")
+        matched = [
+            r for r in (*current, *history) if r["comment"] == request.client_order_id
+        ]
+        if not matched:
+            return None
+        tickets = {r["ticket"] for r in matched}
+        if len(tickets) != 1 or min(tickets) <= 0:
+            raise ValueError("原订单身份对应多个或无效票号")
+        native_type = {
+            ("market", "buy"): 0,
+            ("market", "sell"): 1,
+            ("limit", "buy"): 2,
+            ("limit", "sell"): 3,
+        }
+        for row in matched:
+            created = datetime.fromtimestamp(row["time_setup_msc"] / 1000, UTC)
+            if not (
+                start <= created < end
+                and row["symbol"] == request.symbol
+                and row["type"] == native_type[(request.order_type, request.side)]
+                and row["type_time"] == {"gtc": 0, "day": 1}[request.time_in_force]
+                and Decimal(str(row["volume_initial"])) == request.quantity
+                and (
+                    request.limit_price is None
+                    or Decimal(str(row["price_open"])) == request.limit_price
+                )
+                and (
+                    not request.reduce_only
+                    or str(row["position_id"]) == request.position_id
+                )
+            ):
+                raise ValueError("券商原订单与账户账本不符")
+        row = matched[-1]
+        states = {
+            1: "open",
+            2: "canceled",
+            3: "partially_filled",
+            4: "filled",
+            5: "rejected",
+            6: "canceled",
+        }
+        state = states.get(row["state"])
+        if state is None:
+            raise ValueError("券商状态仍待确认")
+        fills = [
+            r
+            for r in self._rpc("/history/deals", interval)
+            if r.get("order") == row["ticket"] and r["type"] in {0, 1}
+        ]
+        if len({r["ticket"] for r in fills}) != len(fills) or any(
+            r["symbol"] != request.symbol
+            or r["type"] != (0 if request.side == "buy" else 1)
+            or Decimal(str(r["volume"])) <= 0
+            or Decimal(str(r["price"])) <= 0
+            for r in fills
+        ):
+            raise ValueError("原订单成交身份或交易方向不符")
+        quantity = sum((Decimal(str(r["volume"])) for r in fills), Decimal(0))
+        if (
+            quantity != request.quantity - Decimal(str(row["volume_current"]))
+            or (state == "filled" and quantity != request.quantity)
+            or (state == "partially_filled" and not 0 < quantity < request.quantity)
+            or (state in {"open", "rejected"} and quantity != 0)
+        ):
+            raise ValueError("券商成交与订单状态尚未核平")
+        cost = sum(Decimal(str(r["price"])) * Decimal(str(r["volume"])) for r in fills)
+        return BrokerOrderStatus(
+            order_id=str(row["ticket"]),
+            request=request,
+            state=state,
+            filled_quantity=quantity,
+            average_price=cost / quantity if quantity else None,
+            broker_status=str(row["state"]),
+            submitted_at=created,
+        )
+
     def submit_order(self, request):
         """客户端和服务端双重校验，自动交易权限必须分别授权。"""
+        if request.order_type == "stop" or request.replaces_order_id is not None:
+            raise ValueError("unsupported_order_capability")
         if not self.connected or not self.allow_orders:
             raise PermissionError("MT5 未连接或处于 observation_only")
         validate_order(request, self.symbol_spec(request.symbol))
         if len(request.client_order_id) > 31:
             raise ValueError("MT5 客户订单身份最多 31 字符")
-        row = self._rpc("/order/send", request.model_dump(mode="json"), write=True)
+        row = self._rpc(
+            "/order/send",
+            request.model_dump(
+                mode="json", exclude={"stop_price", "replaces_order_id"}
+            ),
+            write=True,
+        )
         code = row["retcode"]
         state = {
             10008: "open",
@@ -285,7 +433,9 @@ class MT5Broker:
         )
 
     def cancel_order(self, order_id):
-        """撤单可在只读模式执行，服务端强制核对 magic。"""
+        """交易连接可以在停单时撤单，纯观察连接不允许写入。"""
+        if not self.connected or not self.allow_orders:
+            raise PermissionError("MT5 只读连接禁止撤单")
         row = self._rpc("/order/cancel", {"order_id": int(order_id)}, write=True)
         if row["retcode"] != 10009:
             raise RuntimeError(f"MT5 cancel rejected: {row['retcode']}")

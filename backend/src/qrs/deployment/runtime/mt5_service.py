@@ -99,14 +99,7 @@ def run_headless(
         raise FileNotFoundError("Wine 或 Xvfb 不可用")
     if len(os.environ.get("QRS_MT5_BRIDGE_TOKEN", "")) < 24:
         raise ValueError("MT5 bridge 令牌缺失或过短")
-    config.runtime_ini.parent.mkdir(parents=True, exist_ok=True)
-    config.runtime_ini.write_text(
-        render_mt5_runtime_ini(
-            policy, observation_only=observation_only, login=config.login
-        ),
-        encoding="utf-8",
-    )
-    environment = {
+    process_env = {
         **os.environ,
         "WINEPREFIX": str(config.wine_prefix),
         "DISPLAY": f":{config.display}",
@@ -126,16 +119,23 @@ def run_headless(
             else "winepath"
         )
         return subprocess.check_output(
-            [binary, "-w", str(path.resolve())], env=environment, text=True, timeout=30
+            [binary, "-w", str(path.resolve())], env=process_env, text=True, timeout=30
         ).strip()
 
-    previous = {
-        sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)
-    }
     arm_file = config.wine_prefix / "qrs-human-arm.json"
-    arm_file.unlink(missing_ok=True)
     with exclusive_lock(config.wine_prefix / "qrs-terminal.lock", wait=False):
+        previous = {
+            sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)
+        }
         try:
+            config.runtime_ini.parent.mkdir(parents=True, exist_ok=True)
+            config.runtime_ini.write_text(
+                render_mt5_runtime_ini(
+                    policy, observation_only=observation_only, login=config.login
+                ),
+                encoding="utf-8",
+            )
+            arm_file.unlink(missing_ok=True)
             if Path(f"/tmp/.X11-unix/X{config.display}").exists():
                 raise RuntimeError("MT5 虚拟显示已被使用")
             children.append(
@@ -149,7 +149,7 @@ def run_headless(
                         "-nolisten",
                         "tcp",
                     ],
-                    env=environment,
+                    env=process_env,
                 )
             )
             deadline = time.monotonic() + 10
@@ -165,7 +165,7 @@ def run_headless(
                         "/portable",
                         "/config:" + winpath(config.runtime_ini),
                     ],
-                    env=environment,
+                    env=process_env,
                 )
             )
             command = [
@@ -183,13 +183,17 @@ def run_headless(
                 "--environment",
                 environment,
             ]
+            if config.server_clock:
+                command.extend(
+                    ["--server-clock", config.server_clock.model_dump_json()]
+                )
             if allow_live:
                 command.append("--allow-live")
             if policy.allow_order_submission and not observation_only:
                 command.append("--allow-orders")
             if policy.require_human_arm:
                 command.extend(["--arm-file", winpath(arm_file)])
-            children.append(subprocess.Popen(command, env=environment))
+            children.append(subprocess.Popen(command, env=process_env))
             while not stopping:
                 if any(child.poll() is not None for child in children):
                     raise RuntimeError("MT5 无头子进程退出")

@@ -64,10 +64,20 @@ class BrokerConfiguration(BaseModel):
             parameters[name] = os.environ[variable]
         if self.kind == "alpaca":
             parameters["settings"] = settings
+        if self.kind == "ibkr":
+            if parameters.get("environment", environment) != environment:
+                raise ValueError("IBKR 券商与部署环境不符")
+            parameters["environment"] = environment
+            parameters["allow_orders"] = allow_orders
         if self.kind == "mt5":
             if parameters.get("environment", environment) != environment:
                 raise ValueError("MT5 券商与部署环境不符")
             parameters["environment"] = environment
+            if "login" in self.environment_variables:
+                raw_login = parameters["login"]
+                if not raw_login.isascii() or not raw_login.isdecimal():
+                    raise ValueError("MT5 登录身份必须为十进制正整数")
+                parameters["login"] = int(raw_login)
             headless = self.headless
             if headless:
                 expected = {

@@ -67,18 +67,21 @@ class DeploymentQuery:
                 account = {
                     "latest_equity": performance["equity"],
                     "initial_equity": performance["initial_equity"],
-                    "change_percent": performance["change_percent"],
-                    "return_verified": performance["return_verified"],
                     "latest_fact_at": performance["as_of"],
                 }
-                evidence = self.history.cash_flow_verification(
-                    bounded,
-                    published,
-                    datetime.fromisoformat(performance["as_of"]),
-                    datetime.fromisoformat(published["generated_at"]),
+                returns = self.history.returns_summary(bounded, published)
+                account.update(
+                    {
+                        key: returns[key]
+                        for key in (
+                            "change_percent",
+                            "return_verified",
+                            "return_as_of",
+                            "return_session_date",
+                            "return_status",
+                        )
+                    }
                 )
-                if evidence is not None:
-                    account["return_verified"] = evidence["verified"]
             else:
                 state = self._unpublished(instance, row["lifecycle"])
                 account = {
@@ -86,6 +89,9 @@ class DeploymentQuery:
                     "initial_equity": None,
                     "change_percent": None,
                     "return_verified": False,
+                    "return_as_of": None,
+                    "return_session_date": None,
+                    "return_status": "unavailable",
                     "latest_fact_at": None,
                 }
             result.append(

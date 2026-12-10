@@ -49,9 +49,11 @@ def instance_diagnostics(
             [
                 {
                     "date": pd.Timestamp(row["at"]).tz_convert(timezone),
-                    "balance": row["account"]["equity"],
+                    "balance": performance["initial_equity"]
+                    * (1 + row["return_percent"] / 100),
                 }
-                for row in snapshots
+                for row in performance["points"]
+                if row["return_percent"] is not None
             ]
         )
         drawdowns = account_drawdown_events(equity, performance["initial_equity"])

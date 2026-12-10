@@ -799,7 +799,7 @@ def build_report(
         [
             view.account_key,
             view.run_id or view.source_digest or view.account_key,
-            view.strategy_id,
+            view.strategy_id or "",
             str(view.account.get("as_of")),
             session,
             kind,

@@ -151,6 +151,7 @@ class OverviewQuery:
                             "latest_equity",
                             "change_percent",
                             "return_verified",
+                            "return_session_date",
                             "currency",
                             "latest_fact_at",
                         )

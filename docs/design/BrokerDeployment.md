@@ -2,6 +2,8 @@
 
 本文定义持续部署的券商边界、统一配置、账户停单和可选 MT5 无头终端；研究对象与发布约束遵循 `../Principle.md`，进程监督遵循 `RuntimeOps.md`。历史回测继续使用既有回测引擎合同。
 
+主路线采用 VN.py 回测与实盘一体化，QRS 管理其工作区、发布、账户控制和标准事实，具体切换仍须验收。MT5 原生程序可以绕过 VN.py，复用自身测试器与终端；原生部署控制须单独实现和验证，已有 Python 桥接及报表读取不证明该能力完整。原生发送者须满足账户排他、授权、风险、停单和恢复合同，账户事实继续经券商事实适配层进入统一查询。
+
 编辑 `workspace/deployments/实例/deployment.yaml` 后显式准备 Release。每份发布固定实际代码、参数、依赖、风控与账户身份。首次启用前用 `qrs deployment account-owner 清单 claim --confirm` 核对并认领账户；发送时持续持有主机账户锁与账本写锁。新发布通过 `run-release 发布目录 摘要 --confirm --switch-from 原发布` 接续。启动器在同一锁内核对未结或未知订单、事件进度和新核心恢复的检查点，再更新活动发布。模拟账户沿用原账本，重启保留基线、订单和停单状态。跨机器交接先停旧发送者，在接收节点运行 `qrs deployment account-owner-host` 获取标识，原工作区用 `account-owner 清单 release --confirm --ticket 文件 --recipient 接收方标识` 定向交出。同机同一系统用户和登记目录下可省略接收方标识。将完整账本和单次交接文件安全交给接收端，用 `claim --confirm --ticket 文件` 核对接收。外部券商跨主机交接还须在券商端撤销旧连接的发送权。
 
 公开详情通过 `qrs workspace publish-view` 发布。部署目录中已审阅的 `summary.status` 提供状态接口，`capabilities.public_sections` 列出当前可以打开的分区。观察来自显式选入的 `detail`，表现只展示目录中已发布的期初权益、最新权益、变动比例和事实时间。可选的 `releases` 数组逐项声明发布版本、创建时间、摘要及来源实验。公开页面只请求已发布分区；未公开的账户、流水、报告和控制入口继续受原访问边界保护。
@@ -10,7 +12,7 @@
 
 Deployment 绑定稳定策略、账户摘要和 `paper | live` 环境。`broker_kind` 选择 `paper_sim | alpaca | ibkr | mt5`，环境继续独立声明；`paper_sim` 仅接受 `paper`。新增模拟券商沿用 `venue_kind=broker`，既有预留执行端名称保持原合同。
 
-新部署主循环通过 `BrokerDeploymentSession` 调用 `BrokerAdapter`。现有 IBKR 运行器、会话、事件账本和 Flex 日报继续使用原路径，并已在账户风险检查与发送前复查接入持久停单锁。采用新券商的策略仍需提供经过冻结与验收的部署适配入口。
+当前 Python 部署路径通过 `BrokerDeploymentSession` 调用 `BrokerAdapter`。IBKR 复用正式券商层的官方会话与订单构造器，旧部署运行器保持只读归档。策略专属算法和输入配置进入工作区，经登记与独立 Release 冻结后执行；共同调度和状态由所选运行路径负责，账户风险、发送权、委托幂等和停单具有唯一负责人。切换到 VN.py 主路线或原生终端时显式交接，避免并行运行两套策略驱动。
 
 ```mermaid
 flowchart LR
@@ -25,11 +27,24 @@ flowchart LR
     H --> T
 ```
 
+## 兼容层命名与实现映射
+
+长期名称与职责以 [Principle.md](../Principle.md#策略组合与执行各守边界) 为准：**部署-券商兼容层**包含**券商事实适配层**（Broker Fact Adaptation）和**券商指令适配层**（Broker Command Adaptation）。文档提到券商数据接入或交易动作转换时，分别使用这两个名称；研究行情来源独立归数据领域。
+
+| 职责 | 当前实现入口 | 实施约束 |
+| --- | --- | --- |
+| 券商事实适配层 | `BrokerAdapter.account_snapshot`、`positions`、`open_orders`、`fetch_statement_entries` 及报表来源适配；使用 `BrokerAccountSnapshot`、`BrokerPosition`、`BrokerOrderStatus`、`BrokerFillRecord`、`BrokerStatementEntry` 等合同 | 汇合实时与历史来源并保留证据，补齐标准资金活动和覆盖语义；Sven 只读路径独立于交易能力 |
+| 券商指令适配层 | `BrokerAdapter.submit_order`、`cancel_order`，由 `BrokerDeploymentSession` 调用；使用 `BrokerOrderRequest`，现有改单通过替换目标身份与能力声明表达 | 保留各券商真实能力和未知结果，公共会话承担授权、风险、去重及恢复；策略输出先经过共同意图转换 |
+
+以上是现有代码向稳定职责的映射，两个英文名称均为架构术语，当前没有对应的同名 Python 接口。按实际调用需要拆出小能力合同，具体类与叶子目录由执行者安排；同一券商共享连接、认证与客户端。事实规范化后的本地持久化复用既有账户存储，公共绩效层再消费标准事实；适配器不各自实现现金流调整收益，前端不解释券商原始字段。
+
 ## 标准协议与事实
 
 `brokers/contracts.py` 使用禁止未知字段的 Pydantic 模型定义能力、品种规格、报价、账户、仓位、订单、成交、流水和健康状态。金额和数量使用十进制数；报价、成交和流水要求带时区。交易数量使用券商原生单位，MT5 为手数，乘数由实时规格提供。
 
 `BrokerAdapter` 提供连接、健康、规格、报价、账户、持仓、开放委托、提交、撤单与半开区间流水查询。工厂延迟导入具体实现，未知券商直接失败。能力只声明实际实现的订单类型和账户模式。
+
+`BrokerPosition` 可同时提供账户估值价格、市值、币种和实际接收时刻，四项必须齐备。IBKR 将同份快照的 `position` 数量与 `updatePortfolio` 估值逐合约核对后发布。账户观察采用这份估值，避免展示依赖独立行情订阅；未提供账户估值的适配器继续按既有报价合同估值。名义敞口仍由数量、估值价格和合约乘数计算；账户估值不作为下单可交易报价，下单时继续独立检查买卖价、时间和权限。
 
 `BrokerStatementEntry.cash_amount` 表示账户币种下的有符号现金变化；`commission` 表示已确认费用支出，未提供时保持未知并显示待确认，`swap` 保留隔夜现金方向，`notional` 仅保存有证据的历史名义金额。MT5 衍生品现金变化使用原生成交盈亏、佣金、费用和隔夜利息之和；整账户入出金等非交易活动标记 `source=mt5_account`。这些账户活动不能分配为某一 magic 的策略收入。历史乘数或币种换算缺失时，名义成交额保持未知。
 
@@ -37,8 +52,10 @@ flowchart LR
 | --- | --- | --- |
 | `paper_sim` | 无融资多头现金账户，市价、限价、部分成交、DAY 到期、GTC 保留 | 自身 SQLite 撮合账本 |
 | `alpaca` | 美股整数数量，模拟及显式授权实盘，REST 分页 | 账户、订单、持仓和账户活动 API |
-| `ibkr` | 封装原会话与 VN.py 订单执行器 | 原账户快照；由既有部署注入报价与标准化 Flex 流水读取器 |
+| `ibkr` | 按已登记 profile 装配，整数数量市价、限价、保护止损及同票改单 | 官方账户快照与实时双边报价；当日原生成交、独立费用回报，历史报表可显式注入 |
 | `mt5` | 原生手数、净额与对冲账户、市场与限价订单 | 官方 MetaTrader5 包及历史成交 |
+
+IBKR 原币现金通过精确账户的 `reqAccountUpdatesMulti` 和完成回调读取，支持官方 `$LEDGER-` 字段前缀；不接纳账户组汇总冒充指定账户现金。`BrokerAccountSnapshot.cash` 为基币折算总现金，`cash_by_currency` 独立保存官方原币余额；来源未提供分币种数据时保持未知，网页使用空明细，不把折算总额复制成原币余额。两者分别用于整个账户展示和真实资金规划。保护改单保持原券商票号和最初客户引用；改价及同价缩量均须匹配新的实际条款，部分成交后总委托量与剩余风险数量分别计算。
 
 本地模拟使用部署专属 SQLite WAL；现金、持仓、委托、逐笔成交和流水在同一事务内更新。滑点计入成交价，手续费另外扣减，限价约束作用于最终成交价。报价时刻与可成交数量持久化，重复报价不补充流动性。DAY 到期按 `session_timezone` 判定，默认 UTC；每日结存由 `save_daily_snapshot()` 在实际采样时刻保存。
 
@@ -50,17 +67,31 @@ flowchart LR
 
 风险配置包含单笔名义金额、报价最大年龄、单日亏损、历史回撤和连续券商拒单阈值。账户基线按登记时区跨会话保存。同一 `release_id` 的清单摘要首次使用后不可改变；代码与策略参数发布继续遵循已有 Release 源码冻结流程。
 
+分配预算可以在策略定仓之外再设账户硬门禁：`max_order_equity_fraction` 约束单笔，`max_allocated_gross_fraction` 约束实际持仓及未成交买单，`max_daily_buy_equity_fraction` 约束当日真实买入及未成交买单；`allocation_excluded_symbols` 明确单独管理的底仓，但这些资产仍计入整账户风险。部分成交分别计入真实持仓和剩余委托，挂卖单不释放分配预算；`minimum_available_funds` 保留新增风险后的账户可用资金。报价读取后重新取实际时钟，发送前再次检查授权与维护窗口。
+
+`execution_policy.authorization_expires_at` 可限定当前发布新增风险的绝对截止时刻。到期后原已启用进程仅保留明确减仓权限，新进程不能重新 ARM。受管命令使用 `run-release --confirm --continuous --wait-for-authorization` 时，必须冻结截止时刻；启动前停单，随后等待生命周期 active 和显式恢复停单锁。启动与进程重启均不产生授权。
+
+连续运行由已冻结部署钩子的 `serve(session, store)` 消费实际输入，使用平台唯一账户会话，按 `dump_state/load_state` 接续通用检查点。金融动作前追加输入，回执、检查点与完成事实分别留存；故障保持停单，不重放未知动作。未声明钩子的发布不能采用该入口。
+
 `observation.poll_seconds` 控制 `observe-broker` 的轮询周期；`observation.public` 在固定清单目录或部署元数据已引用清单时控制公开可见范围。`register-manifest` 只读查询真实账户，以该查询时刻登记实际期初并创建暂停部署。`observe-broker` 将标准账户、持仓、委托和流水保存到状态库，再由 `broker_observation.py` 复用既有观察锁、Parquet 历史、同代摘要与净值查询发布网页结果；缺少实际期初时直接失败。
+
+`observation.statement_start` 显式冻结当前会话的流水读取起点，与比赛期初分开。IBKR 原生执行查询只接受当日窗口，跨日历史须使用官方报表源；不能以当日空列表声称整个比赛期间无成交。成交与迟到费用是两个不可覆盖的事实，以 `linked_entry_id` 关联；费用到达后解除待确认状态，不回写原成交。迁移旧账户时须保留真实期初、持仓与风险日初和峰值，并保存来源摘要及未重放的中断输入。
 
 新券商使用 `instrument_id` 与 `position_id` 表达真实标的及仓位，不生成虚构 IBKR ConId。观察状态标记 `observation_source=broker`，下单门禁由当前会话、连接时效、人工停单和生命周期共同投影。账户同一时刻只有一个已授权写入者。实际流水的接收时刻独立保存，晚到费用不会被回填成当时已知。MT5 持仓按 magic 过滤，整账户持仓完整性明确标为未覆盖全部账户。
 
 部署配置放在 `configs/deployments/<id>.yaml` 或 `configs/deployments/<id>/deployment.yaml`，也可按部署元数据指定路径。显式 `prepare-release` 后用 `observe-release` 或 `run-release` 加载冻结材料。部署钩子通过 `qrs.deployment_hooks` 登记，源码、资源和依赖随发布校验。
+
+MT5 将品种的报价币种、手数、每手乘数与账户基币分别核对。跨币种限额使用清单中指定的直接外汇对，核验其实际基础币、计价币和报价时间。风控回执记录换算价与实际名义金额。整账户风险预检读取当前所有仓位与挂单；存在其他策略敞口或同品种反向对冲且无法计算逐票毛敞口时，预检拒绝下单。
+
+部分 MT5 服务器的行情时间编码采用服务器钟面。终端可冻结一段已实测的 UTC 偏移，桥接保留原始毫秒并输出统一时间；相邻日期、夏令时和历史区间各自需要覆盖证据。原生模型发布通过 `native_model_sha256` 绑定编译产物、源码和原生参数定义。只读发布可以核验真实账户、重新启动并继续读取事实，权限由清单和终端分别控制。
 
 ## 持久化账户停单
 
 状态位于 `storage/broker_trading/<environment>/<account_digest>/state.sqlite3`。`deployment_kill_switches` 保存 `armed | halted`、首个原因、来源、触发时间、恢复时间和操作者；控制事件同事务追加。状态独立于 Run，切换 Release、重启运行器和重启 ops 均保留锁定。
 
 风控首先读取停单状态。手工停止、单日亏损、回撤与通用会话连续拒单可触发锁定；锁定时拒绝新增风险，撤单继续放行，减仓须显式授权并核对实际仓位。恢复命令要求 `--confirm`，新会话仍按 ExecutionPolicy 核验独立启用条件。
+
+MT5 交易桥接记录原生发送前的客户订单身份摘要、调用阶段，以及返回的订单号、成交号和状态码。连接中断或缺少回执会锁定账户。用 `qrs deployment reconcile-submission 只读清单 客户订单身份` 同时查询当前委托、历史委托和逐笔成交，核准身份、时间、方向、数量与价格后才补入原账本。查询为空时继续保留未知状态。只读连接拒绝下单和撤单，恢复执行另按账户授权。
 
 原 IBKR 运行器对策略退出和保护单显式启用减仓权限，并在第一次裁决和发送前复验中核对实际持仓、方向、数量及在途占用。停单之前的买单晚到成交仍可建立等量保护。已冻结 `allow_defensive_rebalance_after_stop` 的指定占位基金，仅在单日亏损或回撤自动停单后保留资金配置买入；人工停单和连续拒单停机继续阻断这类买入，账户停单事实保持锁定。
 

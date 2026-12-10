@@ -1,6 +1,7 @@
 """将既有 IBKR 会话、VN.py 执行器和 Flex 流水读取器投影为通用券商协议。"""
 
 import queue
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -34,27 +35,62 @@ class IBKRBrokerAdapter:
     adapter_id = "ibkr"
 
     def __init__(
-        self, config: IbkrConnectionConfig, quote_source, statement_source, session=None
+        self,
+        config: IbkrConnectionConfig | dict | None = None,
+        quote_source=None,
+        statement_source=None,
+        session=None,
+        *,
+        profile: str | None = None,
+        environment: str | None = None,
+        allow_orders: bool = True,
     ):
         """保留显式账户身份；所有查询使用既有 IBKR 屏障。"""
-        self.config = config
+        if (config is None) == (profile is None):
+            raise ValueError("IBKR 必须且只能指定 config 或已登记的 profile")
+        if profile is not None:
+            from .connection_profiles import ConnectionProfiles
+            from .gateway_login import private_connection
+
+            config = private_connection(ConnectionProfiles().get(profile))
+        self.config = IbkrConnectionConfig.model_validate(config)
+        if environment is not None and self.config.environment.value != environment:
+            raise ValueError("IBKR 连接环境与部署不符")
+        config = self.config
         self.session = session or BrokerSession(config, queue.Queue())
-        self.quote_source, self.statement_source = quote_source, statement_source
+        from .native_facts import NativeIbkrFacts
+
+        self.native = NativeIbkrFacts(self.session, self)
+        self.quote_source = quote_source or self.native.quote
+        self.statement_source = statement_source or self.native.statements
+        self.market_stream = None
+        self.allow_orders = allow_orders
         self.executor = VnpyIbkrOrderExecutor(self.session, {})
         self.specs, self.instruments, self.intents = {}, {}, {}
 
     def connect(self):
         """调用原会话登录及账户身份核验。"""
+        self.config.verify_identity(self.config.environment, self.config.account_digest)
         self.session.start()
         self.session.snapshot()
 
     def disconnect(self):
         """释放原会话持有的连接及锁。"""
-        self.session.close()
+        try:
+            if self.market_stream is not None:
+                self.market_stream.close()
+        finally:
+            self.market_stream = None
+            try:
+                self.native.close()
+            finally:
+                self.session.close()
 
     def capabilities(self):
         """当前通用边界支持整数数量市价和限价单。"""
-        return BrokerCapabilities()
+        return BrokerCapabilities(
+            order_types=("market", "limit", "stop"), order_modification=True
+        )
 
     def health(self):
         """由原会话实际连接状态投影健康。"""
@@ -82,9 +118,32 @@ class IBKRBrokerAdapter:
             )
         return self.specs[symbol]
 
+    def subscription_instruments(self, symbols):
+        """按请求顺序返回同一连接实际核验的证券映射。"""
+        for symbol in symbols:
+            self.symbol_spec(symbol)
+        return tuple(self.instruments[symbol] for symbol in symbols)
+
+    def open_market_stream(self, config, output):
+        """切换到同连接的轮转订阅，报价与行情共用该订阅直到断开。"""
+        from .ibkr_market_data import IbkrMarketData
+
+        if self.market_stream is not None:
+            raise RuntimeError("IBKR 会话已有活动行情订阅")
+        if config.provider != "ibkr" or config.feed != "realtime":
+            raise ValueError("IBKR 交易会话要求已授权的实时行情")
+        self.native.close()
+        self.market_stream = IbkrMarketData(
+            self.session, self.executor.contracts, config, output
+        )
+        return self.market_stream
+
     def latest_quote(self, symbol):
         """直接复用部署已核验行情回调。"""
-        result = BrokerQuote.model_validate(self.quote_source(symbol))
+        source = (
+            self.market_stream.broker_quote if self.market_stream else self.quote_source
+        )
+        result = BrokerQuote.model_validate(source(symbol))
         if result.symbol != symbol:
             raise ValueError("IBKR 报价身份不符")
         return result
@@ -94,26 +153,57 @@ class IBKRBrokerAdapter:
         snapshot = self.session.snapshot()
         account = snapshot["account"]
         currency = account["currency"]
+        balances = self.session.cash_balances()
         return BrokerAccountSnapshot(
             account_id=self.config.account_digest,
             currency=currency,
-            cash=snapshot["account_values"][f"TotalCashBalance:{currency}"],
+            cash=snapshot["account_values"][f"TotalCashValue:{currency}"],
+            cash_by_currency=balances,
             equity=account["equity"],
             available_funds=account["available_funds"],
-            observed_at=snapshot["completed_at"],
+            observed_at=datetime.now(UTC),
         )
 
-    def positions(self):
-        """将原 ConId 仓位投影为通用带符号仓位。"""
-        return [
-            BrokerPosition(
-                position_id=str(r["contract"]["conId"]),
-                symbol=r["contract"]["localSymbol"] or r["contract"]["symbol"],
-                quantity=str(r["quantity"]),
-                average_price=str(r["average_cost"]),
-            )
-            for r in self.session.snapshot()["positions"]
+    def source_symbol(self, contract):
+        """按已核验合约恢复策略代码，类别股保留现行统一别名。"""
+        matches = [
+            symbol
+            for symbol, instrument in self.instruments.items()
+            if instrument.con_id == contract.get("conId")
         ]
+        if len(matches) > 1:
+            raise ValueError("IBKR 同一合约被多个来源代码重复登记")
+        if matches:
+            return matches[0]
+        symbol = contract.get("localSymbol") or contract["symbol"]
+        return {"BF B": "BF.B", "BRK B": "BRK.B"}.get(symbol, symbol)
+
+    def positions(self):
+        """核对同份快照的数量与账户估值，观察展示不申请买卖报价。"""
+        snapshot = self.session.snapshot()
+        portfolio = {r["contract"]["conId"]: r for r in snapshot.get("portfolio", [])}
+        result = []
+        for row in snapshot["positions"]:
+            quantity = Decimal(str(row["quantity"]))
+            if not quantity:
+                continue
+            valuation = portfolio.get(row["contract"]["conId"])
+            if not valuation or Decimal(str(valuation["quantity"])) != quantity:
+                raise ValueError("IBKR 持仓数量与账户估值未对齐")
+            result.append(
+                BrokerPosition(
+                    position_id=str(row["contract"]["conId"]),
+                    symbol=self.source_symbol(row["contract"]),
+                    quantity=quantity,
+                    average_price=str(row["average_cost"]),
+                    unrealized_pnl=valuation["unrealized_pnl"],
+                    market_price=valuation["market_price"],
+                    market_value=valuation["market_value"],
+                    valuation_currency=valuation["contract"]["currency"],
+                    valuation_at=valuation["received_at"],
+                )
+            )
+        return result
 
     def open_orders(self):
         """保留全部可见开放委托；未实现订单类型明确报错。"""
@@ -121,13 +211,19 @@ class IBKRBrokerAdapter:
         for row in self.session.snapshot()["open_orders"]:
             request = BrokerOrderRequest(
                 client_order_id=row["order_ref"],
-                symbol=row["contract"]["symbol"],
+                symbol=self.source_symbol(row["contract"]),
                 side=row["action"].lower(),
                 quantity=str(row["quantity"]),
-                order_type={"MKT": "market", "LMT": "limit"}[row["order_type"]],
+                order_type={"MKT": "market", "LMT": "limit", "STP": "stop"}[
+                    row["order_type"]
+                ],
                 limit_price=row["limit_price"],
+                stop_price=row.get("stop_price"),
                 time_in_force=row["time_in_force"].lower(),
             )
+            if row["client_id"] != self.config.client_id:
+                raise ValueError("IBKR 存在其他客户号的委托，须先核对账户发送归属")
+            self.session.register_submission(row["order_id"], row["order_ref"])
             filled = request.quantity - Decimal(str(row["remaining_quantity"]))
             result.append(
                 BrokerOrderStatus(
@@ -142,17 +238,91 @@ class IBKRBrokerAdapter:
 
     def submit_order(self, request):
         """通用订单转换为原稳定意图，再交给既有订单执行器。"""
+        if not self.allow_orders:
+            raise PermissionError("IBKR 只读连接禁止下单")
         validate_order(request, self.symbol_spec(request.symbol))
+        effective_quantity = request.quantity
+        if request.replaces_order_id:
+            previous = [
+                order
+                for order in self.open_orders()
+                if order.order_id == request.replaces_order_id
+            ]
+            if len(previous) != 1:
+                raise ValueError("IBKR 修改缺少当前开放委托证据")
+            effective_quantity -= previous[0].filled_quantity
+            if effective_quantity <= 0:
+                raise ValueError("IBKR 修改后的未成交数量必须为正")
         if request.reduce_only or request.position_id is not None:
-            raise ValueError("IBKR 通用边界未开放原子减仓声明")
+            held = sum(
+                (
+                    p.quantity
+                    for p in self.positions()
+                    if p.symbol == request.symbol
+                    and (
+                        request.position_id is None
+                        or p.position_id == request.position_id
+                    )
+                ),
+                Decimal(0),
+            )
+            delta = effective_quantity * (1 if request.side == "buy" else -1)
+            if held * delta >= 0 or abs(delta) > abs(held):
+                raise ValueError("invalid_reduce_only_position")
         now = datetime.now(UTC)
         instrument = self.instruments[request.symbol]
+        original_identity = None
+        original_reference = None
+        if request.replaces_order_id is not None:
+            client, ticket = map(int, request.replaces_order_id.split(":"))
+            if client != self.config.client_id:
+                raise ValueError("IBKR 修改客户号不符")
+            matches = [
+                row
+                for row in self.session.snapshot()["open_orders"]
+                if row["order_id"] == ticket and row["client_id"] == client
+            ]
+            if len(matches) != 1:
+                raise ValueError("IBKR 修改缺少当前开放委托证据")
+            previous = matches[0]
+            if (
+                previous["contract"]["conId"] != instrument.con_id
+                or previous["action"].lower() != request.side
+                or previous["time_in_force"].lower() != request.time_in_force
+                or previous["order_type"]
+                != {"market": "MKT", "limit": "LMT", "stop": "STP"}[request.order_type]
+            ):
+                raise ValueError("IBKR 修改不得改变合约、方向、类型或有效期")
+            original_reference = previous["order_ref"]
+            original_identity = stable_intent_id(
+                "broker_adapter",
+                "broker_adapter",
+                original_reference,
+                instrument.instrument_id,
+                TradingIntentAction.SUBMIT,
+                0,
+            )
+            self.executor.restore(
+                {
+                    **self.executor.bindings,
+                    original_identity: {
+                        "client_id": client,
+                        "order_id": ticket,
+                        "order_ref": original_reference,
+                        "con_id": instrument.con_id,
+                        "side": request.side,
+                        "time_in_force": previous["time_in_force"],
+                    },
+                }
+            )
         identity = stable_intent_id(
             "broker_adapter",
             "broker_adapter",
             request.client_order_id,
             instrument.instrument_id,
-            TradingIntentAction.SUBMIT,
+            TradingIntentAction.REPLACE
+            if original_identity
+            else TradingIntentAction.SUBMIT,
             0,
         )
         intent = TradingIntent(
@@ -161,7 +331,13 @@ class IBKRBrokerAdapter:
             strategy_id="broker_adapter",
             decision_event_id=request.client_order_id,
             sequence=0,
-            purpose="entry",
+            action=TradingIntentAction.REPLACE
+            if original_identity
+            else TradingIntentAction.SUBMIT,
+            replaces_intent_id=original_identity,
+            purpose="protective_stop"
+            if request.order_type == "stop"
+            else ("entry" if request.side == "buy" else "exit"),
             instrument_id=instrument.instrument_id,
             con_id=instrument.con_id,
             side=request.side,
@@ -169,6 +345,9 @@ class IBKRBrokerAdapter:
             quantity=float(request.quantity),
             limit_price=float(request.limit_price)
             if request.limit_price is not None
+            else None,
+            stop_price=float(request.stop_price)
+            if request.stop_price is not None
             else None,
             decision_at=now,
             effective_at=now,
@@ -179,7 +358,11 @@ class IBKRBrokerAdapter:
         if identity in self.intents:
             raise ValueError("IBKR 客户订单已发送，需核对券商结果")
         self.intents[identity] = intent
-        row = self.executor.execute(intent)
+        prepared = self.executor.prepare(intent)
+        reference = original_reference or request.client_order_id
+        prepared.order.orderRef = reference
+        prepared.identity["order_ref"] = reference
+        row = self.executor.send_prepared(prepared)
         return BrokerOrderStatus(
             order_id=f"{row['client_id']}:{row['order_id']}",
             request=request,
@@ -189,6 +372,8 @@ class IBKRBrokerAdapter:
 
     def cancel_order(self, order_id):
         """经原会话已核验归属的客户号撤单，拒绝跨客户会话。"""
+        if not self.allow_orders:
+            raise PermissionError("IBKR 只读连接禁止撤单")
         from ibapi.order_cancel import OrderCancel
 
         client_id, ticket = map(int, order_id.split(":"))
@@ -200,6 +385,39 @@ class IBKRBrokerAdapter:
         ):
             raise ValueError("IBKR 撤单缺少当前账户开放委托证据")
         self.session.client.cancelOrder(ticket, OrderCancel())
+
+    def wait_for_order(
+        self, order_id, *, statuses, timeout=15, stop_price=None, quantity=None
+    ):
+        """只用已核验订单回报确认提交、改单或撤单，不凭委托列表缺席推测成功。"""
+        client, ticket = map(int, order_id.split(":"))
+        if client != self.config.client_id:
+            raise ValueError("IBKR 订单回报客户号不符")
+        deadline = time.monotonic() + timeout
+        with self.session.condition:
+            while True:
+                terms = self.session.terms.get(ticket)
+                status = self.session.statuses.get(ticket)
+                if terms is not None:
+                    status = status or terms["status"]
+                    price_matches = stop_price is None or Decimal(
+                        str(terms.get("stop_price"))
+                    ) == Decimal(str(stop_price))
+                    quantity_matches = quantity is None or Decimal(
+                        str(terms.get("quantity"))
+                    ) == Decimal(str(quantity))
+                    if status in statuses and price_matches and quantity_matches:
+                        return {
+                            **terms,
+                            "status": status,
+                            "filled_quantity": self.session.filled.get(ticket, 0),
+                        }
+                    if status in {"Inactive", "Rejected"} and status not in statuses:
+                        raise RuntimeError("IBKR 委托被明确拒绝")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("IBKR 缺少指定订单的真实确认回报")
+                self.session.condition.wait(min(remaining, 0.1))
 
     def fetch_statement_entries(self, start, end_exclusive):
         """复用部署原 Flex 读取器，严格核验标准流水和时间边界。"""

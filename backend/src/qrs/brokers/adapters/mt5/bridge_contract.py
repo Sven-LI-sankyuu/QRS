@@ -16,6 +16,8 @@ READ_ENDPOINTS = frozenset(
         "/symbol_info",
         "/tick",
         "/account",
+        "/margin",
+        "/risk/inventory",
         "/positions",
         "/orders",
         "/history/deals",

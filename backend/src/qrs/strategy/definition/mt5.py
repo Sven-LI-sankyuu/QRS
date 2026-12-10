@@ -22,7 +22,7 @@ class Mt5Registration(StrictModel):
     """本机策略目录中的可导入定义。"""
 
     definition: StrategyDefinition
-    program: str = Field(min_length=1)
+    program: str = Field(min_length=1, pattern=r"^[^/\\:]+$")
     parameters: dict[str, Mt5Parameter] = Field(default_factory=dict)
     label_parameter: str | None = None
     labels: dict[str, str] = Field(default_factory=dict)
@@ -41,6 +41,34 @@ class Mt5Registration(StrictModel):
             f"{self.definition.strategy_id}_parameters", __base__=StrictModel, **fields
         )
         return self.definition, Mt5ImportedStrategy, model
+
+
+def freeze_native_model(settings, manifest, stage):
+    """冻结对应原生模型、源码和参数定义，源文件与编译证据一并进入发布摘要。"""
+    import shutil
+
+    from qrs.io import sha256_file
+
+    digest = manifest.native_model_sha256
+    folder = settings.storage_root / "native_models" / digest
+    record = Mt5Registration.model_validate(read_json(folder / "registration.json"))
+    registered = mt5_registrations(settings).get(manifest.strategy_id)
+    if record != registered or record.definition.strategy_id != manifest.strategy_id:
+        raise ValueError("原生模型与已登记的策略定义不符")
+    executable = folder / (record.program + ".ex5")
+    source = folder / (record.program + ".mq5")
+    if sha256_file(executable) != digest or not source.is_file():
+        raise ValueError("原生模型摘要或源码缺失")
+    target = stage / "native_model"
+    target.mkdir()
+    from qrs.strategy.definition.mt5_build import verify_build
+
+    files = verify_build(folder, digest)
+    for name in [*files, "build/manifest.json"]:
+        dest = target / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(folder / name, dest)
+    verify_build(target, digest)
 
 
 class Mt5ImportedStrategy:

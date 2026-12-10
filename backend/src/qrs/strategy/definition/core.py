@@ -5,7 +5,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from qrs.brokers.contracts import BrokerModel, BrokerQuote
+from qrs.brokers.contracts import BrokerModel, BrokerPosition, BrokerQuote
 from qrs.brokers.orders.intent import OrderIntent
 
 
@@ -39,6 +39,8 @@ class PortfolioView(BrokerModel):
     cash: Decimal
     available_funds: Decimal
     quantities: dict[str, Decimal] = Field(default_factory=dict)
+    positions: tuple[BrokerPosition, ...] = ()
+    currency: str | None = None
     position_values: dict[str, Decimal] = Field(default_factory=dict)
 
 

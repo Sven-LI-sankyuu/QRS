@@ -2,6 +2,8 @@
 
 import argparse
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -39,16 +41,66 @@ class DeploymentEvent(BaseModel):
     decision: DecisionInput | None = None
 
 
+@dataclass(frozen=True)
+class NativeStrategyInput:
+    """为受信输入适配器提供已冻结的程序、参数和账户身份，发送权限留在平台。"""
+
+    executable: Path
+    sha256: str
+    parameters: dict
+    account_digest: str
+
+
+def continuous_events(core, session):
+    """按发布节奏轮询输入；即使策略无信号，也继续核对在途委托和停单状态。"""
+    interval = session.manifest.observation.poll_seconds
+    expiry = session.manifest.execution_policy.authorization_expires_at
+    while session.registry.permits_submission(
+        session.manifest.deployment_id, session.clock.now()
+    ):
+        now = session.clock.now()
+        if session.kill_switch.status().state == "halted" or expiry and now >= expiry:
+            return
+        events = core.poll_inputs(now)
+        yield from (DeploymentEvent.model_validate(item) for item in events)
+        yield DeploymentEvent(event_id="poll-" + now.isoformat())
+        time.sleep(interval)
+
+
 def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
     """从账户原状态恢复；未完成的外部动作需先核对，禁止重发。"""
     if manifest.observation_only or manifest.strategy_id is None:
         raise ValueError("纯观察发布禁止执行策略")
     if not manifest.symbols or len(set(manifest.symbols)) != len(manifest.symbols):
         raise ValueError("运行策略需要唯一的完整标的清单")
-    _, factory, parameters = get_strategy(manifest.strategy_id)
-    core = factory(
-        **parameters.model_validate(manifest.strategy_parameters).model_dump()
-    )
+    if manifest.native_model_sha256:
+        import os
+
+        from qrs.io import read_json, sha256_file
+        from qrs.strategy.definition.mt5 import Mt5Registration
+
+        folder = Path(os.environ["QRS_RELEASE_ROOT"]) / "native_model"
+        record = Mt5Registration.model_validate(read_json(folder / "registration.json"))
+        executable = folder / (record.program + ".ex5")
+        if (
+            record.definition.strategy_id != manifest.strategy_id
+            or sha256_file(executable) != manifest.native_model_sha256
+        ):
+            raise ValueError("原生运行与冻结模型身份不符")
+        parameters = record.registration()[2].model_validate(
+            manifest.strategy_parameters
+        )
+        core = NativeStrategyInput(
+            executable,
+            manifest.native_model_sha256,
+            parameters.model_dump(),
+            manifest.account_digest,
+        )
+    else:
+        _, factory, parameters = get_strategy(manifest.strategy_id)
+        core = factory(
+            **parameters.model_validate(manifest.strategy_parameters).model_dump()
+        )
     if manifest.deployment_hook:
         from qrs.plugins import plugin_entries
 
@@ -58,6 +110,9 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
         getattr(core, "on_bar", None)
     ):
         raise ValueError("策略未实现可部署的中性决策合同")
+    continuous = events is None
+    if continuous and not callable(getattr(core, "poll_inputs", None)):
+        raise ValueError("连续运行需要已冻结的 poll_inputs 输入适配器")
     session = BrokerDeploymentSession(settings, manifest)
     registry = session.registry
 
@@ -111,8 +166,12 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
     try:
         session.connect()
         session.arm(confirm=confirm, switch_from=switch_from, recover=recover)
-        for line in events:
-            event = DeploymentEvent.model_validate_json(line)
+        stream = (
+            continuous_events(core, session)
+            if continuous
+            else (DeploymentEvent.model_validate_json(line) for line in events)
+        )
+        for event in stream:
             key = event.event_id
             previous = store.event("input:" + key)
             payload = event.model_dump(mode="json")
@@ -141,11 +200,13 @@ def run_events(settings, manifest, events, *, confirm: bool, switch_from=None):
                     break
             if event.decision:
                 decision = event.decision
+                if decision.signal_at > session.clock.now():
+                    raise ValueError("外部策略输入时间边界无效")
                 runtime.decide(
                     features=decision.features,
                     input_version=decision.input_version,
                     available_at=decision.available_at,
-                    decision_at=decision.signal_at,
+                    decision_at=None if continuous else decision.signal_at,
                     model_digests=decision.model_digests,
                     decision_id=key,
                 )
@@ -162,6 +223,7 @@ def main():
     parser.add_argument("sha256")
     parser.add_argument("--confirm", action="store_true")
     parser.add_argument("--switch-from")
+    parser.add_argument("--continuous", action="store_true")
     args = parser.parse_args()
     release = args.directory.resolve()
     if not Path(__file__).resolve().is_relative_to(release / "backend/src"):
@@ -170,7 +232,7 @@ def main():
     run_events(
         get_settings(),
         load_deployment_manifest(release / "deployment.yaml"),
-        sys.stdin,
+        None if args.continuous else sys.stdin,
         confirm=args.confirm,
         switch_from=args.switch_from,
     )

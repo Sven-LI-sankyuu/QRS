@@ -1455,6 +1455,16 @@ export interface components {
             name: string;
             /** Published */
             published: boolean;
+            /** Return As Of */
+            return_as_of?: string | null;
+            /** Return Session Date */
+            return_session_date?: string | null;
+            /**
+             * Return Status
+             * @default unavailable
+             * @enum {string}
+             */
+            return_status: "verified" | "partial" | "unavailable";
             /** Return Verified */
             return_verified: boolean;
             /** Shadow Of */
@@ -2410,6 +2420,8 @@ export interface components {
             lifecycle: "active" | "paused" | "ended";
             /** Name */
             name: string;
+            /** Return Session Date */
+            return_session_date?: string | null;
             /** Return Verified */
             return_verified: boolean;
             /** Strategy Id */

@@ -197,6 +197,8 @@ class AlpacaBroker:
 
     def submit_order(self, request):
         """只发送一次下单请求；不支持的减仓语义明确拒绝。"""
+        if request.order_type == "stop" or request.replaces_order_id is not None:
+            raise ValueError("unsupported_order_capability")
         if not self.connected:
             raise RuntimeError("Alpaca 未连接")
         validate_order(request, self.symbol_spec(request.symbol))

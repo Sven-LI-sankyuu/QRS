@@ -9,7 +9,12 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-GROUPS = ("qrs.strategy_plugins", "qrs.factor_plugins", "qrs.deployment_hooks")
+GROUPS = (
+    "qrs.strategy_plugins",
+    "qrs.factor_plugins",
+    "qrs.deployment_hooks",
+    "qrs.mixed_data_contracts",
+)
 
 
 @lru_cache(maxsize=8)

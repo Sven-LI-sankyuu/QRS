@@ -41,6 +41,10 @@ def translate_targets_to_intents(
     symbols = set(decision.weights)
     if decision.semantics == "complete":
         symbols |= set(portfolio.quantities)
+    if portfolio.currency and any(
+        specs[symbol].currency != portfolio.currency for symbol in symbols
+    ):
+        raise ValueError("跨币种目标权重需要明确的定仓汇率")
     if target_quantities is None:
         capital = decision.fixed_capital or (
             portfolio.equity if decision.capital_basis == "equity" else portfolio.cash

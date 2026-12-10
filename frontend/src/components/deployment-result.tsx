@@ -226,32 +226,28 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
   )
 
   const headlineMetrics: HeadlineMetric[] | undefined =
-    result && !result.return_verified
+    result
       ? [
           {
-            label: '账户净值（期初=1）',
-            value: formatNumber(result.normalized_equity, 4),
-          },
-          {
             key: 'total_return',
-            label: '净资产变化率',
-            value: `${formatNumber(result.change_percent)}%`,
+            label: '累计收益率',
+            value: formatPercent(result.change_percent),
             tone:
-              result.change_percent > 0
+              (result.change_percent ?? 0) > 0
                 ? 'positive'
-                : result.change_percent < 0
+                : (result.change_percent ?? 0) < 0
                   ? 'negative'
                   : 'neutral',
           },
           {
             key: 'total_net_pnl',
-            label: '净资产增减',
-            value: `${formatNumber(result.pnl)} ${result.currency}`,
-            tone: result.pnl > 0 ? 'positive' : result.pnl < 0 ? 'negative' : 'neutral',
+            label: '累计净利润',
+            value: result.pnl == null ? '—' : `${formatNumber(result.pnl)} ${result.currency}`,
+            tone: (result.pnl ?? 0) > 0 ? 'positive' : (result.pnl ?? 0) < 0 ? 'negative' : 'neutral',
           },
           {
             key: 'max_ddpercent',
-            label: '已观测最大回撤',
+            label: '最大回撤',
             value:
               result.observed_max_drawdown_percent != null
                 ? formatPercent(result.observed_max_drawdown_percent)
@@ -261,6 +257,10 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
               result.observed_max_drawdown_percent < 0
                 ? 'negative'
                 : 'neutral',
+          },
+          {
+            label: '累计净入金',
+            value: result.net_external_flow == null ? '—' : `${formatNumber(result.net_external_flow)} ${result.currency}`,
           },
           {
             label: '持仓标的数',
@@ -358,6 +358,9 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
             >
               {refreshLabel}
             </span>
+            {result && <span className="text-xs text-muted-foreground">
+              · {result.return_session_date ? `收益截至 ${result.return_session_date}` : result.return_reason}
+            </span>}
           </div>
           {result && (
             <Button
@@ -385,25 +388,27 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
               ...refreshRows,
               ['账户权益', `${formatNumber(result.equity)} ${result.currency}`],
               ['期初权益', `${formatNumber(result.initial_equity)} ${result.currency}`],
-              ['账户净值（期初=1）', formatNumber(result.normalized_equity, 4)],
               [
-                result.return_verified ? '累计收益率' : '净资产变化率',
-                `${formatNumber(result.change_percent)}%`,
+                '累计收益率',
+                formatPercent(result.change_percent),
               ],
               [
-                result.return_verified ? '累计损益' : '净资产增减',
-                `${formatNumber(result.pnl)} ${result.currency}`,
+                '累计净利润',
+                result.pnl == null ? '—' : `${formatNumber(result.pnl)} ${result.currency}`,
               ],
+              ['损益金额截至', result.pnl_as_of ? formatAt(result.pnl_as_of) : '尚未核验'],
+              ['收益率核验', result.return_reason],
+              ['收益率截至', result.return_session_date ?? '尚未核验'],
               ['持仓标的数', result.position_count],
               ['期初快照时间', result.baseline_at],
               [
-                '资金流核验',
+                '外部资金记录',
                 result.cash_flow_verification?.reason ??
-                  (result.return_verified ? '已核实期间无外部资金进出' : '全期间资金流尚未核实'),
+                  '全期间资金流尚未核实',
               ],
               ['官方报表截至', result.cash_flow_verification?.official_through ?? '尚无报表'],
               [
-                '连续资金流核验截至',
+                '连续无入出金证明截至',
                 result.cash_flow_verification?.verified_through ?? '尚未覆盖期初',
               ],
               [
@@ -442,15 +447,15 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
         rangeMode="live_anchored"
         availableOnlyMetrics
         metricLabelOverrides={{
-          max_ddpercent: '已观测最大回撤',
-          total_return: result?.return_verified ? '累计收益率' : '累计净值变化率',
-          total_net_pnl: result?.return_verified ? '累计净损益' : '净资产增减',
-          annual_return: result?.return_verified ? '年化收益率' : '已观测净值年化变化率',
-          sharpe_ratio: result?.return_verified ? '夏普比率' : '净值路径夏普比率',
-          sortino_ratio: result?.return_verified ? '索提诺比率' : '净值路径索提诺比率',
-          calmar_ratio: result?.return_verified ? '卡玛比率' : '净值路径卡玛比率',
+          max_ddpercent: '最大回撤',
+          total_return: '累计收益率',
+          total_net_pnl: '累计净利润',
+          annual_return: '年化收益率',
+          sharpe_ratio: '夏普比率',
+          sortino_ratio: '索提诺比率',
+          calmar_ratio: '卡玛比率',
           benchmark_total_return_percent: '主基准同期涨跌',
-          excess_total_return_percent: result?.return_verified ? '同期超额收益' : '同期净值变化差',
+          excess_total_return_percent: '同期超额收益',
           total_trade_count: '已记录账户成交笔数',
           total_transaction_cost: '已确认券商费用',
           transaction_cost_ratio_percent: '已确认费用 / 期初权益',
@@ -458,7 +463,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
         extraReturnRows={
           result
             ? [
-                ['统计口径', result.return_verified ? '已核实账户收益' : '已观测净值'],
+                ['统计口径', '时间加权收益率'],
                 [
                   '完整收盘日',
                   `${result.statistics_count ?? 0} 日 · ${result.statistics_as_of ?? '—'}`,

@@ -153,5 +153,8 @@ class DeploymentDirectoryEntry(DeploymentSummary):
     change_percent: float | None
     return_verified: bool
     latest_fact_at: str | None
+    return_as_of: str | None = None
+    return_session_date: str | None = None
+    return_status: Literal["verified", "partial", "unavailable"] = "unavailable"
     started_at: str
     currency: str

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from qrs.brokers.adapters.ibkr.flex_account import account_statement
+from qrs.brokers.adapters.ibkr.flex_account import account_statement, adapt_activity
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployments
 from qrs.deployment.observation.account_summary import (
@@ -30,6 +30,9 @@ from qrs.storage.atomic import atomic_json
 from qrs.storage.locking import exclusive_lock
 
 from .observation_history import append_history
+from .statement_sources import load_activity
+
+STATEMENT_PROJECTION_SCHEMA = 2
 
 
 def _digest(value: Any) -> str:
@@ -86,6 +89,7 @@ def publish_statement(
             and state.get("account_summary_scope") == summary_scope
             and (previous.get("account_summary") or {}).get("schema_version")
             == ACCOUNT_SUMMARY_SCHEMA
+            and state.get("projection_schema") == STATEMENT_PROJECTION_SCHEMA
         ):
             return {
                 "status": "reused",
@@ -98,8 +102,6 @@ def publish_statement(
             else [*state["statements"], {**receipt, "xml_path": str(xml_file)}]
         )
         snapshots: dict[str, dict[str, Any]] = {}
-        latest_report = None
-        latest_day = ""
         for source in sources:
             path = Path(source["xml_path"])
             if sha256_file(path) != source["sha256"]:
@@ -112,8 +114,6 @@ def publish_statement(
                 or parsed["currency"] != instance.currency
             ):
                 raise ValueError("官方报表环境或基础币种与部署不符")
-            if parsed["toDate"] >= latest_day:
-                latest_day, latest_report = parsed["toDate"], parsed
             for fact in parsed["snapshots"]:
                 if datetime.fromisoformat(fact["at"]) < instance.baseline_at:
                     continue
@@ -131,7 +131,9 @@ def publish_statement(
                             raise ValueError("官方历史持仓修订冲突，须审核后另行处理")
                         continue
                 snapshots[fact["at"]] = fact
-        assert latest_report is not None
+        report = adapt_activity(
+            load_activity(settings, instance, sources), instance.calendar
+        )
         ordered = sorted(snapshots.values(), key=lambda row: row["at"])
         if (
             not ordered
@@ -202,7 +204,7 @@ def publish_statement(
             decisions=[],
             orders=[],
             executions=[],
-            statement_tables=latest_report["tables"],
+            statement_tables=report["tables"],
         )
         published = dict(
             deployment_id=deployment_id,
@@ -236,7 +238,11 @@ def publish_statement(
         atomic_json(target / "view.json", published)
         atomic_json(
             target / "state.json",
-            {"statements": sources, "account_summary_scope": summary_scope},
+            {
+                "statements": sources,
+                "account_summary_scope": summary_scope,
+                "projection_schema": STATEMENT_PROJECTION_SCHEMA,
+            },
         )
         manifest = {
             "generation": generation,
@@ -265,9 +271,12 @@ def statement_status(settings: Settings, published: dict[str, Any]) -> dict[str,
     instance = registry.get(published["deployment_id"])
     control = registry.control(instance.deployment_id)
     now = datetime.now(UTC)
-    from .statement_sync import target_date
+    from .statement_sources import expected_report_date
 
-    expected = target_date(now).isoformat()
+    expected_day = expected_report_date(instance, now)
+    if expected_day is None:
+        raise ValueError("报表来源缺少可用日历")
+    expected = expected_day.isoformat()
     actual = published["execution_view"]["as_of"][:10]
     stale = actual < expected
     issues = (

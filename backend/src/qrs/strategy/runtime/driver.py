@@ -29,7 +29,13 @@ class GenericStrategyRuntimeAdapter:
         checkpoint = store.latest_payload("generic_checkpoint") or {}
         self.pending = checkpoint.get("pending")
         self.seen_fills = set(checkpoint.get("seen_fills", []))
-        self.since = store.config.created_at
+        manifest = getattr(session, "manifest", None)
+        declared = (
+            manifest.observation.statement_start if manifest is not None else None
+        )
+        if declared is not None and declared < store.config.created_at:
+            raise ValueError("流水读取起点不能早于账户期初")
+        self.since = declared or store.config.created_at
         restore_core(core, checkpoint.get("state", {}))
 
     @property
@@ -56,26 +62,43 @@ class GenericStrategyRuntimeAdapter:
     def portfolio(self):
         """每次从券商事实重建真实组合，禁止按提交单估算现金。"""
         snapshot = self.session.broker.account_snapshot()
-        quantities = {}
-        for position in self.session.broker.positions():
-            quantities[position.symbol] = (
-                quantities.get(position.symbol, Decimal(0)) + position.quantity
+        positions = self.session.broker.positions()
+        quantities, values = {}, {}
+        for position in positions:
+            symbol = position.symbol
+            quote = self.session.broker.latest_quote(symbol)
+            contract = self.session.broker.symbol_spec(symbol)
+            rate = Decimal(1)
+            if contract.currency != snapshot.currency:
+                from qrs.brokers.contracts import BrokerCurrencyQuote
+
+                conversion = BrokerCurrencyQuote.model_validate(
+                    self.session.broker.currency_quote(
+                        contract.currency, snapshot.currency
+                    )
+                )
+                if (conversion.base, conversion.counter) != (
+                    contract.currency,
+                    snapshot.currency,
+                ) or not 0 <= (
+                    self.clock.now() - conversion.observed_at
+                ).total_seconds() <= self.session.limits.max_quote_age_seconds:
+                    raise ValueError("unverified_currency_conversion")
+                rate = conversion.bid if position.quantity >= 0 else conversion.ask
+            price = quote.bid if position.quantity >= 0 else quote.ask
+            quantities[symbol] = quantities.get(symbol, Decimal(0)) + position.quantity
+            values[symbol] = (
+                values.get(symbol, Decimal(0))
+                + position.quantity * price * contract.contract_size * rate
             )
         return PortfolioView(
             equity=snapshot.equity,
             cash=snapshot.cash,
             available_funds=snapshot.available_funds,
+            currency=snapshot.currency,
+            positions=tuple(positions),
             quantities=quantities,
-            position_values={
-                s: q
-                * (
-                    self.session.broker.latest_quote(s).bid
-                    if q >= 0
-                    else self.session.broker.latest_quote(s).ask
-                )
-                * self.session.broker.symbol_spec(s).contract_size
-                for s, q in quantities.items()
-            },
+            position_values=values,
         )
 
     def _fills(self):
@@ -133,11 +156,12 @@ class GenericStrategyRuntimeAdapter:
         if self.pending is not None:
             raise ValueError("前一决策尚未完成")
         quotes = {s: self.session.broker.latest_quote(s) for s in self.symbols}
+        portfolio = self.portfolio()
         context = StrategyContext(
             decision_at=decision_at or self.clock.now(),
             available_at=available_at,
             input_version=input_version,
-            portfolio=self.portfolio(),
+            portfolio=portfolio,
             quotes=quotes,
             features=features,
             model_digests=model_digests,

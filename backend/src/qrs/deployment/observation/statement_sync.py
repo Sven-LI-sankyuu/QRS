@@ -6,15 +6,16 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from qrs.brokers.adapters.ibkr.ibkr_statements import (
     FLEX_HOSTS,
     fetch_statement,
+    next_release,
     statement_status,
+    target_date,
 )
 from qrs.config import Settings
 from qrs.data.transport.download_transport import AuthorizedDownloadSession
@@ -27,8 +28,6 @@ from qrs.storage.locking import exclusive_lock
 from .statement_observation import publish_statement
 from .statement_sources import publish_statement_source
 
-ZONE = ZoneInfo("America/New_York")
-
 
 def sync_path(settings: Settings, instance: Deployment) -> Path:
     """账户同步进度与原文使用相同环境、账户隔离目录。"""
@@ -39,30 +38,6 @@ def sync_path(settings: Settings, instance: Deployment) -> Path:
         / instance.account_digest
         / "sync.json"
     )
-
-
-def target_date(now: datetime) -> date:
-    """美东05:15后取得前一工作日报表，账户利息日不依赖证券交易日历。"""
-    if now.tzinfo is None:
-        raise ValueError("同步时钟必须包含时区")
-    day = (now.astimezone(ZONE) - timedelta(hours=5, minutes=15)).date() - timedelta(
-        days=1
-    )
-    while day.weekday() >= 5:
-        day -= timedelta(days=1)
-    return day
-
-
-def next_release(now: datetime) -> str:
-    """返回下一个会增加目标报告日的可用窗口，包含夏令时变化。"""
-    local = now.astimezone(ZONE)
-    for offset in range(9):
-        candidate = datetime.combine(
-            local.date() + timedelta(days=offset), time(5, 15), ZONE
-        )
-        if candidate > now and target_date(candidate) > target_date(now):
-            return candidate.astimezone(UTC).isoformat()
-    raise ValueError("无法确定账户报表下次窗口")
 
 
 def published_through(
@@ -107,6 +82,10 @@ def sync_request(
     registry = Deployments(settings)
     if registry.control(instance.deployment_id)["state"] == "ended":
         return None
+    path = sync_path(settings, instance)
+    state = read_json(path) if path.exists() else {}
+    if state.get("enabled") is False:
+        return None
     through, digests = published_through(settings, instance)
     if through is None:
         return None
@@ -115,8 +94,6 @@ def sync_request(
     )
     if config["status"] != "configured_unverified":
         return None
-    path = sync_path(settings, instance)
-    state = read_json(path) if path.exists() else {}
     target = target_date(now)
     if not force and state.get("status") == "blocked":
         return None
@@ -172,6 +149,29 @@ def sync_request(
         refresh=bool(refresh),
         report_through=through.isoformat(),
     )
+
+
+def set_statement_updates(
+    settings: Settings, deployment_id: str, enabled: bool
+) -> dict[str, Any]:
+    """显式启停指定账户的日报维护，保留凭据、历史事实和同步审计。"""
+    instance = Deployments(settings).get(deployment_id)
+    path = sync_path(settings, instance)
+    with exclusive_lock(path.with_suffix(".lock"), wait=True):
+        state = read_json(path) if path.exists() else {}
+        now = datetime.now(UTC)
+        return save_state(
+            settings,
+            instance,
+            dict(
+                state,
+                enabled=enabled,
+                status="ready" if enabled else "disabled",
+                next_attempt_at=next_release(now) if enabled else None,
+                control_updated_at=now.isoformat(),
+            ),
+            now,
+        )
 
 
 def record_failure(

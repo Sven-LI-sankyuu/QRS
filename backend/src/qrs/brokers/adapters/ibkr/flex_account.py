@@ -250,6 +250,14 @@ def adapt_activity(activity: AccountActivity, calendar: str = "XNYS") -> dict[st
                     reported_commission=str(reported),
                     detailed_commission=str(balance.detailed_commission),
                 )
+            if balance.rounding_terms:
+                proof.update(
+                    rounding_residual=str(balance.rounding_residual),
+                    rounding_mode="half_even",
+                    rounding_terms={
+                        key: str(quantum) for key, quantum in balance.rounding_terms
+                    },
+                )
             checks.append(
                 dict(
                     report_date=period.end.isoformat(),
@@ -283,6 +291,170 @@ def adapt_activity(activity: AccountActivity, calendar: str = "XNYS") -> dict[st
 def account_statement(raw: bytes, account_digest: str, calendar: str = "XNYS") -> dict:
     """将经过十进制验账的活动报表转换为只读账户观察。"""
     return adapt_activity(parse_activity(raw, account_digest), calendar)
+
+
+def cash_flow_evidence(
+    activity: AccountActivity, start: datetime, end: datetime, timezone: str
+) -> dict[str, Any]:
+    """以完整官方期间及逐笔现金活动证明无外部资金流，净额为零不能替代逐笔核验。"""
+    if start.tzinfo is None or end.tzinfo is None or end < start:
+        raise ValueError("资金流核验期间必须有效且带时区")
+    first = start.astimezone(ZoneInfo(timezone)).date()
+    last = end.astimezone(ZoneInfo(timezone)).date()
+    cursor = first
+    result = dict(
+        verified=False,
+        source="ibkr_flex",
+        reason="官方报表未完整覆盖观察期",
+        start=first.isoformat(),
+        end=last.isoformat(),
+        source_sha256=activity.raw_sha256,
+        official_through=max(
+            (period.end.isoformat() for period in activity.periods), default=None
+        ),
+        verified_through=None,
+    )
+    unclassified_transfers = {
+        "accountTransfers",
+        "internalTransfers",
+        "linkingAdjustments",
+        "paxosTransfers",
+        "excessFundSweep",
+        "debitCardActivity",
+        "billPay",
+    }
+    relevant = [
+        period
+        for period in activity.periods
+        if period.end >= first and period.start <= last
+    ]
+    if any(
+        row.kind == "Deposits/Withdrawals"
+        and row.amount != 0
+        and first <= row.day <= last
+        for period in relevant
+        for row in period.movements or ()
+    ):
+        return {**result, "reason": "观察期存在官方确认的外部入出金"}
+    for period in sorted(activity.periods, key=lambda item: item.start):
+        if period.end < first or period.start > last:
+            continue
+        if period.start > cursor:
+            return result
+        if period.movements is None:
+            return {**result, "reason": "官方报表缺少 CashTransactions 现金活动分区"}
+        if any(
+            field in unclassified_transfers and amount != 0
+            for balance in period.cash
+            for field, amount in balance.changes
+        ):
+            return {**result, "reason": "官方现金汇总含尚未定位期间的转账项目"}
+        cursor = max(cursor, period.end + timedelta(days=1))
+        result["verified_through"] = min(period.end, last).isoformat()
+    return (
+        {
+            **result,
+            "verified": True,
+            "reason": "官方报表完整覆盖，逐笔确认无外部资金进出",
+        }
+        if cursor > last
+        else result
+    )
+
+
+def statement_executions(activity):
+    """解释 Flex 的原生资产类别、方向和费用，返回基币名义金额及身份。"""
+    from qrs.brokers.accounts.statement_facts import StatementExecution
+
+    rows = []
+    for period in activity.periods:
+        for fill in period.fills or ():
+            rate = (
+                Decimal(1)
+                if fill.currency == activity.currency
+                else fill.fx_rate_to_base
+            )
+            notional = (
+                abs(fill.quantity) * fill.price * rate
+                if rate is not None and fill.asset_category in {"STK", "CASH"}
+                else None
+            )
+            side = {"BUY": "buy", "SELL": "sell", "BOT": "buy", "SLD": "sell"}.get(
+                fill.side.upper()
+            )
+            if side is None:
+                raise ValueError("未知报表成交方向")
+            rows.append(
+                StatementExecution(
+                    day=fill.day,
+                    execution_id=fill.execution_id,
+                    instrument=fill.symbol,
+                    native_contract=str(fill.con_id),
+                    side=side,
+                    price=fill.price,
+                    quantity=abs(fill.quantity),
+                    currency=fill.currency,
+                    notional_base=notional,
+                    commission=-fill.commission,
+                    fee_currency=fill.commission_currency,
+                    source_ref=fill.source_ref,
+                )
+            )
+    return rows
+
+
+def normalized_execution_event(event):
+    """读取已存的 Flex 或网关历史事件，保留原编号并提供同一经济成交身份。"""
+    if event.get("kind") not in {"execution", "fee"}:
+        return event
+    identity = event["exec_id"]
+    if event.get("source") == "broker_statement":
+        identity = identity.removeprefix("ibkr-execution:")
+    return {
+        **event,
+        "canonical_execution_id": identity,
+        "native_contract": str(event["con_id"])
+        if event.get("con_id") is not None
+        else None,
+    }
+
+
+def activity_return_periods(activity, sources, calendar="XNYS"):
+    """将官方收益区间转换为账户公共合同，保留实际可知时间及来源。"""
+    from datetime import datetime
+
+    from qrs.brokers.accounts.returns import AccountReturnPeriod
+
+    received = {
+        source["sha256"]: datetime.fromisoformat(source["received_at"])
+        for source in sources
+    }
+    result = []
+    for period in activity.periods:
+        earlier = [nav for nav in period.net_assets if nav.day < period.start]
+        if not earlier or period.opening_equity is None:
+            continue
+        opening = max(earlier, key=lambda nav: nav.day)
+        closing = next(nav for nav in period.net_assets if nav.day == period.end)
+        result.append(
+            AccountReturnPeriod(
+                start_at=datetime.fromisoformat(
+                    close_at(opening.day.isoformat(), calendar)
+                ),
+                end_at=datetime.fromisoformat(
+                    close_at(closing.day.isoformat(), calendar)
+                ),
+                opening_equity=period.opening_equity,
+                closing_equity=closing.total,
+                return_percent=period.time_weighted_return,
+                external_flow=period.external_flow_base,
+                observed_at=received[closing.source_ref.split("/")[0]],
+                currency=activity.currency,
+                source_ref="/".join(closing.source_ref.split("/")[:2]) + "/ChangeInNAV",
+                has_external_flows=period.has_external_flows,
+            )
+        )
+    return result
 
 
 def audit_snapshot(

@@ -238,6 +238,7 @@ export const overviewSchema = z.object({
       latest_equity: z.number().nullable(),
       change_percent: z.number().nullable(),
       return_verified: z.boolean(),
+      return_session_date: z.string().nullable(),
       currency: z.string(),
       latest_fact_at: z.string().nullable(),
       first_issue: z.string().nullable(),

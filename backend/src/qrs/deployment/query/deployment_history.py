@@ -483,7 +483,9 @@ class DeploymentHistoryQuery:
         """高频状态只读取发布清单和心跳，不扫描账户历史。"""
         from .trading_status import TradingStatusQuery
 
-        return TradingStatusQuery(self.settings).status(deployment_id)
+        status = TradingStatusQuery(self.settings).status(deployment_id)
+        status["data_revision"] += ":twr-v1"
+        return status
 
     def account_snapshot(
         self, deployment_id: str, day: str, at: str, revision: int
@@ -707,9 +709,14 @@ class DeploymentHistoryQuery:
             for source in published.get("statement_sources", [])
             if datetime.fromisoformat(source["received_at"]) <= cutoff
         ]
-        from qrs.deployment.observation.statement_sources import load_activity
+        from qrs.deployment.observation.statement_sources import (
+            execution_events,
+            expected_report_date,
+            performance_facts,
+        )
 
-        activity = load_activity(self.settings, instance, sources) if sources else None
+        expected_day = expected_report_date(instance, cutoff)
+        return_periods, fills = performance_facts(self.settings, instance, sources)
         evidence = (
             self.cash_flow_verification(
                 instance,
@@ -726,10 +733,12 @@ class DeploymentHistoryQuery:
             session,
             day,
             after_close,
+            expected_day,
             snapshot_partitions,
             event_partitions,
             tuple(row["row_key"] for row in snapshots),
             tuple(row["row_key"] for row in events),
+            tuple(source["sha256"] for source in sources),
             str(evidence),
         )
         actual = deepcopy(
@@ -738,13 +747,15 @@ class DeploymentHistoryQuery:
                 lambda: account_performance(
                     instance,
                     snapshots,
-                    events,
+                    execution_events(instance, events),
                     published["revision"],
                     session,
                     True,
                     through=cutoff,
                     cash_flow_verification=evidence,
-                    statement_activity=activity,
+                    statement_fills=fills,
+                    return_periods=return_periods,
+                    expected_day=expected_day,
                 ),
             )
         )
@@ -758,6 +769,39 @@ class DeploymentHistoryQuery:
         actual["display_basis"] = display_basis(actual, estimated)
         return actual
 
+    def returns_summary(self, instance, published):
+        """目录从同代端点与已选原件计算收益，保持零历史分区扫描。"""
+        from qrs.brokers.accounts.returns import account_return_path
+        from qrs.deployment.observation.statement_sources import performance_facts
+
+        through = datetime.fromisoformat(published["generated_at"])
+        sources = [
+            s
+            for s in published.get("statement_sources", [])
+            if datetime.fromisoformat(s["received_at"]) <= through
+        ]
+        periods, _ = performance_facts(self.settings, instance, sources)
+        account = published["account_summary"]
+        points = [
+            dict(at=instance.baseline_at.isoformat(), equity=account["initial_equity"]),
+            dict(at=account["as_of"], equity=account["equity"]),
+        ]
+        result = account_return_path(
+            points,
+            periods,
+            instance.baseline_at,
+            instance.currency,
+            through,
+            instance.cash_flow_coverage == "verified_no_external_flows",
+        )
+        result.pop("by_at")
+        result["return_session_date"] = (
+            session_date(result["return_as_of"], instance.calendar, instance.timezone)
+            if result["return_as_of"]
+            else None
+        )
+        return result
+
     def cash_flow_verification(
         self,
         instance: Deployment,
@@ -766,24 +810,14 @@ class DeploymentHistoryQuery:
         known_at: datetime,
     ) -> dict[str, Any] | None:
         """目录与完整绩效共用同代官方核验；只读取截止时刻已接收的原件。"""
-        from qrs.deployment.observation.statement_sources import (
-            cash_flow_evidence,
-            load_activity,
-        )
+        from qrs.deployment.observation.statement_sources import period_cash_evidence
 
         sources = [
             source
             for source in published.get("statement_sources", [])
             if datetime.fromisoformat(source["received_at"]) <= known_at
         ]
-        if not sources:
-            return None
-        return cash_flow_evidence(
-            load_activity(self.settings, instance, sources),
-            instance.baseline_at,
-            end,
-            instance.timezone,
-        )
+        return period_cash_evidence(self.settings, instance, sources, end)
 
     def allocations(
         self, deployment_id: str, revision: int | None = None

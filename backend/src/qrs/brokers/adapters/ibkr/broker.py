@@ -138,6 +138,50 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
         self.executions: dict[str, dict[str, Any]] = {}
         self.execution_request = 7001
         self.service_notifications: list[dict[str, int]] = []
+        self.cash_summary_lock = threading.Lock()
+        self.cash_summary_request = 718300
+        self.cash_summary_rows: dict[str, dict[str, str]] = {}
+
+    def accountUpdateMulti(self, reqId, account, modelCode, key, value, currency):
+        """只保存当前原币现金请求及精确账户的官方结果。"""
+        if reqId == self.cash_summary_request and account == self.account:
+            with self.condition:
+                if modelCode:
+                    self.fail("原币现金回报含有未请求的账户模型")
+                self.cash_summary_rows.setdefault(currency, {})[
+                    key.removeprefix("$LEDGER-")
+                ] = value
+
+    def accountUpdateMultiEnd(self, reqId):
+        """原币现金同样要求官方结束屏障。"""
+        if reqId == self.cash_summary_request:
+            self.mark(f"cash_summary:{reqId}")
+
+    def cash_balances(self):
+        """查询各原币 CashBalance，禁止用折算后的基币总现金充当美元现金。"""
+        from decimal import Decimal
+
+        with self.cash_summary_lock:
+            with self.condition:
+                self.cash_summary_request += 1
+                request = self.cash_summary_request
+                self.cash_summary_rows = {}
+            try:
+                self.client.reqAccountUpdatesMulti(request, self.account, "", False)
+                self.wait_for({f"cash_summary:{request}"}, time.monotonic() + 15)
+                with self.condition:
+                    result = {
+                        currency: Decimal(fields["CashBalance"])
+                        for currency, fields in self.cash_summary_rows.items()
+                        if currency != "BASE" and "CashBalance" in fields
+                    }
+                if not result or any(
+                    not value.is_finite() for value in result.values()
+                ):
+                    raise ValueError("IBKR 原币现金为空或非法")
+                return result
+            finally:
+                self.client.cancelAccountUpdatesMulti(request)
 
     def mark(self, name: str) -> None:
         """记录完成屏障并唤醒等待者。"""

@@ -182,3 +182,67 @@ def test_mt5_nonloopback_server_and_client_rejected():
         MT5Broker("http://example.com:1234", TOKEN, 71, 12345)
     with pytest.raises(ValueError):
         create_server(BridgeBackend(FakeMT5(), 71, 12345), TOKEN, host="0.0.0.0")
+
+
+def test_risk_inventory_requires_account_coverage(bridge):
+    """本策略标签以外的活动仓位和委托不能从整账户门禁消失。"""
+    _, fake, _, backend = bridge
+    with pytest.raises(ValueError, match="account_has_unmanaged_exposure"):
+        backend.dispatch("/risk/inventory", {})
+
+
+def test_server_clock_limited_to_verified_interval():
+    """服务器钟面经实测偏移映射到 UTC，证据到期须重新核验。"""
+    start = datetime(2026, 4, 8, tzinfo=UTC)
+    end = start + timedelta(days=1)
+    fake = FakeMT5()
+    bridge = BridgeBackend(
+        fake,
+        71,
+        fake.login,
+        server_clock=dict(
+            valid_from=start.isoformat(),
+            valid_until=end.isoformat(),
+            offset_seconds=7200,
+        ),
+    )
+    raw = int((start + timedelta(hours=2)).timestamp() * 1000)
+    row = bridge.utc_record({"time_msc": raw, "time": raw // 1000})
+    assert (
+        row["time_msc"] == int(start.timestamp() * 1000)
+        and row["server_time_msc"] == raw
+    )
+    with pytest.raises(ValueError, match="unverified_server_clock_interval"):
+        bridge.utc_record({"time_msc": raw + 86400000})
+
+
+def test_read_only_cancellation_and_positive_order_reconciliation(bridge):
+    """按原单核对全部成交，身份冲突或零记录均不能伪造回执。"""
+    broker, fake, _, backend = bridge
+    before = datetime.now(UTC) - timedelta(minutes=1)
+    end = before + timedelta(minutes=2)
+    pending = fake.orders[0]
+    pending.update(time_setup_msc=fake.now_ms, state=3)
+    request = broker.open_orders()[0].request
+    fake.deals[0].update(type=0, order=11)
+    status = broker.lookup_submission(request, before, end)
+    assert (status.order_id, status.state, status.filled_quantity) == (
+        "11",
+        "partially_filled",
+        Decimal(".1"),
+    )
+    assert status.average_price == 101 and not fake.sent
+    assert (
+        broker.lookup_submission(
+            request.model_copy(update={"client_order_id": "absent"}), before, end
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="账本不符"):
+        broker.lookup_submission(
+            request.model_copy(update={"quantity": Decimal("1")}), before, end
+        )
+    backend.allow_orders = False
+    with pytest.raises(requests.HTTPError):
+        broker.cancel_order("11")
+    assert not fake.sent

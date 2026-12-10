@@ -10,6 +10,8 @@
 
 系统采用 Monorepo（单一代码仓库）管理后端、前端、策略与文档。CLI 是研究与交易控制入口，Web 主要负责浏览，FastAPI 提供查询及已有冷态回测的受限恢复接口。VN.py、MT5 和 QRS 回放发布标准回测事实，查询按运行身份读取，纯研究直接执行策略声明的计算与评价。
 
+引擎选型以 VN.py 为主：交易策略默认复用其回测与实盘引擎，QRS 装配工作区、冻结发布、账户控制及事实适配，同一部署只启用一套策略驱动与发送链。MT5 原生程序可直接连接自身测试器和终端，Python 的 MT5 桥接与原生部署控制分别声明能力。`qrs_parity` 用于明确需要的受控回放或验证，纯因子研究独立选择计算后端；当前主路线收口与原生部署缺口按计划验收，不由本文默认宣告已完成。
+
 ```mermaid
 flowchart TD
     U[Human / Agent] --> CLI[CLI 控制面]
@@ -127,6 +129,8 @@ Run 的参数属于 `resolved_config.strategy.parameters`。新注册实验只�
 
 查询合同由策略、因子、实验及数据各自维护。部署和实验共用市场基准的只读查询，数据索引独立建立。依赖方向从入口指向领域服务和基础设施。领域模型不能导入 CLI、FastAPI、React 或具体 Gateway。API 不调用 CLI，CLI 不调用 HTTP API，二者复用同一应用服务和 Query Service。
 
+兼容边界按 [Principle.md](Principle.md#策略组合与执行各守边界) 的固定名称组织：策略-回测和部署兼容层连接共同策略核心与两种运行环境；部署-券商兼容层在 `brokers/` 内分为券商事实适配层和券商指令适配层，分别转换外部账户事实和平台交易请求。现有 `BrokerAdapter` 与券商实现共同承载两项职责，可共享连接；本地账户存储和公共绩效计算消费标准事实，研究行情接入继续归 `data/`。具体入口与尚待拆分的能力见 [BrokerDeployment.md](design/BrokerDeployment.md#兼容层命名与实现映射)，不因命名新增一级目录或独立服务。
+
 ## 独立工作区与公开分发
 
 `qrs init --dir PATH [--with-demo]` 在空目录建立工作区，`QRS_WORKSPACE` 显式绑定配置与存储。`Settings.backend_root` 始终定位实际执行源码，`config_root` 和 `env_path` 定位该工作区；`QRS_STORAGE_ROOT` 可单独覆盖存储。未配置的数据源不初始化外部账户或展示目录，正常 API 启动不要求私有行情。演示只通过正式发布与验账服务保存合成样本。
@@ -134,6 +138,8 @@ Run 的参数属于 `resolved_config.strategy.parameters`。新注册实验只�
 策略目录与参数说明由注册源码生成 `strategy/definition/catalog.json`，目录保存来源摘要；查询核验摘要后读取描述，执行仍由原工厂显式加载可选依赖。更新注册源码后运行 `python scripts/contracts/export_strategy_catalog.py` 同步派生目录。该文件不增加另一份人工维护的策略定义。
 
 工作区在 `qrs-workspace.json` 的 `entries.strategy`、`entries.factor`、`entries.hook` 下以业务身份声明 `source`，可选 `factory` 和 `files`。单文件和常规包都可登记，本地代码之间使用相对导入，额外模块和资源列入 `files`。显式登记在所属领域的 `registrations/身份/` 发布版本描述并切换当前指针。查询读取记录，可信执行从内容快照载入工厂。编辑后再登记会生成版本，已有实验和部署保留原快照。
+
+本地引擎、协议或运行定制约定放在工作区 `extensions/<用途>/`，原生策略源码归 `strategies/`，部署安排归 `deployments/`。仓库内工作区沿用 `/workspace/` 忽略规则和独立 Git；目录不新增平台一级对象。当前登记类型尚未覆盖通用引擎或券商扩展，按实际需求补最小显式装配合同，复用内容冻结机制，不以扫描整个目录或修改固定券商表作为用户接入流程。归档原件保持独立且不参与插件加载。
 
 外部策略与因子通过 `qrs.strategy_plugins`、`qrs.factor_plugins` 入口登记，`QRS_PLUGIN_PATHS` 可指定已安装包目录。实验的 `source_ref.json` 关联内容寻址插件快照，覆盖源码、包内资源、入口、分发版本与精确依赖条件；运行使用冻结内容，校验失败拒绝执行。Release 将相同插件快照随发布冻结。回测原件转换和标准包验账工具随平台安装，入库技能调用安装包的入口。
 
@@ -180,6 +186,8 @@ OpenBB 日线复用来源快照生命周期，由 `openbb_daily.py` 核对拆股
 `benchmark_library` 是平台维护的独立 Data Source，业务行情 Dataset 与基准 Dataset 分开版本化。基准目录保存稳定 `benchmark_id` 与当前上游指数或可交易代理的映射，基准 revision 保存原始行情、复权收盘价、交易日历例外、质量警告和内容身份。`data/sources/benchmark.py` 沿用已登记来源，通过重叠窗口核对原始行情、公司行动和复权衔接，按各市场时区与日历生成独立增量版本；CLI 可选择最新 passed 父版本，新版本通过完整审计后登记。Query Service 按 Run 日期读取最新版已审计基准 revision，使用复权收盘价生成累计收益率与回撤，并在响应中返回代理代码和 revision；这项查询不会修改 Run 指标或工件。详细合同见 design/BenchmarkLibrary.md。
 
 运行只能通过 Dataset 读取接口获取研究数据，并验证合同要求的 revision、时间范围、字段和 Universe。完整文件哈希与行情质量检查由显式 `data audit` 执行一次并形成质量报告，Experiment 和 Run 读取已通过的报告并核对身份，不在每次运行时重复扫描整个数据集。缺失数据、重复键、异常时区、日历不一致和公司行为处理状态进入质量报告；超过合同允许范围时运行失败。
+
+跨频数据的表名、版本与时间边界可通过工作区 `data_contract` 入口登记。实验只冻结其数据引用选择的合同、策略与依赖。执行时用冻结合同对照不可变版本的文件集合、摘要、覆盖和用途资格。
 
 ## 策略到 VN.py 的运行边界
 

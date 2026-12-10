@@ -3,6 +3,8 @@
 import configparser
 from pathlib import Path
 
+import pytest
+
 from qrs.deployment.controls.execution_policy import ExecutionPolicy
 from qrs.deployment.runtime.mt5_service import (
     MT5HeadlessConfig,
@@ -48,3 +50,29 @@ def test_mt5_ops_service_is_locked_on_crash(tmp_path):
     assert "halt" in spec.restart_policy.disarm_command
     assert spec.healthcheck.type == "bridge_http"
     assert spec.healthcheck.token_env == "QRS_MT5_BRIDGE_TOKEN"
+
+
+def test_compiler_receipt_freezes_all_native_sources(tmp_path):
+    """MetaEditor 实际读取的主程序和包含文件均须出现在原生模型的冻结副本。"""
+    from qrs.strategy.definition.mt5_build import compiler_inputs
+
+    terminal = tmp_path / "MQL5"
+    source = terminal / "Experts" / "Example.mq5"
+    include = terminal / "Include" / "Rule.mqh"
+    for f in (source, include):
+        f.parent.mkdir(parents=True)
+        f.write_text("sample")
+    log = tmp_path / "compile.log"
+    log.write_text(
+        "C:\\MQL5\\Experts\\Example.mq5 : information: compiling "
+        "C:\\MQL5\\Experts\\Example.mq5\n"
+        "C:\\MQL5\\Experts\\Example.mq5 : information: including "
+        "C:\\MQL5\\Include\\Rule.mqh\n"
+        "Result: 0 errors, 0 warnings, 12 ms elapsed\n",
+        encoding="utf-16",
+    )
+    entry, sources = compiler_inputs(log, terminal, "Example")
+    assert sources[entry] == source and set(sources.values()) == {source, include}
+    include.unlink()
+    with pytest.raises(ValueError, match="缺失"):
+        compiler_inputs(log, terminal, "Example")

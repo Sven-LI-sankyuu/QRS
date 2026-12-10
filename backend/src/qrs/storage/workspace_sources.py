@@ -21,6 +21,7 @@ from qrs.io import file_lock, read_json, sha256_file, write_json
 DOMAINS = {
     "strategy": ("strategies", "qrs.strategy_plugins"),
     "factor": ("factors", "qrs.factor_plugins"),
+    "data_contract": ("data_contracts", "qrs.mixed_data_contracts"),
     "hook": ("deployments", "qrs.deployment_hooks"),
 }
 
@@ -212,6 +213,11 @@ def local_snapshot(settings, group, name, spec):
             if group.endswith("hooks"):
                 if not callable(loaded):
                     raise ValueError("部署钩子必须可调用")
+            elif group == "qrs.mixed_data_contracts":
+                from qrs.data.research.mixed import declared_contracts
+
+                if set(declared_contracts(loaded)) != {name}:
+                    raise ValueError("工作区数据合同须按登记名独立冻结")
             else:
                 result = loaded()
                 definition, params = (

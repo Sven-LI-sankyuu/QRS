@@ -122,7 +122,7 @@ const columns: ColumnDef<DeploymentSummary>[] = [
   },
   {
     accessorKey: 'change_percent',
-    header: () => <div className="text-right">收益／净资产变化</div>,
+    header: () => <div className="text-right">累计收益率</div>,
     cell: ({ row }) =>
       row.original.change_percent == null ? (
         <div className="text-right">—</div>
@@ -139,7 +139,7 @@ const columns: ColumnDef<DeploymentSummary>[] = [
           {row.original.change_percent > 0 ? '+' : ''}
           {formatNumber(row.original.change_percent)}%
           <span className="block text-xs text-muted-foreground">
-            {row.original.return_verified ? '累计收益率' : '净资产变化率'}
+            {row.original.return_session_date ?? '收益待核验'}
           </span>
         </div>
       ),

@@ -238,3 +238,34 @@ def register(settings, kind, name):
 
         atomic_json(dest / "current.json", row)
         return {"kind": kind, "name": name, "version": ref["sha256"]}
+
+
+def retire(settings, kind, name, version):
+    """按版本撤下工作区当前入口，历史登记、实验和发布继续引用既有快照。"""
+    from qrs.io import file_lock, read_json
+    from qrs.plugins import _discover
+    from qrs.storage.plugin_snapshots import verify_plugin_snapshot
+    from qrs.storage.workspace_sources import DOMAINS, snapshot_root
+
+    if kind not in DOMAINS or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+        raise ValueError("登记类型或身份无效")
+    domain, group = DOMAINS[kind]
+    if name in _discover(os.environ.get("QRS_PLUGIN_PATHS", ""), "")[group]:
+        raise ValueError("请先卸载声明同名入口的插件")
+    dest = settings.storage_root / domain / "registrations" / name
+    with file_lock(dest / ".register.lock"):
+        current, retired = dest / "current.json", dest / "retired.json"
+        row = read_json(current if current.is_file() else retired)
+        if row["snapshot"] != version:
+            raise ValueError("当前入口版本与指定版本不符")
+        history = read_json(dest / "versions" / (version + ".json"))
+        if any(history[key] != row[key] for key in ("snapshot", "plugin")):
+            raise ValueError("归档入口的历史版本与当前记录不符")
+        verify_plugin_snapshot(
+            snapshot_root(settings) / version / "manifest.json",
+            expected_digest=version,
+            verify_dependencies=False,
+        )
+        if current.is_file():
+            current.replace(retired)
+    return {"kind": kind, "name": name, "version": version, "status": "retired"}

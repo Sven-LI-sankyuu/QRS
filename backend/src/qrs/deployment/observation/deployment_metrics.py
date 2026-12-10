@@ -23,7 +23,7 @@ from qrs.brokers.accounts.futures_economics import (
     execution_economics,
     execution_notional,
 )
-from qrs.brokers.adapters.ibkr.statements.models import AccountActivity
+from qrs.brokers.accounts.statement_facts import StatementExecution
 from qrs.deployment.definition.deployment_registry import Deployment
 
 
@@ -112,7 +112,7 @@ def daily_metrics(
 def execution_metrics(
     instance: Deployment,
     events: list[dict[str, Any]],
-    activity: AccountActivity | None,
+    statement_fills: tuple[StatementExecution, ...] | list[StatementExecution],
     through: datetime,
     day_count: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -133,12 +133,14 @@ def execution_metrics(
             or (kind == "execution" and at < instance.baseline_at)
         ):
             continue
-        identity = event["exec_id"]
+        identity = event.get("canonical_execution_id", event["exec_id"])
         value = (
             execution_economics(event)
             if kind == "execution"
             else {key: event[key] for key in ("commission", "currency")}
         )
+        if kind == "execution" and event.get("native_contract"):
+            value["native_contract"] = event["native_contract"]
         target = executions if kind == "execution" else fees
         if identity in target and target[identity] != value:
             raise ValueError("相同券商成交或费用身份出现冲突")
@@ -149,79 +151,60 @@ def execution_metrics(
     uncertain_ids = 0
     boundary_excluded = 0
     official_ids = set()
-    for period in activity.periods if activity else ():
-        for fill in period.fills or ():
-            if not first <= fill.day <= last:
-                continue
-            identity = fill.execution_id
-            previous = executions.get(identity)
-            if previous is None and (
-                fill.day == first
-                or (
-                    fill.day == last
-                    and through.astimezone(zone).time().isoformat() != "23:59:59.999999"
-                )
-            ):
-                # 报表只有日期，实际部署从日内开始或结束时无法证明边界成交属于窗口。
-                boundary_excluded += 1
-                continue
-            if not identity:
-                uncertain_ids += 1
-                continue
-            side = {"BUY": "buy", "SELL": "sell", "BOT": "buy", "SLD": "sell"}.get(
-                fill.side.upper()
+    for fill in statement_fills:
+        if not first <= fill.day <= last:
+            continue
+        identity = fill.execution_id
+        previous = executions.get(identity)
+        if previous is None and (
+            fill.day == first
+            or (
+                fill.day == last
+                and through.astimezone(zone).time().isoformat() != "23:59:59.999999"
             )
-            if side is None:
-                raise ValueError("官方成交方向无效")
-            core = dict(
-                con_id=fill.con_id,
-                quantity=float(abs(fill.quantity)),
-                price=float(fill.price),
-                currency=fill.currency,
-                side=side,
-            )
-            if (
-                core["quantity"] <= 0
-                or core["price"] <= 0
-                or not all(math.isfinite(core[key]) for key in ("quantity", "price"))
-            ):
-                raise ValueError("官方成交数量或价格无效")
-            if previous and any(previous[key] != value for key, value in core.items()):
+        ):
+            # 报表只有日期，实际部署从日内开始或结束时无法证明边界成交属于窗口。
+            boundary_excluded += 1
+            continue
+        if not identity:
+            uncertain_ids += 1
+            continue
+        core = dict(
+            quantity=float(fill.quantity),
+            price=float(fill.price),
+            currency=fill.currency,
+            side=fill.side,
+        )
+        if previous:
+            if any(previous[key] != value for key, value in core.items()):
                 raise ValueError("官方与实时成交的同一执行身份存在经济字段冲突")
-            rate = (
-                1.0
-                if fill.currency == instance.currency
-                else (
-                    float(fill.fx_rate_to_base)
-                    if fill.fx_rate_to_base is not None
-                    else None
-                )
-            )
-            notional = (
-                float(abs(fill.quantity) * fill.price)
-                if fill.asset_category in {"STK", "CASH"}
-                else None
-            )
-            executions[identity] = {
-                **(previous or core),
-                "notional": notional * rate
-                if notional is not None and rate is not None
-                else None,
-                "notional_currency": instance.currency,
-            }
-            official_fee = {
-                "commission": -float(fill.commission),
-                "currency": fill.commission_currency,
-            }
-            pending = fees.get(identity)
-            if pending and (
-                pending["currency"] != official_fee["currency"]
-                or round(pending["commission"], 2)
-                != round(official_fee["commission"], 2)
-            ):
-                raise ValueError("官方与实时成交费用冲突")
-            fees[identity] = official_fee
-            official_ids.add(identity)
+            if previous.get("native_contract") and fill.native_contract:
+                matches = previous["native_contract"] == fill.native_contract
+            else:
+                matches = previous.get("instrument_id") == fill.instrument
+            if not matches:
+                raise ValueError("官方与实时成交合约无法核对")
+        executions[identity] = {
+            **(previous or core),
+            "instrument_id": fill.instrument,
+            "native_contract": fill.native_contract,
+            "notional": float(fill.notional_base)
+            if fill.notional_base is not None
+            else None,
+            "notional_currency": instance.currency,
+        }
+        official_fee = {
+            "commission": float(fill.commission),
+            "currency": fill.fee_currency,
+        }
+        pending = fees.get(identity)
+        if pending and (
+            pending["currency"] != official_fee["currency"]
+            or round(pending["commission"], 2) != round(official_fee["commission"], 2)
+        ):
+            raise ValueError("官方与实时成交费用冲突")
+        fees[identity] = official_fee
+        official_ids.add(identity)
     fees = {key: value for key, value in fees.items() if key in executions}
     amounts = []
     for value in executions.values():

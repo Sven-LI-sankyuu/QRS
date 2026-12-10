@@ -446,6 +446,35 @@ class IbkrMarketData:
                     request, state.check_age(now, limits[self.request_kinds[request]])
                 )
 
+    def broker_quote(self, symbol: str):
+        """返回活动证券的实时报价；使用最早一侧接收时间核验新鲜度。"""
+        from qrs.brokers.contracts import BrokerQuote
+
+        with self._lock:
+            requests = [
+                key
+                for key, row in self.requests.items()
+                if row.symbol == symbol and self.request_kinds[key] == "quote"
+            ]
+            if len(requests) != 1:
+                raise ValueError(f"{symbol} 缺少唯一的实时报价订阅")
+            key = requests[0]
+            raw = self.api.quotes.get(key, {})
+            prices = raw.get("prices", {})
+            if (
+                self.health[key].state != "live"
+                or raw.get("data_type") != 1
+                or not {"1", "2"} <= prices.keys()
+            ):
+                raise ValueError(f"{symbol} 尚无已核验的实时双边报价")
+            bid, ask = prices["1"], prices["2"]
+            at = min(datetime.fromisoformat(row["received_at"]) for row in (bid, ask))
+            if not 0 <= (datetime.now(UTC) - at).total_seconds() <= 30:
+                raise ValueError(f"{symbol} 报价过期或尚未到达")
+            return BrokerQuote(
+                symbol=symbol, bid=bid["price"], ask=ask["price"], observed_at=at
+            )
+
     def active_quotes(self) -> set[str]:
         """返回实际已建立的报价请求集合，退避期间未发送的请求不计作尝试。"""
         with self._lock:

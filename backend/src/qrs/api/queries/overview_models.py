@@ -69,6 +69,7 @@ class OverviewDeployment(QueryModel):
     latest_equity: float | None
     change_percent: float | None
     return_verified: bool
+    return_session_date: str | None = None
     currency: str
     latest_fact_at: str | None
     first_issue: str | None

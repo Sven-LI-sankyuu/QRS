@@ -48,15 +48,13 @@ def plugin_references(value) -> set[tuple[str, str]]:
     result = set()
     if isinstance(value, dict):
         for key, item in value.items():
-            if key in {"strategy_id", "factor_id"} and isinstance(item, str):
-                result.add(
-                    (
-                        "qrs.strategy_plugins"
-                        if key == "strategy_id"
-                        else "qrs.factor_plugins",
-                        item,
-                    )
-                )
+            groups = {
+                "strategy_id": "qrs.strategy_plugins",
+                "factor_id": "qrs.factor_plugins",
+                "data_contract": "qrs.mixed_data_contracts",
+            }
+            if key in groups and isinstance(item, str):
+                result.add((groups[key], item))
             result.update(plugin_references(item))
     elif isinstance(value, list):
         for item in value:
@@ -80,6 +78,20 @@ def freeze_plugins(
             return name == deployment_hook
         return identities is None or name in identities or (group, name) in identities
 
+    def requested_entry(entry):
+        """安装包可以一次声明多个跨频合同，按合同身份冻结整个提供者。"""
+        if requested(entry.group, entry.name):
+            return True
+        if entry.group != "qrs.mixed_data_contracts" or not any(
+            isinstance(key, str) or key[0] == entry.group for key in identities
+        ):
+            return False
+        from qrs.data.research.mixed import declared_contracts
+
+        return any(
+            requested(entry.group, name) for name in declared_contracts(entry.load())
+        )
+
     if explicit_entries is None and frozen_plugin_manifest() is None:
         selected = []
         for group in GROUPS:
@@ -95,6 +107,7 @@ def freeze_plugins(
                         "qrs.strategy_plugins": "strategy",
                         "qrs.factor_plugins": "factor",
                         "qrs.deployment_hooks": "hook",
+                        "qrs.mixed_data_contracts": "data_contract",
                     }[group]
                     spec = current.get(kind, {}).get(name)
                     if (
@@ -115,7 +128,7 @@ def freeze_plugins(
                 e
                 for group in GROUPS
                 for n, e in installed[group].items()
-                if (group, n) not in names and requested(group, n)
+                if (group, n) not in names and requested_entry(e)
             ]
             for entry in missing:
                 extra = freeze_plugins(settings, explicit_entries=[entry])
@@ -139,7 +152,7 @@ def freeze_plugins(
             entry
             for group in GROUPS
             for entry in plugin_entries(group).values()
-            if requested(group, entry.name)
+            if requested_entry(entry)
         ),
         key=lambda entry: (entry.group, entry.name),
     )
@@ -194,6 +207,10 @@ def freeze_plugins(
             if entry.group == "qrs.deployment_hooks":
                 if not callable(entry.load()):
                     raise ValueError("部署钩子必须可接收策略实例")
+            elif entry.group == "qrs.mixed_data_contracts":
+                from qrs.data.research.mixed import declared_contracts
+
+                plugins[-1]["contracts"] = sorted(declared_contracts(entry.load()))
             else:
                 registration = entry.load()()
                 definition = (

@@ -131,6 +131,11 @@ class BrokerDeploymentSession(AccountOrderSession):
         """人工启用要求当前会话、活动部署、执行合同与账户锁全部通过。"""
         if (
             confirm is not True
+            or (
+                self.manifest.execution_policy.authorization_expires_at is not None
+                and self.clock.now()
+                >= self.manifest.execution_policy.authorization_expires_at
+            )
             or not self.manifest.execution_policy.allow_order_submission
             or self.manifest.observation_only
             or self.kill_switch.status().state == "halted"
@@ -220,9 +225,28 @@ class BrokerDeploymentSession(AccountOrderSession):
         scoped = self.broker.capabilities().positions_scoped
         for position in positions:
             spec = self.broker.symbol_spec(position.symbol)
-            quote = self.broker.latest_quote(position.symbol)
-            price = quote.bid if position.quantity >= 0 else quote.ask
-            value = (
+            if position.market_price is not None:
+                if position.valuation_currency != spec.currency:
+                    raise ValueError("持仓账户估值与合约币种不符")
+                price = position.market_price
+                price_at = position.valuation_at
+                value = (
+                    position.market_value
+                    if spec.currency == snapshot.currency
+                    else None
+                )
+                valuation_source = "broker_account"
+            else:
+                quote = self.broker.latest_quote(position.symbol)
+                price = quote.bid if position.quantity >= 0 else quote.ask
+                price_at = quote.observed_at
+                value = (
+                    position.quantity * price * spec.contract_size
+                    if spec.currency == snapshot.currency
+                    else None
+                )
+                valuation_source = "broker_quote"
+            exposure = (
                 position.quantity * price * spec.contract_size
                 if spec.currency == snapshot.currency
                 else None
@@ -240,13 +264,14 @@ class BrokerDeploymentSession(AccountOrderSession):
                     quantity=float(position.quantity),
                     average_cost=float(position.average_price),
                     price=float(price),
-                    price_at=quote.observed_at.isoformat(),
+                    price_at=price_at.isoformat(),
+                    valuation_source=valuation_source,
                     currency=spec.currency,
                     multiplier=float(spec.contract_size),
                     market_value=float(value) if value is not None else None,
-                    notional_exposure=float(value) if value is not None else None,
-                    weight_percent=float(value / snapshot.equity * 100)
-                    if value is not None and snapshot.equity
+                    notional_exposure=float(exposure) if exposure is not None else None,
+                    weight_percent=float(exposure / snapshot.equity * 100)
+                    if exposure is not None and snapshot.equity
                     else None,
                 )
             )
@@ -332,6 +357,9 @@ class BrokerDeploymentSession(AccountOrderSession):
             self.manifest.deployment_id, now
         ):
             raise PermissionError("deployment_not_armed")
+        expires = self.manifest.execution_policy.authorization_expires_at
+        if expires is not None and now >= expires and not request.reduce_only:
+            raise PermissionError("execution_authorization_expired")
         if (
             self.manifest.daily_restart_window
             and self.manifest.daily_restart_window.contains(now)

@@ -9,13 +9,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from qrs.brokers.adapters.ibkr.flex_account import adapt_activity
+from qrs.brokers.adapters.ibkr.flex_account import (
+    activity_return_periods,
+    adapt_activity,
+    cash_flow_evidence,
+    statement_executions,
+)
 from qrs.brokers.adapters.ibkr.statements import (
     AccountActivity,
     combine_activities,
@@ -28,69 +32,6 @@ from qrs.storage.atomic import atomic_json
 from qrs.storage.locking import exclusive_lock
 
 PROJECTION_SCHEMA = 1
-
-
-def cash_flow_evidence(
-    activity: AccountActivity, start: datetime, end: datetime, timezone: str
-) -> dict[str, Any]:
-    """以完整官方期间及逐笔现金活动证明无外部资金流，净额为零不能替代逐笔核验。"""
-    if start.tzinfo is None or end.tzinfo is None or end < start:
-        raise ValueError("资金流核验期间必须有效且带时区")
-    first = start.astimezone(ZoneInfo(timezone)).date()
-    last = end.astimezone(ZoneInfo(timezone)).date()
-    cursor = first
-    result = dict(
-        verified=False,
-        source="ibkr_flex",
-        reason="官方报表未完整覆盖观察期",
-        start=first.isoformat(),
-        end=last.isoformat(),
-        source_sha256=activity.raw_sha256,
-        official_through=max(
-            (period.end.isoformat() for period in activity.periods), default=None
-        ),
-        verified_through=None,
-    )
-    unclassified_transfers = {
-        "accountTransfers",
-        "internalTransfers",
-        "linkingAdjustments",
-        "paxosTransfers",
-        "excessFundSweep",
-        "debitCardActivity",
-        "billPay",
-    }
-    for period in sorted(activity.periods, key=lambda item: item.start):
-        if period.end < first or period.start > last:
-            continue
-        if period.start > cursor:
-            return result
-        if period.movements is None:
-            return {**result, "reason": "官方报表缺少 CashTransactions 现金活动分区"}
-        if any(
-            row.kind == "Deposits/Withdrawals"
-            and row.amount != 0
-            and first <= row.day <= last
-            for row in period.movements
-        ):
-            return {**result, "reason": "观察期存在官方确认的外部入出金"}
-        if any(
-            field in unclassified_transfers and amount != 0
-            for balance in period.cash
-            for field, amount in balance.changes
-        ):
-            return {**result, "reason": "官方现金汇总含尚未定位期间的转账项目"}
-        cursor = max(cursor, period.end + timedelta(days=1))
-        result["verified_through"] = min(period.end, last).isoformat()
-    return (
-        {
-            **result,
-            "verified": True,
-            "reason": "官方报表完整覆盖，逐笔确认无外部资金进出",
-        }
-        if cursor > last
-        else result
-    )
 
 
 def _root(settings: Settings, instance: Deployment) -> Path:
@@ -233,3 +174,46 @@ def observe_statement_sources(
         sources=sources, digests=digests, projection_schema=PROJECTION_SCHEMA
     )
     return dict(changed=True, rows=rows, digests=digests, sources=sources)
+
+
+def performance_facts(settings, instance, sources):
+    """将已经按取得时间筛选的账户原件一次转换为标准收益区间与成交。"""
+    if not sources:
+        return (), ()
+    activity = load_activity(settings, instance, sources)
+    return activity_return_periods(
+        activity, sources, instance.calendar
+    ), statement_executions(activity)
+
+
+def period_cash_evidence(settings, instance, sources, end):
+    """返回来源可核验的外部资金期间、截止和缺口。"""
+    if not sources:
+        return None
+    return cash_flow_evidence(
+        load_activity(settings, instance, sources),
+        instance.baseline_at,
+        end,
+        instance.timezone,
+    )
+
+
+def execution_events(instance, events):
+    """对已存的原生事件应用当前账户的来源转换，其余标准事件直接通过。"""
+    if instance.metadata.get("broker_kind") == "ibkr":
+        from qrs.brokers.adapters.ibkr.flex_account import normalized_execution_event
+
+        return [normalized_execution_event(event) for event in events]
+    return events
+
+
+def expected_report_date(instance, now):
+    """给只读报表部署提供来源的应到日，其他来源按自身行情日历核对。"""
+    if (
+        instance.metadata.get("observation_source") == "statement"
+        and instance.metadata.get("broker_kind") == "ibkr"
+    ):
+        from qrs.brokers.adapters.ibkr.ibkr_statements import target_date
+
+        return target_date(now)
+    return None

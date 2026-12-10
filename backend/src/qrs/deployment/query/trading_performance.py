@@ -50,15 +50,10 @@ def performance_view(
         raise ValueError("手工估算已下线，绩效来源必须为 actual 或 auto")
     selected = "actual"
     chosen = result
-    verified = result["return_verified"]
     account = [
         {
             "date": point["date"],
-            "value": point["return_percent"]
-            if verified
-            else None
-            if point["equity"] is None
-            else point["equity"] / result["initial_equity"],
+            "value": point["return_percent"],
         }
         for point in chosen["daily_points"]
     ]
@@ -90,16 +85,6 @@ def performance_view(
                 excess_total_return_percent=account_values[point["date"]]
                 - point["cumulative_return_percent"],
             )
-    if not verified:
-        for overlay in selected_overlays:
-            overlay["points"] = [
-                {
-                    **point,
-                    "cumulative_return_percent": 1
-                    + point["cumulative_return_percent"] / 100,
-                }
-                for point in overlay["points"]
-            ]
     result["selected_basis"] = selected
     result["chart"] = {
         "account": account,
@@ -108,13 +93,11 @@ def performance_view(
         "aligned": aligned,
         "start": start,
         "end": end,
-        "return_percentage": verified,
+        "return_percentage": True,
         "return_label": ("对齐累计收益率 · " + start + " 起")
         if aligned
-        else "累计收益率（Cumulative Return）"
-        if verified
-        else "账户净值（期初=1）",
-        "drawdown_label": "对齐回撤" if aligned else "回撤（已观测）",
+        else "累计收益率（Cumulative Return）",
+        "drawdown_label": "对齐回撤" if aligned else "回撤",
     }
     result["metrics"]["currency"] = result["currency"]
     return result

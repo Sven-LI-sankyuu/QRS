@@ -161,12 +161,14 @@ def instance_report(
             {
                 "label": "累计收益率",
                 "value": f"{performance['metrics']['total_return']:+.2f}%"
-                if verified
+                if performance["metrics"]["total_return"] is not None
                 else "待核对资金进出",
             },
             {
                 "label": "最大回撤（已观测）",
-                "value": f"{performance['observed_max_drawdown_percent']:.2f}%",
+                "value": f"{performance['observed_max_drawdown_percent']:.2f}%"
+                if performance["observed_max_drawdown_percent"] is not None
+                else "待核验",
             },
         ]
     report.metrics = [
@@ -181,18 +183,22 @@ def instance_report(
             "unit": currency,
         },
         {
-            "label": "账户净值（期初=1）",
-            "value": f"{performance['normalized_equity']:.4f}",
+            "label": "收益率截至",
+            "value": performance["return_session_date"] or "待核验",
         },
         *returns,
         {
-            "label": "累计损益" if verified else "净资产增减",
-            "value": f"{performance['pnl']:+,.2f}",
+            "label": "累计净利润",
+            "value": f"{performance['pnl']:+,.2f}"
+            if performance["pnl"] is not None
+            else "待核验",
             "unit": currency,
         },
         {
             "label": "当前回撤（已观测）",
-            "value": f"{performance['current_drawdown_percent']:.2f}%",
+            "value": f"{performance['current_drawdown_percent']:.2f}%"
+            if performance["current_drawdown_percent"] is not None
+            else "待核验",
         },
         {
             "label": "名义净敞口" if futures else "证券净仓位",
@@ -302,9 +308,9 @@ def instance_report(
         description = (
             f"期初快照 {baseline_at:%Y-%m-%d %H:%M:%S %Z}。缺少观测的日期留空。"
         )
-        drawdown_description = "按已观测账户净值高点计算。"
-        path_title = "累计收益率" if verified else "账户净值"
-        drawdown_title = "回撤（已观测）"
+        drawdown_description = "按剔除资金进出的收益路径高点计算。"
+        path_title = "累计收益率"
+        drawdown_title = "回撤"
     else:
         points = estimate["daily_points"]
         source_count = len(points)
@@ -322,23 +328,18 @@ def instance_report(
                 "daily_through": estimate["daily_metrics_through"],
             }
         )
-    show_returns = verified or estimate is not None
     first = ReportLineChart(
         title=path_title,
-        unit="%" if show_returns else "期初=1",
+        unit="%",
         description=description,
         source_count=source_count,
-        baseline=0 if show_returns else 1,
-        decimals=2 if show_returns else 4,
+        baseline=0,
+        decimals=2,
         points=sample_points(
             [
                 ReportLinePoint(
                     at=point["at"],
-                    value=point["return_percent"]
-                    if show_returns
-                    else point["equity"] / performance["initial_equity"]
-                    if point["equity"] is not None
-                    else None,
+                    value=point["return_percent"],
                 )
                 for point in points
             ]

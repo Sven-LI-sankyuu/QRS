@@ -39,7 +39,7 @@ class NetAsset:
 
 @dataclass(frozen=True)
 class CashBalance:
-    """原币或基币汇总现金及精确验账证据。"""
+    """原币或基币现金及精确等式、来源舍入精度的独立验账证据。"""
 
     currency: str
     starting: Decimal
@@ -47,6 +47,8 @@ class CashBalance:
     changes: tuple[tuple[str, Decimal], ...]
     detailed_commission: Decimal | None
     source_ref: str
+    rounding_residual: Decimal = Decimal(0)
+    rounding_terms: tuple[tuple[str, Decimal], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -99,6 +101,10 @@ class ActivityPeriod:
     movements: tuple[CashMovement, ...] | None
     fills: tuple[BrokerFill, ...] | None
     recurring_raw: str
+    opening_equity: Decimal | None = None
+    external_flow_base: Decimal | None = None
+    time_weighted_return: Decimal | None = None
+    has_external_flows: bool | None = None
 
 
 @dataclass(frozen=True)

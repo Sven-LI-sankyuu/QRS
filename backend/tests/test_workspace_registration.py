@@ -112,3 +112,29 @@ assert not root.exists()
         env={**os.environ, "QRS_WORKSPACE": str(workspace)},
         check=True,
     )
+
+
+def test_retirement_preserves_exact_version(tmp_path, monkeypatch):
+    """撤下指定版本后目录和新冻结不可见，历史冻结仍可复核并可显式重新登记。"""
+    from qrs.storage.plugin_snapshots import verify_plugin_snapshot
+    from qrs.storage.workspace_sources import records, snapshot_root
+    from qrs.workspace import retire
+
+    root = tmp_path / "work"
+    monkeypatch.delenv("QRS_STORAGE_ROOT", raising=False)
+    monkeypatch.setenv("QRS_WORKSPACE", str(root))
+    initialize_workspace(root, with_examples=True)
+    settings = get_settings()
+    version = register(settings, "strategy", "example_channel")["version"]
+    with pytest.raises(ValueError, match="版本不符"):
+        retire(settings, "strategy", "example_channel", "0" * 64)
+    for _ in range(2):
+        assert (
+            retire(settings, "strategy", "example_channel", version)["status"]
+            == "retired"
+        )
+    assert "example_channel" not in records(settings, "qrs.strategy_plugins")
+    verify_plugin_snapshot(
+        snapshot_root(settings) / version / "manifest.json", expected_digest=version
+    )
+    assert register(settings, "strategy", "example_channel")["version"] == version

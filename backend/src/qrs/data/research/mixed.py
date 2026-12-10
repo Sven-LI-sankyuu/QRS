@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from functools import cache
-from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +18,7 @@ from qrs.data.assets.catalog_contracts import read_data_kind
 from qrs.data.assets.contracts import CrossFrequencyDatasetRef, DataSourceDefinition
 from qrs.data.assets.paths import resolve_dataset
 from qrs.io import read_json, sha256_file
+from qrs.plugins import plugin_entries
 
 
 @dataclass(frozen=True)
@@ -33,17 +32,39 @@ class MixedDataContract:
     last_bar_summary_key: str
 
 
-@cache
+def declared_contracts(factory):
+    """核验插件返回的具名表合同，文件须为版本目录内的普通表。"""
+    contracts = factory()
+    if not isinstance(contracts, dict) or not contracts:
+        raise ValueError("跨频插件必须返回非空的具名合同")
+    for name, contract in contracts.items():
+        if (
+            not isinstance(name, str)
+            or not name
+            or not isinstance(contract, MixedDataContract)
+        ):
+            raise ValueError("跨频输入合同身份或类型无效")
+        read_data_kind(contract.data_kind)
+        if (
+            not contract.schema_versions
+            or not contract.files
+            or any(
+                Path(file).name != file or not file.endswith(".parquet")
+                for file in contract.files
+            )
+        ):
+            raise ValueError("跨频合同缺少版本或文件名无效")
+    return contracts
+
+
 def mixed_contracts() -> dict[str, MixedDataContract]:
-    """通过安装元数据装配合同，重复身份和无效插件直接失败。"""
+    """读取当前工作区登记或冻结快照中的确切合同。"""
     result = {}
-    for plugin in entry_points(group="qrs.mixed_data_contracts"):
-        for identity, contract in plugin.load()().items():
-            if identity in result or not isinstance(contract, MixedDataContract):
-                raise ValueError("跨频合同身份重复或插件类型无效")
-            result[identity] = contract
-    if not result:
-        raise ValueError("没有安装跨频输入合同插件")
+    for plugin in plugin_entries("qrs.mixed_data_contracts").values():
+        values = declared_contracts(plugin.load())
+        if result.keys() & values.keys():
+            raise ValueError("跨频输入合同身份重复")
+        result.update(values)
     return result
 
 

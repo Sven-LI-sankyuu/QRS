@@ -482,6 +482,38 @@
             "title": "Published",
             "type": "boolean"
           },
+          "return_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return As Of"
+          },
+          "return_session_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Session Date"
+          },
+          "return_status": {
+            "default": "unavailable",
+            "enum": [
+              "verified",
+              "partial",
+              "unavailable"
+            ],
+            "title": "Return Status",
+            "type": "string"
+          },
           "return_verified": {
             "title": "Return Verified",
             "type": "boolean"
@@ -3231,6 +3263,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "return_session_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Session Date"
           },
           "return_verified": {
             "title": "Return Verified",
