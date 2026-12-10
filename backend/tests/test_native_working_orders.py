@@ -297,6 +297,8 @@ def test_native_failed_exit_settles_partial_entry(partial_native, monkeypatch, r
 
 def test_native_unknown_cancel_resumes_only_shutdown(partial_native, monkeypatch):
     """券商已撤但响应丢失，复核原票后恢复只完成停止，普通输入未被消费。"""
+    from qrs.deployment.runtime.vnpy.portfolio import NativePortfolio
+
     fixture, run = partial_native
     session = fixture.session
     broker = session.broker
@@ -307,6 +309,8 @@ def test_native_unknown_cancel_resumes_only_shutdown(partial_native, monkeypatch
     def lost(ticket):
         """模拟券商已接收撤单后的连接故障。"""
         calls.append(ticket)
+        fixture.clock.advance(fixture.clock.now() + timedelta(seconds=1))
+        broker.process_quote(quote("A", at=fixture.clock.now(), volume=1))
         cancel(ticket)
         raise ConnectionError("撤单回执丢失")
 
@@ -315,16 +319,30 @@ def test_native_unknown_cancel_resumes_only_shutdown(partial_native, monkeypatch
         run(["{"])
     assert fixture.store.latest_payload("vnpy_shutdown")["state"] == "pending"
     assert session.kill_switch.status().state == "halted"
-    assert session.reconcile_cancellation(entry.order_id).filled_quantity == 2
-    session.kill_switch.resume(confirm=True, operator="test")
-    session.registry.transition(session.manifest.deployment_id, "active", "隔离恢复")
+    assert session.reconcile_cancellation(entry.order_id).filled_quantity == 3
+    close = NativePortfolio.close
+
+    def finish(host):
+        """原发布保持暂停且没有普通发送权，仅晚到的一股可以补入保护。"""
+        assert not session.armed and session.shutdown_only
+        close(
+            host,
+            wait=lambda delay: fixture.clock.advance(
+                fixture.clock.now() + timedelta(seconds=delay)
+            ),
+        )
+
+    monkeypatch.setattr(NativePortfolio, "close", finish)
+    original_halt = session.kill_switch.status()
+    assert session.registry.control(session.manifest.deployment_id)["state"] == "paused"
     with pytest.raises(PermissionError, match="上次停机已核对"):
         run([DeploymentEvent(event_id="later").model_dump_json()])
     assert fixture.store.latest_payload("vnpy_shutdown") == {"state": "verified"}
     assert fixture.store.event("input:later") is None and calls == [entry.order_id]
+    assert session.kill_switch.status() == original_halt and not session.armed
     assert session.kill_switch.status().state == "halted"
     (stop,) = broker.open_orders()
-    assert stop.request.reduce_only and stop.request.quantity == 2
+    assert stop.request.reduce_only and stop.request.quantity == 3
 
 
 def test_manual_halt_preserves_protection_and_external_orders(partial_native):
@@ -377,3 +395,65 @@ def test_paused_native_loop_retires_only_ordinary_orders(partial_native):
     session.broker.process_quote(quote("A", at=at, volume=4))
     assert session.broker.positions()[0].quantity == 2
     assert session.kill_switch.status().state == "halted"
+
+
+def test_unknown_first_cancellation_still_cancels_other_owned_ticket(
+    partial_native, monkeypatch
+):
+    """第一张票的撤单回执丢失后，另一张普通票仍被撤销，减仓止损留场。"""
+    fixture, run = partial_native
+    broker, clock = fixture.session.broker, fixture.clock
+    ordinary = next(
+        row.order_id for row in broker.open_orders() if not row.request.reduce_only
+    )
+    original = ManagedCore.on_bar
+
+    def extra(core, context):
+        """在已知时间登记第二张普通票，挂价低于当前市价。"""
+        if context.features["kind"] != "second":
+            return original(core, context)
+        return [
+            OrderIntent(
+                client_order_id="second",
+                symbol="A",
+                quantity=1,
+                side="buy",
+                order_type="limit",
+                limit_price=90,
+                effective_at=context.decision_at + timedelta(seconds=1),
+                expires_at=context.decision_at + timedelta(seconds=30),
+            )
+        ]
+
+    def inputs():
+        """报价不提供流动性，使两张普通票同时留场。"""
+        at = clock.now()
+        yield DeploymentEvent(
+            event_id="second",
+            decision=dict(
+                available_at=at,
+                signal_at=at,
+                input_version="v1",
+                features={"kind": "second"},
+            ),
+        ).model_dump_json()
+        clock.advance(at + timedelta(seconds=1))
+        yield DeploymentEvent(event_id="submit-second").model_dump_json()
+
+    monkeypatch.setattr(ManagedCore, "on_bar", extra)
+    run(inputs())
+    assert len(broker.open_orders()) == 3
+    cancel = broker.cancel_order
+
+    def receipt_lost(ticket):
+        """同一组撤单中仅第一张缺失回执。"""
+        cancel(ticket)
+        if ticket == ordinary:
+            raise ConnectionError("单票回执丢失")
+
+    monkeypatch.setattr(broker, "cancel_order", receipt_lost)
+    with pytest.raises(ConnectionError):
+        run(["{"])
+    (stop,) = broker.open_orders()
+    assert stop.request.order_type == "stop" and stop.request.quantity == 2
+    assert fixture.store.latest_payload("vnpy_shutdown")["state"] == "pending"

@@ -334,20 +334,24 @@ class NativePortfolio:
 
     def _cancel_ordinary(self):
         """先按原票查询，撤销本策略的普通在途单；每次只发送一次撤单。"""
+        failures = []
         for ticket, prior in list(self.gateway.tickets.items()):
             request = prior.request
             if prior.state not in {"open", "partially_filled"} or (
                 request.reduce_only and request.order_type == "stop"
             ):
                 continue
-            current = self.session.order_status(ticket, request)
-            if current.state in {"open", "partially_filled"}:
-                try:
-                    self.session.cancel_order(ticket)
-                except ValueError:
-                    # 在两次查询之间全部成交时，券商已没有可撤余量。
-                    if self.session.order_status(ticket, request).state != "filled":
-                        raise
+            try:
+                current = self.session.order_status(ticket, request)
+                if current.state in {"open", "partially_filled"}:
+                    self.session.cancel_order(ticket, request=request)
+            except Exception as exc:
+                # 单票回执丢失时继续撤其他普通票；未知回执留在账户账本。
+                failures.append(exc)
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:
+            raise ExceptionGroup("普通挂单撤单未全部核实", failures)
 
     def _protected(self):
         """核对已归属逐笔数量、每张普通票终态与策略已声明保护的标的。"""

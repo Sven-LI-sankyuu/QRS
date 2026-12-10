@@ -34,7 +34,7 @@ MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生�
 
 停止和恢复按金融事实验收：停止时核对普通挂单、晚到成交与剩余仓位保护，跨日恢复时核对券商查询覆盖区间和本地已保存事实。线程退出、停单标记和空订单列表各自只说明一部分状态；未完成核对继续记录缺口，不能通过把历史查询起点推进到今天来丢弃尚未核对的成交或费用。真实模拟账户的自然交易及恢复单独验收，离线案例通过不扩大现有交易授权。
 
-原生部署退出后核对 `vnpy_shutdown`，正式停机应为 `verified` 且账户保持 `halted`。若为 `pending`，先核对原票以及归属成交，再按原发布恢复收尾。IBKR 跨日交接还要检查账户交易日时区、同账户 Flex 报表时区与逐笔覆盖区间，具体配置见 [BrokerDeployment.md](../../../docs/design/BrokerDeployment.md)。
+原生部署退出后核对 `vnpy_shutdown`，正式停机应为 `verified` 且账户保持 `halted`。若为 `pending`，先核对原票以及归属成交，再用原发布的 `run-release --confirm` 恢复收尾，账户全程保持停单。IBKR 跨日交接还要检查账户交易日时区、同账户 Flex 报表时区与逐笔覆盖区间，具体配置见 [BrokerDeployment.md](../../../docs/design/BrokerDeployment.md)。
 
 ## 二、最简进程拓扑与运维操作（`qrs ops`）
 

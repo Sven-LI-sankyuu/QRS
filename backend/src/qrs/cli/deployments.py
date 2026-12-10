@@ -67,12 +67,7 @@ def register_commands(app: typer.Typer) -> None:
             )
             if config.deployment_id != deployment_id:
                 raise typer.BadParameter("撤单清单与部署身份不符；停单保持锁定")
-            session = BrokerDeploymentSession(settings, config)
-            try:
-                session.connect()
-                session.cancel_working_orders()
-            finally:
-                session.disconnect()
+            BrokerDeploymentSession(settings, config).cancel_working_orders()
 
     @app.command("reconcile-cancellation")
     def reconcile_cancellation(manifest: Path, order_id: str):

@@ -17,6 +17,7 @@ class AccountOrderSession:
     def __init__(self, broker, *, clock, limits, kill_switch, timezone, authorize):
         """绑定账户依赖，授权函数在每次实际发送前执行。"""
         self.armed = False
+        self.shutdown_only = False
         self.broker = broker
         self.clock = clock
         self.limits = limits
@@ -124,7 +125,12 @@ class AccountOrderSession:
             if halted and not (allow_halted_reduction and request.reduce_only):
                 raise PermissionError("kill_switch_halted")
             now = self.clock.now()
-            if not self.armed:
+            if not self.armed and not (
+                self.shutdown_only
+                and allow_halted_reduction
+                and request.reduce_only
+                and request.order_type == "stop"
+            ):
                 raise PermissionError("deployment_not_armed")
             self.authorize(request, now)
             daily_buy_notional = None
@@ -341,7 +347,7 @@ class AccountOrderSession:
                 )
             return result
 
-    def cancel_order(self, order_id):
+    def cancel_order(self, order_id, *, request=None):
         """停单状态仍允许撤单，券商负责最终归属核验。"""
         with exclusive_lock(self.database.with_suffix(".submission.lock"), wait=False):
             with closing(sqlite3.connect(self.database)) as db:
@@ -356,6 +362,10 @@ class AccountOrderSession:
                     )
                 return json.loads(previous[0])
             if order_id not in {r.order_id for r in self.broker.open_orders()}:
+                if request is not None:
+                    status = self.order_status(order_id, request)
+                    if status.state in {"filled", "canceled", "rejected"}:
+                        return status.model_dump(mode="json")
                 raise ValueError("order_not_owned")
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.execute(

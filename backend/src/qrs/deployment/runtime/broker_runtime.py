@@ -131,19 +131,14 @@ class BrokerDeploymentSession(AccountOrderSession):
             raise PermissionError("broker_account_identity_mismatch")
         self.observe()
 
-    def arm(self, *, confirm: bool, switch_from=None, recover=None):
+    def arm(
+        self, *, confirm: bool, switch_from=None, recover=None, shutdown_pending=None
+    ):
         """人工启用要求当前会话、活动部署、执行合同与账户锁全部通过。"""
         if (
             confirm is not True
-            or (
-                self.manifest.execution_policy.authorization_expires_at is not None
-                and self.clock.now()
-                >= self.manifest.execution_policy.authorization_expires_at
-            )
             or not self.manifest.execution_policy.allow_order_submission
             or self.manifest.observation_only
-            or self.kill_switch.status().state == "halted"
-            or self.registry.control(self.manifest.deployment_id)["state"] != "active"
             or not self.broker.health().healthy
         ):
             raise PermissionError("deployment_not_executable")
@@ -175,19 +170,42 @@ class BrokerDeploymentSession(AccountOrderSession):
                     raise PermissionError("切换须指定原活动发布并核对检查点")
                 if switch_from and not switching:
                     raise ValueError("预期交出的发布与当前发布不符")
+                journal = active[2] if active else release
+                if recover and active:
+                    path = self.registry.directory(dep) / "journals" / journal
+                    if not (path / "events.sqlite3").is_file():
+                        raise ValueError("活动发布的持续日志缺失")
+                state = self.registry.control(dep)["state"]
+                self.shutdown_only = bool(
+                    active
+                    and not switching
+                    and recover
+                    and shutdown_pending
+                    and shutdown_pending(journal)
+                )
+                if self.shutdown_only:
+                    if state not in {"active", "paused"}:
+                        raise PermissionError("deployment_not_executable")
+                    self.kill_switch.halt("unfinished_strategy_shutdown")
+                    self.require_known_outcomes()
+                else:
+                    expiry = self.manifest.execution_policy.authorization_expires_at
+                    if (
+                        state != "active"
+                        or self.kill_switch.status().state == "halted"
+                        or expiry
+                        and self.clock.now() >= expiry
+                    ):
+                        raise PermissionError("deployment_not_executable")
                 if switching:
                     settled(self, db)
-                journal = active[2] if active else release
                 if recover:
-                    journal_path = self.registry.directory(dep) / "journals" / journal
-                    if active and not (journal_path / "events.sqlite3").is_file():
-                        raise ValueError("活动发布的持续日志缺失")
                     recover(journal, switching)
                 db.execute(
                     "INSERT OR REPLACE INTO active_sender VALUES(1,?,?,?,?)",
                     (dep, release, journal, ledger),
                 )
-            self.armed = True
+            self.armed = not self.shutdown_only
             self._runtime_status()
         except BaseException:
             self._disarm()
@@ -195,10 +213,20 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def cancel_working_orders(self):
         """手工停机只撤当前发送者已登记的普通票，保护条款取自本地原始请求。"""
-        from qrs.brokers.contracts import BrokerOrderStatus
         from qrs.deployment.controls.account_owner import writer_lock
 
-        with writer_lock(self), closing(sqlite3.connect(self.database)) as db:
+        with writer_lock(self):
+            try:
+                self.connect()
+                return self._cancel_recorded_orders()
+            finally:
+                self.disconnect()
+
+    def _cancel_recorded_orders(self):
+        """持锁连接后按账户提交回执核实归属与保护条款。"""
+        from qrs.brokers.contracts import BrokerOrderStatus
+
+        with closing(sqlite3.connect(self.database)) as db:
             sender = db.execute(
                 "SELECT deployment,release FROM active_sender WHERE id=1"
             ).fetchone()
@@ -220,13 +248,16 @@ class BrokerDeploymentSession(AccountOrderSession):
                     continue
                 current = self.order_status(order.order_id, owned.request)
                 if current.state in {"open", "partially_filled"}:
-                    self.cancel_order(order.order_id)
-                    results.append(self.reconcile_cancellation(order.order_id))
+                    self.cancel_order(order.order_id, request=owned.request)
+                    terminal = self.order_status(order.order_id, owned.request)
+                    if terminal.state not in {"filled", "canceled", "rejected"}:
+                        raise ValueError("普通挂单仍缺少权威撤单终态")
+                    results.append(terminal)
             return results
 
     def _disarm(self):
         """归还当前进程持有的账户锁，清除内存授权。"""
-        self.armed = False
+        self.armed = self.shutdown_only = False
         if self._writer is not None:
             self._writer.__exit__(None, None, None)
             self._writer = None
@@ -389,7 +420,7 @@ class BrokerDeploymentSession(AccountOrderSession):
     def _authorize_order(self, request, now):
         """每次发送前重新检查运行授权与维护窗口。"""
         protecting = request.reduce_only and request.order_type == "stop"
-        if not self.armed or (
+        if (not self.armed and not (self.shutdown_only and protecting)) or (
             not self.registry.permits_submission(self.manifest.deployment_id, now)
             and not protecting
         ):

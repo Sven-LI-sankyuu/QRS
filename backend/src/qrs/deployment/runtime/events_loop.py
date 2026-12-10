@@ -148,6 +148,26 @@ def run_events(
     session = BrokerDeploymentSession(settings, manifest)
     registry = session.registry
 
+    def open_journal(journal, *, readonly=False):
+        """读取当前部署与原始冻结身份匹配的持久日志。"""
+        path = registry.directory(manifest.deployment_id) / "journals" / journal
+        identity = JournalIdentity(
+            deployment_id=manifest.deployment_id,
+            release_id=journal,
+            strategy_id=manifest.strategy_id,
+            created_at=registry.get(manifest.deployment_id).baseline_at,
+        )
+        return EventJournal(identity, path, readonly=readonly)
+
+    def shutdown_pending(journal):
+        """持有账户锁后，只用原日志确认是否需要接续已中断的原生会话。"""
+        if manifest.native_model_sha256:
+            return False
+        state = (
+            open_journal(journal, readonly=True).latest_payload("vnpy_shutdown") or {}
+        )
+        return state.get("state") in {"running", "pending"}
+
     def recover(journal, switching):
         """在发送锁内核对事件、账户和新策略能否接续原检查点。"""
         nonlocal store, runtime, inputs, recovering_owner
@@ -157,13 +177,7 @@ def run_events(
             raise ValueError("存在其他发布的持续日志，需要先核对原活动发布")
         if switching and not (path / "events.sqlite3").is_file():
             raise ValueError("原发布的持续日志缺失")
-        identity = JournalIdentity(
-            deployment_id=manifest.deployment_id,
-            release_id=journal,
-            strategy_id=manifest.strategy_id,
-            created_at=registry.get(manifest.deployment_id).baseline_at,
-        )
-        store = EventJournal(identity, path)
+        store = open_journal(journal)
         pending = {
             e.event_id.removeprefix("input:")
             for e in store.iter_kind_events({"deployment_input"})
@@ -224,7 +238,12 @@ def run_events(
     recovering_owner = False
     try:
         session.connect()
-        session.arm(confirm=confirm, switch_from=switch_from, recover=recover)
+        session.arm(
+            confirm=confirm,
+            switch_from=switch_from,
+            recover=recover,
+            shutdown_pending=shutdown_pending,
+        )
         acquired = True
         if getattr(runtime, "stopping", False):
             runtime.close()

@@ -158,7 +158,7 @@
     },
     {
       "path": ".agents/skills/qrs-deployment/SKILL.md",
-      "sha256": "72f34ef4fab7f6c9de1eaccddeebd4f7779738b49e891791f4246802c346fe57"
+      "sha256": "2ad0660f31786bca2a8b5425bd0ca1e42d44349e02cb579b9f9a80b19f4da61a"
     },
     {
       "path": ".agents/skills/qrs-deployment/agents/openai.yaml",
@@ -526,7 +526,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/orders/session.py",
-      "sha256": "54619cb2945061579d3ceb9ef6d9b53b15f69e99155638ae6bd0b3233a4c5fb2"
+      "sha256": "c420957588fb980749016311072cc6d7cf381edf32d1d57955a0ca434a198285"
     },
     {
       "path": "backend/src/qrs/brokers/orders/working.py",
@@ -578,7 +578,7 @@
     },
     {
       "path": "backend/src/qrs/cli/deployments.py",
-      "sha256": "0150903564a7c099a67cdf2cdfd65079ebe2ccede4df92e978fe33459cbe0216"
+      "sha256": "bc62d9ab6940f7cfdce79ab5875fd21c645c5ea94b58eb7103cd8a62f365be47"
     },
     {
       "path": "backend/src/qrs/cli/external_backtests.py",
@@ -1198,7 +1198,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/runtime/broker_runtime.py",
-      "sha256": "ced442b5b4e1ed1240f3759885de5ae821c2039d32ea90a2c26affbb26b6d75b"
+      "sha256": "a493dc6407ffc19cde7a9d64cdd522af34d9aeba00e6ca077d3a8ddfe755f828"
     },
     {
       "path": "backend/src/qrs/deployment/runtime/events.py",
@@ -1206,7 +1206,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/runtime/events_loop.py",
-      "sha256": "34b746d0759917dc72f6f474a61ca9df2e4ab39cbedfc83fcf80321d6853550b"
+      "sha256": "abf27c1809cc51f693d0272c2ae98ed190cdf45db298a41f9cc45485d81a40ec"
     },
     {
       "path": "backend/src/qrs/deployment/runtime/input_resources.py",
@@ -1226,7 +1226,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/runtime/vnpy/portfolio.py",
-      "sha256": "f0ac5751d29186d8bf23aab00a906f7eeb589364b4d879cfacf404be84bc285f"
+      "sha256": "16341b1ab0d2367a0d47b4e5da000b7203c8b16507b315e8aba753aec13e12ea"
     },
     {
       "path": "backend/src/qrs/experiment/artifacts/bundle_facts.py",
@@ -2038,7 +2038,7 @@
     },
     {
       "path": "backend/tests/test_native_working_orders.py",
-      "sha256": "56710c4cbe68591c23f215d0a3f90d8d5d0fe02a0fe0396525ba5ae99b18398d"
+      "sha256": "8f139fb254276a6d55757c38329099bd8643bbbafa6f0c35b96fcc66008bdc50"
     },
     {
       "path": "backend/tests/test_order_intent_and_risk.py",
@@ -2146,7 +2146,7 @@
     },
     {
       "path": "docs/design/StrategyCoreParity.md",
-      "sha256": "7cc714d2b56382a1f671d5858371f583472a634fc540a42092f22b199d1e0453"
+      "sha256": "c6948a55c3816ff69a923f35ca723efaf8914247e39abdd6d1ce5999f84e96a7"
     },
     {
       "path": "examples/classic_channel/deployment.yaml",
