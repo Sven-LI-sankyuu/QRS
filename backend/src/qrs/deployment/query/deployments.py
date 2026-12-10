@@ -13,6 +13,7 @@ from qrs.deployment.observation.account_summary import ACCOUNT_SUMMARY_SCHEMA
 from qrs.strategy.definition.registry import strategy_read_descriptor
 
 from .deployment_history import DeploymentHistoryQuery
+from .trading_status import account_status
 
 
 class DeploymentQuery:
@@ -102,7 +103,7 @@ class DeploymentQuery:
                     "strategy_name": state["strategy_name"],
                     "published": row["published"],
                     "lifecycle": state["lifecycle"],
-                    "status": self._with_control(state, instance),
+                    "status": state,
                     "started_at": instance.started_at.isoformat(),
                     "currency": instance.currency,
                 }
@@ -117,38 +118,15 @@ class DeploymentQuery:
         """无观察的新部署返回明确待发布状态，已有观察继续严格核验。"""
         instance = self.history.registry.get(deployment_id)
         if (self.history.root / deployment_id / "latest.json").is_file():
-            return self._with_control(self.history.status(deployment_id), instance)
-        return self._with_control(
-            self._unpublished(
-                instance, self.history.registry.control(deployment_id)["state"]
-            ),
-            instance,
+            return self.history.status(deployment_id)
+        return self._unpublished(
+            instance, self.history.registry.control(deployment_id)["state"]
         )
-
-    def _with_control(self, state: dict, instance: Deployment) -> dict:
-        """账户停单直接投影到门禁，观察缓存不能覆盖持久锁。"""
-        from qrs.deployment.controls.controls import read_account_state
-
-        control = read_account_state(self.settings, instance)
-        if control.state != "halted":
-            return state
-        return state | {
-            "execution_gate": {
-                "state": "blocked",
-                "block_reasons": [
-                    *state["execution_gate"]["block_reasons"],
-                    {
-                        "code": "account_halted",
-                        "message": control.reason,
-                    },
-                ],
-            }
-        }
 
     def _unpublished(self, instance: Deployment, lifecycle: str) -> dict[str, Any]:
         """新登记明确显示缺观察事实，资金和收益保持空值。"""
         control = self.history.registry.control(instance.deployment_id)
-        return {
+        state = {
             "deployment_id": instance.deployment_id,
             "strategy_name": strategy_read_descriptor(
                 self.settings, instance.strategy_id
@@ -189,3 +167,4 @@ class DeploymentQuery:
             "notification": {"status": "unknown", "as_of": None},
             "capabilities": {"candidates": False},
         }
+        return account_status(self.settings, self.history.registry, state, instance)

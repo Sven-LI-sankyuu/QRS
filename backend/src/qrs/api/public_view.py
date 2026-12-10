@@ -51,6 +51,8 @@ def deployment_sections(row):
             "equity": summary["latest_equity"],
             "change_percent": summary["change_percent"],
             "return_verified": summary["return_verified"],
+            "return_status": summary["return_status"],
+            "return_session_date": summary["return_session_date"],
             "as_of": summary["latest_fact_at"],
         }
     if "releases" in row:

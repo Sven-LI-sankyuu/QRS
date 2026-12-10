@@ -49,7 +49,10 @@ class NotificationEvent(BaseModel):
         if self.expires_at is not None and self.expires_at <= self.created_at:
             raise ValueError("通知过期时刻必须晚于发生时刻")
         if self.alert_tier is None:
-            inactive = self.payload.metadata.get("lifecycle") in {"paused", "ended"}
+            inactive = self.payload.metadata.get("lifecycle") in {
+                "paused",
+                "ended",
+            } and not self.payload.metadata.get("account_responsibility")
             tier = (
                 "L3"
                 if inactive
@@ -75,7 +78,7 @@ class ChannelConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     channel_id: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
-    adapter: Literal["feishu_webhook", "feishu_app", "webhook", "email"]
+    adapter: Literal["feishu_webhook", "webhook"]
     webhook_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     secret_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*$")
     minimum_send_interval: float = Field(default=1, ge=0, le=3600)

@@ -10,23 +10,23 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
+from qrs.deployment.observation.account_report import AccountReport
 from qrs.deployment.observation.observation_contracts import ObservationView
 from qrs.notifications.reports import (
     ReportLineChart,
     ReportLinePoint,
-    TradingReport,
     refresh_report_identity,
     sample_points,
 )
 
 
 def add_account_equity_chart(
-    report: TradingReport,
+    report: AccountReport,
     history: list[dict[str, Any]],
     currency: str | None,
     through: str,
     deployment_id: str | None = None,
-) -> TradingReport:
+) -> AccountReport:
     """展示真实账户净值，缺少完整资金基线时保持收益率待核对。"""
     cutoff = datetime.fromisoformat(through)
     values: dict[datetime, float | None] = {}
@@ -227,12 +227,12 @@ def account_run_performance(
 
 
 def add_performance_charts(
-    report: TradingReport,
+    report: AccountReport,
     history: list[dict[str, Any]],
     capital: float,
     currency: str,
     through: str | None = None,
-) -> TradingReport:
+) -> AccountReport:
     """仅用真实策略净值计算累计净损益及收益率，保留完整数值范围。"""
     if not math.isfinite(capital) or capital <= 0:
         raise ValueError("收益曲线需要正的冻结策略分配资金")

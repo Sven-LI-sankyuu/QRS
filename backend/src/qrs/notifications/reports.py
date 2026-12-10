@@ -54,18 +54,15 @@ class ReportLineChart(BaseModel):
     reference_lines: list[ReportPriceLevel] = Field(default_factory=list, max_length=3)
 
 
-class TradingReport(BaseModel):
-    """保存网页与消息共用的已确定报告内容。"""
+class ReportContent(BaseModel):
+    """保存可跨领域复用的冻结展示内容，不读取账户和策略。"""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     schema_version: Literal["1.0"] = "1.0"
-    deployment_id: str | None = None
     report_id: str
     kind: str
     session_date: str
     as_of: str
-    run_id: str | None
-    account_key: str | None
     title: str
     summary: str
     completeness: Literal["complete", "incomplete"]
@@ -123,7 +120,7 @@ def sample_points(
     return [points[i] for i in sorted(indexes)]
 
 
-def refresh_report_identity(report: TradingReport) -> TradingReport:
+def refresh_report_identity(report: ReportContent) -> ReportContent:
     """将图表和最终报告内容纳入稳定身份，保留原事件身份。"""
     identity = {
         "base_id": report.report_id,
@@ -138,9 +135,10 @@ def refresh_report_identity(report: TradingReport) -> TradingReport:
 
 
 def report_event(
-    report: TradingReport,
+    report: ReportContent,
     *,
     key: str,
+    deployment_id: str | None = None,
     category: str,
     environment: str = "platform",
     metadata: dict[str, Any] | None = None,
@@ -173,7 +171,7 @@ def report_event(
         )
     return NotificationEvent(
         event_id=hashlib.sha256(key.encode()).hexdigest(),
-        deployment_id=report.deployment_id,
+        deployment_id=deployment_id,
         environment=environment,
         category=category,
         severity="warning" if report.completeness == "incomplete" else "info",

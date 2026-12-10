@@ -1,10 +1,11 @@
 """在同一账户库内合并 Gateway 当日执行回报和已结日的 Activity Flex 逐笔报表。"""
 
 import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -49,7 +50,9 @@ def save_entry(db, row, now):
         compare = {"source"}
         if prior.client_order_id is None or row.client_order_id is None:
             compare.add("client_order_id")
-        if prior.model_dump(exclude=compare) != row.model_dump(exclude=compare):
+        if prior.model_dump(exclude=compare) != row.model_dump(
+            exclude=compare
+        ) and not _same_usd_fee(prior, row, compare):
             raise ValueError("IBKR 同一流水身份的权威事实冲突")
         return prior
     db.execute(
@@ -57,6 +60,35 @@ def save_entry(db, row, now):
         (row.entry_id, row.model_dump_json(), now.isoformat()),
     )
     return row
+
+
+def _same_usd_fee(prior, row, compare):
+    """Gateway 与 Flex 的美元费用按百万分之一美元核对，保留首份原始金额。
+
+    官方原件保留更多小数；核验不改写原流水。仅跨这两种权威来源允许比较单位
+    对齐，身份、时间、币种、关联成交及其他字段仍逐项相等，同源修订仍报错。
+    """
+    if (
+        prior.kind != "fee"
+        or row.kind != "fee"
+        or prior.currency != "USD"
+        or row.currency != "USD"
+        or {prior.source, row.source}
+        != {"ibkr_gateway_commission", "ibkr_flex_commission"}
+        or not prior.entry_id.startswith("ibkr-fee:")
+        or not prior.linked_entry_id
+        or prior.commission is None
+        or row.commission is None
+        or prior.cash_amount != -prior.commission
+        or row.cash_amount != -row.commission
+        or prior.model_dump(exclude=compare | {"cash_amount", "commission"})
+        != row.model_dump(exclude=compare | {"cash_amount", "commission"})
+    ):
+        return False
+    unit = Decimal("0.000001")
+    return prior.commission.quantize(
+        unit, rounding=ROUND_HALF_EVEN
+    ) == row.commission.quantize(unit, rounding=ROUND_HALF_EVEN)
 
 
 class ExecutionHistory:
@@ -249,6 +281,86 @@ class ExecutionHistory:
                 }
             )
         return None
+
+    def completed_cancellation(self, ticket, request):
+        """恢复账户已保存的明确撤单终态；空查询和未知回执不能作为证据。"""
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT result FROM broker_cancellations WHERE order_id=?", (ticket,)
+            ).fetchone()
+            if row is None or row[0] is None:
+                return None
+            receipts = [
+                BrokerOrderStatus.model_validate_json(body)
+                for (body,) in db.execute(
+                    "SELECT result FROM broker_submissions WHERE result IS NOT NULL "
+                    "ORDER BY rowid"
+                )
+            ]
+            receipts = [value for value in receipts if value.order_id == ticket]
+            if not receipts or receipts[-1].request != request:
+                raise ValueError("IBKR 已确认撤单与当前原票条款不符")
+            raw = json.loads(row[0])
+            if "request" in raw:
+                result = BrokerOrderStatus.model_validate(raw)
+                if (
+                    result.order_id != ticket
+                    or result.request != request
+                    or result.state not in {"filled", "canceled"}
+                ):
+                    raise ValueError("IBKR 已归档撤单缺少一致的权威终态")
+                filled = result.filled_quantity
+            else:
+                if (
+                    raw.get("terms_confirmed") is not True
+                    or raw.get("status") not in {"Cancelled", "ApiCancelled"}
+                    or raw.get("intent_id")
+                    not in {value.request.client_order_id for value in receipts}
+                    or Decimal(str(raw.get("quantity"))) != request.quantity
+                    or raw.get("order_type")
+                    != {"market": "MKT", "limit": "LMT", "stop": "STP"}[
+                        request.order_type
+                    ]
+                    or str(raw.get("time_in_force")).lower() != request.time_in_force
+                    or any(
+                        getattr(request, field) is not None
+                        and Decimal(str(raw.get(field))) != getattr(request, field)
+                        for field in ("limit_price", "stop_price")
+                    )
+                ):
+                    raise ValueError("IBKR 归档撤单的身份、类型、数量或价格未确认")
+                observed = datetime.fromisoformat(raw["broker_at"])
+                if observed.tzinfo is None:
+                    raise ValueError("IBKR 归档撤单缺少带时区的确认时刻")
+                filled = Decimal(str(raw["filled_quantity"]))
+                result = receipts[-1].model_copy(
+                    update={
+                        "state": "canceled",
+                        "filled_quantity": filled,
+                        "broker_status": "verified_archived_cancellation",
+                    }
+                )
+            if not filled.is_finite() or not 0 <= filled <= request.quantity:
+                raise ValueError("IBKR 归档撤单累计成交无效")
+            facts = [
+                BrokerStatementEntry.model_validate_json(body)
+                for (body,) in db.execute("SELECT body FROM broker_statement_entries")
+            ]
+            fills = [
+                value
+                for value in facts
+                if value.kind == "fill" and value.order_id == ticket
+            ]
+            if any(
+                value.symbol != request.symbol
+                or not value.quantity
+                or (value.quantity > 0) != (request.side == "buy")
+                for value in fills
+            ):
+                raise ValueError("IBKR 归档撤单与逐笔成交标的或方向不一致")
+            if sum((abs(value.quantity) for value in fills), Decimal(0)) != filled:
+                raise ValueError("IBKR 归档撤单与逐笔累计成交不一致")
+            return result
 
     @staticmethod
     def entries(db, start, end):

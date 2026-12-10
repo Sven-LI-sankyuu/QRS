@@ -24,12 +24,8 @@ def advance_incident(
         raise ValueError("故障确认期不能为负数")
     value = dict(previous)
     state = value.get("state", "healthy")
-    if state == "degraded":
-        state = "open" if value.get("notification_issues") else "suspecting"
-        value.setdefault("incident_seq", value.get("transition", 0))
-        value.setdefault("failure_count", 1)
-    if state == "inactive":
-        state = "healthy"
+    if state not in {"healthy", "suspecting", "open", "flapping", "recovering"}:
+        raise ValueError("通知事故状态无效，须显式转换")
     value.update(state=state, updated_at=now.isoformat(), pending=[])
     recent = [
         at

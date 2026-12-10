@@ -108,8 +108,8 @@ def register_commands(app: typer.Typer) -> None:
         from uuid import uuid4
 
         from qrs.data.query.market_watch import MarketWatchQuery
-        from qrs.deployment.observation.notification_events import report_event
         from qrs.notifications import emit_notification
+        from qrs.notifications.reports import report_event
 
         settings = get_settings()
         snapshot = MarketWatchQuery(settings, market).snapshot(session)

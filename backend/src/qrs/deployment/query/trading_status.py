@@ -97,8 +97,8 @@ class TradingStatusQuery:
         if published["execution_view"].get("observation_source") == "broker":
             from qrs.deployment.observation.broker_observation import broker_status
 
-            return broker_status(self.settings, published)
-        if published["execution_view"].get("observation_source") == "statement":
+            result = broker_status(self.settings, published)
+        elif published["execution_view"].get("observation_source") == "statement":
             from qrs.deployment.observation.statement_observation import (
                 statement_status,
             )
@@ -106,5 +106,80 @@ class TradingStatusQuery:
             result = statement_status(self.settings, published)
             result["observation_source"] = "statement"
             result["data_revision"] += f":{ACCOUNT_VIEW_VERSION}"
-            return result
-        raise ValueError("未识别的部署观察合同，请离线转换旧工件")
+        else:
+            raise ValueError("未识别的部署观察合同，请离线转换旧工件")
+        return account_status(self.settings, self.registry, result, instance)
+
+
+def account_status(settings, registry, state: dict, instance: Deployment) -> dict:
+    """账户停单直接投影到门禁，观察缓存不能覆盖持久锁。"""
+    from qrs.deployment.controls.controls import (
+        outstanding_issues,
+        read_account_state,
+    )
+
+    control = read_account_state(settings, instance)
+    gate = state["execution_gate"]
+    health = state["health"]
+    issues = outstanding_issues(settings, instance, registry)
+    if issues:
+        gate = {
+            "state": "blocked",
+            "block_reasons": [
+                *gate["block_reasons"],
+                *({"code": i["code"], "message": i["message"]} for i in issues),
+            ],
+        }
+    if control.state == "halted":
+        reasons = [
+            r
+            for r in gate["block_reasons"]
+            if r["code"] not in {"account_halted", "kill_switch_halted"}
+        ]
+        gate = {
+            "state": "blocked",
+            "block_reasons": [
+                *reasons,
+                {"code": "account_halted", "message": control.reason},
+            ],
+        }
+        if control.trigger_source not in {None, "manual"}:
+            issues.insert(
+                0,
+                dict(
+                    source="risk",
+                    severity="error",
+                    code="risk_halt",
+                    scope="account",
+                    message=f"账户风控已停止新增订单：{control.reason}",
+                    observed_at=control.triggered_at.isoformat()
+                    if control.triggered_at
+                    else None,
+                ),
+            )
+    observation = [
+        item
+        for item in health["active_issues"]
+        if item["code"] != "unpublished"
+        and not (
+            state["lifecycle"] != "active"
+            and item["code"]
+            in {"broker_or_observer_unavailable", "account_data_lagging"}
+        )
+    ]
+    active = {(item["source"], item["code"]): item for item in [*issues, *observation]}
+    from qrs.notifications.query.status import pipeline_status
+
+    return state | {
+        "notification": pipeline_status(
+            settings, instance.deployment_id, instance.metadata.get("notifications")
+        ),
+        "execution_gate": gate,
+        "health": health
+        | {
+            "active_issues": list(active.values()),
+            "status": "degraded"
+            if issues and health["status"] == "ok"
+            else health["status"],
+        },
+    }

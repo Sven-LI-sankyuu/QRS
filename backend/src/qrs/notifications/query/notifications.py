@@ -6,9 +6,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from qrs.config import Settings
-from qrs.deployment.query.trading_status import read_status_file
-from qrs.notifications.reports import TradingReport
+from qrs.io import read_json
 from qrs.notifications.store import NotificationStore
+
+from .status import pipeline_status
+
+
+def _read_status(path):
+    """读取中立 JSON 状态；缺失保留未知，损坏明确失败。"""
+    return read_json(path) if path.is_file() else None
 
 
 class NotificationQuery:
@@ -27,6 +33,7 @@ class NotificationQuery:
         *,
         source: str = "all",
         health_only: bool = False,
+        overrides: dict | None = None,
     ) -> dict[str, Any]:
         """聚合和分页均在数据库完成，不读取历史投递目录。"""
         if (
@@ -92,9 +99,24 @@ class NotificationQuery:
                         value["error_type"] = (value["last_error"] or {}).get(
                             "message"
                         ) or (value["last_error"] or {}).get("code")
+                        code = (value["last_error"] or {}).get("code")
+                        value["outcome"] = (
+                            "cancelled"
+                            if code
+                            in {
+                                "subscription_disabled",
+                                "deployment_inactive",
+                                "ordinary_suspended",
+                                "deployment_notifications_disabled",
+                                "workspace_notifications_disabled",
+                            }
+                            else "expired"
+                            if code == "expired"
+                            else value["state"]
+                        )
                         rows.append(value)
         total = sum(counts.values())
-        service = read_status_file(
+        service = _read_status(
             self.settings.runtime_root / "services/notification-worker.json"
         )
         if service:
@@ -105,15 +127,14 @@ class NotificationQuery:
             if not 0 <= age < 45:
                 service["state"] = "stale"
         probe = (
-            read_status_file(
+            _read_status(
                 self.settings.storage_root / "health_probes" / f"{deployment_id}.json"
             )
             if deployment_id
-            else read_status_file(
-                self.settings.storage_root / "health_probes/service.json"
-            )
+            else _read_status(self.settings.storage_root / "health_probes/service.json")
         )
         return {
+            "pipeline": pipeline_status(self.settings, deployment_id, overrides),
             "total": total,
             "counts": counts,
             "rows": rows,
@@ -134,8 +155,10 @@ class NotificationQuery:
             NotificationStore(self.path, initialize=False).connect(readonly=True)
         ) as connection:
             selected = connection.execute(
-                "SELECT title,payload_json FROM events WHERE deployment_id=? "
-                "ORDER BY created_at DESC",
+                "SELECT e.title,COALESCE(p.payload_json,e.payload_json) "
+                "AS payload_json "
+                "FROM events e LEFT JOIN content_projections p USING(event_id) "
+                "WHERE e.deployment_id=? ORDER BY e.created_at DESC",
                 (deployment_id,),
             ).fetchall()
         reports = {}
@@ -143,27 +166,25 @@ class NotificationQuery:
             body = json.loads(row["payload_json"])
             payload = body["payload"]
             metadata = payload["metadata"]
-            if metadata.get("archived") or "report" not in metadata:
+            if "report" not in metadata:
                 continue
             pie = next(
                 (chart for chart in payload["charts"] if chart["kind"] == "pie"), None
             )
-            report = TradingReport.model_validate(
-                {
-                    **metadata["report"],
-                    "title": row["title"],
-                    "summary": payload["summary"],
-                    "metrics": payload["metrics"],
-                    "tables": payload["tables"],
-                    "line_charts": [
-                        {key: value for key, value in chart.items() if key != "kind"}
-                        for chart in payload["charts"]
-                        if chart["kind"] == "line"
-                    ],
-                    "chart": pie["values"] if pie else [],
-                    "details_url": body.get("details_url"),
-                    **({"chart_title": pie["title"]} if pie else {}),
-                }
-            )
-            reports[report.report_id] = report.model_dump(mode="json")
+            report = {
+                **metadata["report"],
+                "title": row["title"],
+                "summary": payload["summary"],
+                "metrics": payload["metrics"],
+                "tables": payload["tables"],
+                "line_charts": [
+                    {key: value for key, value in chart.items() if key != "kind"}
+                    for chart in payload["charts"]
+                    if chart["kind"] == "line"
+                ],
+                "chart": pie["values"] if pie else [],
+                "details_url": body.get("details_url"),
+                **({"chart_title": pie["title"]} if pie else {}),
+            }
+            reports[report["report_id"]] = report
         return list(reports.values())

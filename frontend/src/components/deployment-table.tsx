@@ -56,31 +56,12 @@ const columns: ColumnDef<DeploymentSummary>[] = [
     accessorKey: 'venue_kind',
     header: '执行端／账户',
     cell: ({ row }) => (
-      <span title={String(row.original.account.account_digest ?? "")} className="block whitespace-nowrap">
+      <span className="block whitespace-nowrap">
         {humanLabel(row.original.venue_kind)}
         <code className="block">{String(row.original.account.account_digest ?? "").slice(0, 8) || "—"}</code>
       </span>
     ),
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
-  },
-  {
-    accessorKey: 'broker_kind',
-    header: '券商适配器',
-    cell: ({ row }) => <Badge variant="outline">{row.original.broker_kind ?? '历史未记录'}</Badge>,
-  },
-  {
-    accessorKey: 'environment', header: '账户模式',
-    cell: ({ row }) => row.original.environment === 'paper' ? '模拟账户' : '实盘账户',
-  },
-  {
-    id: 'account',
-    accessorFn: (row) => String(row.account.account_digest ?? ""),
-    header: '账户摘要',
-    cell: ({ row }) => (
-      <code title={String(row.original.account.account_digest ?? "")}>
-        {String(row.original.account.account_digest ?? "").slice(0, 8) || "—"}
-      </code>
-    ),
   },
   {
     accessorKey: 'lifecycle',
@@ -124,7 +105,7 @@ const columns: ColumnDef<DeploymentSummary>[] = [
     accessorKey: 'change_percent',
     header: () => <div className="text-right">累计收益率</div>,
     cell: ({ row }) =>
-      row.original.change_percent == null ? (
+      (!row.original.return_verified && row.original.return_status !== 'partial') || row.original.change_percent == null ? (
         <div className="text-right">—</div>
       ) : (
         <div
@@ -215,7 +196,7 @@ export function DeploymentTable({
       getRowId={(row) => row.deployment_id}
       emptyText="该环境暂无部署。"
       initialSorting={[{ id: 'started_at', desc: true }]}
-      initialColumnVisibility={{ account: false, started_at: false }}
+      initialColumnVisibility={{ started_at: false }}
       onRowClick={(row) => {
         void navigate({
           to: '/deployments/$deploymentId',

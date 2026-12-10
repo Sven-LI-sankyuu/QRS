@@ -84,6 +84,10 @@ export const metricDefinitions: Array<{
 ]
 
 const labels: Record<string, string> = {
+  disabled: '已关闭',
+  inactive: '未启用',
+  initializing: '正在启动',
+  healthy: '正常',
   cfd: '差价合约',
   forex: '外汇',
   futures: '期货',

@@ -14,6 +14,7 @@ from vnpy.trader.utility import TRADER_DIR
 from vnpy_portfoliostrategy.engine import StrategyEngine
 
 from qrs.brokers.accounts.portfolio import account_portfolio
+from qrs.brokers.contracts import BrokerOrderStatus, QuoteUnavailable
 from qrs.brokers.orders.working import WorkingInstructions
 from qrs.deployment.runtime.vnpy.gateway import AccountGateway
 from qrs.strategy.adapters.vnpy.targets import portfolio_template
@@ -203,25 +204,60 @@ class NativePortfolio:
 
     def advance(self, *, stopping=False):
         """给已生效动作绑定原生回报路由，并以权威流水驱动后继保护。"""
-        if not stopping:
-            self.engine.working.expire(self.session, self.gateway.tickets)
-        if any(
-            k not in self.engine.working.done and k not in self.engine.working.retired
-            for k in self.engine.working.intents
+        if not stopping and self.engine.working.expire(
+            self.session, self.gateway.tickets
         ):
-            self.checkpoint()
-        for result in self.engine.working.advance(
-            self.session,
-            self.gateway.tickets,
-            self.gateway.symbols,
-            stopping=stopping,
-            before_submit=self.gateway.record_submission,
-        ):
+            self.refresh()
+        while True:
+            if stopping:
+                self._retire_pending()
+            if any(
+                k not in self.engine.working.done
+                and k not in self.engine.working.retired
+                for k in self.engine.working.intents
+            ):
+                self.checkpoint()
+            results = self.engine.working.advance(
+                self.session,
+                self.gateway.tickets,
+                self.gateway.symbols,
+                stopping=stopping,
+                before_submit=self.gateway.record_submission,
+            )
+            result = next(results, None)
+            results.close()
+            if result is None:
+                break
             vt_id = self.gateway.order_data(result).vt_orderid
             self.engine.orderid_strategy_map[vt_id] = self.strategy
             if result.state in {"open", "partially_filled"}:
                 self.strategy.active_orderids.add(vt_id)
-        self.refresh()
+            self.refresh()
+
+    def _retire_pending(self):
+        """把未发送动作的本地结束反馈给规则，释放预留并保留真实保护需求。"""
+        working = self.engine.working
+        previous = working.retired.copy()
+        protection = working.stop_pending()
+        for key in sorted(working.retired - previous):
+            intent = working.intents[key]
+            if intent.action != "submit":
+                continue
+            receipt = BrokerOrderStatus(
+                order_id="retired:" + key,
+                request=intent.to_broker_request(intent.effective_at),
+                state="canceled",
+                broker_status="not_submitted",
+            )
+            self.store.append("vnpy_local_retirement", receipt.model_dump(mode="json"))
+            self.gateway.tickets[receipt.order_id] = receipt
+            working.done[key] = receipt.order_id
+            order = self.gateway.order_data(receipt)
+            self.engine.orderid_strategy_map[order.vt_orderid] = self.strategy
+            self.gateway.on_order(order)
+            self.gateway.reported[receipt.order_id] = receipt
+        self.events.call(lambda: None)
+        return protection
 
     def process(self, event):
         """将同一时点的已知完整行情交给模板，关闭单根行情的发送身份后核对成交。"""
@@ -235,7 +271,17 @@ class NativePortfolio:
             symbols = rule.quote_symbols(decision.features)
             if not set(symbols) <= self.gateway.symbols:
                 raise ValueError("规则选取了发布范围外的标的")
-            quotes = {s: self.session.broker.latest_quote(s) for s in symbols}
+            quotes, waiting = {}, []
+            for symbol in symbols:
+                try:
+                    quotes[symbol] = self.session.broker.latest_quote(symbol)
+                except QuoteUnavailable as error:
+                    waiting.append(dict(symbol=symbol, reason=error.reason))
+            if waiting:
+                self.store.append(
+                    "strategy_quote_unavailable",
+                    {"event_id": event.event_id, "quotes": waiting},
+                )
             context = StrategyContext(
                 decision_at=self.session.clock.now(),
                 available_at=decision.available_at,
@@ -353,7 +399,7 @@ class NativePortfolio:
         if failures:
             raise ExceptionGroup("普通挂单撤单未全部核实", failures)
 
-    def _protected(self):
+    def _protection_gap(self):
         """核对已归属逐笔数量、每张普通票终态与策略已声明保护的标的。"""
         covered = defaultdict(Decimal)
         symbols = {
@@ -363,17 +409,17 @@ class NativePortfolio:
         }
         for ticket, receipt in self.gateway.tickets.items():
             if receipt.filled_quantity != self.gateway.filled[ticket]:
-                return False
+                return "成交回报数量尚未对平"
             if receipt.state in {"open", "partially_filled"}:
                 request = receipt.request
                 if not (request.reduce_only and request.order_type == "stop"):
-                    return False
+                    return "普通挂单尚未取得终态"
                 symbols.add(request.symbol)
                 left = request.quantity - receipt.filled_quantity
                 if left <= 0 or (request.side == "sell") != (
                     self.strategy.get_pos(request.symbol + ".SMART") > 0
                 ):
-                    return False
+                    return "减仓保护方向或剩余数量与持仓不符"
                 covered[request.symbol] += left if request.side == "sell" else -left
         positions = {p.symbol: p.quantity for p in self.session.broker.positions()}
         for symbol in symbols:
@@ -382,8 +428,8 @@ class NativePortfolio:
             if covered[symbol] != owned or (
                 owned and (account * owned <= 0 or abs(account) < abs(owned))
             ):
-                return False
-        return True
+                return "减仓保护数量与归属仓位或账户仓位不符"
+        return None
 
     def close(self, *, timeout=10, wait=time.sleep):
         """正式停机先持久停单，核对撤单和晚到成交，只允许原策略补足减仓保护。"""
@@ -391,6 +437,7 @@ class NativePortfolio:
             return
         self.stopping = True
         self.strategy.trading = False
+        gap = None
         try:
             self.store.append("vnpy_shutdown", {"state": "pending"})
             self.session.kill_switch.halt("strategy_session_stopping")
@@ -405,7 +452,7 @@ class NativePortfolio:
                     "paused",
                     "原生会话停止，核对挂单与保护",
                 )
-            self.engine.working.stop_pending()
+            self._retire_pending()
             # 只有成功投递的回报和变量才可一起进入检查点。
             if self.events.error is None:
                 self.checkpoint()
@@ -414,13 +461,14 @@ class NativePortfolio:
             deadline = time.monotonic() + timeout
             while True:
                 self.refresh()
-                self.engine.working.stop_pending()
+                self._retire_pending()
                 self.checkpoint()
                 self.advance(stopping=True)
-                pending = self.engine.working.stop_pending()
+                pending = self._retire_pending()
                 self.checkpoint()
                 self.session.require_known_outcomes()
-                if not pending and self._protected():
+                gap = None if pending else self._protection_gap()
+                if not pending and gap is None:
                     break
                 if time.monotonic() >= deadline:
                     raise TimeoutError(
@@ -430,7 +478,16 @@ class NativePortfolio:
             self.store.append("vnpy_shutdown", {"state": "verified"})
         except BaseException as exc:
             self.store.append(
-                "vnpy_shutdown", {"state": "pending", "error": type(exc).__name__}
+                "vnpy_shutdown",
+                {
+                    "state": "pending",
+                    "error": type(exc).__name__,
+                    **(
+                        {"unresolved": gap}
+                        if isinstance(exc, TimeoutError) and gap
+                        else {}
+                    ),
+                },
             )
             raise
         finally:

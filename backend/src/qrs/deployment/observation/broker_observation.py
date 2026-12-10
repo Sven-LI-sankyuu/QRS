@@ -409,6 +409,5 @@ def broker_status(settings, published):
         as_of=published["execution_view"]["as_of"],
         generated_at=published["generated_at"],
         extensions=[],
-        notification=dict(status="inactive", as_of=None),
         capabilities=dict(candidates=False),
     )

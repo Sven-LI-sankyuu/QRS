@@ -9,6 +9,7 @@ from qrs.config import Settings
 from qrs.data.sources.benchmark import load_benchmark_catalog
 from qrs.notifications import emit_notification
 from qrs.notifications.reports import report_event
+from qrs.notifications.settings import load_settings
 from qrs.notifications.store import NotificationStore
 from qrs.storage.atomic import atomic_json
 
@@ -73,8 +74,9 @@ def publish_market_event(settings: Settings, snapshot, market_name: str) -> None
                 ],
             },
         )
-        report.details_url = (
-            "http://localhost:16888/market-watch?market=" + snapshot.market
+        notification_config = load_settings(settings.config_root / "notifications")
+        report.details_url = notification_config.link(
+            "market-watch?market=" + snapshot.market
         )
         event = report_event(
             report,
@@ -82,6 +84,7 @@ def publish_market_event(settings: Settings, snapshot, market_name: str) -> None
             category="market_watch",
             metadata={
                 "market_name": market_name,
+                "display_timezone": notification_config.display_timezone,
                 "session_date": snapshot.session_date,
                 "coverage": snapshot.coverage,
             },

@@ -339,6 +339,40 @@ def register_commands(app: typer.Typer) -> None:
         finally:
             session.disconnect()
 
+    @app.command("handoff-settled-release")
+    def handoff_settled_release(
+        directory: Path,
+        sha256: str,
+        from_release: str,
+        retained_positions: Path,
+        confirm: bool = False,
+    ):
+        """只读核对原订单及保留资产，显式交接空策略状态，账户继续暂停和停单。"""
+        from qrs.deployment.controls.release_handoff import handoff_settled_release
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.releases.releases import verify_release
+        from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+        from qrs.io import read_json
+
+        if not confirm:
+            raise typer.BadParameter("发布交接需要 --confirm")
+        verify_release(directory, sha256)
+        manifest = load_deployment_manifest(directory / "deployment.yaml")
+        settings = get_settings()
+        broker = manifest.broker.open(settings, manifest.environment, False)
+        session = BrokerDeploymentSession(settings, manifest, broker=broker)
+        try:
+            session.connect()
+            output(
+                handoff_settled_release(
+                    session,
+                    from_release=from_release,
+                    retained_positions=read_json(retained_positions),
+                )
+            )
+        finally:
+            session.disconnect()
+
     @app.command("run-release")
     def run_release(
         directory: Path,

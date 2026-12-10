@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from qrs.notifications.reports import (
-    TradingReport,
+    ReportContent,
 )
 
 
@@ -78,5 +78,5 @@ class MarketWatchSnapshot(BaseModel):
     coverage: list[str]
     items: list[dict[str, Any]]
     history: list[dict[str, Any]]
-    report: TradingReport
+    report: ReportContent
     presentation: dict[str, Any] = Field(default_factory=dict)

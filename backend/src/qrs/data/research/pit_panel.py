@@ -141,6 +141,11 @@ class PITDataPanel:
             if at.tz_convert(definition.timezone).date().isoformat() != expected_day:
                 raise ValueError("决策时刻必须属于对应交易日期")
         self._cache = {}
+        mask = self.universe_mask
+        self.symbols = list(mask.columns[mask.any(axis=0)])
+        if not self.symbols:
+            raise ValueError("请求区间没有决策时可知的有效成员")
+        self._cache[("universe_mask",)] = mask[self.symbols]
 
     def _load(self, ref: str, *, observations=False):
         """复用统一分区读取，辅助事实保留请求起点以前的完整可知历史。"""
@@ -156,7 +161,7 @@ class PITDataPanel:
         manifest = read_json(Path(row["path"]) / "manifest.json")
         symbols = manifest["symbols"]
         if ref == self.request.price_feed:
-            symbols = [symbol for symbol in symbols if symbol in self.symbols]
+            symbols = self.symbols
         frame = read_feed_frame(
             self.registry,
             feed_id,

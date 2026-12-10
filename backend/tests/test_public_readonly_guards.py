@@ -36,42 +36,47 @@ def workspace(tmp_path, monkeypatch):
     return settings, digest
 
 
-def test_control_requires_trusted_entry_and_persists(workspace):
-    """伪报工作区无效，同账户停单一致，重启后状态和审计仍存在。"""
+def test_only_cli_changes_shared_account(workspace, monkeypatch):
+    """旧入口无论凭据都没有写能力，命令行仍保存账户范围、操作者和恢复记录。"""
+    import getpass
+
+    from typer.testing import CliRunner
+
+    from qrs.cli.app import app
+
     settings, digest = workspace
-    headers = {"x-qrs-control-token": "t" * 64}
+    monkeypatch.setattr("qrs.cli.deployments.get_settings", lambda: settings)
+    runner = CliRunner()
     with TestClient(create_app(settings)) as client:
-        denied = client.post("/api/deployments/first/halt", json={"reason": "test"})
-        assert denied.status_code == 403
-        halted = client.post(
-            "/api/deployments/first/halt", json={"reason": "隔离停单"}, headers=headers
-        )
-        assert halted.status_code == 200, halted.text
-        assert halted.json()["kill_switch"]["operator"].startswith("web:")
-        shared = client.get("/api/deployments/second/control").json()
-        assert shared["kill_switch"]["state"] == "halted"
-        assert len(shared["affected_deployments"]) == 2
-    with TestClient(create_app(settings)) as client:
+        for action in ("halt", "resume"):
+            path = f"/api/deployments/first/{action}"
+            assert path not in client.app.openapi()["paths"]
+            for headers in ({}, {"x-qrs-control-token": "t" * 64}):
+                assert client.post(
+                    path, json={"reason": "test"}, headers=headers
+                ).status_code in {404, 405}
+        assert client.get("/api/deployments/first/control").json()["history"] == []
         assert (
-            client.get("/api/deployments/first/control").json()["kill_switch"]["state"]
-            == "halted"
+            runner.invoke(
+                app, ["deployment", "halt", "first", "--reason", "隔离停单"]
+            ).exit_code
+            == 0
         )
-        wrong = client.post(
-            "/api/deployments/first/resume",
-            headers=headers,
-            json={"confirm": True, "account_digest": "0" * 20},
+        shared = client.get("/api/deployments/second/control").json()
+        assert shared["account_digest"] == digest
+        assert len(shared["affected_deployments"]) == 2
+        assert shared["kill_switch"]["state"] == "halted"
+        assert (
+            runner.invoke(app, ["deployment", "resume", "first", "--confirm"]).exit_code
+            == 0
         )
-        assert wrong.status_code == 409
-        resumed = client.post(
-            "/api/deployments/first/resume",
-            headers=headers,
-            json={"confirm": True, "account_digest": digest},
-        )
-        assert resumed.status_code == 200, resumed.text
-        assert resumed.json()["kill_switch"]["state"] == "armed"
-        assert Deployments(settings).control("first")["state"] == "ended"
+        history = client.get("/api/deployments/second/control").json()["history"]
+        assert [row["state"] for row in history] == ["armed", "halted"]
+        assert all(row["operator"] == getpass.getuser() for row in history)
         status = client.get("/api/deployments/first/status").json()
+        assert status["lifecycle"] == "ended"
         assert status["execution_gate"]["state"] == "disarmed"
+        assert not status["health"]["active_issues"]
 
 
 @pytest.mark.parametrize("fixed_mode", [False, True])
@@ -98,7 +103,7 @@ def test_all_business_writes_forbidden(workspace, monkeypatch, fixed_mode):
             assert response.status_code == 403, (route, response.text)
         config = client.get("/api/runtime-config", headers=headers).json()
         assert config["access_mode"] == "public_readonly"
-        assert config["allow_controls"] is False
+        assert "allow_controls" not in config
 
 
 def test_empty_workspace_normal_startup_and_safe_health(tmp_path):

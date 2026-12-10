@@ -117,6 +117,13 @@ def stored_shadow_report(stores, *, start=None, end=None):
         return dict(
             status="undeterminable", reason="missing_replayed_counterfactual_evidence"
         )
+    return _sum_reports(
+        reports, start.isoformat() if start else None, end.isoformat() if end else None
+    )
+
+
+def _sum_reports(reports, start, end):
+    """仅对同一期间、已对平的发布归因金额求和。"""
     total, components = Decimal(0), dict.fromkeys(COMPONENTS, Decimal(0))
     for report in reports:
         if report["status"] != "determined":
@@ -128,8 +135,8 @@ def stored_shadow_report(stores, *, start=None, end=None):
         raise ValueError("归因证据未对平")
     return dict(
         status="determined",
-        scope_start=start.isoformat() if start else None,
-        scope_end=end.isoformat() if end else None,
+        scope_start=start,
+        scope_end=end,
         total_difference=str(total),
         components={k: str(v) for k, v in components.items()},
         reports=reports,
@@ -438,7 +445,9 @@ def _recorded_core(evidence):
     return None
 
 
-def deployment_shadow_report(settings, deployment_id, *, start=None, end=None):
+def deployment_shadow_report(
+    settings, deployment_id, *, start=None, end=None, stored_only=False
+):
     """复用冻结决策和只读事件账本，汇总单部署的四项偏差与残差。"""
     from qrs.deployment.definition.deployment_registry import Deployments
     from qrs.deployment.definition.deployments import JournalIdentity
@@ -452,6 +461,8 @@ def deployment_shadow_report(settings, deployment_id, *, start=None, end=None):
         raise ValueError("归因起止时间须满足 start < end")
     registry = Deployments(settings)
     deployment = registry.get(deployment_id)
+    if stored_only and not deployment.strategy_id:
+        return {"status": "not_applicable", "reason": "account_observation_only"}
     stores = []
     for path in sorted(
         (registry.directory(deployment_id) / "journals").glob("*/run.json")
@@ -464,6 +475,24 @@ def deployment_shadow_report(settings, deployment_id, *, start=None, end=None):
         ):
             raise ValueError("归因日志与部署或发布身份不符")
         stores.append(EventJournal(identity, path.parent, readonly=True))
+    if stored_only:
+        reports = []
+        for store in stores:
+            saved = store.latest_payload("shadow_diff")
+            if saved is not None:
+                reports.append({**saved, "release_id": store.config.release_id})
+        if not reports:
+            return {"status": "missing_report"}
+        periods = {(r.get("scope_start"), r.get("scope_end")) for r in reports}
+        if len(reports) != len(stores) or len(periods) != 1:
+            return dict(
+                status="undeterminable",
+                reason="各发布的报告覆盖区间不完整或不一致",
+                currency=deployment.currency,
+                reports=reports,
+            )
+        report = _sum_reports(reports, *periods.pop())
+        return {**report, "currency": deployment.currency}
     report = stored_shadow_report(stores, start=start, end=end)
     if report["status"] == "undeterminable":
         replays = [

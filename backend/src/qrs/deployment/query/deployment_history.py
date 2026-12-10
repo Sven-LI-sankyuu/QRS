@@ -17,6 +17,7 @@ from typing import Any
 from qrs.config import Settings
 from qrs.data.instruments.calendar import session_clock, session_date
 from qrs.deployment.definition.deployment_registry import Deployment, Deployments
+from qrs.deployment.observation.account_report import AccountReport
 from qrs.deployment.observation.deployment_performance import (
     account_performance,
     performance_session_cutoff,
@@ -27,8 +28,6 @@ from qrs.deployment.observation.observation_contracts import (
     ObservationView,
     read_generation,
 )
-from qrs.io import read_json
-from qrs.notifications.reports import TradingReport
 
 from .trading_history import TradingHistory
 
@@ -499,6 +498,7 @@ class DeploymentHistoryQuery:
         return {
             "revision": published["revision"],
             "at": snapshot["at"],
+            "positions_complete": snapshot["account"].get("positions_complete"),
             "positions": snapshot["positions"],
         }
 
@@ -971,7 +971,7 @@ class DeploymentHistoryQuery:
         event: dict[str, Any] | None = None,
         details_url: str | None = None,
         view: ObservationView | None = None,
-    ) -> TradingReport:
+    ) -> AccountReport:
         """周期报告共享完整账户结果，即时事件只展示本次动作与实际时点。"""
         from qrs.deployment.observation.deployment_reports import (
             instance_report,
@@ -1112,24 +1112,10 @@ class DeploymentHistoryQuery:
 
     def reports(self, deployment_id: str) -> list[dict[str, Any]]:
         """按长期归属列出已落盘报告，Run 变化不改变查询范围。"""
-        from qrs.notifications.query.notification_archive import (
-            report_belongs,
-            report_paths,
-        )
         from qrs.notifications.query.notifications import NotificationQuery
 
         self.registry.get(deployment_id)
-        rows = {
-            row["report_id"]: row
-            for path in report_paths(self.settings)
-            if report_belongs(
-                self.settings, path.parent.parent, row := read_json(path), deployment_id
-            )
-        }
-        rows.update(
-            {
-                row["report_id"]: row
-                for row in NotificationQuery(self.settings).reports(deployment_id)
-            }
-        )
-        return list(rows.values())
+        return [
+            AccountReport.model_validate(row).model_dump(mode="json")
+            for row in NotificationQuery(self.settings).reports(deployment_id)
+        ]

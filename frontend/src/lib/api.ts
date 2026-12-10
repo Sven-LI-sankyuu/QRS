@@ -169,6 +169,7 @@ const accountControlBoundary = z.custom<components['schemas']['AccountControl']>
   z.object({
     account_digest: z.string().regex(/^[0-9a-f]{20}$/), environment: z.string(),
     affected_deployments: z.array(z.object({ deployment_id: z.string(), name: z.string() })),
+    history: z.array(z.object({ state: z.enum(['armed', 'halted']), operator: z.string().nullable() })),
     kill_switch: z.object({
       state: z.enum(['armed', 'halted']), reason: z.string().nullable(),
       operator: z.string().nullable(), triggered_at: z.string().nullable(),
@@ -188,19 +189,12 @@ export const api = {
     `/api/deployments/${encodeURIComponent(id)}/control`,
     accountControlBoundary, signal,
   ),
-  haltDeployment: (id: string, reason: string) => post(
-    `/api/deployments/${encodeURIComponent(id)}/halt`,
-    accountControlBoundary, { reason },
-  ),
-  resumeDeployment: (id: string, accountDigest: string) => post(
-    `/api/deployments/${encodeURIComponent(id)}/resume`,
-    accountControlBoundary,
-    { confirm: true, account_digest: accountDigest },
-  ),
   shadowDiff: (id: string, signal?: AbortSignal) => request(
     `/api/deployments/${encodeURIComponent(id)}/shadow-diff`,
     z.object({
-      status: z.enum(['determined', 'undeterminable']), reason: z.string().optional(),
+      status: z.enum(['determined', 'undeterminable', 'missing_report', 'not_applicable']), reason: z.string().optional(),
+      scope_start: z.string().nullish(), scope_end: z.string().nullish(), currency: z.string().nullish(),
+      reports: z.array(z.record(z.string(), z.unknown())).optional(),
       total_difference: z.string().optional(),
       components: z.record(z.string(), z.string()).optional(),
     }), signal,
@@ -263,7 +257,8 @@ export const api = {
     request(`/api/deployments/${encodeURIComponent(id)}/performance?revision=${encodeURIComponent(revision)}`,
       z.object({
         currency: z.string(), initial_equity: z.number().nullable(), equity: z.number().nullable(),
-        change_percent: z.number().nullable(), return_verified: z.boolean(), as_of: z.string().nullable(),
+        change_percent: z.number().nullable(), return_verified: z.boolean(),
+        return_status: z.enum(['verified', 'partial', 'unavailable']), return_session_date: z.string().nullable(), as_of: z.string().nullable(),
       }), signal),
   publishedReleases: (id: string, signal?: AbortSignal) =>
     request(`/api/deployments/${encodeURIComponent(id)}/releases`, z.array(z.object({
@@ -415,6 +410,7 @@ export const api = {
         next_cursor: z.number().nullable(),
         service: z.record(z.string(), z.unknown()).nullable(),
         health_probe: z.object({ state: z.string(), updated_at: z.string() }).nullable(),
+        pipeline: z.custom<components['schemas']['NotificationStatus']>(),
       }),
       signal,
     ),

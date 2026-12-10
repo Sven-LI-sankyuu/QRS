@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import sys
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
@@ -10,9 +9,9 @@ from typing import Annotated, Any
 import typer
 
 from qrs.config import get_settings
-from qrs.io import read_yaml
 from qrs.ops.client import request_control
-from qrs.ops.contracts import ServiceSpec
+from qrs.ops.configuration import load_config
+from qrs.ops.contracts import ServiceRuntimeRow, ServiceSpec
 from qrs.ops.store import OpsStore
 from qrs.ops.supervisor import Supervisor
 
@@ -32,34 +31,58 @@ async def control(
             return
         if action not in {"up", "down", "restart"}:
             raise ValueError("未知操作")
-        selected = (
-            [supervisor.specs[identity]]
-            if identity
-            else list(supervisor.specs.values())
-        )
+        replacements = {
+            spec.service_id: spec
+            for spec in map(ServiceSpec.model_validate, request.get("specs", []))
+        }
+        if identity and identity not in supervisor.specs:
+            if action != "up" or identity not in replacements:
+                raise ValueError("未登记服务须从显式清单执行 up")
+            selected = [replacements[identity]]
+        else:
+            selected = (
+                [supervisor.specs[identity]]
+                if identity
+                else list(supervisor.specs.values())
+            )
+        if replacements and set(replacements) != {spec.service_id for spec in selected}:
+            raise ValueError("服务配置与显式控制范围不符")
         if (
             action != "down"
-            and any(s.tier == "trading_stateful" for s in selected)
+            and any(
+                s.tier == "trading_stateful"
+                for s in [*selected, *replacements.values()]
+            )
             and not request.get("confirm_disarmed")
         ):
             raise ValueError("有状态服务须显式确认门禁关闭")
         async with supervisor.control_lock:
             for spec in reversed(selected) if action == "down" else selected:
+                if spec.service_id not in supervisor.rows:
+                    supervisor.specs[spec.service_id] = spec
+                    supervisor.rows[spec.service_id] = ServiceRuntimeRow(
+                        spec.service_id, spec.tier
+                    )
                 row = supervisor.rows[spec.service_id]
+                replacement = replacements.get(spec.service_id, spec)
                 if action == "up" and row.actual_state in {
                     "running",
                     "starting",
                     "backing_off",
                 }:
+                    if replacement != spec:
+                        raise ValueError("运行中的服务配置已变化，请显式 restart")
                     continue
                 previous = row.actual_state
                 await supervisor.stop(spec.service_id)
                 if action != "down":
+                    supervisor.specs[spec.service_id] = replacement
+                    row.tier = replacement.tier
                     row.actual_state = previous
                     supervisor.failures[spec.service_id] = []
                     row.restart_count_window, row.desired_state = 0, "running"
                     supervisor.tasks[spec.service_id] = asyncio.create_task(
-                        supervisor.watch(spec)
+                        supervisor.watch(replacement)
                     )
         result = {"ok": True}
     except Exception as error:
@@ -67,58 +90,6 @@ async def control(
     writer.write(json.dumps(result).encode() + b"\n")
     await writer.drain()
     writer.close()
-
-
-def load_config(path: Path) -> tuple[list[ServiceSpec], Path, Path]:
-    """只展开清单声明的工作区占位符，命令保持参数数组。"""
-    config = read_yaml(path)
-    if set(config) - {
-        "root",
-        "database",
-        "runtime",
-        "services",
-        "deployment_manifests",
-    }:
-        raise ValueError("进程清单包含未声明字段")
-    root = (path.resolve().parent / config["root"]).resolve()
-
-    settings = get_settings()
-    runtime_root = settings.runtime_root
-
-    def expand(value: Any) -> Any:
-        """递归展开两个固定路径，不执行 shell 或环境表达式。"""
-        if isinstance(value, str):
-            return (
-                value.replace("{runtime}", str(runtime_root))
-                .replace("{root}", str(root))
-                .replace("{storage}", str(settings.storage_root))
-                .replace("{workspace}", str(settings.workspace_root or root))
-                .replace("{python}", sys.executable)
-            )
-        if isinstance(value, list):
-            return [expand(item) for item in value]
-        if isinstance(value, dict):
-            return {key: expand(item) for key, item in value.items()}
-        return value
-
-    specs = [ServiceSpec.model_validate(expand(item)) for item in config["services"]]
-    from qrs.data.transport.proxy_registry import managed_proxy_services
-    from qrs.deployment.definition.manifest import manifest_services
-
-    paths = [
-        (path.parent / expand(item)).resolve()
-        for item in config.get("deployment_manifests", [])
-    ]
-    specs.extend(manifest_services(paths, settings))
-    specs.extend(managed_proxy_services(settings))
-    if len({spec.service_id for spec in specs}) != len(specs):
-        raise ValueError("可选服务与现有服务标识冲突")
-    for spec in specs:
-        if not Path(spec.cwd).is_dir():
-            raise ValueError(f"服务工作目录不存在：{spec.service_id}")
-        if spec.env_file and not Path(spec.env_file).is_file():
-            raise ValueError(f"服务环境文件不存在：{spec.service_id}")
-    return specs, Path(expand(config["database"])), Path(expand(config["runtime"]))
 
 
 def register_commands(parent: typer.Typer) -> None:
@@ -141,11 +112,9 @@ def register_commands(parent: typer.Typer) -> None:
             specs,
             database,
             runtime,
-            partial(
-                emit_service_edge,
-                specs={spec.service_id: spec for spec in specs},
-                runtime=runtime,
-            ),
+        )
+        supervisor.on_edge = partial(
+            emit_service_edge, specs=supervisor.specs, runtime=runtime
         )
         supervisor.on_control = partial(control, supervisor)
         asyncio.run(supervisor.run(confirm_disarmed))
@@ -192,7 +161,7 @@ def register_commands(parent: typer.Typer) -> None:
     ) -> None:
         """显式控制服务；未运行管家时忠实返回连接错误。"""
         active_config = config or get_settings().config_root / "ops/services.yaml"
-        runtime = load_config(active_config)[2]
+        specs, _, runtime = load_config(active_config)
         result = asyncio.run(
             request_control(
                 runtime,
@@ -200,6 +169,12 @@ def register_commands(parent: typer.Typer) -> None:
                     "action": action,
                     "service_id": service_id,
                     "confirm_disarmed": confirm_disarmed,
+                    "specs": [
+                        spec.model_dump(mode="json")
+                        for spec in specs
+                        if action != "down"
+                        and (service_id is None or spec.service_id == service_id)
+                    ],
                 },
             )
         )

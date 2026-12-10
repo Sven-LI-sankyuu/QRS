@@ -14,10 +14,11 @@ from typing import Any
 
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployments
-from qrs.deployment.observation.notification_events import report_event
+from qrs.deployment.observation.account_report import account_event
 from qrs.io import read_json, sha256_file
-from qrs.notifications.reports import TradingReport
 from qrs.notifications.store import NotificationStore
+
+from .notification_content_migration import index_frozen_content, normalize_report
 
 
 def _notification_store(root: Path) -> Path:
@@ -271,7 +272,7 @@ def index_archive(settings: Settings, database: Path | None = None) -> dict[str,
         original = read_json(path)
         delivery = effective_delivery(root, original)
         report_path = root / "reports" / f"{delivery['report_id']}.json"
-        report = TradingReport.model_validate(read_json(report_path))
+        report = normalize_report(read_json(report_path))
         owner = next(
             (item for item in instances if item.deployment_id == report.deployment_id),
             None,
@@ -309,7 +310,7 @@ def index_archive(settings: Settings, database: Path | None = None) -> dict[str,
             if kind == "event"
             else "periodic_report"
         )
-        event = report_event(
+        event = account_event(
             report,
             key="archive:" + delivery["delivery_id"],
             category=category,
@@ -326,7 +327,17 @@ def index_archive(settings: Settings, database: Path | None = None) -> dict[str,
             },
             created_at=datetime.fromisoformat(report.as_of),
         )
-        store.emit_event(event, [])
+        with closing(store.connect(readonly=True)) as db:
+            existing = db.execute(
+                "SELECT payload_json FROM events WHERE event_id=?", (event.event_id,)
+            ).fetchone()
+        if existing:
+            old_meta = json.loads(existing[0])["payload"]["metadata"]
+            for field in ("source_report_sha256", "source_receipt_sha256"):
+                if old_meta.get(field) != event.payload.metadata[field]:
+                    raise ValueError("已索引历史记录的来源摘要改变")
+        else:
+            store.emit_event(event, [], reason="archive_readonly")
         state = (
             delivery["state"]
             if delivery["state"] in {"sent", "failed", "unknown"}
@@ -370,4 +381,5 @@ def index_archive(settings: Settings, database: Path | None = None) -> dict[str,
             connection.commit()
         count += 1
         reports.add(report.report_id)
+    index_frozen_content(settings)
     return {"deliveries": count, "reports": len(reports)}

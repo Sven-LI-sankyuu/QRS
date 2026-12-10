@@ -347,11 +347,95 @@ def publish_definitions(root, settings):
     cli("workspace", "publish-view", path)
 
 
+def configure_notification_preview(root, settings):
+    """为公开合成案例配置隔离发件箱，禁止装配真实渠道凭据。"""
+    from qrs.deployment.observation.notification_activation import activation_boundary
+
+    write_yaml(
+        root / "configs/notifications/settings.yaml",
+        {
+            "enabled": True,
+            "site_url": None,
+            "display_timezone": "UTC",
+        },
+    )
+    write_yaml(
+        root / "configs/notifications/channels.yaml",
+        {
+            "channels": [
+                {
+                    "channel_id": "example-preview",
+                    "adapter": "webhook",
+                    "webhook_env": "QRS_EXAMPLE_PREVIEW_ENDPOINT",
+                    "minimum_send_interval": 0,
+                }
+            ]
+        },
+    )
+    write_yaml(
+        root / "configs/notifications/routes.yaml",
+        {
+            "routes": [
+                {
+                    "channel_ids": ["example-preview"],
+                }
+            ]
+        },
+    )
+    activation_boundary(settings, datetime.now(UTC), True)
+
+
+def notification_preview(root, settings):
+    """消费实际原生模拟成交并离线渲染，发件箱保持待发且不进行网络发送。"""
+    from contextlib import closing
+
+    from qrs.deployment.observation.notification_events import DeploymentEventProducer
+    from qrs.notifications.adapters.feishu import render_pages
+    from qrs.notifications.store import NotificationStore, event_from_row
+
+    result = DeploymentEventProducer(settings).tick_all()
+    if result["state"] != "healthy":
+        raise RuntimeError(result)
+    store = NotificationStore(settings.storage_root / "notifications.db")
+    with closing(store.connect(readonly=True)) as db:
+        events = [
+            event_from_row(dict(row))
+            for row in db.execute(
+                "SELECT * FROM events WHERE category='order' ORDER BY created_at"
+            )
+        ]
+        pending = db.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE state='pending'"
+        ).fetchone()[0]
+    if len(events) != 2 or pending < 2:
+        raise ValueError("公开模拟的两笔实际成交未完整进入隔离发件箱")
+    directory = root / "storage/classic-channel/notification-preview"
+    for event in events:
+        write_json(
+            directory / (event.event_id + ".json"),
+            {
+                "event": event.model_dump(mode="json"),
+                "pages": render_pages(event),
+            },
+        )
+    return dict(
+        actual_fills=len(events),
+        queued=pending,
+        external_sends=0,
+        preview=str(directory),
+    )
+
+
 def main():
     """在全新工作区运行，完成后输出网页可查询的实验、执行和部署身份。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--publish-view", action="store_true", help="公开两项示例定义")
+    parser.add_argument(
+        "--notification-preview",
+        action="store_true",
+        help="消费原生模拟成交并离线预览通知，不发送网络消息",
+    )
     args = parser.parse_args()
     root = args.workspace.resolve()
     from qrs.workspace import initialize_workspace
@@ -366,6 +450,8 @@ def main():
         QRS_RUNTIME_ROOT=str(root / ".runtime"),
     )
     settings = get_settings()
+    if args.notification_preview:
+        configure_notification_preview(root, settings)
     cli("workspace", "register", "factor", "example_momentum")
     cli("workspace", "register", "strategy", "example_channel")
     products = root / "storage/classic-channel"
@@ -379,6 +465,8 @@ def main():
         backtest=backtest(root, settings, prices, factors["feed_revision"]),
         paper=simulate(root, settings, prices),
     )
+    if args.notification_preview:
+        result["notifications"] = notification_preview(root, settings)
     if args.publish_view:
         publish_definitions(root, settings)
     write_json(root / "storage/classic-channel/result.json", result)

@@ -12,6 +12,7 @@ from qrs.io import read_json
 from qrs.notifications import NotificationEvent, emit_notification
 from qrs.notifications.contracts import NotificationPayload
 from qrs.notifications.incidents import advance_incident
+from qrs.notifications.settings import load_settings
 from qrs.ops.contracts import ServiceRuntimeRow, ServiceSpec
 from qrs.storage.atomic import atomic_json
 
@@ -32,13 +33,11 @@ def emit_service_edge(
     at = at or datetime.now(UTC)
     path = runtime / "notification-incidents" / f"{row.service_id}.json"
     previous = read_json(path) if path.exists() else {}
-    if row.desired_state == "stopped" or (
-        row.actual_state == "stopped" and row.last_exit_code == 0
-    ):
+    if row.desired_state == "stopped":
         atomic_json(
             path,
             {
-                "state": "inactive",
+                "state": "healthy",
                 "incident_seq": previous.get("incident_seq", 0),
                 "pending": [],
             },
@@ -70,11 +69,14 @@ def emit_service_edge(
             dedupe_key=key,
             created_at=at,
             expires_at=at + timedelta(hours=6),
-            details_url="http://localhost:16888/",
+            details_url=load_settings(settings.config_root / "notifications").link("/"),
             payload=NotificationPayload(
                 summary="服务已恢复" if edge == "recovered" else value["root_cause"],
                 metadata={
                     "subtype": "recovery" if edge == "recovered" else edge,
+                    "display_timezone": load_settings(
+                        settings.config_root / "notifications"
+                    ).display_timezone,
                     "display_name": spec.display_name or "平台服务",
                     "service_id": row.service_id,
                     "tier": row.tier,

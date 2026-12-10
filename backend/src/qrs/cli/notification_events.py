@@ -14,12 +14,14 @@ from uuid import uuid4
 import typer
 
 from qrs.config import get_settings
+from qrs.io import file_identity
 from qrs.notifications import build_worker, emit_notification
 from qrs.notifications.contracts import (
     NotificationEvent,
     NotificationPayload,
 )
 from qrs.notifications.query.notifications import NotificationQuery
+from qrs.notifications.settings import load_settings
 from qrs.notifications.store import NotificationStore
 from qrs.storage.atomic import atomic_json
 from qrs.storage.locking import exclusive_lock
@@ -105,7 +107,6 @@ def register_commands(app: typer.Typer) -> None:
         """单进程发送已冻结事件，心跳与业务探测分别发布。"""
         settings = get_settings()
         root = settings.runtime_root / "services"
-        worker = build_worker(settings, config_directory)
         stopping = Event()
 
         def request_stop(signum, frame) -> None:
@@ -118,7 +119,24 @@ def register_commands(app: typer.Typer) -> None:
                 for number in (signal.SIGINT, signal.SIGTERM)
             }
             try:
+                directory = config_directory or settings.config_root / "notifications"
+                worker = None
+                config_identity = None
                 while not stopping.is_set():
+                    identity = tuple(
+                        file_identity(directory / name)
+                        if (directory / name).is_file()
+                        else None
+                        for name in ("settings.yaml", "channels.yaml", "routes.yaml")
+                    )
+                    if identity != config_identity:
+                        worker = build_worker(settings, config_directory)
+                        config_identity = identity
+                    enabled = load_settings(directory).enabled
+                    if not enabled:
+                        worker.store.suppress_pending(
+                            "workspace_notifications_disabled"
+                        )
                     cycle_started = time.monotonic()
                     results = worker.tick()
                     tick_seconds = time.monotonic() - cycle_started
@@ -126,7 +144,12 @@ def register_commands(app: typer.Typer) -> None:
                     atomic_json(
                         root / "notification-worker.json",
                         {
-                            "state": "healthy",
+                            "state": "disabled"
+                            if not enabled
+                            else "degraded"
+                            if worker.configuration_errors
+                            else "healthy",
+                            "configuration_errors": worker.configuration_errors,
                             "updated_at": datetime.now(UTC).isoformat(),
                             "pid": os.getpid(),
                             "results": results,
@@ -177,6 +200,20 @@ def register_commands(app: typer.Typer) -> None:
                 for number, handler in previous_handlers.items():
                     signal.signal(number, handler)
 
+    @app.command("produce")
+    def produce() -> None:
+        """巡查全部登记部署并补偿持久通知来源，只入箱、不连接外部渠道。"""
+        from qrs.deployment.observation.notification_events import (
+            DeploymentEventProducer,
+        )
+
+        settings = get_settings()
+        with exclusive_lock(settings.storage_root / "health_probes/service.lock"):
+            result = DeploymentEventProducer(settings).tick_all()
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        if result["state"] != "healthy":
+            raise typer.Exit(1)
+
     @app.command("health-probe")
     def health_probe(once: bool = False) -> None:
         """独立巡检全部登记部署，新部署无需通知范围配置。"""
@@ -193,10 +230,59 @@ def register_commands(app: typer.Typer) -> None:
                     return
                 time.sleep(10)
 
+    @app.command("migrate-store")
+    def migrate_store(backup: Path) -> None:
+        """备份并升级发件箱索引，保留全部历史传输和人工核对事实。"""
+        from qrs.notifications.migration import migrate_store as migrate
+
+        settings = get_settings()
+        with exclusive_lock(
+            settings.runtime_root / "services/notification-worker.lock"
+        ):
+            typer.echo(
+                json.dumps(
+                    migrate(settings.storage_root / "notifications.db", backup),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+
+    @app.command("migrate-sources")
+    def migrate_sources(backup: Path) -> None:
+        """在维护进程停止后归档旧状态并建立显式启用边界。"""
+        from qrs.deployment.observation.notification_migration import (
+            migrate_sources as migrate,
+        )
+
+        settings = get_settings()
+        with exclusive_lock(settings.storage_root / "health_probes/service.lock"):
+            typer.echo(
+                json.dumps(
+                    migrate(settings, backup, datetime.now(UTC)),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+
+    @app.command("index-content")
+    def index_content() -> None:
+        """显式转换冻结旧报告的展示索引，原文及所有回执保持不变。"""
+        from qrs.deployment.observation.notification_content_migration import (
+            index_frozen_content,
+        )
+
+        typer.echo(
+            json.dumps(
+                index_frozen_content(get_settings()), ensure_ascii=False, indent=2
+            )
+        )
+
     @app.command("index-archive")
     def index_archive() -> None:
         """切换时只读登记历史回执，旧发送者须先停止。"""
-        from qrs.notifications.query.notification_archive import index_archive as index
+        from qrs.deployment.observation.notification_archive import (
+            index_archive as index,
+        )
 
         typer.echo(json.dumps(index(get_settings()), ensure_ascii=False, indent=2))
 

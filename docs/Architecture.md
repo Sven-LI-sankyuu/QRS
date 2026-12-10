@@ -45,7 +45,7 @@ flowchart TD
 
 ## 领域对象与身份
 
-四个一级对象为 Factor、Strategy、Experiment、Deployment。Run 保存一次实验执行，Release 标识一个部署的冻结版本。部署登记独立记录环境、账户与策略。执行权限由冻结的 ExecutionPolicy 授予，账户停单与单写者约束在每次发送前生效。
+四个一级对象为 Factor、Strategy、Experiment、Deployment。Run 保存一次实验执行，Release 标识一个部署的冻结版本。部署登记独立记录环境、账户与策略。部署网页在本机和公开入口均只读。CLI 操作账户停单与恢复，已保存的报告和账户审计通过只读查询访问。执行权限由冻结的 ExecutionPolicy 授予，账户停单与单写者约束在每次发送前生效。
 
 ### Strategy
 
@@ -298,4 +298,4 @@ Experiment 结果页是交易诊断的唯一主页面，回测按紧凑实验身
 
 ## 账户控制与运行安全
 
-账户停单锁按环境和账户摘要共享，CLI 与工作区网页使用同一持久状态。公开入口拒绝业务写入；工作区网页由受信代理核验控制秘密，操作者身份由服务端记录。解除停单锁后仍需运行器原有授权，恢复操作不触发自动下单。冻结 Release、持续部署、模拟券商和真实券商共用领域门禁，具体合同见 [BrokerDeployment.md](design/BrokerDeployment.md) 与 [StrategyCoreParity.md](design/StrategyCoreParity.md)。
+账户停单锁按环境和账户摘要共享，本地与公开部署网页只读。CLI 提交停单和恢复，账户账本保存操作者与时间。解除停单锁后仍需运行器原有授权，恢复操作不触发自动下单。冻结 Release、持续部署、模拟券商和真实券商共用领域门禁，具体合同见 [BrokerDeployment.md](design/BrokerDeployment.md) 与 [StrategyCoreParity.md](design/StrategyCoreParity.md)。

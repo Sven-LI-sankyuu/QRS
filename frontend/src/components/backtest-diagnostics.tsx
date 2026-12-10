@@ -51,6 +51,16 @@ function CapabilityUnavailable({ reason }: { reason: string | null }) {
   return <EmptyState>{reason ?? '当前 Run 不具备这项诊断所需的事实。'}</EmptyState>
 }
 
+export type DiagnosticTitle = '收益路径明细' | '交易表现与归因' | '风险与执行' | '逐笔交易复盘'
+
+/** 部署页面已提供外层展开入口，研究页面在此呈现独立的折叠项。 */
+function DiagnosticSection({ selected, title, children, onOpenChange }: {
+  selected?: DiagnosticTitle, title: DiagnosticTitle, children: React.ReactNode, onOpenChange?: (open: boolean) => void
+}) {
+  if (selected) return selected === title ? children : null
+  return <CollapsibleSection title={title} onOpenChange={onOpenChange}>{children}</CollapsibleSection>
+}
+
 /** 账户部分随首屏数据直接显示；交易、风险和逐笔事实在用户打开后查询。 */
 export function BacktestDiagnostics({
   runId,
@@ -60,7 +70,9 @@ export function BacktestDiagnostics({
   historyVersion,
   experimentId,
   variant,
+  selectedSection,
 }: {
+  selectedSection?: DiagnosticTitle
   experimentId?: string
   variant?: string
   runId: string
@@ -70,9 +82,9 @@ export function BacktestDiagnostics({
   historyVersion?: string | number
 }) {
   const [showPeriods, setShowPeriods] = useState(false)
-  const [showTradePerformance, setShowTradePerformance] = useState(false)
-  const [showRisk, setShowRisk] = useState(false)
-  const [showTrades, setShowTrades] = useState(false)
+  const [showTradePerformance, setShowTradePerformance] = useState(selectedSection === '交易表现与归因')
+  const [showRisk, setShowRisk] = useState(selectedSection === '风险与执行')
+  const [showTrades, setShowTrades] = useState(selectedSection === '逐笔交易复盘')
   const [tradeOffset, setTradeOffset] = useState(0)
   const scope = ['run-diagnostics', deploymentId ? 'trading' : 'run', deploymentId ?? runId]
   const version = historyVersion ?? 'frozen'
@@ -116,8 +128,9 @@ export function BacktestDiagnostics({
 
   return (
     <div className="space-y-8">
+      {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
       {account.curve_basis !== 'realized_balance' && (
-        <CollapsibleSection title="收益路径明细">
+        <DiagnosticSection selected={selectedSection} title="收益路径明细">
           <div className="space-y-7">
             <div>
               <h3 className="mb-3 text-sm font-medium">主要回撤事件</h3>
@@ -261,10 +274,10 @@ export function BacktestDiagnostics({
               </div>
             )}
           </div>
-        </CollapsibleSection>
+        </DiagnosticSection>
       )}
 
-      <CollapsibleSection title="交易表现与归因" onOpenChange={setShowTradePerformance}>
+      <DiagnosticSection selected={selectedSection} title="交易表现与归因" onOpenChange={setShowTradePerformance}>
         <LoadPanel
           label="交易表现"
           loaded={showTradePerformance}
@@ -405,9 +418,9 @@ export function BacktestDiagnostics({
           ) : null}
           <QueryError error={tradePerformance.error as Error | null} />
         </LoadPanel>
-      </CollapsibleSection>
+      </DiagnosticSection>
 
-      <CollapsibleSection title="风险与执行" onOpenChange={setShowRisk}>
+      <DiagnosticSection selected={selectedSection} title="风险与执行" onOpenChange={setShowRisk}>
         <LoadPanel
           label="风险与执行"
           loaded={showRisk}
@@ -542,9 +555,9 @@ export function BacktestDiagnostics({
           ) : null}
           <QueryError error={risk.error as Error | null} />
         </LoadPanel>
-      </CollapsibleSection>
+      </DiagnosticSection>
 
-      <CollapsibleSection title="逐笔交易复盘" onOpenChange={setShowTrades}>
+      <DiagnosticSection selected={selectedSection} title="逐笔交易复盘" onOpenChange={setShowTrades}>
         <LoadPanel
           label="交易复盘"
           loaded={showTrades}
@@ -588,7 +601,8 @@ export function BacktestDiagnostics({
                         <TableHead>入场</TableHead>
                         <TableHead>退出</TableHead>
                         <TableHead>原因</TableHead>
-                        {account.curve_basis && (
+                        {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
+      {account.curve_basis && (
                           <>
                             <TableHead>方向／手数</TableHead>
                             <TableHead className="text-right">入场／退出价</TableHead>
@@ -607,7 +621,8 @@ export function BacktestDiagnostics({
                           <TableCell>{row.entry_at.replace('T', ' ').slice(0, 16)}</TableCell>
                           <TableCell>{row.exit_at.replace('T', ' ').slice(0, 16)}</TableCell>
                           <TableCell>{row.exit_reason}</TableCell>
-                          {account.curve_basis && (
+                          {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
+      {account.curve_basis && (
                             <>
                               <TableCell>
                                 {row.side === 'long' ? '多' : row.side === 'short' ? '空' : '—'}{' '}
@@ -622,7 +637,8 @@ export function BacktestDiagnostics({
                             </>
                           )}
                           <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
-                            {account.curve_basis
+                            {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
+      {account.curve_basis
                               ? formatNumber(row.net_pnl)
                               : formatMoney(row.net_pnl)}
                           </TableCell>
@@ -647,7 +663,7 @@ export function BacktestDiagnostics({
           ) : null}
           <QueryError error={trades.error as Error | null} />
         </LoadPanel>
-      </CollapsibleSection>
+      </DiagnosticSection>
     </div>
   )
 }

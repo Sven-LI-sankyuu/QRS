@@ -1,7 +1,6 @@
 """核验空目录初始化、显式独立配置和合成演示的正式发布。"""
 
 import json
-import stat
 
 from typer.testing import CliRunner
 
@@ -19,7 +18,7 @@ def test_initialize_with_demo(tmp_path, monkeypatch):
     assert receipt["synthetic"] is True
     assert receipt["demo"]["synthetic"] is True
     assert (root / "configs/network/proxy.yaml.example").is_file()
-    assert stat.S_IMODE((root / ".qrs/control-token").stat().st_mode) == 0o600
+    assert not (root / ".qrs/control-token").exists()
     manifest = load_deployment_manifest(root / "deployments/demo-paper/deployment.yaml")
     assert manifest.broker.kind == "paper_sim"
     assert manifest.execution_policy.allow_order_submission is False
@@ -41,7 +40,7 @@ def test_initialize_with_demo(tmp_path, monkeypatch):
         pipelines = client.get("/api/data-pipelines")
         assert pipelines.status_code == 200, pipelines.text
         assert pipelines.json()["pipelines"] == []
-    before = (root / ".qrs/control-token").read_bytes()
+    before = (root / "qrs-workspace.json").read_bytes()
     refused = CliRunner().invoke(app, ["init", "--dir", str(root)])
     assert refused.exit_code != 0
-    assert (root / ".qrs/control-token").read_bytes() == before
+    assert (root / "qrs-workspace.json").read_bytes() == before

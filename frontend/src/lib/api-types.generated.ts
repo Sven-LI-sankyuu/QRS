@@ -384,26 +384,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/deployments/{deployment_id}/halt": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Deployment Halt
-         * @description 受信工作区入口持久停单，撤单和平仓保持独立控制。
-         */
-        post: operations["deployment_halt_api_deployments__deployment_id__halt_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/deployments/{deployment_id}/history": {
         parameters: {
             query?: never;
@@ -498,26 +478,6 @@ export interface paths {
         get: operations["deployment_reports_api_deployments__deployment_id__reports_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/deployments/{deployment_id}/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Deployment Resume
-         * @description 确认账户后清停单锁，现有运行器授权和执行策略继续独立生效。
-         */
-        post: operations["deployment_resume_api_deployments__deployment_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1284,12 +1244,168 @@ export interface components {
             affected_deployments: components["schemas"]["AffectedDeployment"][];
             /** Environment */
             environment: string;
+            /** History */
+            history: components["schemas"]["KillSwitchState"][];
             kill_switch: components["schemas"]["KillSwitchState"];
+            /** Limits Release */
+            limits_release: string | null;
+            risk_limits: components["schemas"]["AccountRiskLimits"] | null;
             /**
              * Scope
              * @constant
              */
             scope: "account";
+        };
+        /**
+         * AccountReport
+         * @description 保存网页与通知共享的账户、运行和部署归属。
+         */
+        AccountReport: {
+            /** Account Key */
+            account_key: string | null;
+            /** As Of */
+            as_of: string;
+            /** Chart */
+            chart?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Chart Title
+             * @default 同币种证券市值构成
+             */
+            chart_title: string;
+            /**
+             * Completeness
+             * @enum {string}
+             */
+            completeness: "complete" | "incomplete";
+            /** Deployment Id */
+            deployment_id?: string | null;
+            /** Details Url */
+            details_url?: string | null;
+            /** Kind */
+            kind: string;
+            /** Line Charts */
+            line_charts?: components["schemas"]["ReportLineChart"][];
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            }[];
+            /** Report Id */
+            report_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /**
+             * Schema Version
+             * @default 1.0
+             * @constant
+             */
+            schema_version: "1.0";
+            /** Session Date */
+            session_date: string;
+            /** Source Digest */
+            source_digest: string | null;
+            /** Source Refs */
+            source_refs?: {
+                [key: string]: unknown;
+            }[];
+            /** Source Sequence */
+            source_sequence: number;
+            /** Summary */
+            summary: string;
+            /** Tables */
+            tables?: {
+                [key: string]: unknown;
+            }[];
+            /** Title */
+            title: string;
+        };
+        /**
+         * AccountRiskLimits
+         * @description 券商中立的绝对金额及账户停单阈值，不自动缩小订单。
+         */
+        AccountRiskLimits: {
+            /**
+             * Allocation Excluded Symbols
+             * @description 明确独立管理的账户底仓；仍计入整账户毛敞口和净敞口。
+             * @default []
+             */
+            allocation_excluded_symbols: string[];
+            /**
+             * Allow Equity Short
+             * @default false
+             */
+            allow_equity_short: boolean;
+            /**
+             * Max Allocated Gross Fraction
+             * @description 受管持仓及未成交买单合计占实际整账户净资产的上限。
+             */
+            max_allocated_gross_fraction?: number | null;
+            /**
+             * Max Consecutive Rejects
+             * @default 3
+             */
+            max_consecutive_rejects: number;
+            /**
+             * Max Daily Buy Equity Fraction
+             * @description 当日实际股票买入及未成交买单占账户净资产的上限。
+             */
+            max_daily_buy_equity_fraction?: number | null;
+            /**
+             * Max Daily Loss Fraction
+             * @default 0.05
+             */
+            max_daily_loss_fraction: number;
+            /**
+             * Max Drawdown Fraction
+             * @default 0.15
+             */
+            max_drawdown_fraction: number;
+            /**
+             * Max Gross Exposure Fraction
+             * @default 1
+             */
+            max_gross_exposure_fraction: number;
+            /**
+             * Max Net Exposure Fraction
+             * @default 1
+             */
+            max_net_exposure_fraction: number;
+            /**
+             * Max Order Equity Fraction
+             * @description 单笔名义金额占实际整账户净资产的上限；与绝对金额同时约束。
+             */
+            max_order_equity_fraction?: number | null;
+            /** Max Order Notional */
+            max_order_notional: number;
+            /**
+             * Max Quote Age Seconds
+             * @default 30
+             */
+            max_quote_age_seconds: number;
+            /**
+             * Max Short Exposure Fraction
+             * @default 0
+             */
+            max_short_exposure_fraction: number;
+            /**
+             * Minimum Available Funds
+             * @description 新增风险后要求保留的整账户可用资金。
+             * @default 0
+             */
+            minimum_available_funds: number;
+            /**
+             * Quote Currency Order Caps
+             * @description 按已核验合约计价币种另设的单笔绝对上限。
+             */
+            quote_currency_order_caps?: {
+                [key: string]: number;
+            };
+            /**
+             * Short Collateral Rate
+             * @default 1.5
+             */
+            short_collateral_rate: number;
         };
         /**
          * AffectedDeployment
@@ -1603,10 +1719,10 @@ export interface components {
             lifecycle?: string | null;
             /**
              * Observation Source
-             * @default execution
+             * @default broker
              * @enum {string}
              */
-            observation_source: "execution" | "statement" | "broker";
+            observation_source: "statement" | "broker";
             /** Orders */
             orders: {
                 [key: string]: unknown;
@@ -1615,7 +1731,7 @@ export interface components {
             positions: {
                 [key: string]: unknown;
             }[];
-            report?: components["schemas"]["TradingReport"] | null;
+            report?: components["schemas"]["AccountReport"] | null;
             /** Run Id */
             run_id: string | null;
             /**
@@ -2174,14 +2290,6 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
-         * HaltRequest
-         * @description 网页停单只接收原因，不接受撤单或平仓参数。
-         */
-        HaltRequest: {
-            /** Reason */
-            reason: string;
-        };
-        /**
          * KillSwitchState
          * @description 首个触发原因持续保留，恢复必须记录人工操作者。
          */
@@ -2232,7 +2340,7 @@ export interface components {
             };
             /** Previous Session */
             previous_session: string;
-            report: components["schemas"]["TradingReport"];
+            report: components["schemas"]["ReportContent"];
             /**
              * Schema Version
              * @default 1.0
@@ -2333,6 +2441,33 @@ export interface components {
         NotificationStatus: {
             /** As Of */
             as_of: string | null;
+            /** Configuration Error */
+            configuration_error?: string | null;
+            /** Current Counts */
+            current_counts?: {
+                [key: string]: number;
+            };
+            /** Disposition Counts */
+            disposition_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /** Historical Counts */
+            historical_counts?: {
+                [key: string]: number;
+            };
+            /** Sender */
+            sender?: {
+                [key: string]: unknown;
+            } | null;
+            /** Source */
+            source?: {
+                [key: string]: unknown;
+            } | null;
             /** Status */
             status: string;
         };
@@ -2643,6 +2778,64 @@ export interface components {
             strategy_id: string;
         };
         /**
+         * ReportContent
+         * @description 保存可跨领域复用的冻结展示内容，不读取账户和策略。
+         */
+        ReportContent: {
+            /** As Of */
+            as_of: string;
+            /** Chart */
+            chart?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Chart Title
+             * @default 同币种证券市值构成
+             */
+            chart_title: string;
+            /**
+             * Completeness
+             * @enum {string}
+             */
+            completeness: "complete" | "incomplete";
+            /** Details Url */
+            details_url?: string | null;
+            /** Kind */
+            kind: string;
+            /** Line Charts */
+            line_charts?: components["schemas"]["ReportLineChart"][];
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            }[];
+            /** Report Id */
+            report_id: string;
+            /**
+             * Schema Version
+             * @default 1.0
+             * @constant
+             */
+            schema_version: "1.0";
+            /** Session Date */
+            session_date: string;
+            /** Source Digest */
+            source_digest: string | null;
+            /** Source Refs */
+            source_refs?: {
+                [key: string]: unknown;
+            }[];
+            /** Source Sequence */
+            source_sequence: number;
+            /** Summary */
+            summary: string;
+            /** Tables */
+            tables?: {
+                [key: string]: unknown;
+            }[];
+            /** Title */
+            title: string;
+        };
+        /**
          * ReportLineChart
          * @description 定义与发送渠道无关的单序列时间图。
          */
@@ -2714,19 +2907,6 @@ export interface components {
             overlap_start?: string | null;
         };
         /**
-         * ResumeRequest
-         * @description 恢复须明确确认账户，不能借此改变执行发布和运行器授权。
-         */
-        ResumeRequest: {
-            /** Account Digest */
-            account_digest: string;
-            /**
-             * Confirm
-             * @constant
-             */
-            confirm: true;
-        };
-        /**
          * RuntimeConfig
          * @description 按当前入口声明访问权限，浏览器不自行推导权限。
          */
@@ -2736,11 +2916,6 @@ export interface components {
              * @enum {string}
              */
             access_mode: "workspace" | "public_readonly";
-            /**
-             * Allow Controls
-             * @default false
-             */
-            allow_controls: boolean;
             /** Allow Writes */
             allow_writes: boolean;
             /** Login Path */
@@ -2854,70 +3029,6 @@ export interface components {
             strategy_functional_kind: string;
             /** Strategy Id */
             strategy_id: string;
-        };
-        /**
-         * TradingReport
-         * @description 保存网页与消息共用的已确定报告内容。
-         */
-        TradingReport: {
-            /** Account Key */
-            account_key: string | null;
-            /** As Of */
-            as_of: string;
-            /** Chart */
-            chart?: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Chart Title
-             * @default 同币种证券市值构成
-             */
-            chart_title: string;
-            /**
-             * Completeness
-             * @enum {string}
-             */
-            completeness: "complete" | "incomplete";
-            /** Deployment Id */
-            deployment_id?: string | null;
-            /** Details Url */
-            details_url?: string | null;
-            /** Kind */
-            kind: string;
-            /** Line Charts */
-            line_charts?: components["schemas"]["ReportLineChart"][];
-            /** Metrics */
-            metrics?: {
-                [key: string]: unknown;
-            }[];
-            /** Report Id */
-            report_id: string;
-            /** Run Id */
-            run_id: string | null;
-            /**
-             * Schema Version
-             * @default 1.0
-             * @constant
-             */
-            schema_version: "1.0";
-            /** Session Date */
-            session_date: string;
-            /** Source Digest */
-            source_digest: string | null;
-            /** Source Refs */
-            source_refs?: {
-                [key: string]: unknown;
-            }[];
-            /** Source Sequence */
-            source_sequence: number;
-            /** Summary */
-            summary: string;
-            /** Tables */
-            tables?: {
-                [key: string]: unknown;
-            }[];
-            /** Title */
-            title: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -3518,41 +3629,6 @@ export interface operations {
             };
         };
     };
-    deployment_halt_api_deployments__deployment_id__halt_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                deployment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["HaltRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AccountControl"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     deployment_history_api_deployments__deployment_id__history_get: {
         parameters: {
             query?: {
@@ -3711,41 +3787,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    deployment_resume_api_deployments__deployment_id__resume_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                deployment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResumeRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AccountControl"];
                 };
             };
             /** @description Validation Error */

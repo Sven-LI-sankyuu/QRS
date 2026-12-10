@@ -321,6 +321,5 @@ def statement_status(settings: Settings, published: dict[str, Any]) -> dict[str,
         extensions=[synchronization["extension"]]
         if synchronization["extension"]
         else [],
-        notification=dict(status="inactive", as_of=None),
         capabilities=dict(candidates=False),
     )

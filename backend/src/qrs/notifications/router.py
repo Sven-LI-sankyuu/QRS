@@ -5,6 +5,7 @@ from pathlib import Path
 from qrs.io import read_yaml
 
 from .contracts import ChannelConfig, NotificationEvent, RouteRule
+from .policy import lifecycle_suppressed
 
 
 def load_routes(directory: Path) -> tuple[list[ChannelConfig], list[RouteRule]]:
@@ -58,10 +59,7 @@ def route_event(event: NotificationEvent, rules: list[RouteRule]) -> list[str]:
     for weight, rule in matched:
         if weight != priority:
             continue
-        if rule.silent_when_paused and event.payload.metadata.get("lifecycle") in {
-            "paused",
-            "ended",
-        }:
+        if rule.silent_when_paused and lifecycle_suppressed(event):
             continue
         channels.extend(rule.channel_ids)
     return list(dict.fromkeys(channels))

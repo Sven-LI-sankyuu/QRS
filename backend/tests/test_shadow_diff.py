@@ -273,3 +273,75 @@ def test_release_fee_delay_and_partial_fill_jointly_reconcile(runtime_factory):
 
 
 pytestmark = pytest.mark.usefixtures("replay_strategy")
+
+
+def test_web_reads_only_saved_report(tmp_path, monkeypatch):
+    """按网页入口读取不同期间的已有报告，核对事件数及证据缺口。"""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from qrs.api.app import create_app
+    from qrs.config import Settings
+    from qrs.deployment.definition.deployment_registry import Deployments
+    from qrs.deployment.definition.deployments import JournalIdentity
+    from qrs.deployment.observation import shadow_diff
+    from qrs.storage.event_journal import EventJournal
+
+    settings = Settings(tmp_path / "backend", tmp_path / "storage")
+    settings.ensure_directories()
+    monkeypatch.setattr(
+        Deployments,
+        "get",
+        lambda self, id: SimpleNamespace(
+            strategy_id="synthetic" if id == "example" else None, currency="USD"
+        ),
+    )
+
+    def forbid_replay(*args, **kwargs):
+        """浏览已有报告时不允许创建回放。"""
+        pytest.fail("网页读取启动了回放")
+
+    monkeypatch.setattr(shadow_diff, "replay_recorded_shadow", forbid_replay)
+    identity = JournalIdentity(
+        deployment_id="example", release_id="r1", strategy_id="synthetic", created_at=AT
+    )
+    directory = Deployments(settings).directory("example") / "journals" / "r1"
+    store = EventJournal(identity, directory)
+    with TestClient(create_app(settings)) as client:
+        url = "/api/deployments/example/shadow-diff"
+        assert (
+            client.get("/api/deployments/observer/shadow-diff").json()["status"]
+            == "not_applicable"
+        )
+        assert client.get(url).json()["status"] == "missing_report"
+        store.append(
+            "shadow_diff",
+            {"status": "undeterminable", "reason": "missing_frozen_input"},
+        )
+        assert client.get(url).json()["reason"] == "missing_frozen_input"
+        components = dict.fromkeys(shadow_diff.COMPONENTS, "0")
+        components["unexplained_residual"] = "1.25"
+        store.append(
+            "shadow_diff",
+            dict(
+                status="determined",
+                components=components,
+                total_difference="1.25",
+                scope_start=AT.isoformat(),
+                scope_end=(AT + timedelta(days=1)).isoformat(),
+            ),
+        )
+        report = client.get(url).json()
+        assert (
+            report["scope_start"],
+            report["currency"],
+            report["total_difference"],
+        ) == (AT.isoformat(), "USD", "1.25")
+        assert len(store.load_events()) == 2
+        store.append(
+            "shadow_diff",
+            dict(status="determined", components=components, total_difference="2.00"),
+        )
+        assert client.get(url).status_code == 409
+        assert len(store.load_events()) == 3

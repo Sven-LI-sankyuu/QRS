@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 
 from qrs.config import Settings, get_settings
-from qrs.io import read_yaml, write_json, write_private_bytes, write_yaml
+from qrs.io import read_yaml, write_json, write_yaml
 from qrs.workspace_git import initialize_git, provenance
 
 ENVIRONMENT_EXAMPLE = """# 数据源按需申请，空值表示未配置；合成演示无需密钥。
@@ -38,6 +38,9 @@ IBKR_FLEX_QUERY_ID=
 MT5_LOGIN=
 MT5_PASSWORD=
 MT5_SERVER=
+# 可选飞书通知，总开关在 configs/notifications/settings.yaml。
+FEISHU_BOT_WEBHOOK=
+FEISHU_BOT_SECRET=
 """
 
 
@@ -89,12 +92,51 @@ source = { virtual = "." }
     (directory / ".gitignore").write_text(
         ".env\n.env.*\n!.env.example\n*.env\n.qrs/\n.runtime/\nstorage/\n.venv/\n__pycache__/\n*.pyc\n*.log\n*.sqlite*\n*.db\n*.pem\n*.key\n*.p12\n*.pfx\nid_rsa\nid_ed25519\nsecrets/\ncredentials/\n"
     )
-    write_private_bytes(
-        directory / ".qrs/control-token", secrets.token_hex(32).encode() + b"\n"
-    )
     write_yaml(
         directory / "configs/network/proxy.yaml.example",
         {"enabled": False, "profiles": {}},
+    )
+    write_yaml(
+        directory / "configs/notifications/settings.yaml",
+        {
+            "enabled": False,
+            "site_url": None,
+            "display_timezone": "Asia/Shanghai",
+            "defaults": {
+                "enabled": True,
+                "fills": True,
+                "risk": True,
+                "runtime": True,
+                "premarket": True,
+                "close": True,
+            },
+        },
+    )
+    write_yaml(
+        directory / "configs/notifications/channels.yaml",
+        {
+            "channels": [
+                {
+                    "channel_id": "feishu-default",
+                    "adapter": "feishu_webhook",
+                    "webhook_env": "FEISHU_BOT_WEBHOOK",
+                    "secret_env": "FEISHU_BOT_SECRET",
+                }
+            ]
+        },
+    )
+    write_yaml(
+        directory / "configs/notifications/routes.yaml",
+        {
+            "routes": [
+                {
+                    "environment": ["paper", "live", "platform"],
+                    "alert_tier": ["L0", "L1", "L2"],
+                    "channel_ids": ["feishu-default"],
+                    "silent_when_paused": True,
+                }
+            ]
+        },
     )
     result = {
         "status": "initialized",

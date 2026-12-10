@@ -8,6 +8,10 @@
 
 公开详情通过 `qrs workspace publish-view` 发布。部署目录中已审阅的 `summary.status` 提供状态接口，`capabilities.public_sections` 列出当前可以打开的分区。观察来自显式选入的 `detail`，表现只展示目录中已发布的期初权益、最新权益、变动比例和事实时间。可选的 `releases` 数组逐项声明发布版本、创建时间、摘要及来源实验。公开页面只请求已发布分区；未公开的账户、流水、报告和控制入口继续受原访问边界保护。
 
+已结清的策略可以通过 `qrs deployment handoff-settled-release 发布目录 摘要 原发布 保留资产.json --confirm` 建立新发布状态。命令使用只读券商连接，在账户发送锁内要求部署暂停、账户停单、原票全部取得权威终态、逐笔与费用完整、原日志没有未完成输入；原生发布还须有 `vnpy_shutdown=verified`。保留资产文件逐项声明实际持仓和正数量，账户其他仓位必须为零。交接凭证同时追加到原日志和新日志，仅改变活动发布与日志归属，完整保留账户基线、资金、订单、费用及停单。存在策略老仓时继续走原规则状态接续，不能使用此入口清空状态。
+
+已通过原生停机核验的共享规则部署，可将尚未进入规则入口的输入列入交接凭证的 `unconsumed_inputs`。核对已有标准规则输入、规则检查点及该输入没有 `context:` 决策原件，再逐项保存原输入摘要和“规则决策前归档”的处置。原输入和未完成标记继续保留，不伪造完成；已经进入规则、缺少检查点或停机未核实的中断输入仍阻止交接。
+
 ## 业务边界
 
 Deployment 绑定稳定策略、账户摘要和 `paper | live` 环境。`broker_kind` 选择 `paper_sim | alpaca | ibkr | mt5`，环境继续独立声明；`paper_sim` 仅接受 `paper`。新增模拟券商沿用 `venue_kind=broker`，既有预留执行端名称保持原合同。
@@ -50,6 +54,10 @@ flowchart LR
 
 `BrokerStatementEntry.cash_amount` 表示账户币种下的有符号现金变化；`commission` 表示已确认费用支出，未提供时保持未知并显示待确认，`swap` 保留隔夜现金方向，`notional` 仅保存有证据的历史名义金额。MT5 衍生品现金变化使用原生成交盈亏、佣金、费用和隔夜利息之和；整账户入出金等非交易活动标记 `source=mt5_account`。这些账户活动不能分配为某一 magic 的策略收入。历史乘数或币种换算缺失时，名义成交额保持未知。
 
+策略可见组合优先使用券商持仓中的完整原生估值，核对估值币种及可知时刻；缺少该能力的适配器沿用经验证的交易报价估值。外币资产继续要求真实且新鲜的换汇报价。持仓市值和实际现金来自账户事实，下单报价及其时效继续由发送风控单独核验，安静行情中没有价格变化不应阻止读取有效账户估值。
+
+发送风控对交易目标始终核验新鲜双边报价，订单金额继续取报价与委托条款的保守上界。其他持仓及其挂单使用已核验的原生持仓价格标记敞口；未提供该能力时使用原交易报价路径。原生标记同样核对币种、时刻及同证券一致性，全部底仓仍进入账户净敞口和毛敞口。建立股票保护时，安静的其他底仓不会引入额外的可执行报价依赖。
+
 | 券商 | 已实现范围 | 权威来源 |
 | --- | --- | --- |
 | `paper_sim` | 显式现金或保证金净额账户，市价、限价、止损、部分成交、同票改单、DAY 到期、GTC 保留 | 自身 SQLite 撮合账本 |
@@ -89,6 +97,8 @@ MT5 将品种的报价币种、手数、每手乘数与账户基币分别核对�
 
 ## 持久化账户停单
 
+模拟和实盘使用 CLI 提交人工停单或恢复。网页显示账户范围、同账户部署、操作者和事件时间，当前风险提示独立于持仓日期。
+
 状态位于 `storage/broker_trading/<environment>/<account_digest>/state.sqlite3`。`deployment_kill_switches` 保存 `armed | halted`、首个原因、来源、触发时间、恢复时间和操作者；控制事件同事务追加。状态独立于 Run，切换 Release、重启运行器和重启 ops 均保留锁定。
 
 风控首先读取停单状态。手工停止、单日亏损、回撤与通用会话连续拒单可触发锁定；锁定时拒绝新增风险，撤单继续放行，减仓须显式授权并核对实际仓位。恢复命令要求 `--confirm`，新会话仍按 ExecutionPolicy 核验独立启用条件。
@@ -105,6 +115,8 @@ MT5 交易桥接记录原生发送前的客户订单身份摘要、调用阶段�
 
 IBKR 原生股票执行流水将 `observation.statement_start`（未指定时取部署期初）作为固定起点。`broker.parameters.execution_timezone` 须与账户实际交易日时区一致。当日查询等待 Gateway 成交查询结束，较早区间使用同一账户已签收的 Activity Flex 逐笔报表。报表目录 `execution_reports` 与报表时区 `report_timezone` 同时配置。账户库保存覆盖的起止时刻、报表摘要、原票、成交及独立费用。缺一天、缺逐笔分区、身份冲突或无法归属的离线成交都会阻止交易恢复。原票完全成交时可用已核验的全部逐笔确认终态；部分成交仍需券商原票状态。
 
+Gateway 与 Flex 的同笔美元费用统一按百万分之一美元比较，使用四舍六入五成双；原流水继续保存首次权威回报的精确金额和来源，Flex 原文及已签收摘要保留更多小数。两源实际出现过 `1.005935` 与 `1.005935002` 美元的尾差。该比较单位只适用于这两种权威费用来源之间，费用现金变化须等于佣金的相反数；执行身份、关联成交、原票、时刻和币种继续精确核对。同源改值、其他币种、超过比较单位或任何身份字段冲突均保持失败，不能以费用规则宽容成交本金差异。
+
 ```sh
 qrs deployment validate-manifest PATH
 qrs deployment register-manifest PATH --name NAME
@@ -115,6 +127,8 @@ qrs deployment kill-switch-status ID
 qrs deployment reconcile-cancellation READONLY_MANIFEST BROKER_ORDER_ID
 qrs deployment resume ID --confirm
 ```
+
+Gateway 不再返回已结束的历史票时，IBKR 指令适配器可以使用同账户已经保存的明确撤单确认。恢复逐项核对原客户身份、同票修改后的数量和价格、有效期、已确认终态及完整逐笔累计量；未知回执、旧条款或空查询继续阻止恢复。原始撤单回报保持不变，标准终态在读取时确定性转换。
 
 ## Linux 无头 MT5
 
@@ -129,3 +143,10 @@ qrs deployment resume ID --confirm
 HTTP 读取有限重试。写请求只发送一次；超时后上报 `write_outcome_unknown` 并熔断，禁止自动重连消除未知结果。契约测试使用假官方后端驱动真实 HTTP；实际终端登录、券商连接和真实成交验收按具体部署单独执行。
 
 官方依据：[MT5 启动与 INI 键](https://www.metatrader5.com/en/terminal/help/start_advanced/start)、[MT5 Python 下单接口](https://www.mql5.com/en/docs/python_metatrader5/mt5ordersend_py)、[Alpaca 账户活动分页](https://docs.alpaca.markets/us/reference/getaccountactivities-2)。
+
+
+## 部署通知事实边界
+
+原生网关取得标准成交和费用后，账户会话先通过 `record_statements` 幂等保存到原账户流水，再交给引擎处理回调。通知在维护轮次只读消费这些事实及现行账户控制，交易循环不写通知发件箱、不渲染或发送卡片。发布及部署交接以账户范围事实身份去重，暂停后的晚到成交和未完成安全责任继续保留。配置默认继承、周期报告及未知投递合同集中见 [Notifications.md](Notifications.md)。
+
+持续报价轮转期间，已选中的标的可能在决策消费前进入订阅刷新窗口。券商以 `QuoteUnavailable` 表达尚未就绪或过期的双边报价；原生规则输入保留缺口记录，只传入当时可核验的报价，后续行情恢复后再判断入场。协议损坏、重复订阅身份及其他异常继续失败。最终下单仍须通过账户会话的新鲜报价与风险核验，不以缓存或缺省价格补齐。

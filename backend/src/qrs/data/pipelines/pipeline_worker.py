@@ -208,6 +208,9 @@ def emit_transition(
                 ),
             ).fetchone():
                 return
+    from qrs.notifications.settings import load_settings
+
+    notification_config = load_settings(settings.config_root / "notifications")
     emit_notification(
         NotificationEvent(
             event_id="data:" + hashlib.sha256(key.encode()).hexdigest(),
@@ -218,11 +221,12 @@ def emit_transition(
             title=label + ("已恢复" if recovered else "连续失败"),
             dedupe_key=key,
             created_at=now,
-            details_url="http://localhost:16888/data",
+            details_url=notification_config.link("data"),
             payload=NotificationPayload(
                 summary=summary,
                 metadata={
                     "pipeline_id": run["pipeline_id"],
+                    "display_timezone": notification_config.display_timezone,
                     "run_id": run["run_id"],
                     "error_signature": signature,
                     "display_name": label,

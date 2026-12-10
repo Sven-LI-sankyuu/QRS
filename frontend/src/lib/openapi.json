@@ -24,8 +24,36 @@
             "title": "Environment",
             "type": "string"
           },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/KillSwitchState"
+            },
+            "title": "History",
+            "type": "array"
+          },
           "kill_switch": {
             "$ref": "#/components/schemas/KillSwitchState"
+          },
+          "limits_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limits Release"
+          },
+          "risk_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountRiskLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "scope": {
             "const": "account",
@@ -37,11 +65,317 @@
           "account_digest",
           "environment",
           "affected_deployments",
+          "limits_release",
+          "risk_limits",
+          "history",
           "kill_switch",
           "scope",
           "action"
         ],
         "title": "AccountControl",
+        "type": "object"
+      },
+      "AccountReport": {
+        "additionalProperties": false,
+        "description": "保存网页与通知共享的账户、运行和部署归属。",
+        "properties": {
+          "account_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Key"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "chart": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Chart",
+            "type": "array"
+          },
+          "chart_title": {
+            "default": "同币种证券市值构成",
+            "title": "Chart Title",
+            "type": "string"
+          },
+          "completeness": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ],
+            "title": "Completeness",
+            "type": "string"
+          },
+          "deployment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Id"
+          },
+          "details_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Url"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "line_charts": {
+            "items": {
+              "$ref": "#/components/schemas/ReportLineChart"
+            },
+            "maxItems": 4,
+            "title": "Line Charts",
+            "type": "array"
+          },
+          "metrics": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "session_date": {
+            "title": "Session Date",
+            "type": "string"
+          },
+          "source_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Digest"
+          },
+          "source_refs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "source_sequence": {
+            "title": "Source Sequence",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id",
+          "kind",
+          "session_date",
+          "as_of",
+          "title",
+          "summary",
+          "completeness",
+          "source_sequence",
+          "source_digest",
+          "run_id",
+          "account_key"
+        ],
+        "title": "AccountReport",
+        "type": "object"
+      },
+      "AccountRiskLimits": {
+        "additionalProperties": false,
+        "description": "券商中立的绝对金额及账户停单阈值，不自动缩小订单。",
+        "properties": {
+          "allocation_excluded_symbols": {
+            "default": [],
+            "description": "明确独立管理的账户底仓；仍计入整账户毛敞口和净敞口。",
+            "items": {
+              "type": "string"
+            },
+            "title": "Allocation Excluded Symbols",
+            "type": "array"
+          },
+          "allow_equity_short": {
+            "default": false,
+            "title": "Allow Equity Short",
+            "type": "boolean"
+          },
+          "max_allocated_gross_fraction": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "受管持仓及未成交买单合计占实际整账户净资产的上限。",
+            "title": "Max Allocated Gross Fraction"
+          },
+          "max_consecutive_rejects": {
+            "default": 3,
+            "minimum": 1.0,
+            "title": "Max Consecutive Rejects",
+            "type": "integer"
+          },
+          "max_daily_buy_equity_fraction": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当日实际股票买入及未成交买单占账户净资产的上限。",
+            "title": "Max Daily Buy Equity Fraction"
+          },
+          "max_daily_loss_fraction": {
+            "default": 0.05,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Max Daily Loss Fraction",
+            "type": "number"
+          },
+          "max_drawdown_fraction": {
+            "default": 0.15,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Max Drawdown Fraction",
+            "type": "number"
+          },
+          "max_gross_exposure_fraction": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Gross Exposure Fraction",
+            "type": "number"
+          },
+          "max_net_exposure_fraction": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Net Exposure Fraction",
+            "type": "number"
+          },
+          "max_order_equity_fraction": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单笔名义金额占实际整账户净资产的上限；与绝对金额同时约束。",
+            "title": "Max Order Equity Fraction"
+          },
+          "max_order_notional": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max Order Notional",
+            "type": "number"
+          },
+          "max_quote_age_seconds": {
+            "default": 30,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Quote Age Seconds",
+            "type": "number"
+          },
+          "max_short_exposure_fraction": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Max Short Exposure Fraction",
+            "type": "number"
+          },
+          "minimum_available_funds": {
+            "default": 0,
+            "description": "新增风险后要求保留的整账户可用资金。",
+            "minimum": 0.0,
+            "title": "Minimum Available Funds",
+            "type": "number"
+          },
+          "quote_currency_order_caps": {
+            "description": "按已核验合约计价币种另设的单笔绝对上限。",
+            "patternProperties": {
+              "^[A-Z]{3}$": {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              }
+            },
+            "title": "Quote Currency Order Caps",
+            "type": "object"
+          },
+          "short_collateral_rate": {
+            "default": 1.5,
+            "minimum": 1.0,
+            "title": "Short Collateral Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "max_order_notional"
+        ],
+        "title": "AccountRiskLimits",
         "type": "object"
       },
       "AffectedDeployment": {
@@ -838,9 +1172,8 @@
             "title": "Lifecycle"
           },
           "observation_source": {
-            "default": "execution",
+            "default": "broker",
             "enum": [
-              "execution",
               "statement",
               "broker"
             ],
@@ -866,7 +1199,7 @@
           "report": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TradingReport"
+                "$ref": "#/components/schemas/AccountReport"
               },
               {
                 "type": "null"
@@ -2477,24 +2810,6 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
-      "HaltRequest": {
-        "additionalProperties": false,
-        "description": "网页停单只接收原因，不接受撤单或平仓参数。",
-        "properties": {
-          "reason": {
-            "maxLength": 500,
-            "minLength": 1,
-            "pattern": "\\S",
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "HaltRequest",
-        "type": "object"
-      },
       "KillSwitchState": {
         "additionalProperties": false,
         "description": "首个触发原因持续保留，恢复必须记录人工操作者。",
@@ -2627,7 +2942,7 @@
             "type": "string"
           },
           "report": {
-            "$ref": "#/components/schemas/TradingReport"
+            "$ref": "#/components/schemas/ReportContent"
           },
           "schema_version": {
             "const": "1.0",
@@ -3050,6 +3365,67 @@
               }
             ],
             "title": "As Of"
+          },
+          "configuration_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configuration Error"
+          },
+          "current_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Current Counts",
+            "type": "object"
+          },
+          "disposition_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Disposition Counts",
+            "type": "object"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "historical_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Historical Counts",
+            "type": "object"
+          },
+          "sender": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           },
           "status": {
             "title": "Status",
@@ -3920,6 +4296,134 @@
         "title": "RecentStrategySummary",
         "type": "object"
       },
+      "ReportContent": {
+        "additionalProperties": false,
+        "description": "保存可跨领域复用的冻结展示内容，不读取账户和策略。",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "chart": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Chart",
+            "type": "array"
+          },
+          "chart_title": {
+            "default": "同币种证券市值构成",
+            "title": "Chart Title",
+            "type": "string"
+          },
+          "completeness": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ],
+            "title": "Completeness",
+            "type": "string"
+          },
+          "details_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Url"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "line_charts": {
+            "items": {
+              "$ref": "#/components/schemas/ReportLineChart"
+            },
+            "maxItems": 4,
+            "title": "Line Charts",
+            "type": "array"
+          },
+          "metrics": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "session_date": {
+            "title": "Session Date",
+            "type": "string"
+          },
+          "source_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Digest"
+          },
+          "source_refs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "source_sequence": {
+            "title": "Source Sequence",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id",
+          "kind",
+          "session_date",
+          "as_of",
+          "title",
+          "summary",
+          "completeness",
+          "source_sequence",
+          "source_digest"
+        ],
+        "title": "ReportContent",
+        "type": "object"
+      },
       "ReportLineChart": {
         "additionalProperties": false,
         "description": "定义与发送渠道无关的单序列时间图。",
@@ -4101,28 +4605,6 @@
         "title": "ResultComparison",
         "type": "object"
       },
-      "ResumeRequest": {
-        "additionalProperties": false,
-        "description": "恢复须明确确认账户，不能借此改变执行发布和运行器授权。",
-        "properties": {
-          "account_digest": {
-            "pattern": "^[0-9a-f]{20}$",
-            "title": "Account Digest",
-            "type": "string"
-          },
-          "confirm": {
-            "const": true,
-            "title": "Confirm",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "confirm",
-          "account_digest"
-        ],
-        "title": "ResumeRequest",
-        "type": "object"
-      },
       "RuntimeConfig": {
         "description": "按当前入口声明访问权限，浏览器不自行推导权限。",
         "properties": {
@@ -4133,11 +4615,6 @@
             ],
             "title": "Access Mode",
             "type": "string"
-          },
-          "allow_controls": {
-            "default": false,
-            "title": "Allow Controls",
-            "type": "boolean"
           },
           "allow_writes": {
             "title": "Allow Writes",
@@ -4408,169 +4885,6 @@
           "backtest_engines"
         ],
         "title": "StrategySummary",
-        "type": "object"
-      },
-      "TradingReport": {
-        "additionalProperties": false,
-        "description": "保存网页与消息共用的已确定报告内容。",
-        "properties": {
-          "account_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Account Key"
-          },
-          "as_of": {
-            "title": "As Of",
-            "type": "string"
-          },
-          "chart": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Chart",
-            "type": "array"
-          },
-          "chart_title": {
-            "default": "同币种证券市值构成",
-            "title": "Chart Title",
-            "type": "string"
-          },
-          "completeness": {
-            "enum": [
-              "complete",
-              "incomplete"
-            ],
-            "title": "Completeness",
-            "type": "string"
-          },
-          "deployment_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deployment Id"
-          },
-          "details_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Details Url"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "line_charts": {
-            "items": {
-              "$ref": "#/components/schemas/ReportLineChart"
-            },
-            "maxItems": 4,
-            "title": "Line Charts",
-            "type": "array"
-          },
-          "metrics": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Metrics",
-            "type": "array"
-          },
-          "report_id": {
-            "title": "Report Id",
-            "type": "string"
-          },
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id"
-          },
-          "schema_version": {
-            "const": "1.0",
-            "default": "1.0",
-            "title": "Schema Version",
-            "type": "string"
-          },
-          "session_date": {
-            "title": "Session Date",
-            "type": "string"
-          },
-          "source_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Digest"
-          },
-          "source_refs": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Source Refs",
-            "type": "array"
-          },
-          "source_sequence": {
-            "title": "Source Sequence",
-            "type": "integer"
-          },
-          "summary": {
-            "title": "Summary",
-            "type": "string"
-          },
-          "tables": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Tables",
-            "type": "array"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "report_id",
-          "kind",
-          "session_date",
-          "as_of",
-          "run_id",
-          "account_key",
-          "title",
-          "summary",
-          "completeness",
-          "source_sequence",
-          "source_digest"
-        ],
-        "title": "TradingReport",
         "type": "object"
       },
       "ValidationError": {
@@ -5611,56 +5925,6 @@
         "summary": "Deployment Diagnostics"
       }
     },
-    "/api/deployments/{deployment_id}/halt": {
-      "post": {
-        "description": "受信工作区入口持久停单，撤单和平仓保持独立控制。",
-        "operationId": "deployment_halt_api_deployments__deployment_id__halt_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "deployment_id",
-            "required": true,
-            "schema": {
-              "title": "Deployment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HaltRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AccountControl"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Deployment Halt"
-      }
-    },
     "/api/deployments/{deployment_id}/history": {
       "get": {
         "description": "以完整实例为范围分页，观察代更新要求调用者重新取数。",
@@ -6029,56 +6293,6 @@
           }
         },
         "summary": "Deployment Reports"
-      }
-    },
-    "/api/deployments/{deployment_id}/resume": {
-      "post": {
-        "description": "确认账户后清停单锁，现有运行器授权和执行策略继续独立生效。",
-        "operationId": "deployment_resume_api_deployments__deployment_id__resume_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "deployment_id",
-            "required": true,
-            "schema": {
-              "title": "Deployment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResumeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AccountControl"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Deployment Resume"
       }
     },
     "/api/deployments/{deployment_id}/shadow-diff": {

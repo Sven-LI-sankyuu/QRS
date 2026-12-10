@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from qrs.brokers.risk.limits import AccountRiskLimits
 from qrs.brokers.risk.stop import KillSwitchState
 from qrs.deployment.definition.summary import DeploymentSummary
 from qrs.preferences import MarketColorConvention
@@ -22,24 +23,12 @@ class AccountControl(BaseModel):
     account_digest: str
     environment: str
     affected_deployments: list[AffectedDeployment]
+    limits_release: str | None
+    risk_limits: AccountRiskLimits | None
+    history: list[KillSwitchState]
     kill_switch: KillSwitchState
     scope: Literal["account"]
     action: Literal["stop_new_orders"]
-
-
-class HaltRequest(BaseModel):
-    """网页停单只接收原因，不接受撤单或平仓参数。"""
-
-    model_config = ConfigDict(extra="forbid")
-    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
-
-
-class ResumeRequest(BaseModel):
-    """恢复须明确确认账户，不能借此改变执行发布和运行器授权。"""
-
-    model_config = ConfigDict(extra="forbid")
-    confirm: Literal[True]
-    account_digest: str = Field(pattern=r"^[0-9a-f]{20}$")
 
 
 class RuntimeConfig(BaseModel):
@@ -47,7 +36,6 @@ class RuntimeConfig(BaseModel):
 
     access_mode: Literal["workspace", "public_readonly"]
     allow_writes: bool
-    allow_controls: bool = False
     login_required: bool
     login_path: str | None
     market_color_convention: MarketColorConvention
@@ -107,6 +95,13 @@ class NotificationStatus(BaseModel):
 
     status: str
     as_of: str | None
+    enabled: bool = False
+    source: dict[str, Any] | None = None
+    sender: dict[str, Any] | None = None
+    current_counts: dict[str, int] = Field(default_factory=dict)
+    historical_counts: dict[str, int] = Field(default_factory=dict)
+    disposition_counts: dict[str, int] = Field(default_factory=dict)
+    configuration_error: str | None = None
 
 
 class DeploymentCapabilities(BaseModel):

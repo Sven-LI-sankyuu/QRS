@@ -7,7 +7,8 @@ import pandas as pd
 from qrs.brokers.contracts import BrokerOrderStatus, BrokerStatementEntry
 from qrs.brokers.orders.working import WorkingInstructions
 from qrs.strategy.definition.core import PortfolioView, StrategyContext
-from vnpy.trader.constant import Direction, Offset, Status
+from vnpy.trader.constant import Direction, Exchange, Offset, Status
+from vnpy.trader.object import OrderData
 
 from .intraday import SparseIntradayBacktestingEngine
 
@@ -33,8 +34,10 @@ class HistoricalOrders:
             raise ValueError("历史委托条款冲突")
         return receipt
 
-    def submit_order(self, request):
+    def submit_order(self, request, *, allow_halted_reduction=False):
         """只使用原生历史撮合；补充保护单由稀疏引擎在真实行情上触发。"""
+        if allow_halted_reduction:
+            raise ValueError("历史引擎没有持续部署的停机发送授权")
         engine = self.engine
         symbol = request.symbol + ".SMART"
         volume = int(request.quantity)
@@ -153,8 +156,28 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         self.datetime = at
         symbols = {s.rsplit(".", 1)[0] for s in self.vt_symbols}
         self.working.expire(self.port, self.port.tickets)
-        for _ in self.working.advance(self.port, self.port.tickets, symbols):
-            pass
+        while True:
+            results = self.working.advance(self.port, self.port.tickets, symbols)
+            result = next(results, None)
+            results.close()
+            if result is None:
+                break
+            if result.order_id.startswith(("local:", "expired:")):
+                self.port.requests[result.order_id] = result.request
+                order = OrderData(
+                    symbol=result.request.symbol,
+                    exchange=Exchange.SMART,
+                    orderid=result.order_id.removeprefix("BACKTESTING."),
+                    gateway_name="BACKTESTING",
+                    direction=Direction.LONG
+                    if result.request.side == "buy"
+                    else Direction.SHORT,
+                    volume=float(result.request.quantity),
+                    status=Status.CANCELLED,
+                    datetime=at,
+                )
+                order.vt_orderid = result.order_id
+                self.strategy.update_order(order)
         self.new_bars(at, bars)
         snapshot = self.account_snapshot()
         if snapshot["cash"] < -1e-7:

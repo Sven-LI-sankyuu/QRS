@@ -453,6 +453,9 @@ class IBKRBrokerAdapter:
                 filled = self.native.history.completed_fill(order_id, request)
                 if filled is not None:
                     return filled
+                canceled = self.native.history.completed_cancellation(order_id, request)
+                if canceled is not None:
+                    return canceled
             if len(matches) != 1:
                 raise ValueError("IBKR 缺少原票唯一权威回执")
             row = matches[0]

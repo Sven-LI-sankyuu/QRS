@@ -7,6 +7,15 @@ from typing import Literal, Protocol, runtime_checkable
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
+class QuoteUnavailable(ValueError):
+    """订阅正在等待可用双边报价；调用方须保留缺口并等待下一次行情。"""
+
+    def __init__(self, symbol: str, reason: str):
+        """保存明确标的和等待原因，不把无效协议或身份错误归入等待。"""
+        self.symbol, self.reason = symbol, reason
+        super().__init__(f"{symbol} {reason}")
+
+
 class BrokerModel(BaseModel):
     """拒绝未知字段、非有限数值及原地修改。"""
 

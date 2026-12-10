@@ -75,3 +75,5 @@ qrs factor show-run RUN_ID --view summary
 ```
 
 关联合规与方法技能：数据治理与自有数据接入见 `$qrs-data`；外部回测入库与四层验账见 `$qrs-backtest-ingest`；模拟与实盘部署运维见 `$qrs-deployment`；系统开发规范见 `$qrs-development`；因子科学检验方法见 `$research-factor`；单品种期货归因方法见 `$research-futures-attribution`；详细领域合同见 `docs/Principle.md`、`docs/Strategy.md` 与 `docs/Factor.md`。
+
+工作区账户摘要通过 `qrs workspace register report NAME` 登记，源码与依赖进入现有插件快照，输出随报告冻结；只能追加摘要和小表格，不能覆盖公共资金事实。研究及历史回放默认不触发真实外部通知，通知验收使用隔离渠道。

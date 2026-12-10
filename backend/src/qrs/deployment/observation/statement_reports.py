@@ -10,10 +10,10 @@ from qrs.brokers.adapters.ibkr.flex_account import adapt_activity
 from qrs.brokers.adapters.ibkr.statements import merge_net_assets
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployment
+from qrs.deployment.observation.account_report import AccountReport
 from qrs.notifications.reports import (
     ReportLineChart,
     ReportLinePoint,
-    TradingReport,
     sample_points,
 )
 
@@ -21,7 +21,7 @@ from .statement_sources import load_activity
 
 
 def add_statement_history(
-    report: TradingReport,
+    report: AccountReport,
     settings: Settings,
     instance: Deployment,
     sources: list[dict[str, str]],

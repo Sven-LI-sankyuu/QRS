@@ -10,8 +10,9 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from qrs.deployment.observation.account_report import AccountReport
 from qrs.deployment.observation.observation_contracts import ObservationView
-from qrs.notifications.reports import TradingReport, refresh_report_identity
+from qrs.notifications.reports import refresh_report_identity
 
 from .reports import annotate_runtime, display, instrument_label, report_instrument
 
@@ -48,7 +49,7 @@ def build_notice(
     kind: str,
     event: dict[str, Any] | None = None,
     details_url: str | None = None,
-) -> TradingReport:
+) -> AccountReport:
     """生成单次动作的精简报告，事件原文随来源保留，账户估值不混作事件时间。"""
     if kind not in {"event", "health"}:
         raise ValueError("即时通知仅接受事件或运行状态")
@@ -251,7 +252,7 @@ def build_notice(
         tables = [table for table in tables if table["rows"]]
     from qrs.data.instruments.calendar import session_date
 
-    report = TradingReport(
+    report = AccountReport(
         deployment_id=view.deployment_id,
         report_id="pending",
         kind=kind,

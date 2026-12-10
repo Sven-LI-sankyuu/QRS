@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import compression from 'compression'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 import sirv from 'sirv'
-import { publicAuthPath, selectedWorkspace } from './auth-path.mjs'
+import { publicAuthPath } from './auth-path.mjs'
 
 /** 验证监听与上游端口，配置错误直接中止启动。 */
 function port(name, defaultValue) {
@@ -25,14 +25,6 @@ const host = process.env.QRS_FRONTEND_HOST ?? '127.0.0.1'
 const apiHost = process.env.QRS_BACKEND_HOST ?? '127.0.0.1'
 const apiPort = port('QRS_BACKEND_PORT', '18999')
 const authPath = publicAuthPath()
-const workspace = selectedWorkspace()
-const tokenPath = workspace ? `${workspace}/.qrs/control-token` : null
-let controlToken = process.env.QRS_CONTROL_TOKEN
-if (!controlToken && tokenPath && existsSync(tokenPath)) {
-  if (statSync(tokenPath).mode & 0o077) throw new Error('控制凭据权限必须仅允许所有者访问')
-  controlToken = readFileSync(tokenPath, 'utf8').trim()
-}
-if (controlToken && controlToken.length < 32) throw new Error('工作区控制凭据过短')
 /** 同一构建分别绑定本地工作区和公网只读入口，权限由监听器固定。 */
 function startServer(publicTradingOnly, webPort) {
 if (publicTradingOnly && (host !== '127.0.0.1' || apiHost !== '127.0.0.1') &&
@@ -193,7 +185,7 @@ const publicApiPaths = [
   /^\/api\/runs\/[A-Za-z0-9_.-]+(?:\/(?:logs|equity|diagnostics|benchmarks|factors|weights|optimizer-diagnostics))?$/,
   /^\/api\/experiments\/[A-Za-z0-9_.-]+\/(?:diagnostics|weights|benchmarks|logs|factors|rehydrate)$/,
   /^\/api\/trading-archive\/runs\/[A-Za-z0-9_.-]+(?:\/owner)?$/,
-  /^\/api\/(?:tradings|deployments)(?:\/[A-Za-z0-9_.-]+(?:\/(?:releases|status|performance|history|snapshot|reports|report-preview|allocations|diagnostics|benchmarks|control|shadow-diff))?)?$/,
+  /^\/api\/(?:tradings|deployments)(?:\/[A-Za-z0-9_.-]+(?:\/(?:releases|status|performance))?)?$/,
 ]
 
 const publicApiWindowMs = 60_000
@@ -282,10 +274,8 @@ const proxy = createProxyMiddleware({
   on: {
     /** 入口固定访问身份；浏览器自报的控制秘密永不转发。 */
     proxyReq(proxyRequest) {
-      proxyRequest.removeHeader('x-qrs-control-token')
       proxyRequest.removeHeader('x-quant-reader')
       if (publicTradingOnly) proxyRequest.setHeader('x-quant-reader', 'public')
-      else if (controlToken) proxyRequest.setHeader('x-qrs-control-token', controlToken)
     },
     proxyRes(proxyResponse) {
       if (publicTradingOnly) proxyResponse.headers['cache-control'] = 'private, no-store'

@@ -4,11 +4,12 @@ import json
 import re
 from datetime import datetime
 from hashlib import sha256
+from zoneinfo import ZoneInfo
 
 from qrs.preferences import MarketColorConvention
 
 from ..contracts import NotificationEvent
-from .feishu_format import beijing, display, fault_reason, visible
+from .feishu_format import DISPLAY_TIMEZONE, beijing, display, fault_reason, visible
 
 
 def markdown(text: str) -> dict:
@@ -66,7 +67,16 @@ def chart_spec(chart: dict) -> dict:
         raise ValueError("未知通知图表类型")
     points = [
         dict(
-            time=int(datetime.fromisoformat(row["at"]).timestamp() * 1000) + 28800000,
+            time=int(
+                (
+                    datetime.fromisoformat(row["at"]).timestamp()
+                    + datetime.fromisoformat(row["at"])
+                    .astimezone(ZoneInfo(DISPLAY_TIMEZONE.get()))
+                    .utcoffset()
+                    .total_seconds()
+                )
+                * 1000
+            ),
             value=row["value"],
         )
         for row in chart["points"]
@@ -77,7 +87,7 @@ def chart_spec(chart: dict) -> dict:
     values = [row["value"] for row in points + levels if row["value"] is not None]
     low, high = min(values), max(values)
     pad = max((high - low) * 0.12, 0.01)
-    label = f"{chart['title']}（{chart['unit']}，北京时间）"
+    label = f"{chart['title']}（{chart['unit']}，{DISPLAY_TIMEZONE.get()}）"
     return dict(
         type="line",
         title=dict(text=visible(label)),
@@ -165,10 +175,15 @@ def order_content(
     multiplier = instrument.get(
         "multiplier", 1 if instrument.get("sec_type") == "STK" else None
     )
+    amount = order.get("notional")
     amount = (
-        quantity * price * multiplier
-        if None not in (quantity, price, multiplier)
-        else None
+        amount
+        if amount is not None
+        else (
+            quantity * price * multiplier
+            if None not in (quantity, price, multiplier)
+            else None
+        )
     )
     unit = (
         "手"
@@ -186,11 +201,15 @@ def order_content(
         if before is not None and after is not None
         else "未记录"
     )
+    amount_currency = order.get("notional_currency") or currency
+    quantity_display = order.get("quantity_text", quantity) if filled else quantity
+    price_display = order.get("price_text", price) if filled else price
     summary = event.payload.summary
     if filled and quantity is not None and price is not None:
         summary = (
-            f"{side} {display(quantity)} {unit} {symbol} @ {display(price, currency)}，"
-            f"名义金额 {display(amount, currency)}。"
+            f"{side} {display(quantity_display)} {unit} {symbol} "
+            f"@ {display(price_display, currency)}，"
+            f"名义金额 {display(amount, amount_currency)}。"
         )
     if metadata.get("sync_delay_minutes"):
         summary += f"延迟同步 {metadata['sync_delay_minutes']:g} 分钟。"
@@ -198,12 +217,21 @@ def order_content(
         dict(label="标的与方向", value=f"{symbol} · {side}"),
         dict(
             label="成交价与金额" if filled else "委托价与金额",
-            value=f"{display(price, currency)} / {display(amount, currency)}",
+            value=(
+                f"{display(price_display, currency)} / "
+                f"{display(amount, amount_currency)}"
+            ),
         ),
         dict(label="持仓变化", value=position),
         dict(
-            label="成交时间（北京）" if filled else "委托时间（北京）",
-            value=beijing(
+            label="成交日期"
+            if metadata.get("time_precision") == "date"
+            else "成交时间"
+            if filled
+            else "委托时间",
+            value=metadata["fact"]["trade_date"] + "（日内时刻未提供）"
+            if metadata.get("time_precision") == "date"
+            else beijing(
                 metadata.get("broker_at") or order.get("broker_at") or event.created_at
             ),
         ),
@@ -295,6 +323,8 @@ def content(event: NotificationEvent) -> tuple[str, str, str, list[dict]]:
                 ),
             ]
         ]
+    elif event.category == "order" and subtype == "fee":
+        action, color = "费用确认", "blue"
     elif event.category == "order":
         action, color, summary, metrics = order_content(event, name)
         order = metadata.get("order", {})
@@ -357,7 +387,7 @@ def content(event: NotificationEvent) -> tuple[str, str, str, list[dict]]:
     return f"[{action}] {name}{suffix}", color, visible(summary), metrics[:6]
 
 
-def render_pages(
+def _render_pages(
     event: NotificationEvent,
     *,
     market_color_convention: MarketColorConvention = "green_up",
@@ -484,3 +514,18 @@ def render_pages(
             body.insert(1, markdown("部分明细超过单卡容量，完整内容请打开详情。"))
             coverage = True
     return [message]
+
+
+def render_pages(
+    event: NotificationEvent,
+    *,
+    market_color_convention: MarketColorConvention = "green_up",
+) -> list[dict]:
+    """使用事件冻结的工作区时区，线程间展示上下文保持隔离。"""
+    zone = event.payload.metadata.get("display_timezone", "Asia/Shanghai")
+    ZoneInfo(zone)
+    token = DISPLAY_TIMEZONE.set(zone)
+    try:
+        return _render_pages(event, market_color_convention=market_color_convention)
+    finally:
+        DISPLAY_TIMEZONE.reset(token)

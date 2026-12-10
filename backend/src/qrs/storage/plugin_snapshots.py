@@ -354,6 +354,54 @@ def plugin_snapshot_reference(experiment: Path) -> dict | None:
     return None
 
 
+def plugin_source_identity(
+    settings, reference: dict | None, group: str, name: str
+) -> str | None:
+    """沿用插件快照格式提取单入口的源码、资源及依赖身份，不绑定无关入口。"""
+    if reference is None:
+        return None
+    path = (
+        settings.storage_root
+        / "plugin_snapshots"
+        / reference["sha256"]
+        / "manifest.json"
+    )
+    content = verify_plugin_snapshot(
+        path, expected_digest=reference["sha256"], verify_dependencies=False
+    )
+    matches = [
+        plugin
+        for plugin in content["plugins"]
+        if (plugin["group"], plugin["name"]) == (group, name)
+    ]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise ValueError("冻结快照包含重复插件入口")
+    plugin = matches[0]
+    top = plugin["entrypoint"].split(":")[0].split(".")[0]
+    metadata_root = (
+        canonicalize_name(plugin["distribution"]).replace("-", "_")
+        + "-"
+        + plugin["version"]
+        + ".dist-info"
+    )
+    files = {
+        relative: checksum
+        for relative, checksum in content["files"].items()
+        if relative.startswith((f"src/{top}/", f"src/{metadata_root}/"))
+        or relative == f"src/{top}.py"
+    }
+    if not files:
+        raise ValueError("冻结插件缺少入口源码")
+    return hashlib.sha256(
+        json.dumps(
+            {"schema_version": "1.0", "plugins": [plugin], "files": files},
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+
+
 def frozen_strategy_descriptor(settings, experiment: Path, strategy_id: str):
     """只读已冻结的定义和参数说明，不导入移除或升级后的插件代码。"""
     reference = plugin_snapshot_reference(experiment)

@@ -1,0 +1,78 @@
+# 使用指南
+
+本文供负责安装和首次验证的 Agent 或开发者查阅。产品介绍与可复制的任务描述见 [README](../README.md)，长期职责见 [核心原则](Principle.md)。仓库提供 `AGENTS.md` 时先遵循其约束，再按任务读取 `.agents/skills/` 中的相关指引。
+
+## 准备环境
+
+从 [QRS 源码仓库](https://github.com/Sven-LI-sankyuu/QRS) 安装。后端要求 Python 3.13，使用 `uv` 管理环境；工作区初始化需要 Git。前端使用 Node.js 与 pnpm，支持版本分别以 `frontend/package.json` 的 `engines` 和 `packageManager` 为准。已有开发环境先核对实际路径，避免重复建立环境或覆盖工作区。
+
+以下命令在仓库根目录执行，为公开 VN.py 案例安装依赖：
+
+```bash
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python './backend[vnpy]'
+```
+
+仅使用数据治理、离线因子计算或工程模拟账户时，可安装基础包 `./backend`。其他扩展按实际需要安装：
+
+| 扩展 | 用途 |
+| --- | --- |
+| `vnpy` | VN.py 原生回测与持续部署所需框架 |
+| `ibkr` | VN.py 与 IBKR（盈透证券）网关；官方接口开发包按券商接入文档准备 |
+| `data` | 通过现有 OpenBB 路径接入可选数据源 |
+| `ml` | LightGBM 与 scikit-learn 模型工具 |
+| `gpu` | 基于 PyTorch CUDA 的可选因子计算，要求可用设备与相应运行环境 |
+
+安装分发名为 `qrs-sven`，命令与 Python 导入名为 `qrs`。当前按仓库或本地构建包安装；不假定包已经发布到 PyPI。缺少可选能力时按错误指引补充所选依赖，不自动改用其他引擎或计算后端。
+
+## 跑通公开合成案例
+
+首次验证选择新的空工作区，在仓库根目录执行：
+
+```bash
+.venv/bin/python examples/classic_channel/run.py ./workspace
+export QRS_WORKSPACE="$PWD/workspace"
+```
+
+案例会初始化独立工作区，复制并登记公开策略与因子，使用十个交易日的合成价格完成因子检验、VN.py 回测和本地模拟部署，并核对中途重启及重复输入。它不连接真实券商，不需要供应商密钥。已有同名工作区或案例结果时选择其他空目录，并相应修改 `QRS_WORKSPACE`。
+
+检查 `workspace/storage/classic-channel/result.json` 中的实验、运行和部署身份。核对买入和卖出各 41 股、期末现金与权益均为 836 美元；该固定样本用于验证计算与运行行为。核对实际账本和输出，不能仅凭命令退出码声明完成。
+
+只需空工作区时使用 `.venv/bin/qrs init --dir workspace`；要复制可编辑案例可加 `--with-examples`。源码仓库根与 `backend/` 下默认工作区都位于仓库根的 `workspace/`；独立安装默认使用用户数据目录，也可显式指定路径。
+
+## 打开网页
+
+在仓库根目录准备前端：
+
+```bash
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend build
+```
+
+在两个终端中分别启动后端与前端，二者从同一仓库根目录执行，并继承同一工作区：
+
+```bash
+# 终端一
+export QRS_WORKSPACE="$PWD/workspace"
+.venv/bin/qrs api serve
+```
+
+```bash
+# 终端二
+export QRS_WORKSPACE="$PWD/workspace"
+pnpm --dir frontend start
+```
+
+默认访问 `http://127.0.0.1:16888`。根据案例返回的身份核对策略、因子、实验与部署页面，确认图表和明细可读；向用户提供实际访问地址。API 默认监听回环地址，公开访问与账户控制另按 [部署设计](design/BrokerDeployment.md) 配置。
+
+## 开始自己的研究
+
+策略、因子和部署方案进入工作区，平台仓库默认忽略根目录的 `workspace/`。工作区初始化自己的 Git，默认没有远端；重要修改或大规模实验前适时提交。实验与部署以实际冻结内容为准，日常切换源码不自动改变正在运行的发布。
+
+真实数据按需配置，初始化生成的 `.env.example` 提供凭据引用与申请入口。沿 [数据接入设计](design/DataFeed.md) 使用统一数据池，自有 CSV／Parquet 也通过正式数据入口导入。因子来源库、计算后端和评价口径见 [因子研究设计](design/FactorResearch.md)。
+
+通知默认关闭，在工作区的 `configs/notifications/settings.yaml` 启用并配置渠道；新部署自动继承默认订阅，通过 `metadata.notifications` 覆盖推送开关。`qrs notifications produce` 只生产，`status` / `list` 核对进度和回执，受管 `serve` 负责发送，`preview --event-file EVENT.json --output OUTPUT` 离线预览。配置及排错见 [通知设计](design/Notifications.md)。
+
+Agent 根据任务读取 [研究工作流](../.agents/skills/qrs-workflow/SKILL.md)、[数据接入](../.agents/skills/qrs-data/SKILL.md) 或 [部署运维](../.agents/skills/qrs-deployment/SKILL.md)。命令参数以当前 `qrs --help` 和相应子命令帮助为准。策略进入账户前，按 [回测与部署共享规则](design/StrategyCoreParity.md) 核对运行能力；模拟账户与实盘下单分别沿用其明确授权。
+
+前端版本、第三方来源和许可可在“设置 → 关于”查看；仓库中的 [第三方致谢](../THIRD_PARTY_NOTICES.md) 与 [授权说明](../COMMERCIAL.md) 提供完整记录。

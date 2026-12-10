@@ -11,8 +11,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from qrs.data.instruments.calendar import session_date
+from qrs.deployment.observation.account_report import AccountReport
 from qrs.deployment.observation.observation_contracts import ObservationView
-from qrs.notifications.reports import TradingReport, refresh_report_identity
+from qrs.notifications.reports import refresh_report_identity
 from qrs.strategy.reporting import reporting_adapter
 
 from .reports import instrument_label, report_instrument
@@ -61,7 +62,7 @@ def number(value: Any, unit: str = "") -> str:
 
 def order_action_report(
     view: ObservationView, event: dict[str, Any], details_url: str | None
-) -> TradingReport:
+) -> AccountReport:
     """从单笔动作的冻结上下文构造报告，禁止使用当前订单开关解释历史决定。"""
     context = event["order_context"]
     if context["schema_version"] != "1.0":
@@ -204,7 +205,7 @@ def order_action_report(
         {"label": "账户风控", "value": "通过" if risk.get("accepted") else "未通过"},
         {"label": "时间", "value": local.strftime("%m-%d %H:%M:%S %Z")},
     ]
-    report = TradingReport(
+    report = AccountReport(
         deployment_id=view.deployment_id,
         report_id="pending",
         kind="event",

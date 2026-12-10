@@ -21,12 +21,14 @@ MT5 原生发布先用 `qrs strategy register-mt5 REGISTRATION INSTALLATION` 在
 
 部署沿用研究中的决策、参数含义与状态转换。按 [StrategyCoreParity.md](../../../docs/design/StrategyCoreParity.md) 核对源码与参数差异，并用相同可知输入、时间和账户反馈比较代表路径；新增部署钩子不能另写入场、定仓或退出规则。只完成工程买卖或单边适配时保留研究与恢复缺口，不声明回测和部署一致，也不据此扩大交易授权。
 
+账户停单、恢复和其他交易操作走 CLI。网页用于核对事实，异常提示不授予执行权限。
+
 ## 一、部署上线与发版硬规程（`Strategy -> Release -> Deployment`）
 
 1. **显式创建与不可变身份**：通过 `qrs deployment create` 创建默认处于 `paused` 状态的 `Deployment`，绑定已注册的 `strategy_id`、核验过的账户摘要（`account_digest`）与 `environment=paper|live`。账户与环境身份创建后不可静默更改；同一未结束真实账户保持排他。
 2. **独立发版冻结（`Release`）**：通过 `qrs deployment prepare-release` 冻结部署专属源码、必要资源、依赖、参数和适配入口，默认关闭下单权限且不自动启动服务。修改规则、参数或风控阈值通过新 Release 生效，切换前说明与现行发布的差异。恢复目标必须符合现行架构，失败保持停单，不自动回退归档运行器；沿用用户已有明确授权，不因内部实现选择反复申请许可。
 3. **下单安全闸门（`execution_gate`）**：进程拉起、服务重启与 `lifecycle=active` 均不自动解锁实盘下单授权。有状态交易服务（`tier=trading_stateful`）严格遵守 `never_auto_restart_armed`：一旦进程异常退出进入 `crashed_locked`，必须先查清 `.runtime/logs/<service_id>.log` 根因并核对券商持仓与未结委托，待人工确认后再执行 `qrs ops restart` 或恢复下单权限。
-4. **生命周期启停边界**：通过 `qrs deployment set-state` 切换 `active` / `paused` / `ended`。部署处于 `paused` 或 `ended` 时，通知系统自动静默该部署的全部飞书告警，停机调试不会造成刷屏。
+4. **生命周期启停边界**：通过 `qrs deployment set-state` 切换 `active` / `paused` / `ended`。部署暂停或结束后停止普通运行及周期提醒；已确认成交、未知订单、风险停单、保护缺口和未完成账户责任继续通知，按 `docs/design/Notifications.md` 核对。
 
 MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生仓位模式及整账户敞口。按实际合约乘数和直接外汇对计算最小一手或最小分数手的基币名义金额，保存新鲜报价与适用时钟区间。将模型摘要写入发布清单，分别验收真实账户观察与自然开平仓。
 
@@ -46,7 +48,7 @@ MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生�
 ## 三、权威对账、数据刷新与告警排查
 
 1. **账户事实按来源核对**：外部账户以对应券商回报与官方流水为准，例如 IBKR Flex、MT5 成交历史、Alpaca 账户活动；本地模拟以明确的撮合、费用和账务模型产出事实。禁止篡改原始快照、事件账本或已导入原件，禁止常驻手工估算替代权威流水。未知提交、部分成交、迟到费用和重复回报按正式账户合同处理，不能通过重发或补零消除未知。
-2. **通知分级与未知投递核对**：飞书提醒遵循 `docs/design/Notifications.md` 的四级体系（`L0` 资金紧急、`L1` 交易事实、`L2` 运行与数据退化、`L3` 静默入库）与降噪状态机（60 秒确认、120 秒恢复稳定、30 分钟震荡熔断）。排查告警时先查 `qrs notifications status` 与 `qrs notifications list`；遇到单向 Webhook 超时产生的 `unknown` 投递，必须先在飞书群内核对原消息，再决定 `qrs notifications ack` 或 `retry`，严禁盲目重发。
+2. **通知分级与未知投递核对**：飞书提醒遵循 `docs/design/Notifications.md` 的四级体系（`L0` 资金紧急、`L1` 交易事实、`L2` 运行与数据退化、`L3` 静默入库）与降噪状态机（普通问题 60 秒确认、资金紧急立即入箱、120 秒恢复稳定、30 分钟震荡合并）。排查告警时先查 `qrs notifications status` 与 `qrs notifications list`；遇到单向 Webhook 超时产生的 `unknown` 投递，必须先在飞书群内核对原消息，再决定 `qrs notifications ack` 或 `retry`，严禁盲目重发。
 3. **数据刷新边界核查**：查看 `/deployments/$deploymentId` 顶部身份条即可区分 `实时观察` 与 `官方日终报表（含下次同步时刻）`。排查数据滞后时按 `docs/design/DataFeed.md` 区分研究用 `DataFeed`（严格防历史篡改拦截）与只读展示/基准源（上游微调留痕自动重建）。
 4. **交付附带直达链接**：从实际访问站点或当前受管服务配置取得前端地址，给出 `/deployments/<deployment_id>` 的完整链接并核对页面中的状态、账户和 Release；不猜测默认端口或恢复旧配置别名。
 
@@ -76,3 +78,5 @@ qrs notifications ack DELIVERY_ID
 ```
 
 详细架构与运行合同见 `docs/Principle.md`、`docs/design/RuntimeOps.md`、`docs/design/BrokerDeployment.md`、`docs/design/AccountStatements.md` 与 `docs/design/Notifications.md`。
+
+通知自动覆盖所有登记部署，默认订阅来自工作区 `configs/notifications/settings.yaml`，部署仅覆盖参数开关。生产、发送、渠道确认和交易控制分别核对；发送器停摆不能仅依靠同一个发送器对外报警。

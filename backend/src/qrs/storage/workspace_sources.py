@@ -25,6 +25,7 @@ DOMAINS = {
     "engine": ("backtest_engines", "qrs.backtest_engines"),
     "broker": ("broker_adapters", "qrs.broker_adapters"),
     "hook": ("deployments", "qrs.deployment_hooks"),
+    "report": ("report_extensions", "qrs.report_extensions"),
 }
 
 
@@ -214,6 +215,7 @@ def local_snapshot(settings, group, name, spec):
             loaded = metadata.EntryPoint(name=name, value=target, group=group).load()
             if group in {
                 "qrs.deployment_hooks",
+                "qrs.report_extensions",
                 "qrs.backtest_engines",
                 "qrs.broker_adapters",
             }:

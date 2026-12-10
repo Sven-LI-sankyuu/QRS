@@ -335,9 +335,18 @@ def test_paper_manifest_reaches_existing_web_queries(tmp_path, monkeypatch):
     assert result.status_code == 200, result.text
     assert result.json()["account"]["cash"] == 900
     deployment_kill_switch(settings, manifest.deployment_id).halt(
-        "网页停单", operator="test"
+        "隔离账户人工停单", operator="test"
     )
+    status = history.status(manifest.deployment_id)
+    assert status["execution_gate"]["state"] == "blocked"
+    assert "account_halted" in [
+        r["code"] for r in status["execution_gate"]["block_reasons"]
+    ]
+    assert status["health"]["active_issues"] == []
     assert (
-        history.status(manifest.deployment_id)["execution_gate"]["state"] == "disarmed"
+        client.get(f"/api/deployments/{manifest.deployment_id}/status").json()[
+            "execution_gate"
+        ]
+        == status["execution_gate"]
     )
     session.disconnect()

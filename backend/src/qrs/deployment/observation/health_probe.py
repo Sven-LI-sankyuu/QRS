@@ -1,9 +1,4 @@
-"""独立巡检部署事实与归属服务，确认故障、合并震荡并等待稳定恢复。
-
-巡检只消费登记、标准状态与生产者心跳，不连接券商或控制交易。
-每个部署保存一份完整投影及待发事件，发送守护进程不承担健康判断。
-故障确认六十秒、恢复稳定一百二十秒，原始状态及下单门禁始终保留。
-"""
+"""根据部署现行账户和运行事实独立巡检；按事故族保留稳定恢复及资金紧急升级。"""
 
 import hashlib
 import logging
@@ -14,222 +9,217 @@ from typing import Any
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployments
 from qrs.deployment.query.trading_status import TradingStatusQuery
-from qrs.io import read_json, read_yaml
+from qrs.io import read_json
 from qrs.notifications import emit_notification
-from qrs.notifications.contracts import (
-    NotificationEvent,
-    NotificationPayload,
-)
+from qrs.notifications.contracts import NotificationEvent, NotificationPayload
 from qrs.notifications.incidents import advance_incident
-from qrs.notifications.store import NotificationStore
+from qrs.notifications.settings import load_settings
 from qrs.ops.contracts import ServiceSpec
 from qrs.ops.logs import last_error_line
 from qrs.ops.store import OpsStore
 from qrs.storage.atomic import atomic_json
 
+SAFETY_CODES = {
+    "risk_halt",
+    "submission_unknown",
+    "cancellation_unknown",
+    "protection_missing",
+    "protection_gap",
+}
+
+
+def account_responsibility(issue, now):
+    """正常收尾留宽限；明确未知、保护不足及超过宽限的停机要求介入。"""
+    if issue["code"] == "process_exit":
+        return True
+    if issue["code"] in SAFETY_CODES:
+        return True
+    if issue["code"] == "shutdown_pending":
+        evidence = issue.get("evidence", {})
+        if evidence.get("error") or evidence.get("requires_intervention"):
+            return True
+        at = (
+            issue.get("observed_at") or evidence.get("started_at") or evidence.get("at")
+        )
+        return bool(at and (now - datetime.fromisoformat(at)).total_seconds() >= 60)
+    return False
+
 
 class HealthProbe:
-    """独立运行的通用健康生产者，按真实异常集合识别故障与恢复。"""
+    """发现全部部署的预期生产者和账户事故；通知故障不改变下单门禁。"""
 
-    def __init__(self, settings: Settings, query: Any = None) -> None:
-        """绑定同一实例登记与独立巡检投影。"""
+    def __init__(self, settings: Settings, query: Any = None):
+        """绑定同一工作区登记和只读状态。"""
         self.settings = settings
         self.registry = Deployments(settings)
         self.query = query or TradingStatusQuery(settings)
         self.root = settings.storage_root / "health_probes"
-        self._ops_snapshot: (
-            tuple[list[ServiceSpec], list[dict[str, Any]], Path] | None
-        ) = None
+        self._ops_snapshot = None
 
-    def _broker_health(self, identity: str, now: datetime) -> dict[str, Any]:
-        """只读核对授权观察、连接恢复与维护窗口，保留需要人工处理的业务事实。"""
-        from qrs.deployment.definition.manifest import (
-            find_deployment_manifest,
-            load_deployment_manifest,
-        )
-
-        deployment = self.registry.get(identity)
-        if deployment.metadata.get("observation_source") == "statement":
-            return {"issues": [], "observing": False, "maintenance": False}
-        try:
-            manifest = load_deployment_manifest(
-                find_deployment_manifest(self.settings, identity)
-            )
-        except ValueError:
-            if not deployment.metadata.get("broker_manifest"):
-                return {"issues": [], "observing": False, "maintenance": False}
-            raise
-        window = manifest.daily_restart_window
-        return {
-            "issues": [],
-            "observing": True,
-            "maintenance": bool(window and window.contains(now)),
-        }
-
-    def tick(self, deployment_id: str, now: datetime | None = None) -> dict[str, Any]:
-        """先持久化健康边沿，再投递事件；未完成入库的事件下轮按原文重试。"""
-        fixed_now = now
+    def tick(self, deployment_id: str, now: datetime | None = None):
+        """先冻结事故边沿，再入箱；独立事故和严重程度分别去重。"""
         now = now or datetime.now(UTC)
         instance = self.registry.get(deployment_id)
         control = self.registry.control(deployment_id)
-        path = self.root / f"{deployment_id}.json"
-        previous = read_json(path) if path.exists() else {}
-        broker = (
-            self._broker_health(deployment_id, now)
-            if control["state"] != "ended"
-            else {"issues": [], "observing": False, "maintenance": False}
+        config = load_settings(self.settings.config_root / "notifications")
+        subscription = config.subscription(
+            instance.metadata.get("notifications"), deployment_id=instance.deployment_id
         )
-        monitoring = control["state"] == "paused" and broker["observing"]
-        if control["state"] in {"paused", "ended"} and not monitoring:
-            database = self.settings.storage_root / "notifications.db"
-            if database.exists():
-                NotificationStore(database, initialize=False).cancel_deployment(
-                    deployment_id, all_categories=True
-                )
-            value = {
-                "state": "inactive",
-                "incident_seq": previous.get("incident_seq", 0),
-                "issues": [],
-                "pending": [],
-                "updated_at": now.isoformat(),
-            }
-            atomic_json(path, value)
-            return value
-        if monitoring:
-            database = self.settings.storage_root / "notifications.db"
-            if database.exists():
-                NotificationStore(database, initialize=False).cancel_deployment(
-                    deployment_id, all_categories=True, preserve_health_alerts=True
-                )
+        path = self.root / f"{deployment_id}.json"
+        previous = (
+            read_json(path)
+            if path.exists()
+            else dict(schema_version=2, families={}, pending=[])
+        )
+        if previous.get("schema_version") != 2:
+            raise ValueError("健康事故状态须先显式归档转换")
         for pending in previous.get("pending", []):
             emit_notification(
-                NotificationEvent.model_validate(pending), settings=self.settings
+                NotificationEvent.model_validate(pending),
+                settings=self.settings,
+                subscription=subscription,
             )
+        previous["pending"] = []
+        if not config.enabled or not subscription.enabled:
+            value = {**previous, "state": "disabled", "updated_at": now.isoformat()}
+            atomic_json(path, value)
+            return value
         try:
             status = self.query.status(deployment_id, include_probe=False)
             issues = list(status["health"]["active_issues"])
             gate = status["execution_gate"]["state"]
         except FileNotFoundError:
             issues = [
-                {
-                    "source": "observer",
-                    "code": "missing",
-                    "message": "部署尚无已发布观察",
-                }
+                dict(source="observer", code="missing", message="部署尚无已发布观察")
             ]
             gate = "unknown"
         issues.extend(self._service_issues(deployment_id))
-        issues.extend(broker["issues"])
-        target = self.root / f"producer-{deployment_id}.json"
-        snapshot = read_json(target) if target.exists() else None
-        now = fixed_now or datetime.now(UTC)
-        if snapshot:
-            age = (now - datetime.fromisoformat(snapshot["updated_at"])).total_seconds()
-            if snapshot["state"] != "healthy" or not 0 <= age < 45:
+        if control["state"] == "active":
+            target = self.root / f"producer-{deployment_id}.json"
+            snapshot = read_json(target) if target.exists() else None
+            age = (
+                (now - datetime.fromisoformat(snapshot["updated_at"])).total_seconds()
+                if snapshot
+                else None
+            )
+            if (
+                snapshot is None
+                or snapshot.get("state") != "healthy"
+                or not 0 <= age < 45
+            ):
                 issues.append(
-                    {
-                        "source": "notification_producer",
-                        "code": "unavailable",
-                        "message": "部署通知生产失败："
-                        + (snapshot.get("message") or "心跳已过期"),
-                        "last_updated_at": snapshot["updated_at"],
-                        "age_seconds": age,
-                        "error_type": snapshot.get("error_type"),
-                        "error_message": snapshot.get("message"),
-                    }
+                    dict(
+                        source="notification_producer",
+                        code="unavailable",
+                        message="通知生产者从未启动"
+                        if snapshot is None
+                        else "通知生产失败："
+                        + (snapshot.get("last_error") or "心跳已过期"),
+                    )
                 )
-        critical = any(row.get("code") == "execution_disarmed" for row in issues)
-        manual = any(row.get("code") == "manual_login_required" for row in issues)
-        maintenance = bool(
-            broker["maintenance"]
-            and all(
-                row.get("source")
-                in {"service", "watchdog", "execution", "market", "broker_connection"}
-                for row in issues
+        for issue in issues:
+            if issue["code"] == "shutdown_pending":
+                waiting = previous.get("shutdown_pending_since") or now.isoformat()
+                previous["shutdown_pending_since"] = waiting
+                issue.setdefault("observed_at", waiting)
+        if not any(row["code"] == "shutdown_pending" for row in issues):
+            previous.pop("shutdown_pending_since", None)
+        issues = [
+            row
+            for row in issues
+            if control["state"] == "active" or account_responsibility(row, now)
+        ]
+        families = previous.get("families", {})
+        grouped = {}
+        for issue in issues:
+            tier = (
+                "L0"
+                if issue["code"] != "process_exit"
+                and account_responsibility(issue, now)
+                else "L2"
             )
-            and all(
-                row.get("code")
-                in {
-                    "producer_failed",
-                    "execution_unconfirmed",
-                    "runner_stopped",
-                    "market_session_conflict",
-                }
-                for row in issues
+            family = f"{issue['source']}:{issue['code']}:{tier}"
+            grouped.setdefault(family, []).append(issue)
+        pending = []
+        for family in sorted(set(families) | set(grouped)):
+            affected = grouped.get(family, [])
+            old = families.get(family, {})
+            value, edge = advance_incident(
+                old, bool(affected), now, immediate=family.endswith(":L0")
             )
-        )
-        value, edge = advance_incident(
-            previous,
-            bool(issues),
-            now,
-            immediate=critical or manual,
-            confirmation_seconds=300 if maintenance else 60,
-        )
-        value["maintenance_state"] = "maintenance_reconnect" if maintenance else None
-        root_cause = "；".join(
-            row["message"] for row in issues if row.get("source") == "ops"
-        )
-        root_cause = root_cause or "；".join(row["message"] for row in issues[:3])
-        value["issues"] = issues
-        if issues:
-            value["notification_issues"] = issues
-            value["root_cause"] = root_cause
-        if edge:
-            key = f"health:{deployment_id}:{value['incident_seq']}:{edge}"
-            duration = value.get("fault_duration_seconds", 0)
-            if value.get("failure_started_at"):
-                duration += (
-                    now - datetime.fromisoformat(value["failure_started_at"])
-                ).total_seconds()
+            if affected:
+                value["issues"] = affected
+                value["root_cause"] = "；".join(row["message"] for row in affected)
+            families[family] = value
+            if not edge:
+                continue
+            key = f"health:{deployment_id}:{family}:{value['incident_seq']}:{edge}"
+            safety = family.endswith(":L0")
             event = NotificationEvent(
                 event_id=hashlib.sha256(key.encode()).hexdigest(),
                 deployment_id=deployment_id,
                 environment=instance.environment,
                 category="health_alert",
                 severity="info" if edge == "recovered" else "error",
-                alert_tier=("L0" if critical else "L2" if monitoring else None),
+                alert_tier="L0" if safety else "L2",
                 title={
-                    "open": "运行故障",
+                    "open": "账户风险" if safety else "运行故障",
                     "flapping": "震荡熔断",
                     "recovered": "运行恢复",
                 }[edge],
                 dedupe_key=key,
                 created_at=now,
                 expires_at=now + timedelta(hours=6),
-                details_url="http://localhost:16888/deployments/" + deployment_id,
+                details_url=config.link("deployments/" + deployment_id),
                 payload=NotificationPayload(
-                    summary="先前异常已解除。" if edge == "recovered" else root_cause,
-                    metadata={
-                        "deployment_name": instance.name,
-                        "lifecycle": control["state"],
-                        "subtype": "recovery" if edge == "recovered" else edge,
-                        "incident_id": key,
-                        "execution_gate": gate,
-                        "root_cause": value.get("root_cause"),
-                        "started_at": value["started_at"],
-                        "duration_seconds": duration,
-                        "failure_count": value.get("failure_count", 1),
-                        "issues": value.get("notification_issues", []),
-                        "automatic_retry": next(
-                            (
-                                row["automatic_retry"]
-                                for row in issues
-                                if "automatic_retry" in row
-                            ),
-                            None,
+                    summary="先前异常已稳定恢复。"
+                    if edge == "recovered"
+                    else value["root_cause"],
+                    metadata=dict(
+                        deployment_name=instance.name,
+                        notification_options=instance.metadata.get("notifications", {}),
+                        lifecycle=control["state"],
+                        subtype="recovery" if edge == "recovered" else edge,
+                        incident_id=key,
+                        execution_gate=gate,
+                        root_cause=value.get("root_cause"),
+                        account_responsibility=any(
+                            account_responsibility(row, now)
+                            for row in value.get("issues", [])
                         ),
-                    },
+                        started_at=value.get("started_at"),
+                        duration_seconds=(
+                            now - datetime.fromisoformat(value["started_at"])
+                        ).total_seconds(),
+                        failure_count=value.get("failure_count", 1),
+                        issues=value.get("issues", []),
+                        display_timezone=config.display_timezone,
+                    ),
                 ),
             )
-            value["pending"] = [event.model_dump(mode="json")]
+            pending.append(event.model_dump(mode="json"))
+        value = dict(
+            **(
+                {"shutdown_pending_since": previous["shutdown_pending_since"]}
+                if previous.get("shutdown_pending_since")
+                else {}
+            ),
+            schema_version=2,
+            state="degraded" if issues else "healthy",
+            families=families,
+            issues=issues,
+            pending=pending,
+            updated_at=now.isoformat(),
+        )
         atomic_json(path, value)
-        if value["pending"]:
-            for pending in value["pending"]:
-                emit_notification(
-                    NotificationEvent.model_validate(pending), settings=self.settings
-                )
-            value["pending"] = []
-            atomic_json(path, value)
+        for event in pending:
+            emit_notification(
+                NotificationEvent.model_validate(event),
+                settings=self.settings,
+                subscription=subscription,
+            )
+        value["pending"] = []
+        atomic_json(path, value)
         return value
 
     def _service_issues(self, deployment_id: str) -> list[dict[str, Any]]:
@@ -245,11 +235,11 @@ class HealthProbe:
             spec = specs.get(row["service_id"])
             if spec is None or row["desired_state"] == "stopped":
                 continue
-            if (
-                row["actual_state"]
-                not in {"crashed_locked", "circuit_open", "backing_off"}
-                or row["last_exit_code"] == 0
-            ):
+            if row["actual_state"] not in {
+                "crashed_locked",
+                "circuit_open",
+                "backing_off",
+            }:
                 continue
             reason = (
                 last_error_line(runtime / "logs" / f"{spec.service_id}.log")
@@ -275,15 +265,10 @@ class HealthProbe:
         config_path = self.settings.config_root / "ops/services.yaml"
         if not config_path.exists():
             return [], [], self.settings.runtime_root
-        config = read_yaml(config_path)
-        root = (config_path.parent / config["root"]).resolve()
-        runtime = Path(config["runtime"].replace("{root}", str(root)))
-        database = Path(config["database"].replace("{root}", str(root)))
-        return (
-            [ServiceSpec.model_validate(row) for row in config["services"]],
-            OpsStore.read(database),
-            runtime,
-        )
+        from qrs.ops.configuration import load_config
+
+        specs, database, runtime = load_config(config_path, settings=self.settings)
+        return specs, OpsStore.read(database), runtime
 
     def tick_all(self) -> dict[str, Any]:
         """逐部署隔离巡检错误并公开失败，不让一处故障遮住其他部署。"""

@@ -9,6 +9,7 @@ from __future__ import annotations
 import secrets
 import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
@@ -24,6 +25,31 @@ if TYPE_CHECKING:
 
 from qrs.data.assets.paths import resolve_dataset
 from qrs.data.sources.factor_values import audit_factor_values
+
+
+def _factor_source(
+    settings: Settings, factor_id: str, experiment: Path | None = None
+) -> str | None:
+    """发布读取源实验快照，消费读取本次登记或冻结执行中的真实因子版本。"""
+    from qrs.factor.definition.registry import FACTORS
+    from qrs.storage.plugin_snapshots import (
+        freeze_plugins,
+        plugin_snapshot_reference,
+        plugin_source_identity,
+    )
+
+    if factor_id in FACTORS:
+        return None
+    group = "qrs.factor_plugins"
+    reference = (
+        plugin_snapshot_reference(experiment)
+        if experiment is not None
+        else freeze_plugins(settings, identities={(group, factor_id)})
+    )
+    identity = plugin_source_identity(settings, reference, group, factor_id)
+    if identity is None:
+        raise ValueError(f"原始因子值缺少冻结源码身份：{factor_id}")
+    return identity
 
 
 class FactorValuesRef(StrictModel):
@@ -58,6 +84,12 @@ def publish_factor_values(
     definitions = metrics["definitions"]
     if output_key not in definitions:
         raise ValueError("只能发布有冻结公式身份的原始因子输出")
+    resolved = record["resolved_config"]
+    factor_source = _factor_source(
+        settings,
+        definitions[output_key]["definition"]["factor_id"],
+        run_path.parent.parent,
+    )
     values = pd.read_parquet(
         run_path / "factors.parquet",
         filters=[("output_key", "==", output_key), ("stage", "==", "raw")],
@@ -84,7 +116,7 @@ def publish_factor_values(
         values.to_parquet(temporary / "values.parquet", index=False, compression="zstd")
         path = temporary / "values.parquet"
         published = {
-            "schema_version": "1.0",
+            "schema_version": "2.0",
             "source_id": "factor_values",
             "dataset_id": dataset_id,
             "revision": revision,
@@ -93,11 +125,12 @@ def publish_factor_values(
             "stage": "raw",
             "output_key": output_key,
             "source_run_id": run_id,
-            "code_revision": record["resolved_config"]["code_revision"],
-            "data": metrics.get("factor_data", record["resolved_config"]["data"]),
-            "pit_panel": record["resolved_config"]["strategy_parameters"].get(
-                "pit_panel"
-            ),
+            "code_revision": resolved["code_revision"],
+            "factor_source_sha256": factor_source,
+            "data": metrics.get("factor_data", resolved["data"]),
+            "pit_panel": resolved["research_specification"].get("pit_panel")
+            if resolved["research_specification"] is not None
+            else None,
             "formula": definitions[output_key],
             "files": [
                 {
@@ -128,8 +161,9 @@ def validate_factor_values_reference(
     code_revision: str,
     *,
     pit_panel: dict | None = None,
+    experiment: Path | None = None,
 ) -> dict[str, Any]:
-    """核对已审计引用与公式、参数、代码、行情、资产范围和时间口径。"""
+    """核对实际计算版本；历史查询显式绑定消费实验的冻结源码。"""
     directory = resolve_dataset(
         settings, reference.source_id, reference.dataset_id, reference.revision
     )
@@ -154,6 +188,12 @@ def validate_factor_values_reference(
         raise ValueError("派生因子值公式或参数不一致")
     if manifest["code_revision"] != code_revision:
         raise ValueError("派生因子值代码版本与实验不一致")
+    if manifest["schema_version"] != "2.0" or "factor_source_sha256" not in manifest:
+        raise ValueError("派生因子值缺少冻结源码身份，请从源Run重新发布")
+    if manifest["factor_source_sha256"] != _factor_source(
+        settings, factor_id, experiment
+    ):
+        raise ValueError("派生因子值的因子源码、资源或依赖版本与实验不一致")
     if manifest.get("pit_panel") != pit_panel:
         raise ValueError("派生因子值的PIT辅助来源、频率或决策网格不一致")
     source = DatasetRef.model_validate(manifest["data"]).model_dump(mode="json")

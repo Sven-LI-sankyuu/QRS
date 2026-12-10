@@ -69,7 +69,9 @@ def test_registered_package_is_read_without_loading(tmp_path, monkeypatch):
             s["strategy_id"] == "example_channel"
             for s in client.get("/api/strategies").json()
         )
-    spec["entries"]["strategy"]["example_channel"]["files"] = [".qrs/control-token"]
+    (root / ".qrs").mkdir(exist_ok=True)
+    (root / ".qrs/local-only").write_text("synthetic")
+    spec["entries"]["strategy"]["example_channel"]["files"] = [".qrs/local-only"]
     marker.write_text(json.dumps(spec))
     with pytest.raises(ValueError, match="秘密"):
         register(settings, "strategy", "example_channel")

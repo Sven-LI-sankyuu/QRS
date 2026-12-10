@@ -26,7 +26,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { useDeploymentQuery } from '@/lib/deployment-query'
-import { formatNumber, formatScalar, humanLabel } from '@/lib/format'
+import { formatBeijingTime, formatNumber, formatScalar, humanLabel } from '@/lib/format'
 import type {
   BrokerCandidate,
   BrokerEvent,
@@ -406,6 +406,7 @@ export function Reports({ view }: { view: BrokerView }) {
     queryFn: ({ signal }) => api.notifications(signal, cursor, view.deployment_id),
     refetchInterval: 30_000,
   })
+  const pipeline = deliveries.data?.pipeline
   const report = selected ? reports.data?.find((row) => row.report_id === selected) : preview.data
   const reportOptions = [
     { value: currentReportValue, label: '当前摘要' },
@@ -440,6 +441,43 @@ export function Reports({ view }: { view: BrokerView }) {
         )}
       </div>
       <Section title="提醒投递">
+        {pipeline && (
+          <DescriptionTable
+            columns={2}
+            rows={[
+              ['通知订阅', pipeline.enabled ? '已启用' : '已关闭'],
+              ['通知状态', humanLabel(pipeline.status)],
+              ['事实生产', humanLabel(String(pipeline.source?.state ?? '尚无首次心跳'))],
+              ['发送服务', humanLabel(String(pipeline.sender?.state ?? '尚无首次心跳'))],
+              [
+                '来源更新时间（北京）',
+                typeof pipeline.source?.updated_at === 'string'
+                  ? formatBeijingTime(pipeline.source.updated_at)
+                  : '—',
+              ],
+              [
+                '发送更新时间（北京）',
+                typeof pipeline.sender?.updated_at === 'string'
+                  ? formatBeijingTime(pipeline.sender.updated_at)
+                  : '—',
+              ],
+              ['当前待发', formatNumber(pipeline.current_counts?.pending ?? 0, 0)],
+              [
+                '当前失败 / 未知',
+                `${pipeline.current_counts?.failed ?? 0} / ${pipeline.current_counts?.unknown ?? 0}`,
+              ],
+              ['历史未知回执', formatNumber(pipeline.historical_counts?.unknown ?? 0, 0)],
+              ['未匹配渠道', formatNumber(pipeline.disposition_counts?.unmatched ?? 0, 0)],
+              ...(pipeline.source?.extension && typeof pipeline.source.extension === 'object'
+                ? [['工作区摘要', formatScalar(pipeline.source.extension)] as [string, string]]
+                : []),
+              ...(pipeline.configuration_error
+                ? [['配置错误', pipeline.configuration_error] as [string, string]]
+                : []),
+            ]}
+          />
+        )}
+        <QueryError error={deliveries.error} />
         <DataTable
           columns={[
             {
@@ -460,7 +498,7 @@ export function Reports({ view }: { view: BrokerView }) {
             {
               accessorKey: 'state',
               header: '发送结果',
-              cell: ({ row }) => <StatusBadge status={row.original.state} />,
+              cell: ({ row }) => <StatusBadge status={row.original.outcome ?? row.original.state} />,
             },
             {
               accessorKey: 'attempt_count',

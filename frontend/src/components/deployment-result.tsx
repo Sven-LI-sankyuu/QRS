@@ -1,16 +1,12 @@
 /** 通过回测共用的策略表现工作台、并行加载仓位和诊断分区展示完整部署结果。 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ChevronDown, ChevronUp } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { ColumnDef } from '@tanstack/react-table'
-import { BacktestDiagnostics } from '@/components/backtest-diagnostics'
-import { DataTable } from '@/components/data-table'
-import { DescriptionTable, EmptyState, LoadingState, QueryError } from '@/components/domain'
+import { BacktestDiagnostics, type DiagnosticTitle } from '@/components/backtest-diagnostics'
+import { CollapsibleSection, DescriptionTable, EmptyState, LoadingState, QueryError } from '@/components/domain'
 import { PerformanceControls } from '@/components/performance-controls'
 import { LazyAllocationChart } from '@/components/result-section'
 import { StrategyPerformance, type HeadlineMetric } from '@/components/strategy-performance'
-import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { formatNumber, formatPercent, humanLabel } from '@/lib/format'
 import type { BenchmarkOverlay } from '@/lib/schemas'
@@ -20,7 +16,6 @@ import {
   positionAmount,
   positionQuantity,
   strategyColor,
-  type BrokerPosition,
   type BrokerView,
 } from '@/lib/deployment-schemas'
 
@@ -55,10 +50,10 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
   const id = view.deployment_id!
   const revision = view.source_sequence
   const historyVersion = view.history_version ?? revision
-  const [showAccountContract, setShowAccountContract] = useState(false)
   const [showHoldings, setShowHoldings] = useState(false)
   const [loadBenchmarks, setLoadBenchmarks] = useState(false)
   const [activeBenchmarks, setActiveBenchmarks] = useState<string[]>([])
+  const [positionKey, setPositionKey] = useState('')
   const [selectedDay, setSelectedDay] = useState<string>()
   const statement = view.observation_source === 'statement'
   const syncFields = view.extensions.find(
@@ -72,28 +67,10 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
   const refreshLabel = statement
     ? `${observationLabel} · ${syncLabel}${nextUpdateAt ? `（下次 ${formatRefreshAt(nextUpdateAt, true)}）` : ''}`
     : `${observationLabel} · 更新于 ${formatRefreshAt(view.generated_at)}`
-  const refreshRows: [string, string][] = statement
-    ? [
-        ['更新状态', syncLabel],
-        ['下次更新（北京时间）', nextUpdateAt ? formatRefreshAt(nextUpdateAt, true) : '未提供'],
-      ]
-    : [['观察更新', formatAt(view.generated_at)]]
-
   const query = useDeploymentQuery(
     ['trading-performance', id, 'actual', activeBenchmarks.join(',')],
     historyVersion,
     (signal) => api.deploymentPerformance(id, signal, historyVersion, 'actual', activeBenchmarks),
-  )
-  const account = useDeploymentQuery(
-    ['trading-account-diagnostics', id],
-    historyVersion,
-    async (signal) => ({
-      revision,
-      historyVersion,
-      asOf: view.generated_at,
-      data: await api.deploymentAccountDiagnostics(id, revision, signal),
-    }),
-    showAccountContract || showHoldings,
   )
   const benchmarks = useQuery({
     queryKey: ['trading-benchmarks', id],
@@ -114,7 +91,6 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
   )
   const verifiedReturn = result?.chart.return_percentage ?? false
   const allocationView = allocations.data
-  const accountView = account.data
   const allocationRows = allocationView?.data.rows ?? []
   const day = allocationRows.some((row) => row.date === selectedDay)
     ? selectedDay
@@ -128,7 +104,9 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
     (signal) => api.deploymentSnapshot(id, day!, selectedAllocation!.at, snapshotRevision!, signal),
     showHoldings && !!selectedAllocation && snapshotRevision != null,
   )
-  const snapshot = snapshots.data
+  const snapshot = snapshots.data?.at === selectedAllocation?.at ? snapshots.data : undefined
+  const positions = snapshot?.positions ?? []
+  const position = positions.find((_, index) => String(index) === positionKey) ?? positions[0]
 
   const toggleBenchmark = (item: BenchmarkOverlay) => {
     if (item.available)
@@ -177,61 +155,13 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
   )
 
   const hasFutures = result?.allocation_basis === 'notional_exposure'
-  const columns = useMemo<ColumnDef<BrokerPosition>[]>(
-    () => [
-      { accessorKey: 'symbol', header: hasFutures ? '合约／标的' : '标的' },
-      ...(hasFutures
-        ? [
-            {
-              accessorKey: 'contract_month',
-              header: '合约月',
-              cell: ({ row }: { row: { original: BrokerPosition } }) =>
-                row.original.contract_month ?? '—',
-            },
-          ]
-        : []),
-      {
-        accessorKey: 'quantity',
-        header: hasFutures ? '实际手数／股数' : '实际股数',
-        cell: ({ row }) => positionQuantity(row.original),
-      },
-      {
-        accessorKey: 'price',
-        header: '估值价格',
-        cell: ({ row }) =>
-          row.original.price == null ? '待确认' : formatNumber(row.original.price),
-      },
-      {
-        id: 'value',
-        header: hasFutures ? '原币名义敞口／市值' : '原币市值',
-        cell: ({ row }) =>
-          positionAmount(row.original) == null
-            ? '待确认'
-            : formatNumber(positionAmount(row.original)!),
-      },
-      { accessorKey: 'currency', header: '币种' },
-      {
-        id: 'weight',
-        header: hasFutures ? '敞口／账户权益' : '账户占比',
-        cell: ({ row }) => {
-          const value =
-            row.original.sec_type === 'FUT'
-              ? row.original.notional_weight_percent
-              : row.original.weight_percent
-          return value == null ? '待确认' : `${formatNumber(value)}%`
-        },
-      },
-    ],
-    [hasFutures],
-  )
-
   const headlineMetrics: HeadlineMetric[] | undefined =
     result
       ? [
           {
             key: 'total_return',
             label: '累计收益率',
-            value: formatPercent(result.change_percent),
+            value: (result.return_verified || result.return_status === 'partial') ? formatPercent(result.change_percent) : '待核验',
             tone:
               (result.change_percent ?? 0) > 0
                 ? 'positive'
@@ -264,7 +194,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
           },
           {
             label: '持仓标的数',
-            value: formatNumber(result.position_count, 0),
+            value: view.account?.positions_complete === false ? '部分覆盖' : formatNumber(result.position_count, 0),
           },
           {
             label: '账户权益',
@@ -278,6 +208,12 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
   const allocationError = (!allocationView ? allocations.error : null) as Error | null
 
   const actualHoldingsDetails = day ? (
+    <div className="space-y-2">
+      <label className="flex items-center gap-2 text-xs">持仓日期
+        <select value={day} onChange={event => setSelectedDay(event.target.value)}>
+          {allocationRows.map(row => <option key={row.date} value={row.date}>{row.date}</option>)}
+        </select>
+      </label>
     <details
       className="border-t pt-3"
       onToggle={(event) => setShowHoldings(event.currentTarget.open)}
@@ -298,7 +234,18 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
         {snapshot ? (
           <>
             <p className="text-xs text-muted-foreground">快照时间：{formatAt(snapshot.at)}</p>
-            <DataTable columns={columns} data={snapshot.positions} />
+            {position ? <>
+              <label className="flex items-center gap-2 text-sm">快照标的
+                <select value={positions.indexOf(position)} onChange={event => setPositionKey(event.target.value)}>
+                  {positions.map((item, index) => <option value={index} key={index}>{item.symbol} {item.contract_month}</option>)}
+                </select>
+              </label>
+              <DescriptionTable rows={[
+                ['数量', positionQuantity(position)], ['估值价格', position.price == null ? '待确认' : formatNumber(position.price)],
+                ['原币名义敞口／市值', positionAmount(position) == null ? '待确认' : formatNumber(positionAmount(position)!)],
+                ['币种', position.currency], ['估值时间', position.price_at ?? '待确认'],
+              ]} />
+            </> : <EmptyState>{snapshot.positions_complete ? '该日账户空仓。' : '尚无已覆盖的持仓记录。'}</EmptyState>}
           </>
         ) : snapshots.isPending ? (
           <LoadingState>正在读取实际持仓…</LoadingState>
@@ -307,6 +254,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
         )}
       </div>
     </details>
+    </div>
   ) : null
 
   return (
@@ -332,7 +280,8 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
               {view.status_state?.strategy_name ?? view.strategy_id}
             </Link> : <span>账户观察</span>}
             <span className="text-muted-foreground">·</span>
-            <span className="text-xs text-muted-foreground">{humanLabel(view.environment)}</span>
+            <span className="text-xs text-muted-foreground">{humanLabel(view.environment)} · {humanLabel(String((view.instance?.metadata as Record<string, unknown> | undefined)?.broker_kind ?? view.observation_source))} · 整账户 {view.account_digest.slice(0, 8)}</span>
+            {view.as_of && <time className="text-xs text-muted-foreground" dateTime={view.as_of}>账户事实 {formatAt(view.as_of)}</time>}
             {result && (
               <>
                 <span className="text-muted-foreground">·</span>
@@ -346,7 +295,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
                 </span>
                 <span className="text-muted-foreground">·</span>
                 <span className="text-xs text-muted-foreground">
-                  {result.position_count} 项持仓
+                  {view.account?.positions_complete === false ? '持仓仅部分覆盖' : result.position_count === 0 ? '账户空仓' : result.position_count + ' 项持仓'}
                 </span>
               </>
             )}
@@ -362,84 +311,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
               · {result.return_session_date ? `收益截至 ${result.return_session_date}` : result.return_reason}
             </span>}
           </div>
-          {result && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-expanded={showAccountContract}
-              className="h-7 gap-1 px-2.5 text-xs"
-              onClick={() => setShowAccountContract((open) => !open)}
-            >
-              {showAccountContract ? (
-                <ChevronUp className="size-3.5" />
-              ) : (
-                <ChevronDown className="size-3.5" />
-              )}
-              {showAccountContract ? '收起账户快照与合同' : '账户快照与合同'}
-            </Button>
-          )}
         </div>
-        {result && showAccountContract && (
-          <DescriptionTable
-            columns={2}
-            rows={[
-              ['观察口径', observationLabel],
-              ...refreshRows,
-              ['账户权益', `${formatNumber(result.equity)} ${result.currency}`],
-              ['期初权益', `${formatNumber(result.initial_equity)} ${result.currency}`],
-              [
-                '累计收益率',
-                formatPercent(result.change_percent),
-              ],
-              [
-                '累计净利润',
-                result.pnl == null ? '—' : `${formatNumber(result.pnl)} ${result.currency}`,
-              ],
-              ['损益金额截至', result.pnl_as_of ? formatAt(result.pnl_as_of) : '尚未核验'],
-              ['收益率核验', result.return_reason],
-              ['收益率截至', result.return_session_date ?? '尚未核验'],
-              ['持仓标的数', result.position_count],
-              ['期初快照时间', result.baseline_at],
-              [
-                '外部资金记录',
-                result.cash_flow_verification?.reason ??
-                  '全期间资金流尚未核实',
-              ],
-              ['官方报表截至', result.cash_flow_verification?.official_through ?? '尚无报表'],
-              [
-                '连续无入出金证明截至',
-                result.cash_flow_verification?.verified_through ?? '尚未覆盖期初',
-              ],
-              [
-                '年化无风险收益率',
-                formatPercent((result.metrics.annual_risk_free_rate ?? 0) * 100),
-              ],
-              ['成交口径', '按券商执行身份去重的已观测账户成交'],
-              ['费用口径', '已确认券商手续费；滑点未独立拆分'],
-              ...(result.execution_evidence
-                ? [
-                    [
-                      '已确认费用 / 已记录成交',
-                      `${result.execution_evidence.fee_confirmed_count} / ${result.execution_evidence.observed_execution_count}`,
-                    ] as [string, string],
-                    [
-                      '官方边界日未定时刻成交',
-                      String(result.execution_evidence.boundary_excluded_count),
-                    ] as [string, string],
-                  ]
-                : []),
-              ['最新账户事实', result.as_of],
-              ['执行版本数', Object.keys(view.source_watermarks ?? {}).length],
-              ...Object.entries(result.cash_by_currency).map(
-                ([currency, amount]): [string, string] => [
-                  `${currency} 现金`,
-                  formatNumber(amount),
-                ],
-              ),
-            ]}
-          />
-        )}
       </div>
 
       <StrategyPerformance
@@ -497,7 +369,6 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
               showGross={false}
               toggleGross={() => {}}
               grossUnavailableReason={
-                accountView?.data.capabilities.gross_path?.reason ??
                 '缺少完整费用账本，无法重建扣费前路径。'
               }
               loaded={loadBenchmarks}
@@ -560,25 +431,96 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
 
       <QueryError error={benchmarks.error} />
 
-      {accountView && (
-        <BacktestDiagnostics
-          key={id}
-          runId={id}
-          deploymentId={id}
-          revision={accountView.historyVersion === historyVersion ? revision : accountView.revision}
-          historyVersion={accountView.historyVersion}
-          account={accountView.data}
-        />
-      )}
-      <QueryError
-        error={
-          account.error && accountView
-            ? new Error(
-                `账户诊断更新失败 · 数据截至 ${formatAt(accountView.asOf)}；${account.error.message}`,
-              )
-            : account.error
-        }
-      />
     </div>
   )
+}
+
+/** 展开账户合同后复用主图已经读取的账户事实。 */
+export function DeploymentContract({ view }: { view: BrokerView }) {
+  const id = view.deployment_id!
+  const version = view.history_version ?? view.source_sequence
+  const query = useDeploymentQuery(['trading-performance', id, 'actual', ''], version,
+    (signal) => api.deploymentPerformance(id, signal, version, 'actual', []))
+  const result = query.data
+  const observationLabel = view.observation_source === 'statement' ? '官方日终报表' : '实时账户观察'
+  return <><QueryError error={query.error} />{result && (
+          <DescriptionTable
+            columns={2}
+            rows={[
+              ['观察口径', observationLabel],
+
+              ['账户权益', `${formatNumber(result.equity)} ${result.currency}`],
+              ['期初权益', `${formatNumber(result.initial_equity)} ${result.currency}`],
+              [
+                '累计收益率',
+                formatPercent(result.change_percent),
+              ],
+              [
+                '累计净利润',
+                result.pnl == null ? '—' : `${formatNumber(result.pnl)} ${result.currency}`,
+              ],
+              ['损益金额截至', result.pnl_as_of ? formatAt(result.pnl_as_of) : '尚未核验'],
+              ['收益率核验', result.return_reason],
+              ['收益率截至', result.return_session_date ?? '尚未核验'],
+              ['持仓标的数', result.position_count],
+              ['期初快照时间', result.baseline_at],
+              [
+                '外部资金记录',
+                result.cash_flow_verification?.reason ??
+                  '全期间资金流尚未核实',
+              ],
+              ['官方报表截至', result.cash_flow_verification?.official_through ?? '尚无报表'],
+              [
+                '连续无入出金证明截至',
+                result.cash_flow_verification?.verified_through ?? '尚未覆盖期初',
+              ],
+              [
+                '年化无风险收益率',
+                result.metrics.annual_risk_free_rate == null ? '未提供' : formatPercent(result.metrics.annual_risk_free_rate * 100),
+              ],
+              ['成交口径', '按券商执行身份去重的已观测账户成交'],
+              ['费用口径', '已确认券商手续费；滑点未独立拆分'],
+              ...(result.execution_evidence
+                ? [
+                    [
+                      '已确认费用 / 已记录成交',
+                      `${result.execution_evidence.fee_confirmed_count} / ${result.execution_evidence.observed_execution_count}`,
+                    ] as [string, string],
+                    [
+                      '官方边界日未定时刻成交',
+                      String(result.execution_evidence.boundary_excluded_count),
+                    ] as [string, string],
+                  ]
+                : []),
+              ['最新账户事实', result.as_of],
+              ['执行版本数', Object.keys(view.source_watermarks ?? {}).length],
+              ...Object.entries(result.cash_by_currency).map(
+                ([currency, amount]): [string, string] => [
+                  `${currency} 现金`,
+                  formatNumber(amount),
+                ],
+              ),
+            ]}
+          />
+  )}</>
+}
+
+/** 每个展开项复用同一版本的账户诊断，交易、风险和复盘各自读取。 */
+function DiagnosticBody({ view, title }: { view: BrokerView, title: DiagnosticTitle }) {
+  const id = view.deployment_id!
+  const revision = view.source_sequence
+  const version = view.history_version ?? revision
+  const query = useDeploymentQuery(['trading-account-diagnostics', id], version,
+    async (signal) => ({ revision, version, data: await api.deploymentAccountDiagnostics(id, revision, signal) }))
+  return <><QueryError error={query.error} />{query.isLoading && <LoadingState>正在读取诊断…</LoadingState>}
+    {query.data && <BacktestDiagnostics runId={id} deploymentId={id} revision={query.data.revision}
+      historyVersion={query.data.version} account={query.data.data} selectedSection={title} />}
+  </>
+}
+
+export function DeploymentDiagnostics({ view }: { view: BrokerView }) {
+  const titles: DiagnosticTitle[] = ['收益路径明细', '交易表现与归因', '风险与执行', '逐笔交易复盘']
+  return titles.map((title) => <CollapsibleSection key={title} title={title}>
+    <DiagnosticBody view={view} title={title} />
+  </CollapsibleSection>)
 }

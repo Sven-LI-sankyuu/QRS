@@ -1,8 +1,11 @@
 """统一飞书中文时间、数值和故障用语；原始技术信息由折叠区保留。"""
 
 import re
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
+
+DISPLAY_TIMEZONE = ContextVar("notification_display_timezone", default="Asia/Shanghai")
 
 
 def beijing(value: str | datetime, reference: datetime | None = None) -> str:
@@ -10,10 +13,19 @@ def beijing(value: str | datetime, reference: datetime | None = None) -> str:
     parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
     if parsed.tzinfo is None:
         raise ValueError("卡片时间缺少时区")
-    parsed = parsed.astimezone(ZoneInfo("Asia/Shanghai"))
-    year = (reference or datetime.now(UTC)).astimezone(ZoneInfo("Asia/Shanghai")).year
-    return parsed.strftime(
-        "%m-%d %H:%M 北京" if parsed.year == year else "%Y-%m-%d %H:%M 北京"
+    parsed = parsed.astimezone(ZoneInfo(DISPLAY_TIMEZONE.get()))
+    year = (
+        (reference or datetime.now(UTC))
+        .astimezone(ZoneInfo(DISPLAY_TIMEZONE.get()))
+        .year
+    )
+    label = (
+        "北京" if DISPLAY_TIMEZONE.get() == "Asia/Shanghai" else DISPLAY_TIMEZONE.get()
+    )
+    return (
+        parsed.strftime("%m-%d %H:%M" if parsed.year == year else "%Y-%m-%d %H:%M")
+        + " "
+        + label
     )
 
 

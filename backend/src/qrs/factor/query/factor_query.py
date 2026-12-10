@@ -332,6 +332,7 @@ class FactorQuery(RunTableReader):
                         DatasetRef.model_validate(record["data"]),
                         record["code_revision"],
                         pit_panel=record["research_specification"].get("pit_panel"),
+                        experiment=run_path.parent.parent,
                     )
                     directory = resolve_dataset(
                         self.settings,

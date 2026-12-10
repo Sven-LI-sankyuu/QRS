@@ -153,7 +153,7 @@ flowchart LR
 
 数据需求明确到来源类型和字段语义，例如复权收益价格、原始成交额、财报发布时间、行业有效成员。每个声明参数必须影响公式或明确的计算条件；与公式无关的参数直接拒绝。模型预测特征还须引用模型工件、训练区间、标签及随机种子。
 
-Experiment 的策略参数需支持经策略专属模型校验的嵌套配置，表达 `factors`、`processing`、`labels` 和 `factor_evaluation` 等内部结构；避免把结构化配置塞进字符串。通用因子评价 Strategy 使用这些字段，自定义 Strategy 可自定参数结构并输出同一研究结果合同。旧标量参数继续可读，新增结构由显式 Schema 版本管理。
+独立因子 Experiment 通过 `factor_research` 冻结因子实例、处理和评价配置，Run 的 `research_specification` 保存实际研究条件；时点来源从该冻结规格读取。Strategy 自身的嵌套配置经其专属参数模型校验，可声明因子、处理、标签与评价并输出同一研究结果合同；结构化配置保持为对象。合同变化由显式 Schema 版本管理。
 
 ## 文件管理与检索
 
@@ -231,6 +231,8 @@ Registry 索引唯一主类、公式版本、实验使用关系和研究摘要�
 ### 时点面板、安全表达式与深度检验
 
 `FactorEvaluationParameters.pit_panel` 冻结 `PITPanelRequest`；主行情、区间、历史成员与精确版本在实验注册时交叉核对。`pit_research.py` 负责装配，行情收益使用复权价，成交额及市值使用原始价格、成交股数和已公开股数；同一完整交易日网格保留缺行。演示命名空间使用带版本的合成数据，包含拆股、退市、延迟季报、时点股数及有差异的财务质量，禁止把合成样本成绩当作市场证据。
+
+面板标的范围由请求区间内各决策时刻可知的有效成员并集确定。区间前已退市、区间后才入池及全区间不可知的成员不要求提供该区间行情；有效成员真正缺少行情仍失败。对区间内会入池的成员，保留请求起点以来的合法入池前行情供时间窗口预热，横截面计算逐时使用成员掩码。
 
 中性化暴露按 `(date, symbol)` 对齐；行业、对数市值与完整过去窗口 Beta 由 `build_pit_exposures` 生成，显式规模代理在元数据标注。方向和去极值之后，在当日合格且暴露完整的截面构造截距、去冗余行业哑变量及标准化连续暴露，以最小二乘残差化；默认先中性化再标准化，也可显式调整顺序。缺列直接拒绝，缺暴露、样本不足、无剩余自由度与常数残差逐行记录 `neutralization_status`，相应数值保持缺失。
 
@@ -338,9 +340,11 @@ IC、相关性、事件前后收益与分组标签收益属于统计分析，报
 
 `qrs factor list` 浏览目录，`qrs factor show FACTOR_ID` 查看定义与研究，`qrs factor validate FACTOR_ID` 校验定义或显式指定样本并报告检查范围，`qrs factor show-run` 查询运行工件。创建与运行统一使用 `qrs experiment register/run`；共享值发布调用数据发布服务，不另建因子研究写入入口。
 
-`qrs factor screen --demo --neutralize-industry --json` 与 `qrs factor ablation --demo --json` 先注册通用评价策略下的冻结Experiment，再执行Run并从正式工件生成JSON；同一存储须先运行 `qrs demo seed`。默认选择动量、反转、低波动、净资产收益率和账面市值比五项案例，`--all-classic`选择20项，重复的`--factor`或`--baseline`明确指定候选与基线；`--neutralize-size`及`--neutralize-beta`单独启用对应暴露。`--config`接收完整`PITPanelRequest`或含`pit_panel/factors/evaluation/ablation_baseline_keys`的严格配置，表达式实例使用标准`factor_id=expression`，参数冻结`expression/factor_language/execution_backend`。报告位于Run的`factor_metrics.json.deep_research`，包含筛选、衰减、费用场景、样本审计与可选消融，目录查询继续复用原因子和实验关联。
+`qrs factor screen --demo --neutralize-industry --json` 与 `qrs factor ablation --demo --json` 先登记冻结 `factor_research` 的独立Experiment，再执行Run并从正式工件生成JSON；同一存储须先运行 `qrs demo seed`。默认选择动量、反转、低波动、净资产收益率和账面市值比五项案例，`--all-classic`选择20项，重复的`--factor`或`--baseline`明确指定候选与基线；`--neutralize-size`及`--neutralize-beta`单独启用对应暴露。`--config`接收完整`PITPanelRequest`或含`pit_panel/factors/evaluation/ablation_baseline_keys`的严格配置，表达式实例使用标准`factor_id=expression`，参数冻结`expression/factor_language/execution_backend`。报告位于Run的`factor_metrics.json.deep_research`，包含筛选、衰减、费用场景、样本审计与可选消融，目录查询继续复用原因子和实验关联。
 
 原始值发布入口为 `qrs data publish-factor-values RUN_ID OUTPUT_KEY DATASET_ID`，仅接受成功 Run 的 raw 公式输出，原子生成 `source_id=factor_values` 的新 Dataset revision 并执行审计；引用对象包含来源、数据集、revision、源输出和 raw 阶段，填写在因子实例的 `values_ref`。读取核对原公式、参数、代码、行情版本、复权、资产范围和区间，消费时核对数值文件完整性，修改标签或处理可以沿用原始值；Run 保存 `factor_value_refs.json`，查询映射局部实例键并限制本次冻结范围。`load_factor_values` 是标准读取入口；显式 Alpha 消费可调用 `alpha_external_dataset`，它通过真实 `AlphaDataset.add_feature(result=...)` 绑定外部数值，保留原表的时间、状态和来源合同。
+
+共享原始值清单使用 `schema_version=2.0`：`pit_panel` 读取源Run的 `research_specification`；用户因子的 `factor_source_sha256` 取自源实验中该插件入口的源码、资源及精确依赖，内置因子由平台 `code_revision` 约束且此字段为null。新实验登记和运行读取均核对实际因子版本；历史结果查询核对消费实验冻结的版本。重新登记当前因子不能改写历史结果；不相关插件的加入不改变目标因子的来源身份。缺少该证据的旧格式显式拒绝复用，原件保留，重新发布仍须满足目标实验的平台代码及数据身份合同。
 
 `GET /api/factors` 按主类与标签检索，`GET /api/factors/{factor_id}` 返回定义、版本和关联研究分页信息；`GET /api/runs/{run_id}/factors` 按具名视图及输出键、阶段、日期和资产查询汇总、数值、逐期、分组、关系、事件与组合。各视图使用明确响应模型，旧请求按版本兼容解释。
 

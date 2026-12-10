@@ -54,13 +54,11 @@ from qrs.preferences import (
 from qrs.strategy.definition.registry import StrategyNotFoundError
 from qrs.strategy.query.models import StrategyDetail, StrategySummary
 
-from .access import control_operator, control_token, public_readonly, readonly_guard
+from .access import public_readonly, readonly_guard
 from .deployment_schemas import (
     AccountControl,
     DeploymentDirectoryEntry,
     DeploymentStatus,
-    HaltRequest,
-    ResumeRequest,
     RuntimeConfig,
 )
 from .distribution import DistributionInfo, distribution_info
@@ -149,7 +147,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "access_mode": "public_readonly" if public else "workspace",
             "allow_writes": not public,
-            "allow_controls": not public and control_token(active_settings) is not None,
             "login_required": public,
             "login_path": "/login" if public else None,
             "market_color_convention": load_preferences(
@@ -201,56 +198,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return observe_read(lambda: account_control(active_settings, deployment_id))
 
-    @application.post(
-        "/api/deployments/{deployment_id}/halt", response_model=AccountControl
-    )
-    def deployment_halt(
-        deployment_id: str,
-        body: HaltRequest,
-        operator: Annotated[str, Depends(control_operator)],
-    ) -> Any:
-        """受信工作区入口持久停单，撤单和平仓保持独立控制。"""
-        from qrs.deployment.controls.controls import change_account_control
-
-        return observe_read(
-            lambda: change_account_control(
-                active_settings,
-                deployment_id,
-                action="halt",
-                reason=body.reason,
-                operator=operator,
-            )
-        )
-
-    @application.post(
-        "/api/deployments/{deployment_id}/resume", response_model=AccountControl
-    )
-    def deployment_resume(
-        deployment_id: str,
-        body: ResumeRequest,
-        operator: Annotated[str, Depends(control_operator)],
-    ) -> Any:
-        """确认账户后清停单锁，现有运行器授权和执行策略继续独立生效。"""
-        from qrs.deployment.controls.controls import change_account_control
-
-        return observe_read(
-            lambda: change_account_control(
-                active_settings,
-                deployment_id,
-                action="resume",
-                operator=operator,
-                confirm=body.confirm,
-                account_digest=body.account_digest,
-            )
-        )
-
     @application.get("/api/deployments/{deployment_id}/shadow-diff")
     def deployment_shadow_diff(deployment_id: str) -> Any:
         """返回已有证据的偏差归因，证据不足保留不可判定状态。"""
         from qrs.deployment.observation.shadow_diff import deployment_shadow_report
 
         return observe_read(
-            lambda: deployment_shadow_report(active_settings, deployment_id)
+            lambda: deployment_shadow_report(
+                active_settings, deployment_id, stored_only=True
+            )
         )
 
     @application.get("/api/data-health")
@@ -439,7 +395,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             observe_read(lambda: deployment_queries.registry.get(deployment_id))
         return observe_read(
             lambda: notification_query.page(
-                cursor, limit, deployment_id, source=source, health_only=health_only
+                cursor,
+                limit,
+                deployment_id,
+                source=source,
+                health_only=health_only,
+                overrides=deployment_queries.registry.get(deployment_id).metadata.get(
+                    "notifications"
+                )
+                if deployment_id
+                else None,
             )
         )
 

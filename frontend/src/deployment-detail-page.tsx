@@ -1,3 +1,4 @@
+import { useState } from 'react'
 /** 部署详情按概况、表现、图表、仓位、诊断、活动与审计纵向排列。 */
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
@@ -10,8 +11,8 @@ import {
   RecordTable,
   Section,
 } from '@/components/domain'
-import { DeploymentResult } from '@/components/deployment-result'
-import { DeploymentControl } from '@/components/deployment-control'
+import { DeploymentResult, DeploymentDiagnostics, DeploymentContract } from '@/components/deployment-result'
+import { AccountRestrictions, ExecutionDiff } from '@/components/deployment-audit'
 import { Events, Candidates, Reports } from '@/components/deployment-activity'
 import { DataTable } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
@@ -23,7 +24,7 @@ import type { BrokerView, DeploymentStatus } from '@/lib/deployment-schemas'
 function ReleaseAudit({ view }: { view: BrokerView }) {
   const id = view.deployment_id!
   const releases = useQuery({
-    queryKey: ['deployment-releases', id],
+    queryKey: ['deployment-releases', id, view.view_id],
     queryFn: ({ signal }) => api.deploymentReleases(id, signal),
     staleTime: 30000,
   })
@@ -101,37 +102,40 @@ function PublishedDeployment({ status }: { status: DeploymentStatus }) {
     queryFn: ({ signal }) => api.publishedPerformance(id, status.data_revision, signal),
     enabled: sections.includes('performance'),
   })
+  const [showReleases, setShowReleases] = useState(false)
   const releases = useQuery({
     queryKey: ['published-releases', id, status.data_revision],
     queryFn: ({ signal }) => api.publishedReleases(id, signal),
-    enabled: sections.includes('releases'),
+    enabled: showReleases && sections.includes('releases'),
   })
   const facts = performance.data
   const view = observation.data
   return (
     <div className="space-y-6">
-      <QueryError error={observation.error ?? performance.error ?? releases.error} />
+      <QueryError error={observation.error ?? performance.error} />
+      {!sections.length && <EmptyState>尚无已公开的账户观察或绩效。</EmptyState>}
+      {facts && <Section title="整账户表现">
+        <DescriptionTable rows={[
+          ['期初权益', facts.initial_equity == null ? '—' : `${formatNumber(facts.initial_equity)} ${facts.currency}`],
+          ['最新权益', facts.equity == null ? '—' : `${formatNumber(facts.equity)} ${facts.currency}`],
+          ['累计收益率', (!facts.return_verified && facts.return_status !== 'partial') || facts.change_percent == null ? '—' : `${formatNumber(facts.change_percent)}%`],
+          ['收益核验截至', facts.return_session_date ?? '待核验'], ['账户事实时间', formatScalar(facts.as_of)],
+        ]} />
+      </Section>}
       {view && <Section title="部署观察">
         <DescriptionTable rows={[
           ['观察版本', view.view_id], ['交易日', formatScalar(view.session_date)],
           ['账户事实时间', formatScalar(view.as_of)], ['生成时间', view.generated_at],
         ]} />
       </Section>}
-      {facts && <Section title="策略表现">
-        <DescriptionTable rows={[
-          ['期初权益', facts.initial_equity == null ? '—' : `${formatNumber(facts.initial_equity)} ${facts.currency}`],
-          ['最新权益', facts.equity == null ? '—' : `${formatNumber(facts.equity)} ${facts.currency}`],
-          ['累计收益率', facts.change_percent == null ? '—' : `${formatNumber(facts.change_percent)}%`],
-          ['事实时间', formatScalar(facts.as_of)],
-        ]} />
-      </Section>}
-      {releases.data && <Section title="发布记录">
+      {sections.includes('releases') && <CollapsibleSection title="发布记录" onOpenChange={setShowReleases}>
+        <QueryError error={releases.error} />
         <DataTable columns={[
           { accessorKey: 'release_id', header: 'Release' },
           { accessorKey: 'created_at', header: '创建时间' },
           { accessorKey: 'sha256', header: '冻结发布摘要' },
-        ]} data={releases.data} />
-      </Section>}
+        ]} data={releases.data ?? []} />
+      </CollapsibleSection>}
     </div>
   )
 }
@@ -142,7 +146,7 @@ export function DeploymentDetailPage() {
     queryKey: ['deployment-status', id],
     queryFn: ({ signal }) => api.deploymentStatus(id, signal),
     refetchInterval: (query) =>
-      query.state.data?.capabilities.public_sections ? false :
+      query.state.data?.capabilities.public_sections ? 60_000 :
         query.state.data?.observation_source === 'statement' ? 60_000 : 5_000,
   })
   const published = status.data?.capabilities.public_sections != null
@@ -154,7 +158,12 @@ export function DeploymentDetailPage() {
     staleTime: Infinity,
   })
   const state = status.data
-  const view = query.data
+  const badges = state && <>
+    <Badge>{lifecycleLabels[state.lifecycle]}</Badge>
+    <Badge variant="outline">{gateLabels[state.execution_gate.state]}</Badge>
+    <Badge variant={state.health.active_issues.length ? 'destructive' : 'secondary'}>{healthLabels[state.health.status]}</Badge>
+  </>
+  const view = query.data?.deployment_id === id ? query.data : undefined
   return (
     <>
       <PageHeader
@@ -174,60 +183,21 @@ export function DeploymentDetailPage() {
               ]
             : [{ label: '部署详情' }]
         }
-        actions={
-          state && (
-            <div className="flex flex-wrap gap-2">
-              <Badge>{lifecycleLabels[state.lifecycle]}</Badge>
-              <Badge variant="outline">{gateLabels[state.execution_gate.state]}</Badge>
-              <Badge variant={state.health.status === 'ok' ? 'secondary' : 'destructive'}>
-                {healthLabels[state.health.status]}
-              </Badge>
-            </div>
-          )
-        }
+        actions={<div className="hidden flex-wrap gap-2 sm:flex">{badges}</div>}
       />
+      {state && <div className="flex flex-wrap items-center gap-2 sm:hidden">
+        <h1 className="w-full text-base font-semibold">{state.name}</h1>{badges}
+      </div>}
       <QueryError error={status.error ?? query.error} />
-      {state && !published && <DeploymentControl id={id} />}
-      {state &&
-        (state.health.warnings.length > 0 ||
-          state.health.active_issues.length > 0 ||
-          state.execution_gate.block_reasons.length > 0) && (
-          <div
-            className="divide-y divide-border border border-border"
-            data-testid="deployment-alerts"
-          >
-            {state.health.active_issues.map((issue, index) => (
-              <details className="border-l-2 border-l-destructive px-3 py-2 text-sm" key={index}>
-                <summary className="cursor-pointer text-destructive" role="alert">
-                  {issue.recovery_phase === 'waiting_session'
-                    ? '网关已重连，等待下个交易时段核验'
-                    : issue.message}
-                </summary>
-                <RecordTable value={issue} />
-              </details>
-            ))}
-            {state.health.warnings.map((warning) => (
-              <p
-                role="status"
-                className="border-l-2 border-l-amber-500 px-3 py-2 text-sm"
-                key={warning}
-              >
-                {warning}
-              </p>
-            ))}
-            {state.execution_gate.block_reasons.length > 0 && (
-              <details className="px-3 py-2 text-sm">
-                <summary className="cursor-pointer font-medium">下单限制</summary>
-                {state.execution_gate.block_reasons.map((reason) => (
-                  <p className="mt-2 text-sm" key={reason.code}>
-                    {reason.message}
-                  </p>
-                ))}
-              </details>
-            )}
-          </div>
-        )}
-      {state && published && <PublishedDeployment status={state} />}
+      {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) &&
+        <div className="border-l-2 border-amber-600 px-3 py-1 text-sm" data-testid="deployment-alerts">
+          <p role="status">{[...state.health.active_issues.map(issue => issue.message), ...state.health.warnings].slice(0, 2).join(' · ')}</p>
+          <a className="underline" href="#deployment-issues" onClick={() => {
+            const details = document.getElementById('deployment-issues')
+            if (details instanceof HTMLDetailsElement) details.open = true
+          }}>查看全部 {state.health.active_issues.length + state.health.warnings.length} 项</a>
+        </div>}
+      {state && published && <PublishedDeployment key={id} status={state} />}
       {state && !published && state.revision === 0 && <EmptyState>尚无已发布的账户观察。</EmptyState>}
       {state && !published && view && (
         <div className="space-y-6" key={id}>
@@ -239,18 +209,24 @@ export function DeploymentDetailPage() {
               extensions: state.extensions,
             }}
           />
-          <div className="space-y-6">
-            <CollapsibleSection title="市场状态与候选标的">
-              {state.capabilities.candidates ? (
-                <Candidates view={view} />
-              ) : (
-                <EmptyState>尚无已发布的市场状态与候选标的。</EmptyState>
-              )}
-            </CollapsibleSection>
-            <CollapsibleSection title="策略决策与订单成交流水">
-              <Events view={view} />
-            </CollapsibleSection>
-          </div>
+          <CollapsibleSection title={view.strategy_id ? '策略决策与订单成交流水' : '订单与成交流水'}>
+            <Events view={view} />
+          </CollapsibleSection>
+          {state.capabilities.candidates && <CollapsibleSection title="市场状态与候选标的">
+            <Candidates view={view} />
+          </CollapsibleSection>}
+          <DeploymentDiagnostics view={view} />
+          {view.strategy_id && <CollapsibleSection title="执行偏差分析"><ExecutionDiff state={state} /></CollapsibleSection>}
+        </div>
+      )}
+      {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) &&
+        <CollapsibleSection id="deployment-issues" title="当前异常记录">
+          {state.health.active_issues.map(issue => <RecordTable key={issue.source + issue.code} value={issue} />)}
+          {state.health.warnings.map(warning => <p key={warning}>{warning}</p>)}
+        </CollapsibleSection>}
+      {state && !published && <CollapsibleSection title="账户下单限制与停单记录"><AccountRestrictions state={state} /></CollapsibleSection>}
+      {state && !published && view && (<div className="space-y-6">
+          <CollapsibleSection title="账户快照与合同"><DeploymentContract view={view} /></CollapsibleSection>
           <CollapsibleSection title="报告与投递">
             <Reports view={view} />
           </CollapsibleSection>

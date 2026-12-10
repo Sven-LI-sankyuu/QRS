@@ -49,17 +49,19 @@ def performance_view(
     if basis not in {"actual", "auto"}:
         raise ValueError("手工估算已下线，绩效来源必须为 actual 或 auto")
     selected = "actual"
-    chosen = result
+    verified_points = (
+        result["daily_points"] if result["return_status"] != "unavailable" else []
+    )
     account = [
         {
             "date": point["date"],
             "value": point["return_percent"],
         }
-        for point in chosen["daily_points"]
+        for point in verified_points
     ]
     drawdowns = [
         {"date": point["date"], "value": point["drawdown_percent"]}
-        for point in chosen["daily_points"]
+        for point in verified_points
     ]
     aligned = False
     start = end = None
@@ -71,7 +73,7 @@ def performance_view(
     if overlays:
         account_values = {
             point["date"]: point["return_percent"]
-            for point in chosen["daily_points"]
+            for point in verified_points
             if point["return_percent"] is not None
         }
         common = [

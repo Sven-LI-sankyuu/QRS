@@ -13,7 +13,7 @@ import requests
 
 from qrs.preferences import MarketColorConvention
 
-from ..contracts import ChannelAdapter, NotificationEvent, SendResult
+from ..contracts import NotificationEvent, SendResult
 from .feishu_templates import render_pages as render_pages
 
 
@@ -95,6 +95,3 @@ class FeishuWebhookAdapter:
             return SendResult(state="retryable_error", error="connect_timeout")
         except (requests.RequestException, ValueError) as exc:
             return SendResult(state="unknown_timeout", error=type(exc).__name__)
-
-
-FeishuAppAdapter = ChannelAdapter

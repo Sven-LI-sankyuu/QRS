@@ -41,6 +41,7 @@ class WorkingInstructions:
 
     def expire(self, session, tickets):
         """每个票号仅按当前有效期撤销，历史动作不再产生撤单。"""
+        changed = False
         for ticket, key in self.current.items():
             receipt = tickets[ticket]
             if session.clock.now() >= self.intents[
@@ -51,6 +52,8 @@ class WorkingInstructions:
                 if result.state not in {"filled", "canceled"}:
                     raise ValueError("到期委托终态尚未核实")
                 tickets[ticket] = result
+                changed = True
+        return changed
 
     def stop_pending(self):
         """永久撤下尚未发送的普通动作，只保留建立或调整减仓止损的指令。"""
@@ -72,7 +75,9 @@ class WorkingInstructions:
         """按最新事实推进生效的动作，同票修改的控制权在成功回执后转移。"""
         if stopping:
             self.stop_pending()
-        for key, intent in list(self.intents.items()):
+        for key, intent in sorted(
+            self.intents.items(), key=lambda item: item[1].action != "cancel"
+        ):
             if key in self.done or key in self.retired:
                 continue
             now = session.clock.now()

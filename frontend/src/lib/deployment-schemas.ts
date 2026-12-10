@@ -542,6 +542,7 @@ export const deliverySchema = z.object({
   category: z.enum(['health_alert', 'order', 'periodic_report', 'market_watch', 'custom']),
   severity: z.enum(['info', 'warning', 'error']),
   legacy: z.boolean(),
+  outcome: z.string().optional(),
   state: deliveryStateSchema,
   attempt_count: z.number(),
   updated_at: z.string(),
@@ -657,6 +658,7 @@ export const deploymentPerformanceSchema = z.object({
 })
 
 export const deploymentSnapshotSchema = z.object({
+  positions_complete: z.boolean().nullable(),
   revision: z.number(),
   at: z.string(),
   positions: z.array(brokerPositionSchema),

@@ -16,6 +16,7 @@ GROUPS = (
     "qrs.backtest_engines",
     "qrs.broker_adapters",
     "qrs.mixed_data_contracts",
+    "qrs.report_extensions",
 )
 
 

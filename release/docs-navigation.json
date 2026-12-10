@@ -6,6 +6,12 @@
     "file": "README.md"
   },
   {
+    "slug": "GettingStarted",
+    "title": "使用指南",
+    "volume": "设计",
+    "file": "docs/GettingStarted.md"
+  },
+  {
     "slug": "Principle",
     "title": "QRS 核心原则",
     "volume": "设计",
@@ -46,5 +52,11 @@
     "title": "券商适配与部署清单",
     "volume": "设计",
     "file": "docs/design/BrokerDeployment.md"
+  },
+  {
+    "slug": "Notifications",
+    "title": "QRS 通知与飞书提醒系统设计",
+    "volume": "设计",
+    "file": "docs/design/Notifications.md"
   }
 ]

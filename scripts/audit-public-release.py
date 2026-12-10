@@ -226,10 +226,12 @@ with socket.socket() as listener:
             if not getattr(route, "path", "").startswith("/api/"):
                 continue
             for method in sorted(route.methods - {"GET", "HEAD", "OPTIONS"}):
+                if route.path.startswith("/api/deployments/"):
+                    raise RuntimeError("发行包含部署写路由 " + route.path)
                 path = re.sub(r"\{[^}]+\}", "unavailable", route.path)
                 client = HTTPConnection("127.0.0.1", port, timeout=5)
                 try:
-                    client.request(method, path, body="{}", headers={"content-type": "application/json", "x-quant-reader": "workspace", "x-qrs-control-token": "a" * 64})
+                    client.request(method, path, body="{}", headers={"content-type": "application/json", "x-quant-reader": "workspace"})
                     response = client.getresponse()
                     results.append({"method": method, "path": route.path, "status": response.status})
                     if response.status != 403:
@@ -251,7 +253,6 @@ print(json.dumps({"status": "passed", "routes": results}))
         }
         environment.update(
             QRS_ACCESS_MODE="public_readonly",
-            QRS_CONTROL_TOKEN="a" * 64,
             QRS_STORAGE_ROOT=work + "/storage",
         )
         result = subprocess.run(

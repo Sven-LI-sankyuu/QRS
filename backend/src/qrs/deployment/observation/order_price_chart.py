@@ -13,20 +13,20 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from qrs.deployment.observation.account_report import AccountReport
 from qrs.notifications.reports import (
     ReportLineChart,
     ReportLinePoint,
-    TradingReport,
     refresh_report_identity,
 )
 
 
 def add_order_price_chart(
-    report: TradingReport,
+    report: AccountReport,
     event: dict[str, Any],
     rows: list[dict[str, Any]],
     timezone: str,
-) -> TradingReport:
+) -> AccountReport:
     """冻结最近九十分钟的真实分钟收盘价，空档明确断线。"""
     context = event["order_context"]
     intent = context["intent"]

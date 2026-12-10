@@ -496,17 +496,19 @@ function NestedValue({ value }: { value: object }) {
 
 /** 默认折叠的领域分区，展开时才挂载重查询和图表。 */
 export function CollapsibleSection({
+  id,
   title,
   children,
   onOpenChange,
 }: {
+  id?: string
   title: string
   children: ReactNode
   onOpenChange?: (open: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <details
+    <details id={id}
       className="min-w-0 border-t pt-5"
       onToggle={(event) => {
         const value = event.currentTarget.open

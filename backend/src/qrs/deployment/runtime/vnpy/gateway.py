@@ -141,6 +141,7 @@ class AccountGateway(BaseGateway):
             if since <= until
             else ()
         )
+        self.session.record_statements(entries)
         for ticket, prior in self.tickets.items():
             if prior.state in {"open", "partially_filled"}:
                 self.tickets[ticket] = self.session.order_status(ticket, prior.request)

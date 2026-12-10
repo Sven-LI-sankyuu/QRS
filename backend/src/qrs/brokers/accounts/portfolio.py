@@ -12,8 +12,18 @@ def account_portfolio(session):
     quantities, values = {}, {}
     for position in positions:
         symbol = position.symbol
-        quote = session.broker.latest_quote(symbol)
         contract = session.broker.symbol_spec(symbol)
+        if position.market_price is not None:
+            if (
+                position.valuation_currency != contract.currency
+                or position.valuation_at > session.clock.now()
+            ):
+                raise ValueError("持仓账户估值币种或时刻不符")
+            value = position.market_value
+        else:
+            quote = session.broker.latest_quote(symbol)
+            price = quote.bid if position.quantity >= 0 else quote.ask
+            value = position.quantity * price * contract.contract_size
         rate = Decimal(1)
         if contract.currency != snapshot.currency:
             from qrs.brokers.contracts import BrokerCurrencyQuote
@@ -29,12 +39,8 @@ def account_portfolio(session):
             ).total_seconds() <= session.limits.max_quote_age_seconds:
                 raise ValueError("unverified_currency_conversion")
             rate = conversion.bid if position.quantity >= 0 else conversion.ask
-        price = quote.bid if position.quantity >= 0 else quote.ask
         quantities[symbol] = quantities.get(symbol, Decimal(0)) + position.quantity
-        values[symbol] = (
-            values.get(symbol, Decimal(0))
-            + position.quantity * price * contract.contract_size * rate
-        )
+        values[symbol] = values.get(symbol, Decimal(0)) + value * rate
     return PortfolioView(
         equity=snapshot.equity,
         cash=snapshot.cash,

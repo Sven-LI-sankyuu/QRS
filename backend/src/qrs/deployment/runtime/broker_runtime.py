@@ -357,6 +357,20 @@ class BrokerDeploymentSession(AccountOrderSession):
             ),
             sort_keys=True,
         )
+        self.record_statements(entries)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "INSERT OR REPLACE INTO broker_observations VALUES (?,?)",
+                (snapshot.observed_at.isoformat(), body),
+            )
+        self.check_account_risk(snapshot)
+        self._runtime_status()
+        if publish:
+            self.publish()
+        return json.loads(body)
+
+    def record_statements(self, entries):
+        """在原生回调前持久保存已取得的权威流水，不连接通知库或物理渠道。"""
         with closing(sqlite3.connect(self.database)) as db, db:
             for row in entries:
                 content = row.model_dump_json()
@@ -371,15 +385,6 @@ class BrokerDeploymentSession(AccountOrderSession):
                     "(id,body,recorded_at) VALUES (?,?,?)",
                     (row.entry_id, content, self.clock.now().isoformat()),
                 )
-            db.execute(
-                "INSERT OR REPLACE INTO broker_observations VALUES (?,?)",
-                (snapshot.observed_at.isoformat(), body),
-            )
-        self.check_account_risk(snapshot)
-        self._runtime_status()
-        if publish:
-            self.publish()
-        return json.loads(body)
 
     def _runtime_status(self):
         """发布当前进程的真实启用和连接状态，不延长账户事实时间。"""

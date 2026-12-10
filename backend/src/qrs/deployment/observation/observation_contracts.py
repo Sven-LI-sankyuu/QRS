@@ -18,32 +18,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from qrs.io import read_json, read_yaml
-from qrs.notifications.reports import TradingReport
-
-
-class ObservationConfig(BaseModel):
-    """配置独立观察进程的数据入口和资源上限。"""
-
-    model_config = ConfigDict(extra="forbid")
-    runner_file: Path | None = None
-    active_release_file: Path | None = None
-    supervisor_directory: Path | None = None
-    output_directory: Path
-    snapshot_directory: Path | None = None
-    poll_seconds: float = Field(default=5, ge=1, le=60)
-    batch_size: int = Field(default=500, ge=1, le=10000)
-    batches_per_tick: int = Field(default=20, ge=1, le=100)
-    producer_mode: Literal["legacy", "integrated"] = "legacy"
-    runner_env_file: Path | None = None
-    retain_generations: int = Field(default=12, ge=3, le=100)
-
-    @model_validator(mode="after")
-    def one_source(self) -> ObservationConfig:
-        """要求唯一显式运行入口。"""
-        if (self.runner_file is None) == (self.active_release_file is None):
-            raise ValueError("必须且只能提供 runner_file 或 active_release_file")
-        return self
+from qrs.deployment.observation.account_report import AccountReport
+from qrs.io import read_json
 
 
 class ObservationView(BaseModel):
@@ -61,7 +37,7 @@ class ObservationView(BaseModel):
     session_date: str | None = None
     view_id: str
     run_id: str | None
-    observation_source: Literal["execution", "statement", "broker"] = "execution"
+    observation_source: Literal["statement", "broker"] = "broker"
     statement_tables: list[dict[str, Any]] = Field(default_factory=list)
     strategy_id: str | None
     environment: str
@@ -80,7 +56,7 @@ class ObservationView(BaseModel):
     decisions: list[dict[str, Any]]
     orders: list[dict[str, Any]]
     executions: list[dict[str, Any]]
-    report: TradingReport | None = None
+    report: AccountReport | None = None
 
     @model_validator(mode="after")
     def resolve_session_date(self) -> ObservationView:
@@ -94,22 +70,6 @@ class ObservationView(BaseModel):
             instance.get("timezone", self.timezone),
         )
         return self
-
-
-def load_observation_config(path: Path) -> ObservationConfig:
-    """将配置内所有路径固定为相对配置文件的位置。"""
-    raw = read_yaml(path)
-    for key in (
-        "runner_file",
-        "active_release_file",
-        "supervisor_directory",
-        "output_directory",
-        "snapshot_directory",
-        "runner_env_file",
-    ):
-        if raw.get(key) is not None:
-            raw[key] = (path.resolve().parent / raw[key]).resolve()
-    return ObservationConfig.model_validate(raw)
 
 
 @contextmanager

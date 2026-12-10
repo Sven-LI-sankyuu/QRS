@@ -15,9 +15,9 @@ from qrs.data.assets.market_watch import MARKETS, MarketWatchSnapshot, WatchMark
 from qrs.data.sources.benchmark import load_benchmark_catalog
 from qrs.io import read_json, sha256_file
 from qrs.notifications.reports import (
+    ReportContent,
     ReportLineChart,
     ReportLinePoint,
-    TradingReport,
     refresh_report_identity,
     sample_points,
 )
@@ -261,15 +261,13 @@ def build_market_watch(
         "manifest_sha256": sha256_file(root / "manifest.json"),
         "collected_at": manifest["created_at"],
     }
-    report = TradingReport(
+    report = ReportContent(
         report_id=hashlib.sha256(
             f"market:{session}:{source['manifest_sha256']}".encode()
         ).hexdigest()[:32],
         kind="market_close",
         session_date=session,
         as_of=closed.isoformat(),
-        run_id=None,
-        account_key=None,
         title=f"{session} · {spec.title}",
         summary=summary + " ".join(coverage),
         completeness="complete",

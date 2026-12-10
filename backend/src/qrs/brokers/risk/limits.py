@@ -122,6 +122,28 @@ def check_broker_order(
         quantities[position.symbol] = (
             quantities.get(position.symbol, Decimal(0)) + position.quantity
         )
+    marks = {}
+    for position in positions:
+        if position.market_price is None:
+            continue
+        contract = broker.symbol_spec(position.symbol)
+        observed = clock.now() if clock is not None else now
+        if (
+            position.valuation_currency != contract.currency
+            or position.valuation_at > observed
+        ):
+            raise ValueError("unverified_position_valuation")
+        if position.symbol in marks and marks[position.symbol] != position.market_price:
+            raise ValueError("conflicting_position_valuation")
+        marks[position.symbol] = position.market_price
+
+    def risk_price(symbol, side):
+        """其他持仓使用已核验账户估值，实际交易目标始终要求新鲜双边报价。"""
+        if symbol != request.symbol and symbol in marks:
+            return marks[symbol]
+        current = fresh_quote(symbol)
+        return current.ask if side == "buy" else current.bid
+
     reserved = Decimal(0)
     pending_buys = Decimal(0)
     effective_quantity = request.quantity
@@ -158,7 +180,7 @@ def check_broker_order(
     allocated = sum(
         (
             abs(quantity)
-            * fresh_quote(symbol).ask
+            * risk_price(symbol, "buy")
             * multiplier(broker.symbol_spec(symbol))
             for symbol, quantity in quantities.items()
             if symbol not in limits.allocation_excluded_symbols
@@ -169,11 +191,11 @@ def check_broker_order(
         pending = order.request
         remaining = pending.quantity - order.filled_quantity
         pending_spec = broker.symbol_spec(pending.symbol)
-        pending_quote = fresh_quote(pending.symbol)
+        pending_price_mark = risk_price(pending.symbol, "buy")
         pending_price = max(
-            pending.limit_price or pending_quote.ask,
-            pending.stop_price or pending_quote.ask,
-            pending_quote.ask,
+            pending.limit_price or pending_price_mark,
+            pending.stop_price or pending_price_mark,
+            pending_price_mark,
         )
         rate = pending_spec.initial_margin_rate or Decimal(1)
         if not pending.reduce_only:
@@ -285,8 +307,12 @@ def check_broker_order(
     quantities[request.symbol] = new
     gross, net, short = Decimal(0), Decimal(0), Decimal(0)
     for symbol, quantity in quantities.items():
-        q, s = fresh_quote(symbol), broker.symbol_spec(symbol)
-        value = quantity * (q.bid if quantity >= 0 else q.ask) * multiplier(s)
+        s = broker.symbol_spec(symbol)
+        value = (
+            quantity
+            * risk_price(symbol, "sell" if quantity >= 0 else "buy")
+            * multiplier(s)
+        )
         gross += abs(value)
         net += value
         short += max(-value, Decimal(0))

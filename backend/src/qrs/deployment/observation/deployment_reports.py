@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from qrs.brokers.accounts.futures_economics import position_risk_weight
 from qrs.data.instruments.calendar import session_date
+from qrs.deployment.observation.account_report import AccountReport
 from qrs.deployment.observation.observation_contracts import ObservationView
 from qrs.deployment.observation.reports import annotate_runtime, build_report
 from qrs.deployment.observation.reports import (
@@ -21,7 +22,6 @@ from qrs.deployment.observation.reports import (
 from qrs.notifications.reports import (
     ReportLineChart,
     ReportLinePoint,
-    TradingReport,
     refresh_report_identity,
     sample_points,
 )
@@ -64,9 +64,9 @@ def instance_report(
     session: str | None,
     event: dict[str, Any] | None,
     details_url: str | None,
-) -> TradingReport:
+) -> AccountReport:
     """突出净值、回撤及账户仓位，并保留市场、候选和实际决策信息。"""
-    report = build_report(view, kind, session, event, details_url)
+    report = build_report(view, kind, session, details_url)
     report.tables.extend(view.statement_tables)
     report.deployment_id = view.deployment_id
     zone = ZoneInfo((view.instance or {})["timezone"])
@@ -107,7 +107,7 @@ def instance_report(
         )
     elif not verified:
         report.summary += (
-            "资金进出尚未核实，累计收益率待核对；净值按期初账户权益归一化。"
+            "当前区间的资金进出尚未核实，收益率保留缺口，已核验结果保留实际截止时间。"
         )
     if performance["missing_sessions"] and estimate is None:
         report.summary += (
@@ -133,18 +133,6 @@ def instance_report(
     gross_exposure = (
         sum(abs(value) for value in known_weights) if complete_weights else None
     )
-    market_metrics = [
-        row
-        for row in report.metrics
-        if row["label"]
-        in {
-            "市场强势比例",
-            "强势数／有效数",
-            "市场数据日期",
-            "市场规则开仓许可",
-            "风险倍率",
-        }
-    ]
     if estimate is not None:
         returns = [
             {
@@ -201,7 +189,7 @@ def instance_report(
             else "待核验",
         },
         {
-            "label": "名义净敞口" if futures else "证券净仓位",
+            "label": "名义净敞口" if futures else "持仓净仓位",
             "value": f"{net_exposure:.2f}%"
             if net_exposure is not None
             else "估值待补齐",
@@ -212,7 +200,7 @@ def instance_report(
             if gross_exposure is not None
             else "估值待补齐",
         },
-        {"label": "持仓证券数", "value": str(performance["position_count"])},
+        {"label": "持仓标的数", "value": str(performance["position_count"])},
         *[
             {"label": f"{code} 现金", "value": f"{amount:,.2f}", "unit": code}
             for code, amount in sorted(performance["cash_by_currency"].items())
@@ -244,7 +232,6 @@ def instance_report(
             if futures
             else []
         ),
-        *market_metrics,
     ]
     report.tables[0] = {
         "title": "账户实际持仓",
@@ -258,7 +245,7 @@ def instance_report(
             "币种",
         ]
         if futures
-        else ["证券", "股数", "现价", "原币市值", "账户仓位", "浮动损益", "币种"],
+        else ["标的", "数量", "现价", "原币市值", "账户仓位", "浮动损益", "币种"],
         "rows": [
             [
                 (
