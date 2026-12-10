@@ -110,9 +110,8 @@ assert screen['audit']['synthetic'] is True and screen['audit']['lineage']
 ablation = json.loads(run('ablation', [qrs, 'factor', 'ablation', '--demo', '--json']))
 assert ablation['status'] == 'completed' and ablation['audit']['synthetic'] is True
 assert ablation['ablation']['baseline_keys'] and len(ablation['ablation']['candidates']) == 4
-stage3 = json.loads(run('stage3', [qrs, 'demo', 'stage3', '--no-with-lightgbm']))
-assert stage3['synthetic'] is True and len(stage3['experiments']) == 3
-assert all(item['run_id'] and item['experiment_id'] for item in stage3['experiments'])
+demo_help = run('demo-help', [qrs, 'demo', '--help'])
+assert 'seed' in demo_help and 'stage3' not in demo_help
 doctor = json.loads(run('doctor', [qrs, 'data', 'doctor', '--json']))
 assert doctor['network_proxies']['status'] == 'disabled'
 network = json.loads(run('network', [qrs, 'network', 'status', '--json']))

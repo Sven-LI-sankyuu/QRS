@@ -48,6 +48,8 @@ jobs:
           uv run --no-sync --project backend python -c 'from importlib.metadata import version; assert version("ibapi") == "10.50.2"'
       - run: uv run --no-sync pytest --basetemp ../temp/pytest-ci
         working-directory: backend
+      - name: Run native portfolio backtest and paper deployment
+        run: backend/.venv/bin/python examples/classic_channel/run.py temp/native-channel
       - run: uv build --project backend --wheel --out-dir temp/dist
       - uses: actions/upload-artifact@v4
         with:

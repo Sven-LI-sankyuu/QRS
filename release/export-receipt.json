@@ -234,7 +234,7 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "45acae20d785cbfd1a2681ff08a04f227d48bf37298265acf1780887d0bad7c0"
+      "sha256": "0a9b2b1220ba6ee709ae264ee2a0e8ac2699207e5ed62b1ca7678127c447e211"
     },
     {
       "path": ".gitignore",
@@ -5874,7 +5874,7 @@
     },
     {
       "path": "scripts/verify-minimal-install.sh",
-      "sha256": "399f829760120c32a94de00b53df6103b799d305b8dda61a895c7e26163c0bb8"
+      "sha256": "5471ed1b70eb92b270ef3d094c2f3213354018f4be3ccecbb6e0f191e912533a"
     },
     {
       "path": "release/docs-navigation.json",
