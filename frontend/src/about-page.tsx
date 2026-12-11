@@ -17,11 +17,11 @@ import {
   Check,
   Copy,
   ExternalLink,
+  RotateCcw,
 } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
 import { useTheme } from '@/components/themes/appearance'
-import { ThemeModeToggle } from '@/components/themes/theme-mode-toggle'
-import { SiteFooter } from '@/components/site-chrome'
+import { SiteFooter, StaticSiteHeader } from '@/components/site-chrome'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -97,12 +97,12 @@ const CORE_CHOICES = [
   {
     index: '01',
     title: '停用语义混杂的 Alpha 架构层',
-    body: '行业中的 Alpha 常同时指代特征、打分、超额收益截距与整套策略。我们在系统建模中只保留策略、因子、实验与部署四个正交对象，让代码边界和评价口径清晰无歧义。',
+    body: '行业中的 Alpha 常同时指代特征、打分、超额收益截距与整套策略。系统只保留策略、因子、实验与部署四个正交对象，让代码边界与评价口径清晰明确。',
   },
   {
     index: '02',
-    title: '给 Agent 配齐约束，人类免学操作',
-    body: '所有状态变更收归带严格校验的命令行与仓库内置技能，coding agent 独立完成数据合并、实验登记与异常排查；网页保持轻量只读，人类只管关注研究判断。',
+    title: '给 Agent 配齐约束，研究员专注研究',
+    body: '状态变更收归带严格校验的命令行与仓库内置技能，coding agent 独立完成数据合并、实验登记与异常排查；网页保持轻量只读，研究员专注策略与判断。',
   },
   {
     index: '03',
@@ -111,7 +111,7 @@ const CORE_CHOICES = [
   },
   {
     index: '04',
-    title: '研究留在你的独立工作区，出错直接暴露',
+    title: '研究留在独立工作区，出错直接暴露',
     body: '策略、因子和账户配置由工作区自己的 Git 管理。实验封存当时的研究条件，缺失数据、口径冲突和运行错误直接呈现，方便核查和修正。',
   },
 ]
@@ -438,7 +438,7 @@ function AsciiSignalField() {
   return (
     <pre
       aria-hidden="true"
-      className="pointer-events-none select-none overflow-hidden text-center font-mono text-[11px] leading-[1.55] tracking-[0.26em] text-foreground/18 [mask-image:radial-gradient(ellipse_90%_82%_at_50%_48%,#000_42%,transparent_100%)] dark:text-foreground/22 sm:text-xs"
+      className="pointer-events-none select-none overflow-hidden text-center font-mono text-[11px] leading-[1.6] tracking-[0.26em] text-foreground/[0.09] [mask-image:radial-gradient(ellipse_88%_76%_at_50%_50%,#000_32%,transparent_100%)] dark:text-foreground/[0.15] sm:text-xs"
     >
       {frame}
     </pre>
@@ -489,18 +489,20 @@ function AgentTuiSection() {
     <section
       id="tui"
       ref={ref}
-      className="mx-auto flex min-h-[82svh] w-full max-w-6xl items-center px-6 py-24 lg:px-10"
+      className="mx-auto flex min-h-[82svh] w-full max-w-6xl scroll-mt-14 items-center px-6 py-24 lg:px-10"
     >
       <div className="grid w-full grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-14">
         <div className="space-y-5 lg:col-span-4">
           <div className="font-mono text-xs uppercase tracking-[0.16em] text-muted-foreground">
             01 / CODING AGENT TUI
           </div>
-          <h2 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-            说清研究想法，其余交给 Agent
+          <h2 className="text-3xl font-semibold leading-[1.18] tracking-tight text-foreground sm:text-4xl">
+            说清研究想法，
+            <br />
+            其余交给 Agent
           </h2>
           <p className="text-sm leading-7 text-muted-foreground">
-            仓库已经为 coding agent 配齐研究规范、数据校验和技能约束。日常无需学习命令语法，只需要像跟同事讨论一样描述目标，agent 会自主完成数据锁定、代码实现、冻结实验与账本核对。
+            仓库已经为 coding agent 配齐研究规范、数据校验和技能约束。研究员只需专注市场假设与交易判断，像跟同事讨论一样描述目标，agent 会自主完成数据锁定、代码实现、冻结实验与账本核对。
           </p>
         </div>
 
@@ -519,7 +521,7 @@ function AgentTuiSection() {
             </div>
 
             {/* TUI 主体流式区域 */}
-            <div className="min-h-[370px] space-y-5 p-5 font-mono text-xs leading-6 sm:p-6">
+            <div className="min-h-[360px] space-y-5 p-5 font-mono text-xs leading-6 sm:p-6">
               {/* 人类输入流 */}
               <div className="space-y-1.5">
                 <div className="text-[10px] uppercase tracking-wider text-zinc-500">USER</div>
@@ -581,7 +583,7 @@ function AgentTuiSection() {
                 <div className="text-[10px] uppercase tracking-wider text-zinc-500">SUMMARY</div>
                 <p className="font-sans text-sm leading-7 text-zinc-300">
                   {TUI_REPLY.slice(0, replyChars)}
-                  {tick >= replyStart && (
+                  {isTypingReply && (
                     <span
                       aria-hidden="true"
                       className="qrs-cursor-blink ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 bg-zinc-200"
@@ -592,9 +594,21 @@ function AgentTuiSection() {
             </div>
 
             {/* TUI 底部状态条 */}
-            <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-900/50 px-4 py-2 font-mono text-[10px] text-zinc-500">
-              <span>skills: qrs-workflow · qrs-data · qrs-deployment · research-factor</span>
-              <span>AUTO STREAMING</span>
+            <div className="flex items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-900/50 px-4 py-2 font-mono text-[10px] text-zinc-500">
+              <span className="truncate">skills: qrs-workflow · qrs-data · qrs-deployment · research-factor</span>
+              <div className="flex shrink-0 items-center gap-2.5">
+                <span>{statusLabel === 'COMPLETED' ? 'READY · 3.9s' : 'STREAMING'}</span>
+                {statusLabel === 'COMPLETED' && (
+                  <button
+                    type="button"
+                    onClick={() => setTick(0)}
+                    aria-label="重播演示"
+                    className="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-zinc-100"
+                  >
+                    <RotateCcw className="size-3" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -685,18 +699,18 @@ function LiveBacktestSection() {
 
     const eqChart = createChart(eqHost, {
       ...commonOptions,
-      height: 210,
+      height: 196,
       timeScale: { borderColor, visible: false, fixLeftEdge: true, fixRightEdge: true },
     })
     const ddChart = createChart(ddHost, {
       ...commonOptions,
-      height: 88,
-      rightPriceScale: { borderColor, scaleMargins: { top: 0.08, bottom: 0.12 } },
+      height: 82,
+      rightPriceScale: { borderColor, scaleMargins: { top: 0.14, bottom: 0.12 } },
       timeScale: { borderColor, visible: false, fixLeftEdge: true, fixRightEdge: true },
     })
     const wtChart = createChart(wtHost, {
       ...commonOptions,
-      height: 126,
+      height: 118,
       rightPriceScale: { borderColor, scaleMargins: { top: 0.06, bottom: 0.04 } },
       timeScale: { borderColor, visible: true, fixLeftEdge: true, fixRightEdge: true },
       localization: { priceFormatter: weightFormatter },
@@ -732,7 +746,7 @@ function LiveBacktestSection() {
       invertFilledArea: true,
       lineWidth: 1,
       priceLineVisible: false,
-      lastValueVisible: true,
+      lastValueVisible: false,
       priceFormat: { type: 'custom', formatter: percentFormatter, minMove: 0.1 },
       autoscaleInfoProvider: () => ({ priceRange: { minValue: minDd, maxValue: 0 } }),
     })
@@ -842,7 +856,7 @@ function LiveBacktestSection() {
     <section
       id="backtest"
       ref={ref}
-      className="mx-auto flex min-h-[88svh] w-full max-w-6xl flex-col justify-center gap-10 px-6 py-24 lg:px-10"
+      className="mx-auto flex min-h-[88svh] w-full max-w-6xl scroll-mt-14 flex-col justify-center gap-10 px-6 py-24 lg:px-10"
     >
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div className="space-y-3">
@@ -941,7 +955,7 @@ function LiveBacktestSection() {
             </div>
           </div>
 
-          <div className="flex flex-col justify-between divide-y border-t bg-muted/15 lg:col-span-4 lg:border-t-0">
+          <div className="flex flex-col divide-y border-t bg-muted/20 lg:col-span-4 lg:border-t-0">
             {/* 模块 A：实时动态计算的年度拆解 */}
             <div className="space-y-3 p-5">
               <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground">
@@ -951,7 +965,7 @@ function LiveBacktestSection() {
                   {excess.toFixed(1)}%
                 </span>
               </div>
-              <div className="divide-y rounded-md border bg-background/70 font-mono text-xs tabular-nums">
+              <div className="divide-y overflow-hidden rounded-md border bg-background/80 font-mono text-xs tabular-nums">
                 <div className="grid grid-cols-3 bg-muted/40 px-3 py-1.5 font-sans text-[11px] text-muted-foreground">
                   <span>年度</span>
                   <span className="text-right">区间收益</span>
@@ -978,9 +992,9 @@ function LiveBacktestSection() {
             </div>
 
             {/* 模块 B：全实时计算的组合仓位与成本事实 */}
-            <div className="space-y-2.5 p-5">
+            <div className="space-y-3 p-5">
               <div className="font-mono text-[11px] text-muted-foreground">EXECUTION METRICS</div>
-              <dl className="space-y-2 text-xs">
+              <dl className="space-y-2.5 text-xs">
                 {[
                   { k: '累计调仓笔数', v: `${current.trades} 笔` },
                   {
@@ -999,12 +1013,12 @@ function LiveBacktestSection() {
             </div>
 
             {/* 模块 C：同源 Agent 归因摘要 */}
-            <div className="space-y-2 p-5">
+            <div className="flex-1 space-y-2.5 p-5">
               <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground">
                 <span>AGENT ATTRIBUTION</span>
                 <span>SYNCED</span>
               </div>
-              <p className="text-xs leading-6 text-foreground/90">{current.insight}</p>
+              <p className="text-xs leading-6 text-foreground/85">{current.insight}</p>
             </div>
           </div>
         </div>
@@ -1034,7 +1048,10 @@ function WeaveMonolithSection() {
   const factorOpacity = focus === 'strategy' ? 0.2 : 1
 
   return (
-    <section id="weave" className="w-full border-y border-zinc-800 bg-zinc-950 text-zinc-50">
+    <section
+      id="weave"
+      className="w-full scroll-mt-14 border-y border-zinc-800 bg-zinc-950 text-zinc-50 dark:bg-zinc-900/60"
+    >
       <div className="mx-auto grid w-full max-w-6xl grid-cols-1 lg:grid-cols-12">
         <div
           className="flex flex-col justify-between gap-8 border-b border-zinc-800 px-6 py-16 lg:col-span-5 lg:border-b-0 lg:border-r lg:px-10 lg:py-24"
@@ -1042,7 +1059,7 @@ function WeaveMonolithSection() {
           onMouseLeave={() => setHovered(false)}
         >
           <div className="flex items-center justify-between font-mono text-[11px] uppercase tracking-wider text-zinc-400">
-            <span>DUAL-WEIGHT WEAVE</span>
+            <span>03 / DUAL-WEIGHT WEAVE</span>
             <span>45° / 135°</span>
           </div>
 
@@ -1212,65 +1229,88 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
         />
       </div>
 
-      {/* 极简全屏顶栏：点击左上角 Logo 或右侧按钮均可直接去往工作区 */}
-      <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md">
-        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-6 lg:px-10">
-          <button
-            type="button"
-            onClick={mode === 'static' ? () => window.scrollTo({ top: 0, behavior: 'smooth' }) : handleReturnToWorkspace}
-            aria-label={mode === 'static' ? '返回官网顶部' : '去往工作区'}
-            className="inline-flex items-center gap-2.5 text-foreground transition-opacity hover:opacity-80"
-          >
-            <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <QrsMark className="size-4" />
-            </span>
-            <span className="font-semibold tracking-tight">QRS</span>
-          </button>
-
-          <nav
-            aria-label="页面导览"
-            className="hidden items-center gap-7 text-xs text-muted-foreground md:flex"
-          >
-            <a href="#tui" className="transition-colors hover:text-foreground">
-              协作
-            </a>
-            <a href="#backtest" className="transition-colors hover:text-foreground">
-              回测
-            </a>
-            <a href="#weave" className="transition-colors hover:text-foreground">
-              模型
-            </a>
-            <a href="#choices" className="transition-colors hover:text-foreground">
-              取舍
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2 sm:gap-3">
-            <Link
-              to="/docs/$slug"
-              params={{ slug: 'tldr' }}
-              className="px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+      {/* 极简全屏顶栏：静态官网复用公共顶栏，工作区保留返回入口 */}
+      {mode === 'static' ? (
+        <StaticSiteHeader
+          active="home"
+          centerNav={
+            <nav
+              aria-label="页面导览"
+              className="hidden items-center gap-7 text-xs text-muted-foreground md:flex"
             >
-              文档
-            </Link>
-            <a
-              href="https://github.com/Sven-LI-sankyuu/QRS"
-              target="_blank"
-              rel="noreferrer"
-              className="hidden items-center gap-1 px-2 py-1 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+              <a href="#tui" className="transition-colors hover:text-foreground">
+                协作
+              </a>
+              <a href="#backtest" className="transition-colors hover:text-foreground">
+                回测
+              </a>
+              <a href="#weave" className="transition-colors hover:text-foreground">
+                模型
+              </a>
+              <a href="#choices" className="transition-colors hover:text-foreground">
+                取舍
+              </a>
+            </nav>
+          }
+        />
+      ) : (
+        <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
+          <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-10">
+            <button
+              type="button"
+              onClick={handleReturnToWorkspace}
+              aria-label="去往工作区"
+              className="inline-flex items-center gap-2.5 text-foreground transition-opacity hover:opacity-80"
             >
-              GitHub
-              <ExternalLink className="size-3" />
-            </a>
-            {mode === 'static' ? <ThemeModeToggle /> : (
+              <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+                <QrsMark className="size-4" />
+              </span>
+              <span className="font-semibold tracking-tight">QRS</span>
+            </button>
+
+            <nav
+              aria-label="页面导览"
+              className="hidden items-center gap-7 text-xs text-muted-foreground md:flex"
+            >
+              <a href="#tui" className="transition-colors hover:text-foreground">
+                协作
+              </a>
+              <a href="#backtest" className="transition-colors hover:text-foreground">
+                回测
+              </a>
+              <a href="#weave" className="transition-colors hover:text-foreground">
+                模型
+              </a>
+              <a href="#choices" className="transition-colors hover:text-foreground">
+                取舍
+              </a>
+            </nav>
+
+            <div className="flex items-center gap-2 sm:gap-3">
+              <Link
+                to="/docs/$slug"
+                params={{ slug: 'tldr' }}
+                className="rounded-md px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+              >
+                文档
+              </Link>
+              <a
+                href="https://github.com/Sven-LI-sankyuu/QRS"
+                target="_blank"
+                rel="noreferrer"
+                className="hidden items-center gap-1 rounded-md px-2.5 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground sm:inline-flex"
+              >
+                GitHub
+                <ExternalLink className="size-3" />
+              </a>
               <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
                 去往工作区
                 <ArrowRight />
               </Button>
-            )}
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* 第一幕：全屏首屏 Hero + 冷淡字符画驻波 + 前置一句部署条 */}
       <section
@@ -1282,21 +1322,22 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
         </div>
 
         <div className="relative z-10 mx-auto flex max-w-5xl flex-col items-center">
-          <div className="mb-8 flex size-14 items-center justify-center rounded-xl border bg-background/90 shadow-xs backdrop-blur-xs">
+          <div className="mb-8 flex size-14 items-center justify-center rounded-xl border bg-background/95 shadow-xs backdrop-blur-xs">
             <QrsMark className="size-8 text-foreground" />
           </div>
           <div className="mb-4 font-mono text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
             QUANT RESEARCH SYSTEM
           </div>
-          <h1 className="text-4xl font-semibold tracking-[-0.04em] text-foreground sm:text-5xl lg:text-[60px] lg:leading-[1.08]">
-            和你自己的 Agent 一起做量化研究
+          <h1 className="rounded-2xl bg-background/60 px-4 py-1 text-4xl font-semibold tracking-[-0.04em] text-foreground backdrop-blur-[1px] sm:text-5xl lg:text-[58px] lg:leading-[1.1]">
+            <span className="inline-block">和你自己的 Agent</span>{' '}
+            <span className="inline-block">一起做量化研究</span>
           </h1>
-          <p className="mt-6 max-w-xl rounded-lg bg-background/75 px-4 py-1.5 text-sm leading-8 text-muted-foreground backdrop-blur-[2px] sm:text-base">
+          <p className="mt-5 max-w-xl rounded-xl bg-background/85 px-4 py-2 text-sm leading-8 text-muted-foreground backdrop-blur-xs sm:text-base">
             把数据校验、回测合同与运行约束收进系统。日常通过对话推进策略研究与实盘部署，打开轻量只读网页复盘曲线与账本。
           </p>
 
           {/* 前置的本地部署对话条：首屏直接可复制发给 coding agent */}
-          <div className="mt-10 w-full max-w-2xl rounded-xl border bg-background/90 p-3.5 text-left shadow-xs backdrop-blur-sm sm:px-5 sm:py-4">
+          <div className="mt-9 w-full max-w-2xl rounded-xl border bg-card/95 p-4 text-left shadow-xs backdrop-blur-sm sm:px-5 sm:py-4">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
                 START WITH YOUR AGENT
@@ -1309,13 +1350,21 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
             <p className="text-xs leading-6 text-foreground sm:text-sm">{DEPLOY_PROMPT}</p>
             {copyError && <p role="alert" className="mt-2 text-xs">{copyError}</p>}
           </div>
-          <div className="mt-5 flex items-center gap-6 text-xs">
-            <Link to="/docs/$slug" params={{ slug: 'tldr' }} className="inline-flex items-center gap-2">
-              <BookOpen className="size-3.5" />阅读手册
-            </Link>
-            <a href="https://github.com/Sven-LI-sankyuu/QRS" target="_blank" rel="noreferrer">
+
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Button size="sm" render={<Link to="/docs/$slug" params={{ slug: 'tldr' }} />}>
+              <BookOpen />
+              阅读手册
+              <ArrowRight />
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              render={<a href="https://github.com/Sven-LI-sankyuu/QRS" target="_blank" rel="noreferrer" />}
+            >
               查看源码
-            </a>
+              <ExternalLink />
+            </Button>
           </div>
         </div>
 
@@ -1344,11 +1393,11 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
       </ScrollReveal>
 
       {/* 第五幕：杂志式核心设计取舍 + 极简收尾与学术声明 */}
-      <ScrollReveal id="choices">
-        <section className="mx-auto w-full max-w-6xl space-y-16 px-6 pb-16 pt-28 lg:px-10">
+      <ScrollReveal id="choices" className="scroll-mt-14">
+        <section className="mx-auto w-full max-w-6xl space-y-16 px-6 pb-16 pt-24 lg:px-10">
           <div className="space-y-6">
             <div className="font-mono text-xs uppercase tracking-[0.16em] text-muted-foreground">
-              03 / DESIGN CHOICES
+              04 / DESIGN CHOICES
             </div>
             <div className="divide-y border-y">
               {CORE_CHOICES.map((choice) => (

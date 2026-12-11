@@ -2342,7 +2342,7 @@
     },
     {
       "path": "frontend/pages.html",
-      "sha256": "4003f72c010ead7ef072e09cde51e23a1411583478dca4b810cb96dda602ef5d"
+      "sha256": "d99422184816e84d47703413a5d9d68e03e9866fc0235371923fe64b530e0d95"
     },
     {
       "path": "frontend/pnpm-lock.yaml",
@@ -2378,7 +2378,7 @@
     },
     {
       "path": "frontend/src/about-page.tsx",
-      "sha256": "6b2bad70bc6588bb440588c99a131a178b4cfdf61e403b566ccad46e0df6eff5"
+      "sha256": "813ea49a5f2f52e65e32be7aa95f4398e6ae4c21fb47acab7d2cde03116cab63"
     },
     {
       "path": "frontend/src/bootstrap.tsx",
@@ -2586,7 +2586,7 @@
     },
     {
       "path": "frontend/src/components/site-chrome.tsx",
-      "sha256": "f57c75b54558e75a732775c99215d76e00b7b48868048e2398ac8ceec085e924"
+      "sha256": "2b2810f1f6495cda6043e3ea8a28178deee70ff4e4ceab193ce6dd8dfd728d71"
     },
     {
       "path": "frontend/src/components/strategy-performance.tsx",
@@ -2598,7 +2598,7 @@
     },
     {
       "path": "frontend/src/components/themes/appearance.ts",
-      "sha256": "5bfcb631e233a04d357e3cdfa5541a0eb1915657fb028d4f6bf5f9f9575919d2"
+      "sha256": "617afcd0bdd5b020a729aca5e38cc49870be974afe340b3f41798e6cb9cf43b1"
     },
     {
       "path": "frontend/src/components/themes/static-theme-provider.tsx",
@@ -2754,7 +2754,7 @@
     },
     {
       "path": "frontend/src/docs-page.tsx",
-      "sha256": "04f5edeb136ee2086a4897b88edc207a9ad591e7c462bd557c06ca05e30fc565"
+      "sha256": "34659caca64f3f9abfcd4f63781e498d73784f58f7abaff99d0049c212252b53"
     },
     {
       "path": "frontend/src/experiments-page.tsx",
