@@ -8,7 +8,7 @@ import pytest
 from _data_infra_fixtures import demo_settings as demo_settings
 from _data_infra_fixtures import make_panel
 
-from qrs.experiment.research.pit_research import panel_frames
+from qrs.data.research.frames import panel_frames
 from qrs.factor.definition.base import FactorContext
 from qrs.factor.definition.registry import compute_factor, factor_warmup, get_factor
 from qrs.factor.library.classic.fundamentals import CLASSIC_FACTORS

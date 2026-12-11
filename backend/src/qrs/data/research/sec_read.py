@@ -257,7 +257,7 @@ def align_asset_growth(
             raise ValueError(f"SEC {symbol} 没有可研究的资产事实")
         values, availability, source_ids, accessions = [], [], [], []
         for row in frame.to_dict("records"):
-            decision = pd.Timestamp(row["datetime"])
+            decision = pd.Timestamp(row.get("decision_at", row["datetime"]))
             if (
                 not pd.Timestamp(relation["valid_from"], tz="UTC")
                 <= decision

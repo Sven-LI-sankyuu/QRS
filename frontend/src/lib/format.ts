@@ -160,6 +160,7 @@ const labels: Record<string, string> = {
   top_minus_bottom_return: '高低组标签收益差',
   decimal_return: '十进制收益',
   current_constituents: '固定当前成分，含幸存者偏差',
+  fixed_scope: '固定研究范围',
   valid: '有效',
   warmup: '预热',
   input_missing: '输入缺失',

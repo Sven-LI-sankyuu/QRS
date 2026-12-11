@@ -223,6 +223,22 @@ def _write_factor_artifacts(
         "events": ("factor_events.parquet", factor.events),
     }
     for capability, (name, frame) in optional.items():
+        if (
+            modern
+            and capability == "events"
+            and capability in factor.required_outputs
+            and frame.empty
+        ):
+            if any(
+                item.method == "event_path"
+                and item.metric == "event_count"
+                and item.value is not None
+                and item.value > 0
+                for item in results
+            ):
+                raise RuntimeError("已声明有成熟事件但没有生成路径事实")
+            rows[name] = publish_table(directory / name, frame)
+            continue
         if capability in factor.required_outputs and frame.empty:
             raise RuntimeError(f"研究声明 {capability}，但对应工件为空")
         if not frame.empty:
@@ -490,10 +506,7 @@ def _calculate_research_artifacts(
     if not isinstance(config.data, DatasetRef):
         raise TypeError("纯研究模式当前要求日线 DatasetRef")
     frames = (
-        {}
-        if config.strategy_id is None
-        and (config.research_specification or {}).get("pit_panel") is not None
-        else load_dataset_frames(settings, config.data)
+        {} if config.strategy_id is None else load_dataset_frames(settings, config.data)
     )
     if config.strategy_id is None:
         from qrs.experiment.research.workflow import run_factor_research
@@ -506,6 +519,9 @@ def _calculate_research_artifacts(
             config.evaluation,
             config.data,
             settings,
+            auxiliary_inputs=config.auxiliary_fred.model_dump(mode="json")
+            if config.auxiliary_fred
+            else None,
         )
     else:
         factor = strategy_factor_artifacts(

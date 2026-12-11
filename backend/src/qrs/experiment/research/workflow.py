@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import time
 from typing import Any
 
 import pandas as pd
@@ -11,15 +10,14 @@ import pandas as pd
 from qrs.config import Settings
 from qrs.data.assets.contracts import DatasetRef
 from qrs.data.assets.factor_frame import FactorStatus, validate_factor_frame
+from qrs.data.research.input import frame_contract
 from qrs.factor.definition.base import (
     FactorContext,
-    build_factor_frame,
     instrument_id_for_frame,
 )
-from qrs.factor.definition.registry import compute_factor, get_factor
+from qrs.factor.definition.registry import get_factor
 from qrs.factor.definition.specifications import ResearchEvaluationConfig
-from qrs.factor.engine.processing import process_factor_values
-from qrs.factor.evaluation.events import event_path_rows
+from qrs.factor.evaluation.events import declared_event_frame, event_path_rows
 from qrs.factor.evaluation.statistics import FactorEvaluationResult, evaluate_factor
 from qrs.strategy.composition.factors import (
     combine_factor_instances,
@@ -289,6 +287,7 @@ def run_factor_research(
     sample_evaluation: Any | None = None,
     data_ref: DatasetRef | None = None,
     settings: Settings | None = None,
+    auxiliary_inputs: dict | None = None,
 ) -> StrategyFactorArtifacts:
     """计算实例、处理、组合、关系与评价工件，不启动交易引擎。"""
     from qrs.experiment.research.factor_parameters import (
@@ -298,28 +297,42 @@ def run_factor_research(
     )
 
     parsed = FactorEvaluationParameters.model_validate(parameters)
-    if parsed.pit_panel is not None:
-        from .pit_research import run_pit_research
+    from datetime import time
 
-        if settings is None:
-            raise ValueError("冻结PIT面板需要存储上下文")
-        return run_pit_research(parsed, settings, data_ref=data_ref)
-    context = FactorContext(market_timezone="America/New_York", available_time=time(16))
-    observations: list[pd.DataFrame] = []
-    processed: list[pd.DataFrame] = []
-    definitions: dict[str, Any] = {}
-    event_observations: list[pd.DataFrame] = []
-    references: list[dict[str, Any]] = []
+    from qrs.data.research.frames import panel_frames
+    from qrs.data.research.input import frame_contract, prepare_research_input
+    from qrs.factor.engine.processing import build_pit_exposures
+    from qrs.factor.engine.research import compute_research_factors
+
+    panel = None
+    if settings is not None and data_ref is not None:
+        panel = prepare_research_input(settings, data_ref, parsed.pit_panel)
+        frames = panel_frames(
+            panel,
+            require_asset_growth=any(
+                item.factor_id == "classic_asset_growth" for item in parsed.factors
+            ),
+        )
+    elif parsed.pit_panel is not None:
+        raise ValueError("冻结PIT面板需要完整行情与存储上下文")
+    contract = frame_contract(frames)
+    calendar_name = contract["calendar"] if contract else "XNYS"
+    timezone = contract["timezone"] if contract else "America/New_York"
+    context = FactorContext(
+        market_timezone=timezone,
+        available_time=time(16),
+        session_times=panel.decisions if panel else None,
+    )
+    raw_values, references = {}, []
     for instance in parsed.factors:
-        instance_frames = frames
         if instance.factor_id == "sec_asset_growth":
             from qrs.data.research.sec_read import align_asset_growth
             from qrs.factor.library.classic.sec_asset_growth import ParameterModel
 
             if settings is None:
-                raise ValueError("SEC 辅助输入需要冻结存储上下文")
+                raise ValueError("SEC辅助输入需要冻结存储上下文")
             financial = ParameterModel.model_validate(instance.parameters)
-            instance_frames = align_asset_growth(
+            frames = align_asset_growth(
                 settings, financial.sec_ref, frames, financial.max_age_days
             )
         if instance.values_ref is not None:
@@ -327,8 +340,8 @@ def run_factor_research(
             from qrs.io import detect_code_revision
 
             if settings is None or data_ref is None:
-                raise ValueError("共享原始值读取需要完整冻结行情与存储上下文")
-            raw = load_factor_values(
+                raise ValueError("共享原始值需要完整冻结输入")
+            raw_values[instance.factor_key] = load_factor_values(
                 settings,
                 instance.values_ref,
                 instance.factor_id,
@@ -338,6 +351,12 @@ def run_factor_research(
                     settings.backend_root, workspace=settings.workspace_root is not None
                 ),
                 instance.factor_key,
+                pit_panel=panel.request.model_dump(mode="json") if panel else None,
+                auxiliary_inputs=auxiliary_inputs,
+                instrument_ids={
+                    instrument_id_for_frame(frame, symbol)
+                    for symbol, frame in frames.items()
+                },
             )
             references.append(
                 {
@@ -345,36 +364,36 @@ def run_factor_research(
                     "reference": instance.values_ref.model_dump(mode="json"),
                 }
             )
-        elif isinstance(parsed.evaluation, ResearchEvaluationConfig):
-            raw = _compute_alpha_factor(
-                instance.factor_id,
-                instance_frames,
-                context,
-                instance.parameters,
-                factor_key=instance.factor_key,
-                data_ref=data_ref,
-            )
-        else:
-            raw = compute_factor(
-                instance.factor_id,
-                instance_frames,
-                context,
-                instance.parameters,
-                factor_key=instance.factor_key,
-            )
-        transformed = process_factor_values(raw, instance.processing)
-        observations.append(raw)
-        if get_factor(instance.factor_id).definition.primary_kind.value == "event":
-            event_observations.append(raw)
-        processed.append(transformed)
-        registration = get_factor(instance.factor_id)
-        definitions[instance.factor_key] = {
-            "definition": registration.definition.model_dump(mode="json"),
-            "parameters": instance.parameters,
-            "processing": instance.processing.model_dump(mode="json"),
-            "parameter_schema": registration.parameter_model.model_json_schema(),
-        }
+    observations, processed, definitions, execution = compute_research_factors(
+        parsed.factors,
+        frames,
+        context,
+        data_ref=data_ref,
+        calendar_name=calendar_name,
+        membership=panel.universe_mask if panel else None,
+        exposures=build_pit_exposures(panel) if panel else None,
+        raw_values=raw_values,
+    )
+    if panel is not None and not isinstance(
+        parsed.evaluation, ResearchEvaluationConfig
+    ):
+        from .pit_research import evaluate_pit_outputs
 
+        return evaluate_pit_outputs(
+            parsed,
+            panel,
+            frames,
+            observations,
+            processed,
+            definitions,
+            execution,
+            references,
+        )
+    event_observations = [
+        raw
+        for instance, raw in zip(parsed.factors, observations, strict=True)
+        if get_factor(instance.factor_id).definition.primary_kind.value == "event"
+    ]
     combinations_to_run = parsed.expanded_combinations()
     combination_values: list[pd.DataFrame] = []
     contribution_frames: list[pd.DataFrame] = []
@@ -447,17 +466,30 @@ def run_factor_research(
         [*observations, *processed, *combination_values], ignore_index=True
     )
     if isinstance(parsed.evaluation, ResearchEvaluationConfig):
-        return evaluate_strategy_outputs(
-            all_values,
-            frames,
-            parsed.evaluation,
-            sample_evaluation,
-            data_ref,
-            observations=observations,
-            contributions=contribution_frames,
-            definitions=definitions,
-            references=references,
-        )
+        metadata = {"execution": execution}
+        if panel is not None:
+            metadata.update(
+                pit_panel=panel.request.model_dump(mode="json"),
+                pit_lineage=panel.lineage(),
+                research_assumptions=panel.research_assumptions(),
+            )
+        try:
+            result = evaluate_strategy_outputs(
+                all_values,
+                frames,
+                parsed.evaluation,
+                sample_evaluation,
+                data_ref,
+                observations=observations,
+                contributions=contribution_frames,
+                definitions=definitions,
+                references=references,
+            )
+        except ResearchSampleError as error:
+            error.artifacts.metadata.update(metadata)
+            raise
+        result.metadata.update(metadata)
+        return result
     metrics, periods, quantiles = _evaluate_outputs(
         all_outputs, frames, parsed, sample_evaluation
     )
@@ -655,6 +687,8 @@ def evaluate_strategy_outputs(
     required = {"combinations"} if contributions else set()
     if any(item.kind == "feature_relations" for item in specification.analyses):
         required.add("relations")
+    if any(item.kind == "event_path" for item in specification.analyses):
+        required.add("events")
     artifact = StrategyFactorArtifacts(
         observations=pd.concat(observations, ignore_index=True)
         if observations
@@ -666,7 +700,7 @@ def evaluate_strategy_outputs(
         combinations=pd.concat(contributions, ignore_index=True)
         if contributions
         else pd.DataFrame(),
-        events=pd.DataFrame(),
+        events=declared_event_frame(evaluation.events),
         metrics={
             "schema_version": "3.0",
             "outputs": {},
@@ -683,8 +717,10 @@ def evaluate_strategy_outputs(
             "factor_keys": list(values["factor_key"].unique()),
             "output_keys": list(values["output_key"].unique()),
             "clock": {
-                "market_timezone": "America/New_York",
-                "calendar": "XNYS",
+                "market_timezone": (frame_contract(frames) or {}).get(
+                    "timezone", "America/New_York"
+                ),
+                "calendar": (frame_contract(frames) or {}).get("calendar", "XNYS"),
                 "decision_time": "逐交易日实际收盘，含提前收盘",
                 "availability_policy": data_ref.availability_policy
                 if data_ref
@@ -698,139 +734,3 @@ def evaluate_strategy_outputs(
     if evaluation.failures:
         raise ResearchSampleError("; ".join(evaluation.failures), artifact)
     return artifact
-
-
-def _compute_alpha_factor(
-    factor_id: str,
-    frames: dict[str, pd.DataFrame],
-    context: FactorContext,
-    parameters: dict[str, Any],
-    *,
-    factor_key: str | None = None,
-    data_ref: DatasetRef | None = None,
-) -> pd.DataFrame:
-    """在统一研究网格调用已验收公式；动量与波动率使用真实 Alpha 入口。"""
-    import exchange_calendars as xcals
-
-    from qrs.factor.evaluation.alphalens import alpha_series
-
-    parts = []
-    calendar = xcals.get_calendar("XNYS")
-    registration = get_factor(factor_id)
-    if registration.definition.update_rule == "recursive_history":
-        aligned = {}
-        for symbol, original in frames.items():
-            if not {"datetime", "available_at"} <= set(original):
-                raise ValueError("递归因子需要标准 Bar 时间及实际 available_at")
-            frame = original.copy()
-            frame["date"] = pd.to_datetime(frame["date"]).dt.date
-            start = data_ref.start if data_ref else min(frame["date"])
-            end = (
-                pd.Timestamp(data_ref.end_exclusive) - pd.Timedelta(days=1)
-                if data_ref
-                else max(frame["date"])
-            )
-            sessions = calendar.sessions_in_range(start, end)
-            dates = [item.date() for item in sessions]
-            aligned[symbol] = frame.set_index("date").reindex(dates).reset_index()
-        result = compute_factor(
-            factor_id, aligned, context, parameters, factor_key=factor_key
-        )
-        decision_times = {
-            value: calendar.session_close(pd.Timestamp(value))
-            for value in result["date"].unique()
-        }
-        result["decision_at"] = pd.to_datetime(
-            result["date"].map(decision_times), utc=True
-        )
-        warmup = registration.warmup(
-            registration.parameter_model.model_validate(parameters)
-        )
-        observation_index = result.groupby("instrument_id").cumcount()
-        missing = result["value"].isna() & (observation_index >= warmup)
-        result.loc[missing, "status"] = "input_missing"
-        late = result["available_at"] > result["decision_at"]
-        result.loc[late, "status"] = "not_yet_available"
-        result.loc[late, "value"] = None
-        validate_factor_frame(result)
-        return result
-    for symbol, original in frames.items():
-        frame = original.copy()
-        frame["date"] = pd.to_datetime(frame["date"]).dt.date
-        if not {"datetime", "available_at"} <= set(frame):
-            raise ValueError("新 Alpha 输入必须含标准 Bar 时间及实际 available_at")
-        start = data_ref.start if data_ref else min(frame["date"])
-        end = (
-            pd.Timestamp(data_ref.end_exclusive) - pd.Timedelta(days=1)
-            if data_ref
-            else max(frame["date"])
-        )
-        sessions = calendar.sessions_in_range(start, end)
-        dates = [item.date() for item in sessions]
-        closes = pd.Series([calendar.session_close(item) for item in sessions])
-        frame = frame.set_index("date").reindex(dates).reset_index()
-        identifier = instrument_id_for_frame(original, symbol)
-        if factor_id in {"price_momentum", "rolling_volatility"}:
-            prices = pd.to_numeric(frame["close"], errors="raise")
-            if (prices.dropna() <= 0).any():
-                raise ValueError("Alpha 输入含非正价格")
-            values = alpha_series(prices, factor_id, parameters)
-            part = build_factor_frame(
-                factor_id,
-                {identifier: pd.DataFrame({"date": dates, "value": values})},
-                context,
-                factor_key=factor_key,
-            )
-        else:
-            registration = get_factor(factor_id)
-            frame["instrument_id"] = identifier
-            part = registration.compute(
-                {symbol: frame},
-                registration.parameter_model.model_validate(parameters),
-                context,
-            ).reset_index(drop=True)
-            if factor_key is not None:
-                part["factor_key"] = factor_key
-                part["output_key"] = factor_key
-        available = pd.to_datetime(frame["available_at"], utc=True)
-        observed = pd.to_datetime(frame["datetime"], utc=True)
-        if (available < observed).any():
-            raise ValueError("Alpha 输入的 available_at 早于 observed_at")
-        if factor_id == "price_momentum":
-            offsets = [parameters["lookback"], parameters.get("skip_recent", 0)]
-        else:
-            registration = get_factor(factor_id)
-            warmup = registration.warmup(
-                registration.parameter_model.model_validate(parameters)
-            )
-            offsets = list(range(warmup + 1))
-        part["observed_at"] = (
-            pd.concat([observed.shift(offset) for offset in offsets], axis=1)
-            .max(axis=1)
-            .fillna(closes)
-        )
-        part["available_at"] = (
-            pd.concat([available.shift(offset) for offset in offsets], axis=1)
-            .max(axis=1)
-            .fillna(closes)
-        )
-        part["decision_at"] = closes
-        registration = get_factor(factor_id)
-        window = registration.warmup(
-            registration.parameter_model.model_validate(parameters)
-        )
-        missing = (
-            part["value"].isna() & part["status"].eq("warmup") & (part.index >= window)
-        )
-        part.loc[missing, "status"] = "input_missing"
-        late = part["available_at"] > part["decision_at"]
-        part.loc[late, "status"] = "not_yet_available"
-        part.loc[late, "value"] = None
-        if "observation_complete" in part:
-            complete = part["status"].isin(["valid", "confirmed_no_event"])
-            part["observation_complete"] = complete
-            part.loc[~complete, "event_id"] = None
-            part.loc[~complete, "event_revision"] = pd.NA
-        validate_factor_frame(part)
-        parts.append(part)
-    return pd.concat(parts, ignore_index=True)

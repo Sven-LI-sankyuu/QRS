@@ -85,9 +85,13 @@ export function FactorResearchResult(props: FactorResearchResultProps) {
 function preferred(rows: FactorScore[], defaults: FactorSelection): FactorScore | undefined {
   return [...rows].sort((left, right) => {
     const priority = (row: FactorScore) => [
-      row.method === 'cross_sectional' || row.method === 'event_path' ? 0 : 1,
+      row.method === defaults.method
+        ? 0
+        : row.method === 'cross_sectional' || row.method === 'event_path' ? 1 : 2,
       row.stage === defaults.stage ? 0 : row.stage === 'processed' ? 1 : 2,
-      row.segment === 'validation' ? 0 : row.segment === 'training' ? 1 : 2,
+      row.segment === defaults.segment
+        ? 0
+        : row.segment === 'validation' ? 1 : row.segment === 'training' ? 2 : 3,
       row.label_key === defaults.label_key ? 0 : 1,
     ]
     const a = priority(left)

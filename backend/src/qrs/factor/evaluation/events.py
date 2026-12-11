@@ -15,6 +15,46 @@ EVENT_INPUT_COLUMNS = [
 ]
 
 
+def declared_event_frame(records):
+    """无成熟事件时仍输出有完整结构的空表，保留零事件的真实含义。"""
+    if records:
+        return pd.DataFrame(records)
+    types = {
+        name: "string"
+        for name in [
+            "event_id",
+            "instrument_id",
+            "output_key",
+            "stage",
+            "label_key",
+            "segment",
+            "method",
+            "date",
+            "overlap_policy",
+        ]
+    }
+    types.update(
+        {
+            name: "int64"
+            for name in [
+                "event_revision",
+                "relative_period",
+                "horizon",
+                "trigger_count",
+                "observable_count",
+            ]
+        }
+    )
+    types.update(
+        {
+            name: "datetime64[ns, UTC]"
+            for name in ["event_at", "decision_at", "label_mature_at"]
+        }
+    )
+    types["path_return"] = "float64"
+    return pd.DataFrame({name: pd.Series(dtype=dtype) for name, dtype in types.items()})
+
+
 def normalize_event_records(records: pd.DataFrame) -> pd.DataFrame:
     """严格校验公告式事件身份和修订时序，并保留每个历史版本。"""
     missing = sorted(set(EVENT_INPUT_COLUMNS) - set(records.columns))
@@ -100,3 +140,77 @@ def event_path_rows(
                 }
             )
     return pd.DataFrame(rows)
+
+
+def declared_event_paths(observations, frames, label, calendar_dates):
+    """只为完整成熟窗口生成开盘或收盘路径，同时保留每次触发的不可评价原因。"""
+    if not {"event_id", "event_revision", "observation_complete"} <= set(observations):
+        raise ValueError("事件分析需要原生事件身份和完整观察状态")
+    triggered = observations.loc[
+        observations.event_id.notna()
+        & observations.value.notna()
+        & observations.observation_complete.fillna(False)
+    ]
+    sources = {}
+    for symbol, frame in frames.items():
+        identifier = (
+            str(frame.instrument_id.iloc[0]) if "instrument_id" in frame else symbol
+        )
+        source = frame.copy()
+        source["date"] = pd.to_datetime(source.date).dt.strftime("%Y-%m-%d")
+        sources[identifier] = source.set_index("date").reindex(calendar_dates)
+    cohorts = []
+    paths = []
+    for row in triggered.to_dict(orient="records"):
+        source = sources[row["instrument_id"]]
+        anchor = calendar_dates.index(row["date"])
+        start = anchor + label.entry_lag
+        window = source.iloc[start : start + label.horizon + 1]
+        record = {
+            **row,
+            "label_value": None,
+            "label_mature_at": pd.NaT,
+            "path_status": "label_not_mature",
+        }
+        if len(window) == label.horizon + 1:
+            prices = pd.to_numeric(window[label.exit_price], errors="raise")
+            entry = float(window[label.entry_price.removeprefix("next_")].iloc[0])
+            times = pd.to_datetime(window.available_at, utc=True)
+            if (
+                pd.notna(entry)
+                and entry > 0
+                and prices.notna().all()
+                and times.notna().all()
+                and prices.gt(0).all()
+            ):
+                record.update(
+                    label_value=float(prices.iloc[-1] / entry - 1),
+                    label_mature_at=times.max(),
+                    path_status="defined",
+                )
+                if pd.isna(row["label_entry_at"]) or pd.Timestamp(
+                    row["decision_at"]
+                ) >= pd.Timestamp(row["label_entry_at"]):
+                    record.update(
+                        label_value=None, path_status="decision_not_before_entry"
+                    )
+                else:
+                    for offset, price in enumerate(prices):
+                        paths.append(
+                            {
+                                "event_id": row["event_id"],
+                                "event_revision": int(row["event_revision"]),
+                                "instrument_id": row["instrument_id"],
+                                "event_at": row["available_at"],
+                                "relative_period": offset,
+                                "path_return": float(price / entry - 1),
+                                "label_mature_at": times.max(),
+                            }
+                        )
+            else:
+                record["path_status"] = "path_input_missing"
+        cohorts.append(record)
+    columns = [*observations.columns, "path_status"]
+    return pd.DataFrame(cohorts) if cohorts else pd.DataFrame(
+        columns=columns
+    ), pd.DataFrame(paths)

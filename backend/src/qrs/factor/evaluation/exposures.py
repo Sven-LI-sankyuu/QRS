@@ -5,19 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from qrs.data.assets.feeds import get_feed
+from qrs.data.research.frames import raw_prices
 from qrs.data.research.pit_panel import PITDataPanel
-
-
-def pit_raw_prices(panel: PITDataPanel) -> pd.DataFrame:
-    """按已冻结价格合同选原始OHLC字段，原始行情列显式映射为raw前缀。"""
-    prices = panel.prices
-    definition = get_feed(panel.request.price_feed.split("@")[0], panel.settings)
-    if definition.price_adjustment == "raw":
-        prices = prices.rename(
-            columns={name: f"raw_{name}" for name in ("open", "high", "low", "close")}
-        )
-    return prices
 
 
 def rolling_beta(
@@ -40,7 +29,7 @@ def build_pit_exposures(
     panel: PITDataPanel, beta_window: int = 60, *, size_proxy_column: str | None = None
 ) -> pd.DataFrame:
     """构建同日暴露；规模代理须显式指定，缺少规模输入保留可审计缺失。"""
-    prices = pit_raw_prices(panel)
+    prices = raw_prices(panel)
     result = pd.DataFrame(index=prices.index)
     if panel.request.industry_feed:
         industry = panel.industry

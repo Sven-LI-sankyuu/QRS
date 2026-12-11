@@ -53,6 +53,32 @@ function tone(value: number | null | undefined): 'positive' | 'negative' | undef
 
 /** 汇总查询先返回核心统计，图表的延迟不阻塞已知结果。 */
 export function FactorCoreMetrics({ score, plots }: { score: FactorScore; plots?: Plot | null }) {
+  if (score.method === 'event_path') {
+    const percent = (value: number | null | undefined) =>
+      formatPercent(value == null ? null : value * 100)
+    return (
+      <div data-testid="factor-core-metrics">
+        <MetricStrip
+          items={[
+            { label: '成熟事件数', value: formatNumber(score.event_count, 0) },
+            {
+              label: '平均事件收益',
+              value: percent(score.mean_forward_return),
+              tone: tone(score.mean_forward_return),
+            },
+            { label: '事件收益中位数', value: percent(score.median_forward_return) },
+            {
+              label: '相对无条件均值',
+              value: percent(score.mean_excess_return),
+              tone: tone(score.mean_excess_return),
+            },
+            { label: '正收益比例', value: percent(score.positive_return_fraction) },
+            { label: '有效覆盖率', value: percent(score.value_coverage) },
+          ]}
+        />
+      </div>
+    )
+  }
   return (
     <div data-testid="factor-core-metrics">
       <MetricStrip
@@ -281,6 +307,23 @@ export function FactorPredictionCharts({
     : series.at(-1)
   const scopedLoading = loading || (partial && windowDates.length > 0 && scoped.isPending)
   const displayedEvent = partial ? scoped.data?.event_summary : eventSummary
+  const eventTimeline = useMemo(
+    () => {
+      const timeline = displayedEvent?.timeline ?? []
+      let cursor = 0
+      let count = 0
+      const points = []
+      for (const date of windowDates) {
+        while (cursor < timeline.length && timeline[cursor].date <= date) {
+          count = timeline[cursor].cumulative_event_count
+          cursor += 1
+        }
+        points.push({ date, value: count })
+      }
+      return points
+    },
+    [displayedEvent?.timeline, windowDates],
+  )
   const chartLoading = (label: string, minHeight = 260) => (
     <div
       className="relative flex flex-1 items-center justify-center"
@@ -320,7 +363,47 @@ export function FactorPredictionCharts({
         />
         <QueryError error={scoped.error} />
       </div>
-      <MatrixRow
+      {event && (
+        <MatrixRow
+          label="event-frequency"
+          chart={
+            <>
+              <h3 className="mb-3 text-sm font-medium">累计成熟事件数</h3>
+              {scopedLoading ? chartLoading('获取事件分布中…') : displayedEvent?.timeline.length ? (
+                <TradingChart
+                  fillHeight
+                  minHeight={270}
+                  resolution="day"
+                  zeroLine
+                  series={[{
+                    name: '成熟事件数',
+                    color: '#2563eb',
+                    precision: 0,
+                    data: eventTimeline,
+                  }]}
+                />
+              ) : <EmptyState>当前范围内没有成熟事件。</EmptyState>}
+            </>
+          }
+          analysis={
+            <>
+              <h3 className="mb-3 text-sm font-medium">事件样本与覆盖</h3>
+              <DescriptionTable rows={[
+                ['触发次数', formatNumber(score.trigger_count, 0)],
+                ['成熟事件数', formatNumber(score.event_count, 0)],
+                ['平均事件收益', formatPercent(
+                  score.mean_forward_return == null ? null : score.mean_forward_return * 100,
+                )],
+                ['无条件平均收益', formatPercent(
+                  score.baseline_mean_return == null ? null : score.baseline_mean_return * 100,
+                )],
+                ['当前样本段', segmentLabels[score.segment] ?? score.segment],
+              ]} />
+            </>
+          }
+        />
+      )}
+      {!event && <MatrixRow
         label="correlation"
         chart={
           <>
@@ -454,7 +537,7 @@ export function FactorPredictionCharts({
             />
           </>
         }
-      />
+      />}
       <MatrixRow
         label={event ? 'event' : 'groups'}
         chart={

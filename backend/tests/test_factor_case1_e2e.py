@@ -12,9 +12,9 @@ from qrs.api.queries import QueryService
 from qrs.cli.app import app
 from qrs.cli.factor_research import CASE1_FACTORS, _parameters
 from qrs.config import get_settings
+from qrs.data.research.frames import panel_frames
 from qrs.data.research.pit_panel import PITDataPanel
 from qrs.experiment.definition.index import Registry
-from qrs.experiment.research.pit_research import panel_frames
 from qrs.factor.evaluation.statistics import _forward_returns
 from qrs.io import read_json
 

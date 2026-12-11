@@ -51,6 +51,8 @@ description: QRS 数据治理与接入合规规程（严格执行）：规范标
 ## 四、统一防泄漏读取与运维排查规程
 
 1. **研究读取唯一入口（`PITDataPanel`）**：新因子与策略统一使用 `data/research/pit_panel.py` 的 `PITPanelRequest` 与 `PITDataPanel`，所有输入必须是精确 `id@revision`（拒绝浮动 `latest`），全表受同一 `available_at <= decision_at` 屏障约束，并将 `panel.lineage()` 写入实验冻结清单。
+冻结输入由 `data/research/input.py` 与 `PITDataPanel` 共同校验；注册与执行使用同一入口。市场语义读取精确版本 `manifest.json["contract"]`，可编辑目录不覆盖历史。固定研究范围、当前选择回看和历史成员分别声明，成员掩码与观测完整性分别核对。收盘假设保留原发布时间与获取证据，合成输入的决策时刻上界明确标注，晚于决策的依赖不可参与计算；字段定义见 `docs/design/DataFeed.md`。
+
 2. **故障排查标准顺序**：
    - 第一步运行 `qrs data doctor --json`（离线秒级排查注册表索引、凭据配置状态、调度器心跳、启用源滞后、展示源 `symbol_freshness`、依赖图与未解决历史冲突）；需测上游连通性时显式加 `--online`。
    - 遇到 `HISTORICAL_REVISION_CONFLICT` 必须核对结构化新旧值差异并确认上游修订原因后，再显式传 `--accept-historical-revision` 发布带变更留痕的新版本，严禁静默覆盖历史。

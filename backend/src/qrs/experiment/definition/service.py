@@ -106,16 +106,30 @@ def register_experiment(
     ):
         experiment_input.execution.require_stock_units()
     pit_research = (
-        experiment_input.factor_research is not None
-        and experiment_input.mode is RunMode.RESEARCH
-        and experiment_input.factor_research.get("pit_panel") is not None
+        experiment_input.mode is RunMode.RESEARCH
+        and experiment_input.factor_research is not None
     )
     if pit_research:
+        from qrs.data.assets.contracts import DataSourceDefinition
+        from qrs.data.research.input import research_request
+        from qrs.data.research.pit_panel import PITPanelRequest
         from qrs.experiment.research.pit_research import validate_pit_experiment
 
+        raw_request = experiment_input.factor_research.get("pit_panel")
+        request = research_request(
+            experiment_input.data,
+            PITPanelRequest.model_validate(raw_request) if raw_request else None,
+        )
+        experiment_input.factor_research["pit_panel"] = request.model_dump(mode="json")
         panel = validate_pit_experiment(settings, experiment_input)
-        source = get_data_source("yahoo_finance").definition.model_copy(
-            update={"source_id": "data_feed", "frequencies": [panel.frequency]}
+        source = DataSourceDefinition(
+            source_id="data_feed",
+            name=panel.contract.feed_id,
+            description="经过审计的冻结研究输入",
+            markets=[panel.contract.topic],
+            frequencies=[panel.frequency],
+            data_kinds=[panel.contract.data_kind],
+            supports_incremental_update=False,
         )
     elif isinstance(experiment_input.data, CrossFrequencyDatasetRef):
         from qrs.data.research.mixed import (
@@ -199,7 +213,7 @@ def register_experiment(
         raise ValueError("参数空间包含重复的解析后方案")
     specifications = _research_specifications(experiment_input, variants)
     _validate_selection(experiment_input, specifications)
-    if any(
+    if not pit_research and any(
         item["evaluation"].get("schema_version") == "3.0" for item in specifications
     ):
         from qrs.data.assets.paths import resolve_dataset
@@ -288,6 +302,11 @@ def register_experiment(
                     experiment_input.data,
                     code_revision,
                     pit_panel=specification.get("pit_panel"),
+                    auxiliary_inputs=experiment_input.auxiliary_fred.model_dump(
+                        mode="json"
+                    )
+                    if experiment_input.auxiliary_fred
+                    else None,
                 )
     snapshot = None if code_revision.startswith("git:") else "source_ref.json"
     contract = ExperimentContract(

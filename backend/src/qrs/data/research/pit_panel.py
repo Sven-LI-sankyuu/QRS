@@ -8,15 +8,16 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from qrs.config import Settings
 from qrs.data.assets.feed_index import feed_version
-from qrs.data.assets.feeds import get_feed
+from qrs.data.research.input import frozen_feed_contract
 from qrs.data.universe.pit import (
     MASSIVE_REVISION_LIMIT,
     delisting_events,
@@ -31,7 +32,16 @@ class PITPanelRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     price_feed: str
-    universe: str
+    universe: str | None = None
+    symbols: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description="显式固定研究标的，与历史成员版本互斥；不代表历史成员时点已核验。",
+    )
+    availability_policy: Literal["reported_at", "session_close"] = Field(
+        default="reported_at",
+        description="reported_at保留记录的可用时间，session_close显式假设完整日线收盘可用并保留原始时间。",
+    )
     start: str
     end_exclusive: str
     financial_feed: str | None = None
@@ -46,6 +56,14 @@ class PITPanelRequest(BaseModel):
         """拒绝浮动 latest、空区间以及无时区决策。"""
         if self.start >= self.end_exclusive:
             raise ValueError("PIT 请求日期区间无效")
+        if (self.universe is None) == (self.symbols is None):
+            raise ValueError("PIT请求须在历史成员版本和显式固定标的范围中选择一个")
+        if self.symbols is not None and (
+            not self.symbols
+            or len(set(self.symbols)) != len(self.symbols)
+            or any(not x.strip() for x in self.symbols)
+        ):
+            raise ValueError("固定研究范围须为非空、无重复的标的身份")
         for name in (
             "price_feed",
             "universe",
@@ -83,10 +101,16 @@ class PITDataPanel:
 
         self.settings, self.request = settings, request
         self.registry = DataIndex(settings)
-        uid, revision = request.universe.split("@")
-        self.universe = load_universe(settings, uid, revision)
-        self.symbols = sorted(self.universe.members.symbol.unique())
-        definition = get_feed(request.price_feed.split("@")[0], settings)
+        self.universe = None
+        if request.universe is not None:
+            uid, revision = request.universe.split("@")
+            self.universe = load_universe(settings, uid, revision)
+            self.symbols = sorted(self.universe.members.symbol.unique())
+        else:
+            self.symbols = sorted(request.symbols)
+        definition, _ = frozen_feed_contract(settings, request.price_feed)
+        self.contract = definition
+        self._contracts = {request.price_feed: definition}
         if definition.frequency not in {"1d", "10m"}:
             raise ValueError("PIT面板当前支持日频与10分钟完整bar")
         self.frequency = definition.frequency
@@ -147,6 +171,12 @@ class PITDataPanel:
             raise ValueError("请求区间没有决策时可知的有效成员")
         self._cache[("universe_mask",)] = mask[self.symbols]
 
+    def _contract(self, ref):
+        """一次验证每个版本，运行内复用不可变语义。"""
+        if ref not in self._contracts:
+            self._contracts[ref] = frozen_feed_contract(self.settings, ref)[0]
+        return self._contracts[ref]
+
     def _load(self, ref: str, *, observations=False):
         """复用统一分区读取，辅助事实保留请求起点以前的完整可知历史。"""
         from qrs.data.assets.feed_read import read_feed_frame
@@ -187,7 +217,12 @@ class PITDataPanel:
     def _daily_prices(self, ref):
         """行情日期按其合同交易所时区解析，避免 UTC 午夜导致跨日。"""
         frame = self._load(ref)
-        definition = get_feed(ref.split("@")[0], self.settings)
+        definition = self._contract(ref)
+        if (
+            definition.calendar != self.contract.calendar
+            or definition.frequency != self.frequency
+        ):
+            raise ValueError("行情与基准须使用同一日历和频率；混合日历尚未实现")
         frame["date"] = (
             pd.to_datetime(frame.timestamp, utc=True)
             .dt.tz_convert(definition.timezone)
@@ -197,6 +232,26 @@ class PITDataPanel:
             if definition.frequency != "10m" or "bar_end" not in frame:
                 raise ValueError("日内面板要求同频完整bar_end，禁止隐式频率转换")
             frame["date"] = pd.to_datetime(frame.bar_end, utc=True)
+        if self.request.availability_policy == "session_close":
+            if definition.frequency != "1d":
+                raise ValueError("收盘可用假设只适用于完整日线")
+            calendar = xcals.get_calendar(
+                definition.calendar, start=frame.date.min(), end=frame.date.max()
+            )
+            frame["source_available_at"] = frame.available_at
+            frame["available_at"] = pd.to_datetime(
+                frame.date.map(lambda day: calendar.session_close(day)), utc=True
+            )
+            # reported_at表达真实发布时间，获取时间继续留在原列，不能冒充历史发布时间。
+            if "reported_at" in frame:
+                reported = pd.to_datetime(frame.reported_at, utc=True)
+                frame["available_at"] = pd.concat(
+                    [frame.available_at, reported], axis=1
+                ).max(axis=1)
+        if definition.price_adjustment == "none":
+            for field in ("open", "high", "low", "close"):
+                frame["raw_" + field] = frame[field]
+            frame["adjclose"] = frame.close
         clocks = frame.date.map(self.decisions)
         selected = frame.loc[
             clocks.notna()
@@ -275,7 +330,7 @@ class PITDataPanel:
         cache_key = ("fundamentals", tuple(concepts))
         if cache_key in self._cache:
             return self._cache[cache_key].copy()
-        if get_feed(feed_id, self.settings).provider != "sec":
+        if self._contract(ref).provider != "sec":
             return self._standard_fundamentals(frame, concepts, row)
         event_times = frame.available_at.copy()
         if "reported_at" in frame:
@@ -288,10 +343,7 @@ class PITDataPanel:
         output = []
         for day, decision in self.decisions.items():
             event = np.searchsorted(event_times, decision.value, side="right")
-            if (
-                get_feed(feed_id, self.settings).provider != "sec"
-                and event == previous_event
-            ):
+            if self._contract(ref).provider != "sec" and event == previous_event:
                 if previous_wide is not None:
                     wide = previous_wide.copy()
                     wide["date"] = day
@@ -312,7 +364,7 @@ class PITDataPanel:
                 known = known.loc[
                     pd.to_datetime(known.reported_at, utc=True).le(decision)
                 ]
-            if get_feed(feed_id, self.settings).provider == "sec":
+            if self._contract(ref).provider == "sec":
                 known = known.drop(columns=["symbol"], errors="ignore").merge(
                     self._sec_issuers(ref, decision), on="cik", validate="many_to_many"
                 )
@@ -417,14 +469,13 @@ class PITDataPanel:
         ref = self.request.industry_feed
         if ref is None:
             raise ValueError("请求未声明 industry_feed")
-        feed_id = ref.split("@")[0]
         frame = self._load(ref, observations=True)
-        if get_feed(feed_id, self.settings).provider != "sec":
+        if self._contract(ref).provider != "sec":
             return self._standard_industry(frame)
         output = []
         for day, decision in self.decisions.items():
             local_frame = frame
-            if get_feed(feed_id, self.settings).provider == "sec":
+            if self._contract(ref).provider == "sec":
                 mappings = self._sec_issuers(ref, decision)
                 local_frame = frame.drop(columns=["symbol"], errors="ignore").merge(
                     mappings, on="cik", validate="many_to_many"
@@ -546,19 +597,29 @@ class PITDataPanel:
         """成员生效区间与真实决策可知时刻共同约束可交易掩码。"""
         key = ("universe_mask",)
         if key not in self._cache:
-            self._cache[key] = membership_mask(
-                self.universe,
-                list(self.decisions),
-                self.symbols,
-                decision_at=self.decisions,
-                bar_timestamps=self.frequency == "10m",
-                timezone=self.timezone,
+            self._cache[key] = (
+                pd.DataFrame(
+                    True,
+                    index=pd.Index(self.decisions, name="date"),
+                    columns=self.symbols,
+                )
+                if self.universe is None
+                else membership_mask(
+                    self.universe,
+                    list(self.decisions),
+                    self.symbols,
+                    decision_at=self.decisions,
+                    bar_timestamps=self.frequency == "10m",
+                    timezone=self.timezone,
+                )
             )
         return self._cache[key].copy()
 
     @property
     def delisting_returns(self):
         """退市日补偿事件，未知收益保持空值。"""
+        if self.universe is None:
+            return pd.DataFrame(columns=["symbol", "delisted_at", "delisting_return"])
         return delisting_events(
             self.universe, self.request.start, self.request.end_exclusive
         )
@@ -582,13 +643,21 @@ class PITDataPanel:
     def research_assumptions(self) -> dict:
         """报告可知时间与供应商修订证据边界，不把日期快照声明为旧修订原件。"""
         result = {
+            "fixed_symbols": self.request.symbols,
             "universe_availability_mode": self.universe.manifest.get(
                 "availability_mode", "effective_date_assumed"
-            ),
+            )
+            if self.universe is not None
+            else "explicit_fixed_research_scope",
             "universe_revision_provenance": self.universe.manifest.get(
                 "revision_provenance", {}
+            )
+            if self.universe is not None
+            else {},
+            "price_availability": self.request.availability_policy,
+            "combined_available_at": (
+                "decision_at; conservative upper bound, not source publication time"
             ),
-            "price_availability": "recorded_available_at_from_frozen_feed",
         }
         if (
             self.request.security_master_feed

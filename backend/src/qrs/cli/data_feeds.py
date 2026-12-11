@@ -73,8 +73,9 @@ def register_commands(app: typer.Typer) -> None:
         dataset: str | None = None,
         revision: str | None = None,
         accept_historical_revision: bool = False,
+        eligibility: str | None = None,
     ) -> None:
-        """合并明确 Parquet 批次与完整口径，或一个已审计的精确来源版本。"""
+        """合并完整口径批次；自有批次可显式声明研究资格，原来源资格不得覆盖。"""
         from qrs.data.assets.feed_index import classify_dataset
         from qrs.data.assets.feed_merge import merge_feed
         from qrs.data.assets.paths import resolve_dataset
@@ -93,9 +94,14 @@ def register_commands(app: typer.Typer) -> None:
                 pd.read_parquet(batch),
                 read_json(contract),
                 accept_historical_revision=accept_historical_revision,
+                eligibility=eligibility or "exploration",
                 registry=registry,
             )
         else:
+            if eligibility is not None:
+                raise typer.BadParameter(
+                    "来源合并沿用原资格，--eligibility 仅适用于自有批次"
+                )
             if not all((source, dataset, revision)) or contract is not None:
                 raise typer.BadParameter(
                     "来源合并必须完整指定 --source、--dataset、--revision"
