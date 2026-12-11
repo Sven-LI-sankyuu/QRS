@@ -181,10 +181,10 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
   )
   return (
     <DocsModeContext.Provider value={mode}>
-      {mode === 'static' && <StaticSiteHeader />}
+      {mode === 'static' && <StaticSiteHeader active="docs" wide />}
       <main
         className={mode === 'static'
-          ? 'mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-6 lg:p-8'
+          ? 'mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 md:py-8 lg:px-10'
           : 'flex min-w-0 flex-col gap-6'}
       >
         {mode === 'workspace' ? (
@@ -198,8 +198,8 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
             actions={mobileNavigation}
           />
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4 text-sm">
-            <span className="text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3 text-sm xl:hidden">
+            <span className="text-xs text-muted-foreground">
               {chapter?.volume ?? '序章'} · {chapter?.title ?? '章节不存在'}
             </span>
             {mobileNavigation}
@@ -214,6 +214,11 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
             {document.isPending && <p role="status">正在加载章节…</p>}
             {document.data !== undefined && (
               <>
+                {mode === 'static' && (
+                  <div className="mb-3 hidden font-mono text-xs tracking-wide text-muted-foreground xl:block">
+                    {chapter?.volume ?? '序章'}
+                  </div>
+                )}
                 <article key={slug} aria-label={chapter?.title}>
                   <MarkdownDoc source={document.data} />
                 </article>

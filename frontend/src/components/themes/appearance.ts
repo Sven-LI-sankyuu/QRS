@@ -6,8 +6,11 @@ type ThemeState = { resolvedTheme: Appearance; setTheme: (theme: Appearance) => 
 
 export const ThemeContext = createContext<ThemeState | undefined>(undefined)
 
-/** 先更新根节点，使图表渲染时读取到本次主题的实际颜色。 */
+/** 先更新根节点，使图表渲染时读取到本次主题的实际颜色；缺少主题名时默认启用 vercel 令牌。 */
 function applyAppearance(theme: Appearance) {
+  if (!document.documentElement.dataset.theme) {
+    document.documentElement.dataset.theme = 'vercel'
+  }
   document.documentElement.classList.toggle('dark', theme === 'dark')
   document.documentElement.style.colorScheme = theme
 }
