@@ -218,14 +218,24 @@ class AlpacaHttp:
         secret: str,
         timeout: float,
         max_attempts: int,
+        *,
+        session: requests.Session | None = None,
     ) -> None:
-        """建立认证会话；凭据只进入请求 Header。"""
+        """建立认证会话，可显式传入有界下载会话；凭据只进入请求 Header。"""
         self.settings = settings
         self.timeout = timeout
         self.max_attempts = max_attempts
-        from .transport_policy import build_http_session
+        from .transport_policy import ProviderSession, build_http_session
 
-        self.session = build_http_session("alpaca", settings)
+        if session is not None and (
+            not isinstance(session, ProviderSession)
+            or session.provider_id != "alpaca"
+            or session.settings != settings
+        ):
+            raise ValueError("Alpaca 注入会话必须属于同一工作区的 alpaca 供应商传输")
+        self.session = (
+            session if session is not None else build_http_session("alpaca", settings)
+        )
         self.session.headers.update(
             {
                 "APCA-API-KEY-ID": api_key,
@@ -239,6 +249,15 @@ class AlpacaHttp:
 
     def get_json(self, url: str, params: dict[str, Any]) -> Any:
         """获取任意 JSON；仅对网络、限流和服务端暂时错误重试。"""
+        target = urlsplit(url)
+        if (
+            target.scheme != "https"
+            or target.hostname != "data.alpaca.markets"
+            or target.port not in {None, 443}
+            or target.username
+            or target.password
+        ):
+            raise ValueError("Alpaca 行情凭据只允许发送至官方 HTTPS 行情域名")
         for attempt in range(self.max_attempts):
             wait_for_slot(self.settings, "alpaca", 0.31)
             try:

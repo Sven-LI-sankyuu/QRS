@@ -112,6 +112,8 @@ Yahoo 日线默认使用工作区已授权的域名受限代理会话，优先�
 
 普通调度任务直接使用当前 Python 解释器，仅显式设置 `QRS_DOWNLOAD_LAUNCHER` 时增加外部启动包装器。Codex 下载操作仍遵守工作区既有直连包装器约定。Yahoo 已获授权的代理会话继续核验域名、期限和累计字节额度，其他供应商不继承 Yahoo 的授权。诊断只显示传输模式和凭据是否配置，禁止输出代理密码或 API 密钥。
 
+`AlpacaHttp` 可由调用方显式注入 `AuthorizedDownloadSession`，按该供应商白名单和独立下载授权共同限制域名、期限与累计字节；来源凭据仍只进入请求头，关闭客户端同时释放该会话。缺省构造继续采用供应商声明的传输策略，显式授权只作用于本次下载，调用方保存请求分页和授权计量凭证。
+
 `DataFeedDefinition.depends_on` 声明调度上游，排除在 `contract()` 摘要之外，既有数据身份不变。启动时验证有向无环图；上游审计版本尚未覆盖同一目标时，下游记为 `waiting_dependency`，不产生失败运行。下一轮心跳在上游发布后自动放行。等待状态与截止时刻持久化于 `data_dependency_waits`，默认两小时后形成一次真实失败与统一告警；重启不清零期限。原始 Alpaca 日线依赖同日 Massive 证券主档。
 
 发布边界统一日期为 `YYYY-MM-DD` 字符串、时间为 UTC 纳秒、价格与成交量为 float64。无时区时刻和带时分秒的日期明确失败。研究源仍执行单供应商、完整合同、历史冲突拦截和不可变原子版本。
@@ -132,11 +134,17 @@ Yahoo 连续期货保留原始响应和时间戳，只在当日已公布结算�
 
 Massive 主档构建将来源真实 `available_at` 传入成员表，带明确退市终点的聚合区间使用相关非活跃记录的最晚可知时刻，完整区间在该时刻前保持不可知。清单及 `revision_provenance.vendor_revision_limit` 声明 `daily_state_snapshots; revision_vintage_not_exposed_by_endpoint`，并声明 `historical_revision_reconstruction=false`、退市收益未知。[官方 All Tickers 接口](https://massive.com/docs/rest/stocks/tickers/all-tickers) 的 `date` 与 `active` 描述历史日期状态，接口未提供选择“当时发布版本”的修订批次参数；据此，本适配器只声明按日状态读取能力，保留上游事后更正无法还原的限制。
 
-`data/research/pit_panel.py` 的 `PITPanelRequest` 为各输入指定精确 `feed_id@revision` 和 `universe_id@revision`，拒绝浮动 latest。`PITDataPanel` 复用 `feed_read`、`sec_read` 和 `sec_industry`，只接受 research 资格输入，不另写 Parquet 扫描器或财务解析器。所有视图共同执行 available_at 不晚于当日 decision_at；日频默认取交易所实际收盘后一秒，10分钟默认取完整bar结束时刻，也可显式指定单日时刻或完整逐bar字典，无时区值与跨日期错配拒绝。
+`data/research/pit_panel.py` 的 `PITPanelRequest` 为各输入指定精确 `feed_id@revision` 和 `universe_id@revision`，拒绝浮动 latest。`data/research/input.py` 为注册和执行共用入口，核对主引用与面板中的重复声明，冲突拒绝；无辅助源时冻结显式固定标的最小请求。`PITDataPanel` 复用 `feed_read`、`sec_read` 和 `sec_industry`，只接受 research 资格输入，不另写 Parquet 扫描器或财务解析器。市场语义只读取精确版本 `manifest.json["contract"]`，核对不可变摘要，缺少合同的极早期版本须显式迁移；当前可编辑源定义不覆盖历史版本。品种交易映射不决定研究日历、频率或价格口径。所有视图共同执行 available_at 不晚于当日 decision_at；日频默认取交易所实际收盘后一秒，10分钟默认取完整bar结束时刻，也可显式指定单日时刻或完整逐bar字典，无时区值与跨日期错配拒绝。
 
 接口包括 prices、fundamentals(concepts)、industry、universe_mask、delisting_returns，以及可选的 security_master、macro 和 benchmark。行情及事实使用 `(date, symbol)` 索引，财报按披露时间选择当时最新已知期间版本；reported_at 同样受决策屏障限制。证券主档、行业与宏观修订执行向后选择，未来披露不回填历史。SEC 原始发行人关系必须经历史核验，当前样本映射不足时明确失败。可用时刻晚于历史决策的已下载行情保持不可知，不将下载时间倒填为历史发布时间。`lineage()` 返回所有父级精确身份，供实验冻结直接引用。
 
 `research_assumptions()` 返回成员可知时间模式、修订来源与行情时间口径，因子筛选和消融将其写入运行审计的 `input_assumptions`。真实切片集成测试只读本机已审计来源，核对三只股票、三十至六十交易日、真实 CIK 身份与父级摘要；缺少来源时明确跳过。若现有行情只证明较晚获取时间、SEC 身份仍为 `current_sample`，测试核验历史不可见与身份拒绝，并保留未知退市收益；此结果只证明边界执行正确，不宣称已获得可用于历史研究的完整事实。
+
+固定范围用 `symbols`，历史成员用 `universe`，两者互斥。`survivorship_bias=fixed_scope` 表示明确固定研究选择，`current_constituents` 表示今天选出的标的回看，`point_in_time` 要求历史成员版本；原冻结字段保持原含义。成员掩码只表示是否属于范围，观测完整性与交易资格分别核对，全真固定掩码不证明历史完整或退市收益已知。
+
+研究视图保留原观察、发布及获取字段。`session_close` 只对完整日线显式采用收盘可用假设，实际有效时间不早于交易所收盘及已知 `reported_at`；原 `available_at` 留在 `source_available_at`。合成行情／财务视图以 `decision_at` 记录各依赖的保守可用上界，并标记其含义；该上界不冒充真实发布时间。晚于决策的事实无法进入视图，决策时间与可用时间分列。`none` 价格按原始 OHLC 解释，`total_return` 按明确复权列解释，不以供应商品牌或 topic 决定价格语义；当前研究要求单一交易日历。
+
+自有 Parquet 批次经完整合同与日历审计后，可通过 `qrs data merge FEED --batch FILE --contract FILE --eligibility research` 显式发布研究用途；省略该选项保持 exploration。合并已登记的来源版本继续沿用原资格，禁止用该选项覆盖来源审计。
 
 ### 日内完整网格与来源公式字段
 

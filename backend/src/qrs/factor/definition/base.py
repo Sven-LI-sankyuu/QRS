@@ -116,6 +116,7 @@ class FactorContext:
 
     market_timezone: str
     available_time: time
+    session_times: dict | None = None
 
     def __post_init__(self) -> None:
         """在计算前验证市场时区名称。"""
@@ -153,6 +154,12 @@ def scheduled_bar_times(values: pd.Series, context: FactorContext):
     parsed = pd.to_datetime(values, errors="raise", cache=False)
     if parsed.dt.tz is not None:
         return parsed.dt.tz_convert("UTC")
+    if context.session_times is not None:
+        clocks = {str(key): stamp for key, stamp in context.session_times.items()}
+        result = parsed.dt.strftime("%Y-%m-%d").map(clocks)
+        if result.isna().any():
+            raise ValueError("因子日期超出冻结决策网格")
+        return pd.to_datetime(result, utc=True)
     return pd.to_datetime(
         [
             datetime.combine(

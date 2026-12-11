@@ -9,23 +9,23 @@ from __future__ import annotations
 import pandas as pd
 
 from qrs.data.assets.contracts import DatasetRef, DataSourceDefinition
-from qrs.data.assets.feed_index import feed_version
 from qrs.data.assets.feed_read import read_feed_frame
-from qrs.data.assets.feeds import get_feed
 from qrs.data.assets.index import DataIndex
 from qrs.data.instruments import standardize_us_equity_daily, us_equity_mapping
 
 
 def feed_source_definition(settings, reference: DatasetRef):
-    """按冻结版本提供研究兼容范围，保持供应商能力目录的既有身份。"""
+    """按精确数据版本提供能力标签，交易适配器另行核对执行能力。"""
+    from qrs.data.research.input import frozen_feed_contract
+
     identity = reference.feed_id or reference.dataset_id
     validate_feed_reference(settings, reference)
-    feed = get_feed(identity, settings)
+    feed, _ = frozen_feed_contract(settings, f"{identity}@{reference.revision}")
     return DataSourceDefinition(
         source_id="data_feed",
         name=feed.name,
-        description=f"{feed.provider} 已发布并通过研究资格核验的日线版本",
-        markets=["us_equity"],
+        description="已发布并通过研究资格核验的冻结版本",
+        markets=[feed.topic],
         frequencies=[feed.frequency],
         data_kinds=[feed.data_kind],
         supports_incremental_update=False,
@@ -34,39 +34,23 @@ def feed_source_definition(settings, reference: DatasetRef):
 
 
 def validate_feed_reference(settings, reference: DatasetRef) -> dict:
-    """验证精确标准源身份、原来源资格及合同区间，禁止资格自动升级。"""
-    registry = DataIndex(settings)
-    identity = reference.feed_id or reference.dataset_id
-    definition = get_feed(identity, settings)
-    row = feed_version(registry, identity, reference.revision)
-    if row["audit_state"] != "passed" or row["eligibility"] != "research":
-        raise ValueError("标准源该版本尚未开放正式研究读取")
+    """只核对数据声明与冻结事实，不根据交易品种映射推导市场规则。"""
+    from qrs.data.research.input import frozen_feed_contract
+
+    feed, manifest = frozen_feed_contract(
+        settings, f"{reference.feed_id or reference.dataset_id}@{reference.revision}"
+    )
     if (
-        definition.data_kind,
-        definition.frequency,
-        definition.calendar,
-        definition.timezone,
-        definition.currency,
-        definition.price_adjustment,
-    ) != (
-        "equity_bars",
-        "1d",
-        "XNYS",
-        "America/New_York",
-        "USD",
-        reference.price_adjustment,
+        feed.frequency != reference.frequency
+        or feed.price_adjustment != reference.price_adjustment
     ):
-        raise ValueError("该标准源的数据类型尚未接入美股日线研究合同")
+        raise ValueError("标准源频率或价格口径与冻结声明冲突")
     if (
-        reference.start.isoformat() < row["start"]
-        or reference.end_exclusive.isoformat() > row["end_exclusive"]
+        str(reference.start) < manifest["start"]
+        or str(reference.end_exclusive) > manifest["end_exclusive"]
     ):
         raise ValueError("实验区间超出标准源版本覆盖")
-    from pathlib import Path
-
-    from qrs.io import read_json
-
-    return read_json(Path(row["path"]) / "manifest.json")
+    return manifest
 
 
 def load_feed_frames(settings, reference: DatasetRef) -> dict[str, pd.DataFrame]:
@@ -82,6 +66,19 @@ def load_feed_frames(settings, reference: DatasetRef) -> dict[str, pd.DataFrame]
         start=str(reference.start),
         end_exclusive=str(reference.end_exclusive),
     )
+    from qrs.data.research.input import frozen_feed_contract
+
+    contract, _ = frozen_feed_contract(settings, f"{identity}@{reference.revision}")
+    if (
+        contract.calendar,
+        contract.timezone,
+        contract.currency,
+        contract.price_adjustment,
+        reference.instrument_mapping_revision,
+    ) != ("XNYS", "America/New_York", "USD", "total_return", "us-equity-smart-v1"):
+        raise ValueError(
+            "当前交易Bar适配器仅实现美股总回报日线；纯因子研究使用统一研究输入"
+        )
     result = {}
     for symbol in reference.symbols:
         selected = frame.loc[frame.symbol.eq(symbol)].copy()

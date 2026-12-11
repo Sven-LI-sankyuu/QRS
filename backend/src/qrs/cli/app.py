@@ -1017,6 +1017,15 @@ def experiment_register_batch(
     _print({"group": group, "tags": tag, "experiment_ids": created})
 
 
+@experiment_app.command("remove")
+def experiment_remove(experiment_ids: list[str]) -> None:
+    """归档指定实验原件并从活动目录删除，运行中任务明确拒绝。"""
+    from qrs.experiment.artifacts.removal import remove_experiments
+
+    settings, registry, _ = _services()
+    _print(remove_experiments(settings, registry, experiment_ids))
+
+
 @experiment_app.command("list")
 def experiment_list(mode: str | None = None) -> None:
     """列出 Experiment 及派生状态。"""

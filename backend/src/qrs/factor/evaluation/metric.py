@@ -24,7 +24,7 @@ class ResearchMetric(StrictModel):
     reason: str | None = None
     sample_count: int = Field(ge=0)
     sample_total: int = Field(ge=0)
-    sample_unit: Literal["periods", "asset_time_cells"]
+    sample_unit: Literal["periods", "asset_time_cells", "events"]
     statistics_scope: str = "完整冻结样本"
 
     @model_validator(mode="after")

@@ -17,7 +17,7 @@ export const researchMetricSchema = z.object({
   reason: z.string().nullable(),
   sample_count: z.number().int().nonnegative(),
   sample_total: z.number().int().nonnegative(),
-  sample_unit: z.enum(['periods', 'asset_time_cells']),
+  sample_unit: z.enum(['periods', 'asset_time_cells', 'events']),
   statistics_scope: z.string(),
 })
 
@@ -692,6 +692,7 @@ const factorEventSummarySchema = z.object({
   observable_count: z.number(),
   overlap_policy: z.string(),
   statistics_scope: z.string(),
+  timeline: z.array(z.object({ date: z.string(), event_count: z.number(), cumulative_event_count: z.number() })).default([]),
   path: z.array(
     z.object({
       relative_period: z.number(),
@@ -748,6 +749,13 @@ export const factorRunViewSchema = z.object({
         value_coverage: z.number().nullable(),
         period_count: z.number().nullable(),
         period_total: z.number().nullable(),
+        event_count: z.number().nullable().optional(),
+        trigger_count: z.number().nullable().optional(),
+        mean_forward_return: z.number().nullable().optional(),
+        median_forward_return: z.number().nullable().optional(),
+        mean_excess_return: z.number().nullable().optional(),
+        positive_return_fraction: z.number().nullable().optional(),
+        baseline_mean_return: z.number().nullable().optional(),
         reasons: z.record(z.string(), z.string()),
       }),
     )

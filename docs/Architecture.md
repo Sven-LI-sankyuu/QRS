@@ -8,7 +8,7 @@
 
 ## 系统上下文
 
-系统采用 Monorepo（单一代码仓库）管理后端、前端、策略与文档。CLI 是研究与交易控制入口，Web 主要负责浏览，FastAPI 提供查询及已有冷态回测的受限恢复接口。VN.py、MT5 和 QRS 回放发布标准回测事实，查询按运行身份读取，纯研究直接执行策略声明的计算与评价。
+系统采用 Monorepo（单一代码仓库）管理后端、前端、策略与文档。CLI 是研究与交易控制入口，Web 主要负责浏览，FastAPI 提供查询及已有冷态回测的受限恢复接口。VN.py、MT5 和 QRS 回放发布标准回测事实，查询按运行身份读取，纯因子研究直接执行冻结因子实例与评价；策略可另行声明自身研究输出。
 
 引擎选型以 VN.py 为主：交易策略默认复用其回测与实盘引擎，QRS 装配工作区、冻结发布、账户控制及事实适配，同一部署只启用一套策略驱动与发送链。MT5 原生程序可直接连接自身测试器和终端，Python 的 MT5 桥接与原生部署控制分别声明能力。离线对照回放位于测试夹具。纯因子研究独立选择计算后端。
 
@@ -120,7 +120,7 @@ Run 的参数属于 `resolved_config.strategy.parameters`。新注册实验只�
 | `experiment/backtest/engines`、`experiment/artifacts` | VN.py 执行原生回测，MT5 接收测试器原件；选定引擎产生唯一撮合事实，标准包在入库前核对成交、费用和日终权益；旧通用回放只保留测试夹具 |
 | `deployment/definition`、`releases`、`runtime`、`controls`、`observation` | 部署登记与业务期间、冻结发布、账户会话、下单授权、已发布事实和健康状态 |
 | `brokers` | 券商账户、委托、风险控制及协议适配；本地模拟账户可由实验或持续部署使用 |
-| `data` | `instruments` 与 `universe` 负责标的和交易日历，`sources` 与 `transport` 负责来源及传输，`assets`、`quality`、`pipelines` 与 `research` 分别负责版本、资格、更新和时点读取 |
+| `data` | `research/input.py` 与时点面板准备统一研究输入，`instruments` 与 `universe` 负责标的和交易日历，`sources` 与 `transport` 负责来源及传输，`assets`、`quality`、`pipelines` 与 `research` 分别负责版本、资格、更新和时点读取 |
 | `storage`、`analytics` | 源码与插件快照、事务锁和共享数据库连接；收益、回撤、成本等公共计算 |
 | 各领域的 `query`、`api`、`cli` | 各领域读取事实并组织投影，HTTP 和命令行装配查询、校验访问范围并返回结果 |
 | `notifications`、`ops` | 报告投递及回执；服务进程的启停、监督和故障记录 |

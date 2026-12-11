@@ -10,7 +10,6 @@ from qrs.io import read_json
 
 from .feed_index import feed_version
 from .feed_merge import feed_root, read_partition
-from .feeds import get_feed
 
 
 def read_feed_frame(
@@ -25,7 +24,11 @@ def read_feed_frame(
 ) -> pd.DataFrame:
     """只读已冻结身份，所有请求标的和日期必须落在该版本的实际覆盖内。"""
     row = feed_version(registry, feed_id, revision)
-    definition = get_feed(feed_id, registry.settings)
+    from qrs.data.research.input import frozen_feed_contract
+
+    definition, _ = frozen_feed_contract(
+        registry.settings, f"{feed_id}@{revision}", require_research=False
+    )
     if not symbols or start >= end_exclusive:
         raise ValueError("标准源读取必须指定非空证券和有效半开日期区间")
     if row["audit_state"] != "passed":

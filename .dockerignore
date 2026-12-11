@@ -166,7 +166,9 @@
 !backend/src/qrs/data/query/data_operations.py
 !backend/src/qrs/data/query/market_watch.py
 !backend/src/qrs/data/research/feed_research.py
+!backend/src/qrs/data/research/frames.py
 !backend/src/qrs/data/research/fred_state.py
+!backend/src/qrs/data/research/input.py
 !backend/src/qrs/data/research/mixed.py
 !backend/src/qrs/data/research/pit_panel.py
 !backend/src/qrs/data/research/sec_read.py
@@ -270,6 +272,7 @@
 !backend/src/qrs/experiment/artifacts/maintenance.py
 !backend/src/qrs/experiment/artifacts/model_artifacts.py
 !backend/src/qrs/experiment/artifacts/publication.py
+!backend/src/qrs/experiment/artifacts/removal.py
 !backend/src/qrs/experiment/artifacts/result_facts.py
 !backend/src/qrs/experiment/artifacts/tables.py
 !backend/src/qrs/experiment/artifacts/validate_bundle.py
@@ -324,6 +327,7 @@
 !backend/src/qrs/factor/engine/numerical.py
 !backend/src/qrs/factor/engine/processing.py
 !backend/src/qrs/factor/engine/qlib.py
+!backend/src/qrs/factor/engine/research.py
 !backend/src/qrs/factor/engine/syntax.py
 !backend/src/qrs/factor/engine/worldquant_syntax.py
 !backend/src/qrs/factor/evaluation/ablation.py
@@ -461,6 +465,8 @@
 !examples/custom_factor_plugin/src/qrs_example_factor/__init__.py
 !examples/custom_strategy_plugin/pyproject.toml
 !examples/custom_strategy_plugin/src/qrs_example_strategy/__init__.py
+!examples/factor_research/README.md
+!examples/factor_research/run.py
 !frontend/.npmrc
 !frontend/.prettierrc.json
 !frontend/components.json

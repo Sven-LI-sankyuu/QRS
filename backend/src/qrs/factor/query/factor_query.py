@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.dataset as pads
 
@@ -280,9 +281,11 @@ class FactorQuery(RunTableReader):
                     ]
             if not candidates:
                 raise ValueError("所选输出、阶段、标签、分段和方法没有共同声明的结果")
-            if instrument_id is not None and instrument_id not in {
-                "us_equity:" + symbol for symbol in summary["data"]["symbols"]
-            }:
+            if instrument_id is not None and instrument_id not in set(
+                pd.read_parquet(
+                    run_path / "factors.parquet", columns=["instrument_id"]
+                ).instrument_id
+            ):
                 raise ValueError("资产不属于冻结范围")
             if (
                 output_key is not None
@@ -333,6 +336,7 @@ class FactorQuery(RunTableReader):
                         record["code_revision"],
                         pit_panel=record["research_specification"].get("pit_panel"),
                         experiment=run_path.parent.parent,
+                        auxiliary_inputs=record.get("auxiliary_fred"),
                     )
                     directory = resolve_dataset(
                         self.settings,
@@ -356,8 +360,11 @@ class FactorQuery(RunTableReader):
             filters.extend(
                 [
                     pads.field("instrument_id").isin(
-                        config["symbols"]
-                        + ["us_equity:" + symbol for symbol in config["symbols"]]
+                        pd.read_parquet(
+                            run_path / "factors.parquet", columns=["instrument_id"]
+                        )
+                        .instrument_id.unique()
+                        .tolist()
                     ),
                     pads.field("date")
                     >= self._arrow_time_scalar(
@@ -523,6 +530,7 @@ class FactorQuery(RunTableReader):
         event_ids: set[str] = set()
         trigger_grid: set[tuple[str, str]] = set()
         path_totals: dict[int, tuple[float, int]] = {}
+        timeline: dict[str, set[str]] = {}
         observable_count = 0
         overlap_policy = "—"
         for batch in scanner.to_batches():
@@ -530,6 +538,8 @@ class FactorQuery(RunTableReader):
             for row in frame.itertuples(index=False):
                 event_id = str(row.event_id)
                 event_ids.add(event_id)
+                day = str(row.event_at)[:10]
+                timeline.setdefault(day, set()).add(event_id)
                 trigger_grid.add((str(row.instrument_id), str(row.event_at)))
                 period = int(row.relative_period)
                 total, count = path_totals.get(period, (0.0, 0))
@@ -537,8 +547,20 @@ class FactorQuery(RunTableReader):
                 observable_count = max(observable_count, int(row.observable_count))
                 if overlap_policy == "—":
                     overlap_policy = str(row.overlap_policy)
+        timeline_rows = []
+        cumulative = 0
+        for day, events in sorted(timeline.items()):
+            cumulative += len(events)
+            timeline_rows.append(
+                {
+                    "date": day,
+                    "event_count": len(events),
+                    "cumulative_event_count": cumulative,
+                }
+            )
         return {
             "event_count": len(event_ids),
+            "timeline": timeline_rows,
             "trigger_grid_count": len(trigger_grid),
             "observable_count": observable_count,
             "overlap_policy": overlap_policy,

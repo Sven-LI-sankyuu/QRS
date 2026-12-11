@@ -185,6 +185,7 @@ class FactorEventSummary(QueryModel):
     overlap_policy: str
     statistics_scope: str = "完整冻结样本"
     path: list[FactorEventPathPoint] = Field(default_factory=list)
+    timeline: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class FactorRunView(QueryModel):

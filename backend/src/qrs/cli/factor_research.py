@@ -173,6 +173,7 @@ def _execute(parameters, settings, json_output):
             "feed_id": feed_id,
             "revision": revision,
             "frequency": panel.frequency,
+            "price_adjustment": panel.contract.price_adjustment,
             "symbols": panel.symbols,
             "start": parameters.pit_panel.start,
             "end_exclusive": parameters.pit_panel.end_exclusive,

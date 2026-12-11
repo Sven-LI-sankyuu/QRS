@@ -21,7 +21,7 @@ def _processed_stages() -> list[Stage]:
 
 
 class ReturnLabel(StrictModel):
-    """冻结未来收益的同类价格起止、交易期跨度及成熟规则。"""
+    """冻结未来收益的入场与退出价格、交易期跨度及成熟规则。"""
 
     label_key: str = Field(
         pattern=r"^[a-z][a-z0-9_]{0,63}$",
@@ -35,7 +35,7 @@ class ReturnLabel(StrictModel):
         default="next_close", description="标签起点使用下一可交易期开盘价或收盘价。"
     )
     exit_price: Literal["close", "open"] = Field(
-        default="close", description="标签终点价格类型，须与起点同为开盘或收盘。"
+        default="close", description="标签终点价格类型，可独立选择开盘或收盘。"
     )
     entry_lag: int = Field(
         default=1, ge=1, le=20, description="从决策日到标签起点的交易日间隔，至少为1。"
@@ -47,9 +47,9 @@ class ReturnLabel(StrictModel):
             "未来收益标签跨度，单位为交易日；标签必须成熟后才参与训练或评价。"
         ),
     )
-    price_adjustment: Literal["total_return"] = Field(
+    price_adjustment: Literal["total_return", "none"] = Field(
         default="total_return",
-        description="标签价格复权口径，当前使用包含分红的总回报复权。",
+        description="标签价格口径：total_return为总回报复权，none为显式未复权价格指数。",
     )
     maturity_rule: Literal["latest_dependency_available_at"] = Field(
         default="latest_dependency_available_at",
@@ -58,13 +58,6 @@ class ReturnLabel(StrictModel):
     unit: Literal["decimal_return"] = Field(
         default="decimal_return", description="输出数值的单位；收益标签使用小数收益率。"
     )
-
-    @model_validator(mode="after")
-    def validate_prices(self) -> ReturnLabel:
-        """仅开放已实现的同类开盘或收盘价格起止。"""
-        if self.entry_price.removeprefix("next_") != self.exit_price:
-            raise ValueError("收益标签近期仅支持同类开盘或收盘价格起止")
-        return self
 
 
 class CrossSectionalAnalysis(StrictModel):
@@ -191,8 +184,33 @@ class StaticComparisonAnalysis(StrictModel):
     )
 
 
+class EventPathAnalysis(StrictModel):
+    """声明完整事件发生后的具名收益路径，不生成横截面排序。"""
+
+    kind: Literal["event_path"] = Field(description="单次事件触发后的收益路径评价。")
+    output_keys: list[str] = Field(min_length=1, description="参与事件研究的输出身份。")
+    stages: list[Stage] = Field(
+        default_factory=lambda: ["raw"], description="评价阶段，保留原生事件身份。"
+    )
+    label_keys: list[str] = Field(
+        min_length=1, description="下一交易期入场的具名收益标签。"
+    )
+    overlap_policy: Literal["keep_each_event"] = Field(
+        default="keep_each_event",
+        description="保留每次触发，重叠窗口不视为独立账户收益。",
+    )
+    min_events: int = Field(
+        default=1,
+        ge=0,
+        description="每个样本段所需的最少成熟事件数，0允许明确报告无事件。",
+    )
+
+
 type Analysis = Annotated[
-    CrossSectionalAnalysis | FeatureRelationsAnalysis | StaticComparisonAnalysis,
+    CrossSectionalAnalysis
+    | FeatureRelationsAnalysis
+    | StaticComparisonAnalysis
+    | EventPathAnalysis,
     Field(discriminator="kind"),
 ]
 

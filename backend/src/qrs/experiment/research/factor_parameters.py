@@ -9,8 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from qrs.data.research.pit_panel import PITPanelRequest
 from qrs.experiment.artifacts.factor_values import FactorValuesRef
-from qrs.factor.definition.registry import validate_factor_parameters
+from qrs.factor.definition.registry import get_factor, validate_factor_parameters
 from qrs.factor.definition.specifications import (
+    EventPathAnalysis,
     ResearchEvaluationConfig,
     StaticComparisonAnalysis,
 )
@@ -242,7 +243,7 @@ class FactorResearchOutputs(BaseModel):
         description=("是否输出组合研究工件，须与是否配置 combinations 保持一致。"),
     )
     events: bool = Field(
-        default=False, description="是否额外执行事件研究，当前新评价合同尚未接通。"
+        default=False, description="是否输出事件路径，3.0合同由显式event_path分析推导。"
     )
 
 
@@ -292,15 +293,14 @@ class FactorEvaluationParameters(BaseModel):
     def validate_identities(self) -> FactorEvaluationParameters:
         """拒绝实例、组合输出和组件引用冲突。"""
         factor_keys = [item.factor_key for item in self.factors]
-        if self.pit_panel is not None:
-            if not isinstance(self.evaluation, FactorEvaluationConfig):
-                raise ValueError("PIT深度研究须显式使用FactorEvaluationConfig")
-            if self.combinations or any(self.outputs.model_dump().values()):
-                raise ValueError(
-                    "PIT深度研究接收因子原始值与独立增量消融，组合输出须单独冻结"
-                )
-        elif self.ablation_baseline_keys:
+        if self.ablation_baseline_keys and self.pit_panel is None:
             raise ValueError("增量消融需要冻结pit_panel")
+        if (
+            self.pit_panel is not None
+            and isinstance(self.evaluation, FactorEvaluationConfig)
+            and self.combinations
+        ):
+            raise ValueError("2.0深度研究的组合须独立冻结；3.0支持共同处理后的组合")
         if len(set(self.ablation_baseline_keys)) != len(
             self.ablation_baseline_keys
         ) or set(self.ablation_baseline_keys) - set(factor_keys):
@@ -330,9 +330,24 @@ class FactorEvaluationParameters(BaseModel):
         if isinstance(self.evaluation, ResearchEvaluationConfig):
             if any(isinstance(item, RollingCombinationConfig) for item in expanded):
                 raise ValueError("新评价合同近期仅支持静态组合，滚动组合使用旧合同")
-            if self.outputs.events:
-                raise ValueError("新评价合同尚未支持事件路径，已有事件使用旧合同")
+            has_events = any(
+                isinstance(item, EventPathAnalysis) for item in self.evaluation.analyses
+            )
+            if self.outputs.events and not has_events:
+                raise ValueError("事件输出需要显式声明event_path分析")
+            self.outputs.events = has_events
             for analysis in self.evaluation.analyses:
+                if isinstance(analysis, EventPathAnalysis):
+                    instances = {item.factor_key: item for item in self.factors}
+                    if any(
+                        key not in instances
+                        or get_factor(
+                            instances[key].factor_id
+                        ).definition.primary_kind.value
+                        != "event"
+                        for key in analysis.output_keys
+                    ):
+                        raise ValueError("事件分析只接收已登记的事件型因子输出")
                 unknown_outputs = set(analysis.output_keys) - set(all_keys)
                 if unknown_outputs:
                     raise ValueError(f"分析引用未知输出: {sorted(unknown_outputs)}")

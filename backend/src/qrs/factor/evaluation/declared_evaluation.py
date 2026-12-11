@@ -15,9 +15,11 @@ import numpy as np
 import pandas as pd
 
 from qrs.data.assets.contracts import DatasetRef
+from qrs.data.research.input import frame_contract, research_calendar
 from qrs.experiment.definition.contracts import EvaluationConfig
 from qrs.factor.definition.specifications import (
     CrossSectionalAnalysis,
+    EventPathAnalysis,
     FeatureRelationsAnalysis,
     ResearchEvaluationConfig,
     ReturnLabel,
@@ -39,6 +41,7 @@ class DeclaredEvaluationResult:
     quality: list[dict[str, Any]] = field(default_factory=list)
     exclusions: list[dict[str, Any]] = field(default_factory=list)
     quality_series: list[dict[str, Any]] = field(default_factory=list)
+    events: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _grid(frames: dict[str, pd.DataFrame], data: DatasetRef | None) -> pd.DataFrame:
@@ -50,7 +53,9 @@ def _grid(frames: dict[str, pd.DataFrame], data: DatasetRef | None) -> pd.DataFr
         if data is not None
         else pd.Timestamp(dates.max())
     )
-    calendar = xcals.get_calendar("XNYS")
+    calendar = research_calendar(
+        (frame_contract(frames) or {}).get("calendar", "XNYS"), start=start, end=end
+    )
     sessions = calendar.sessions_in_range(start, end)
     identifiers = [
         str(frame["instrument_id"].iloc[0]) if "instrument_id" in frame else symbol
@@ -65,10 +70,16 @@ def _grid(frames: dict[str, pd.DataFrame], data: DatasetRef | None) -> pd.DataFr
 
 
 def _labels(
-    frames: dict[str, pd.DataFrame], grid: pd.DataFrame, label: ReturnLabel
+    frames: dict[str, pd.DataFrame],
+    grid: pd.DataFrame,
+    label: ReturnLabel,
+    calendar_name: str = "XNYS",
 ) -> pd.DataFrame:
     """按交易网格定位价格，标签成熟时刻覆盖起止实际依赖。"""
     parts: list[pd.DataFrame] = []
+    calendar = xcals.get_calendar(
+        calendar_name, start=grid.date.min(), end=grid.date.max()
+    )
     column = label.exit_price
     for symbol, frame in frames.items():
         identifier = (
@@ -93,7 +104,11 @@ def _labels(
         prices = pd.to_numeric(source[column], errors="raise")
         if (prices.dropna() <= 0).any() or np.isinf(prices).any():
             raise ValueError(f"标签输入 {symbol} 含非法价格")
-        entry = prices.shift(-label.entry_lag)
+        entry = pd.to_numeric(
+            source[label.entry_price.removeprefix("next_")], errors="raise"
+        ).shift(-label.entry_lag)
+        if (entry.dropna() <= 0).any() or np.isinf(entry).any():
+            raise ValueError("收益标签入场价格非法")
         exit_offset = label.entry_lag + label.horizon
         exit_prices = prices.shift(-exit_offset)
         dependencies = pd.concat(
@@ -107,9 +122,9 @@ def _labels(
                 "label_value": (exit_prices / entry - 1).to_numpy(),
                 "label_mature_at": mature.to_numpy(),
                 "label_entry_at": [
-                    xcals.get_calendar("XNYS").session_open(day)
+                    calendar.session_open(day)
                     if label.entry_price == "next_open"
-                    else xcals.get_calendar("XNYS").session_close(day)
+                    else calendar.session_close(day)
                     for day in source.index
                 ],
             }
@@ -445,9 +460,38 @@ def evaluate_declared(
                 sample_unit="asset_time_cells",
             )
     labels = {item.label_key: item for item in specification.labels}
-    label_frames = {key: _labels(frames, grid, item) for key, item in labels.items()}
+    if data is not None and any(
+        item.price_adjustment != data.price_adjustment for item in labels.values()
+    ):
+        raise ValueError("收益标签与主行情价格口径不一致")
+    label_frames = {
+        key: _labels(
+            frames, grid, item, (frame_contract(frames) or {}).get("calendar", "XNYS")
+        )
+        for key, item in labels.items()
+    }
     for analysis in specification.analyses:
-        if isinstance(analysis, CrossSectionalAnalysis):
+        if isinstance(analysis, EventPathAnalysis):
+            for output in analysis.output_keys:
+                for stage in analysis.stages:
+                    for key in analysis.label_keys:
+                        merged = outputs[(output, stage)].merge(
+                            label_frames[key],
+                            on=["date", "instrument_id"],
+                            validate="one_to_one",
+                        )
+                        _event_predict(
+                            result,
+                            merged,
+                            frames,
+                            grid,
+                            output,
+                            stage,
+                            labels[key],
+                            analysis,
+                            evaluation,
+                        )
+        elif isinstance(analysis, CrossSectionalAnalysis):
             for output in analysis.output_keys:
                 for stage in analysis.stages:
                     for key in analysis.label_keys:
@@ -489,6 +533,107 @@ def evaluate_declared(
                 result, outputs, label_frames, labels, analysis, evaluation
             )
     return result
+
+
+def _event_predict(
+    result, merged, frames, grid, output, stage, label, analysis, evaluation
+):
+    """分别统计触发、完整成熟标签和无条件基线，不把重叠事件视为账户收益。"""
+    from qrs.factor.evaluation.events import declared_event_paths
+
+    cohort, paths = declared_event_paths(
+        merged, frames, label, sorted(grid.date.unique())
+    )
+    cohort["segment"] = _segments(cohort, evaluation)
+    baseline = merged.copy()
+    baseline["segment"] = _segments(baseline, evaluation)
+    observable = baseline.value.notna()
+    result.exclusions.append(
+        {
+            "output_key": output,
+            "stage": stage,
+            "label_key": label.label_key,
+            "boundary_excluded_events": int(
+                cohort.segment.eq("excluded_boundary").sum()
+            ),
+            "unavailable_event_labels": int(cohort.path_status.ne("defined").sum()),
+        }
+    )
+    for segment in baseline.loc[
+        baseline.segment.ne("excluded_boundary"), "segment"
+    ].unique():
+        events = cohort.loc[cohort.segment.eq(segment)]
+        valid = events.loc[
+            events.path_status.eq("defined") & events.label_value.notna()
+        ]
+        population = baseline.loc[baseline.segment.eq(segment) & observable].dropna(
+            subset=["label_value", "label_mature_at"]
+        )
+        total, count = len(events), len(valid)
+        if count < analysis.min_events:
+            result.failures.append(
+                f"{output}/{stage}/{label.label_key}/{segment}成熟事件{count}少于{analysis.min_events}"
+            )
+        mean = float(valid.label_value.mean()) if count else None
+        baseline_mean = (
+            float(population.label_value.mean()) if len(population) else None
+        )
+        values = {
+            "trigger_count": (float(total), "count"),
+            "event_count": (float(count), "count"),
+            "mean_forward_return": (mean, "decimal_return"),
+            "median_forward_return": (
+                float(valid.label_value.median()) if count else None,
+                "decimal_return",
+            ),
+            "positive_return_fraction": (
+                float(valid.label_value.gt(0).mean()) if count else None,
+                "ratio",
+            ),
+            "baseline_mean_return": (baseline_mean, "decimal_return"),
+            "mean_excess_return": (
+                mean - baseline_mean
+                if mean is not None and baseline_mean is not None
+                else None,
+                "decimal_return",
+            ),
+        }
+        for metric, (value, unit) in values.items():
+            _metric(
+                result,
+                output_key=output,
+                stage=stage,
+                label_key=label.label_key,
+                segment=segment,
+                method="event_path",
+                metric=metric,
+                value=value,
+                unit=unit,
+                status="defined" if value is not None else "undefined",
+                reason=None if value is not None else "no_mature_events",
+                sample_count=count,
+                sample_total=total,
+                sample_unit="events",
+            )
+        if not paths.empty and count:
+            selected = paths.loc[paths.event_id.isin(valid.event_id)].copy()
+            selected["output_key"] = output
+            selected["stage"] = stage
+            selected["label_key"] = label.label_key
+            selected["segment"] = segment
+            selected["method"] = "event_path"
+            selected["horizon"] = label.horizon
+            selected["trigger_count"] = total
+            selected["observable_count"] = int(
+                (baseline.segment.eq(segment) & observable).sum()
+            )
+            selected["overlap_policy"] = analysis.overlap_policy
+            selected = selected.merge(
+                valid[["event_id", "date", "decision_at"]],
+                on="event_id",
+                validate="many_to_one",
+            )
+            result.events.extend(selected.to_dict(orient="records"))
 
 
 def _relations(

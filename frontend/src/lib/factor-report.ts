@@ -63,8 +63,17 @@ export function factorOptions(context: FactorContext) {
 }
 
 export function factorName(report: DeclaredFactorReport, output: string): string {
-  const definition = report.definitions[output]?.definition as { name?: string } | undefined
-  return definition?.name ?? output
+  const definition = report.definitions[output]?.definition as
+    | { name?: string; factor_id?: string }
+    | undefined
+  const duplicates = definition?.factor_id
+    ? Object.values(report.definitions).filter((item) =>
+        (item.definition as { factor_id?: string } | undefined)?.factor_id === definition.factor_id,
+      ).length
+    : 0
+  return definition?.name
+    ? `${definition.name}${duplicates > 1 ? ` · ${output}` : ''}`
+    : output
 }
 
 export const segmentLabels: Record<string, string> = {

@@ -136,6 +136,8 @@ pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
 
 详细参数以 `qrs --help` 与各子命令帮助为准；完整安装、可选扩展（`ibkr` / `data` / `research` / `ml` / `gpu`）与验收步骤见 [安装与验证指南](docs/GettingStarted.md)。
 
+公开因子输入与数值复用示例：`python examples/factor_research/run.py --workspace /absolute/empty/workspace`，需要已安装 QRS 及研究依赖；全过程使用合成数据并通过正式 CLI 登记、运行和发布。
+
 </details>
 
 ## 进一步了解

@@ -103,7 +103,7 @@ class BenchmarkRef(StrictModel):
     dataset_id: str
     revision: str
     symbol: str
-    instrument_mapping_revision: Literal["us-equity-smart-v1"] = "us-equity-smart-v1"
+    instrument_mapping_revision: str | None = "us-equity-smart-v1"
 
 
 class DatasetRef(StrictModel):
@@ -117,14 +117,14 @@ class DatasetRef(StrictModel):
     start: date
     end_exclusive: date
     frequency: Literal["1d", "10m"] = "1d"
-    instrument_mapping_revision: Literal["us-equity-smart-v1"] = "us-equity-smart-v1"
-    price_adjustment: Literal["total_return"] = "total_return"
+    instrument_mapping_revision: str | None = "us-equity-smart-v1"
+    price_adjustment: Literal["total_return", "none", "raw", "split"] = "total_return"
     availability_policy: Literal["reported_at", "session_close"] = "reported_at"
     benchmark: BenchmarkRef | None = None
     universe_revision: str | None = None
-    survivorship_bias: Literal["point_in_time", "current_constituents"] = (
-        "current_constituents"
-    )
+    survivorship_bias: Literal[
+        "point_in_time", "current_constituents", "fixed_scope"
+    ] = "current_constituents"
 
     @model_validator(mode="before")
     @classmethod
@@ -170,9 +170,9 @@ class CrossFrequencyDatasetRef(StrictModel):
     quality_requirement: Literal["research_ready", "exploration_ready"] = (
         "research_ready"
     )
-    survivorship_bias: Literal["point_in_time", "current_constituents"] = (
-        "point_in_time"
-    )
+    survivorship_bias: Literal[
+        "point_in_time", "current_constituents", "fixed_scope"
+    ] = "point_in_time"
     symbols: list[str] = Field(
         default_factory=list,
         max_length=0,

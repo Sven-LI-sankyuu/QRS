@@ -148,6 +148,13 @@ def factor_scoreboard(summary: dict[str, Any]) -> list[dict[str, Any]]:
             "ic_win_rate": "direction_consistency_ic",
             "top_minus_bottom_return": "top_minus_bottom_return",
             "value_coverage": "value_coverage",
+            "event_count": "event_count",
+            "trigger_count": "trigger_count",
+            "mean_forward_return": "mean_forward_return",
+            "median_forward_return": "median_forward_return",
+            "mean_excess_return": "mean_excess_return",
+            "positive_return_fraction": "positive_return_fraction",
+            "baseline_mean_return": "baseline_mean_return",
         }.items():
             metric = metrics.get(source)
             row[name] = metric["value"] if metric else None

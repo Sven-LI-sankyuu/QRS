@@ -30,7 +30,10 @@ function scoreCell(row: FactorScore | undefined, key: keyof FactorScore, percent
     >
       {percent
         ? formatPercent(typeof value === 'number' ? value * 100 : null)
-        : formatNumber(typeof value === 'number' ? value : null, key === 'period_count' ? 0 : 4)}
+        : formatNumber(
+            typeof value === 'number' ? value : null,
+            ['period_count', 'event_count', 'trigger_count'].includes(key) ? 0 : 4,
+          )}
     </span>
   )
 }
@@ -64,6 +67,19 @@ export function FactorScoreboard({
       ['value_coverage', '有效覆盖率', true],
       ['period_count', '有效期数'],
     ]
+    if (selection.method === 'event_path') {
+      metrics.splice(
+        0,
+        metrics.length,
+        ['event_count', '成熟事件数'],
+        ['trigger_count', '触发次数'],
+        ['mean_forward_return', '平均事件收益', true],
+        ['median_forward_return', '事件收益中位数', true],
+        ['mean_excess_return', '相对无条件均值', true],
+        ['positive_return_fraction', '正收益比例', true],
+        ['value_coverage', '有效覆盖率', true],
+      )
+    }
     return (
       <div className="border" aria-label="样本段对照">
         <Table>
@@ -97,9 +113,7 @@ export function FactorScoreboard({
       </div>
     )
   }
-  const segment = relevant.some((row) => row.segment === 'validation')
-    ? 'validation'
-    : selection.segment
+  const segment = selection.segment
   const data = report.output_keys.flatMap((output) => {
     const available = relevant.filter((row) => row.output_key === output && row.segment === segment)
     const row =
@@ -189,6 +203,17 @@ export function FactorScoreboard({
       cell: ({ row }) => stageLabels[row.original.stage],
     })
   }
+  if (selection.method === 'event_path') {
+    columns.splice(
+      1,
+      columns.length - 1,
+      metricColumn('event_count', '成熟事件数'),
+      metricColumn('mean_forward_return', '平均事件收益', true),
+      metricColumn('mean_excess_return', '相对无条件均值', true),
+      metricColumn('positive_return_fraction', '正收益比例', true),
+      metricColumn('value_coverage', '有效覆盖率', true),
+    )
+  }
   return (
     <div aria-label="因子横向成绩单">
       <div className="[&_tbody_tr[data-state=selected]]:bg-primary/10 [&_tbody_tr[data-state=selected]]:font-medium">
@@ -196,7 +221,7 @@ export function FactorScoreboard({
           data={data}
           columns={columns}
           getRowId={(row) => row.output_key}
-          initialSorting={[{ id: 'strength', desc: true }]}
+          initialSorting={selection.method === 'event_path' ? [] : [{ id: 'strength', desc: true }]}
           onRowClick={(row) => onSelect(row.output_key)}
           rowSelection={{ [selection.output_key]: true }}
           canSelectRow={() => false}

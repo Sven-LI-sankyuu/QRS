@@ -128,9 +128,8 @@ def publish_factor_values(
             "code_revision": resolved["code_revision"],
             "factor_source_sha256": factor_source,
             "data": metrics.get("factor_data", resolved["data"]),
-            "pit_panel": resolved["research_specification"].get("pit_panel")
-            if resolved["research_specification"] is not None
-            else None,
+            "pit_panel": metrics.get("pit_panel"),
+            "auxiliary_inputs": resolved.get("auxiliary_fred"),
             "formula": definitions[output_key],
             "files": [
                 {
@@ -162,6 +161,7 @@ def validate_factor_values_reference(
     *,
     pit_panel: dict | None = None,
     experiment: Path | None = None,
+    auxiliary_inputs: dict | None = None,
 ) -> dict[str, Any]:
     """核对实际计算版本；历史查询显式绑定消费实验的冻结源码。"""
     directory = resolve_dataset(
@@ -196,27 +196,13 @@ def validate_factor_values_reference(
         raise ValueError("派生因子值的因子源码、资源或依赖版本与实验不一致")
     if manifest.get("pit_panel") != pit_panel:
         raise ValueError("派生因子值的PIT辅助来源、频率或决策网格不一致")
+    if manifest.get("auxiliary_inputs") != auxiliary_inputs:
+        raise ValueError("派生因子值的独立辅助输入不一致")
     source = DatasetRef.model_validate(manifest["data"]).model_dump(mode="json")
     actual = data.model_dump(mode="json")
-    fields = [
-        "source_id",
-        "dataset_id",
-        "revision",
-        "frequency",
-        "instrument_mapping_revision",
-        "price_adjustment",
-        "availability_policy",
-        "universe_revision",
-        "survivorship_bias",
-    ]
-    if any(source[key] != actual[key] for key in fields):
-        raise ValueError("派生因子值依赖的行情或资产池口径不一致")
-    if (
-        not set(data.symbols) <= set(source["symbols"])
-        or actual["start"] < source["start"]
-        or actual["end_exclusive"] > source["end_exclusive"]
-    ):
-        raise ValueError("派生因子值未覆盖所请求的资产或区间")
+    mismatches = [key for key in actual if source.get(key) != actual[key]]
+    if mismatches:
+        raise ValueError("派生因子值的计算输入不一致：" + ", ".join(mismatches))
     if (directory / "values.parquet").stat().st_size != manifest["files"][0]["bytes"]:
         raise ValueError("派生因子值文件大小与发布证据不一致")
     if sha256_file(directory / "values.parquet") != manifest["files"][0]["sha256"]:
@@ -234,6 +220,8 @@ def load_factor_values(
     factor_key: str,
     *,
     pit_panel: dict | None = None,
+    instrument_ids: set[str] | None = None,
+    auxiliary_inputs: dict | None = None,
 ) -> pd.DataFrame:
     """读取绑定的 raw 表并映射实验实例身份，保持来源表原样。"""
     from qrs.data.assets.factor_frame import validate_factor_frame
@@ -246,6 +234,7 @@ def load_factor_values(
         data,
         code_revision,
         pit_panel=pit_panel,
+        auxiliary_inputs=auxiliary_inputs,
     )
     directory = resolve_dataset(
         settings, reference.source_id, reference.dataset_id, reference.revision
@@ -257,8 +246,24 @@ def load_factor_values(
     selected = (dates >= pd.Timestamp(data.start, tz=zone)) & (
         dates < pd.Timestamp(data.end_exclusive, tz=zone)
     )
-    identifiers = set(data.symbols) | {"us_equity:" + symbol for symbol in data.symbols}
-    values = values.loc[selected & values["instrument_id"].isin(identifiers)].copy()
+    if instrument_ids is None:
+        from qrs.data.research.frames import panel_frames
+        from qrs.data.research.input import prepare_research_input
+        from qrs.data.research.pit_panel import PITPanelRequest
+        from qrs.factor.definition.base import instrument_id_for_frame
+
+        panel = prepare_research_input(
+            settings,
+            data,
+            PITPanelRequest.model_validate(pit_panel) if pit_panel else None,
+        )
+        instrument_ids = {
+            instrument_id_for_frame(frame, symbol)
+            for symbol, frame in panel_frames(panel).items()
+        }
+    values = values.loc[selected & values["instrument_id"].isin(instrument_ids)].copy()
+    if values.empty or set(values.instrument_id) != instrument_ids:
+        raise ValueError("派生因子值的标准标的身份与冻结输入不一致")
     values["factor_key"] = factor_key
     values["output_key"] = factor_key
     return values
