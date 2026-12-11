@@ -114,7 +114,7 @@ def feed_pipeline_config(settings: Settings) -> dict[str, dict[str, Any]]:
     import os
     from pathlib import Path
 
-    from qrs.io import read_yaml
+    from qrs.io import read_yaml_cached
 
     configured = os.environ.get("QRS_FEED_SCHEDULES_CONFIG")
     path = (
@@ -122,4 +122,4 @@ def feed_pipeline_config(settings: Settings) -> dict[str, dict[str, Any]]:
         if configured
         else settings.config_root / "data/feed-schedules.yaml"
     )
-    return read_yaml(path)["feeds"] if path.exists() else {}
+    return read_yaml_cached(path)["feeds"] if path.exists() else {}

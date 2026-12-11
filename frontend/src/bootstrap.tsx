@@ -13,26 +13,32 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: shouldRetryQuery,
-      refetchOnWindowFocus: true,
-      refetchInterval: (query) =>
-        [
-          'overview',
-          'sources',
-          'universes',
-          'datasets',
-          'strategies',
-          'strategy',
-          'experiments',
-          'experiment',
-          'factors',
-          'factor',
-          'trading',
-        ].includes(String(query.queryKey[0]))
-          ? 30_000
-          : false,
+      retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
+      refetchOnWindowFocus: false,
+      refetchIntervalInBackground: false,
+      staleTime: 60_000,
+      refetchInterval: false,
     },
   },
 })
+for (const key of ['strategies', 'strategy', 'factors', 'factor', 'sources', 'universes']) {
+  queryClient.setQueryDefaults([key], { staleTime: 300_000 })
+}
+for (const key of ['experiments', 'experiment', 'datasets', 'data-feeds']) {
+  queryClient.setQueryDefaults([key], {
+    staleTime: 60_000,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      const rows = Array.isArray(data) ? data :
+        data && typeof data === 'object' && 'items' in data ? data.items : [data]
+      return Array.isArray(rows) && rows.some((item) => item && typeof item === 'object' &&
+        'status' in item && ['pending', 'running'].includes(String(item.status))) ? 5000 : false
+    },
+  })
+}
+for (const key of ['overview', 'deployments']) {
+  queryClient.setQueryDefaults([key], { staleTime: 30_000, refetchInterval: 30_000 })
+}
 const root = document.getElementById('root')
 if (!root) throw new Error('缺少 #root 挂载节点')
 

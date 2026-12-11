@@ -1529,6 +1529,11 @@ export interface components {
             candidates: boolean;
             /** Public Sections */
             public_sections?: ("observation" | "performance" | "releases")[] | null;
+            /**
+             * Strategy Detail
+             * @default true
+             */
+            strategy_detail: boolean;
         };
         /**
          * DeploymentDirectoryEntry
@@ -1918,6 +1923,8 @@ export interface components {
             } | null;
             /** Experiment Id */
             experiment_id: string;
+            /** Factors */
+            factors?: components["schemas"]["ExperimentFactorReference"][];
             /** Failed Variant Count */
             failed_variant_count: number | null;
             /** Group */
@@ -1981,6 +1988,11 @@ export interface components {
             status: string;
             /** Strategy Business Family */
             strategy_business_family?: string | null;
+            /**
+             * Strategy Detail Available
+             * @default true
+             */
+            strategy_detail_available: boolean;
             /** Strategy Functional Kind */
             strategy_functional_kind: string | null;
             /** Strategy Id */
@@ -2003,6 +2015,16 @@ export interface components {
             variant_count: number;
             /** Variants */
             variants: components["schemas"]["ParameterVariantSummary"][];
+        };
+        /**
+         * ExperimentFactorReference
+         * @description 提供当前可访问因子详情的轻量导航身份。
+         */
+        ExperimentFactorReference: {
+            /** Factor Id */
+            factor_id: string;
+            /** Name */
+            name: string;
         };
         /**
          * ExperimentSummary

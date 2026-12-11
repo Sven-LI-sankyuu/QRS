@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git 将待推送引用传入标准输入；只验证这些提交的干净快照。
+exec python3 scripts/ci/pre_push.py "$@"

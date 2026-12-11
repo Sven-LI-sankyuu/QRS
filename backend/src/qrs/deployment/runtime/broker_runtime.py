@@ -25,6 +25,7 @@ class BrokerDeploymentSession(AccountOrderSession):
         self._writer = None
         self.clock = clock or SystemClock()
         self.settings, self.manifest = settings, manifest
+        manifest.validate_strategy(settings)
         self.registry = Deployments(settings)
         deployment = self.registry.get(manifest.deployment_id)
         self.timezone = ZoneInfo(deployment.timezone)

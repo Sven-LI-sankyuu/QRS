@@ -192,7 +192,6 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
             title="文档"
             breadcrumbs={[
               { label: '文档', href: '/docs' },
-              ...(chapter?.volume ? [{ label: chapter.volume }] : []),
               { label: chapter?.title ?? '章节不存在' },
             ]}
             actions={mobileNavigation}

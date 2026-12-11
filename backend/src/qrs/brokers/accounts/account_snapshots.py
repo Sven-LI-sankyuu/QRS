@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from qrs.data.instruments.calendar import session_date
+from qrs.data.instruments.calendar import session_dates
 
 
 def snapshot_available(row: dict[str, Any], through: datetime) -> bool:
@@ -57,8 +57,8 @@ def daily_account_snapshots(
 ) -> dict[str, dict[str, Any]]:
     """日频历史采用已知的该日日报整份事实，未有日报时采用当天最新快照。"""
     latest, reported = {}, {}
-    for row in rows:
-        day = session_date(row["at"], calendar, timezone)
+    days = session_dates([row["at"] for row in rows], calendar, timezone)
+    for day, row in zip(days, rows, strict=True):
         latest[day] = row
         account = row["account"]
         if (

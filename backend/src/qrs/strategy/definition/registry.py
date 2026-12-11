@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from pydantic import BaseModel
 
 from qrs.config import get_settings
 from qrs.contracts import RunMode, validate_parameter_descriptions
+from qrs.io import FileIdentity, file_identity, read_json, sha256_file
 from qrs.optional_dependencies import optional_import_error
 from qrs.strategy.definition.contracts import (
     StrategyBusinessFamily,
@@ -493,7 +495,7 @@ def list_strategies(settings=None) -> list[StrategyDefinition]:
     else:
         identity = (str(path),)
     catalog = Path(__file__).with_name("catalog.json")
-    identity += (catalog.stat().st_mtime_ns, catalog.stat().st_size)
+    identity += (file_identity(catalog), file_identity(Path(__file__)))
     from qrs.storage.workspace_sources import records
 
     plugins = records(settings, "qrs.strategy_plugins")
@@ -518,13 +520,7 @@ def _strategy_definitions(
     local = mt5_registrations(path=Path(identity[0]))
     if overlaps := local.keys() & STRATEGIES.keys():
         raise ValueError(f"本机 MT5 策略与代码注册冲突: {sorted(overlaps)}")
-    from qrs.io import read_json, sha256_file
-
-    catalog = read_json(Path(__file__).with_name("catalog.json"))
-    if catalog["registry_sha256"] != sha256_file(Path(__file__)):
-        raise ValueError(
-            "策略目录需与源码同步；运行 scripts/contracts/export_strategy_catalog.py"
-        )
+    catalog = _catalog()
     entries = {item["strategy_id"]: item for item in catalog["definitions"]}
     definitions = [
         StrategyDefinition.model_validate(entries[strategy_id])
@@ -552,15 +548,30 @@ class StrategyNotFoundError(ValueError):
     """表示当前代码注册表缺少策略，并兼容既有 ValueError 调用合同。"""
 
 
+def _catalog() -> dict:
+    """核对目录和注册源码的完整文件身份，不重复解析全部策略。"""
+    path = Path(__file__).with_name("catalog.json")
+    return _catalog_version(path, file_identity(path), file_identity(Path(__file__)))
+
+
+@lru_cache(maxsize=4)
+def _catalog_version(path: Path, identity: FileIdentity, source: FileIdentity) -> dict:
+    """同一源码及目录只验摘要一次，变动期间明确失败。"""
+    catalog = read_json(path)
+    if (
+        catalog["registry_sha256"] != sha256_file(Path(__file__))
+        or file_identity(path) != identity
+        or file_identity(Path(__file__)) != source
+    ):
+        raise ValueError("策略目录与源码不一致，请重新生成目录")
+    return catalog
+
+
 def strategy_descriptor(
     strategy_id: str, settings=None
 ) -> tuple[StrategyDefinition, dict]:
     """从源码校验过的目录读取定义与参数说明，查询不加载可选执行引擎。"""
-    from qrs.io import read_json, sha256_file
-
-    catalog = read_json(Path(__file__).with_name("catalog.json"))
-    if catalog["registry_sha256"] != sha256_file(Path(__file__)):
-        raise ValueError("策略目录与源码不一致，请重新生成目录")
+    catalog = _catalog()
     if (
         strategy_id in STRATEGIES
         and catalog["factories"].get(strategy_id) == STRATEGIES[strategy_id].__name__
@@ -570,9 +581,9 @@ def strategy_descriptor(
             for item in catalog["definitions"]
             if item["strategy_id"] == strategy_id
         )
-        return StrategyDefinition.model_validate(definition), catalog[
-            "parameter_schemas"
-        ][strategy_id]
+        return StrategyDefinition.model_validate(definition), deepcopy(
+            catalog["parameter_schemas"][strategy_id]
+        )
     from qrs.storage.workspace_sources import records
 
     row = records(settings or get_settings(), "qrs.strategy_plugins").get(strategy_id)

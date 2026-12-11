@@ -150,3 +150,12 @@ pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
 感谢 **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** 的维护者、贡献者及其生态项目，QRS 的主交易路线建立在这些开源成果之上。其他依赖与复用项目见 [第三方致谢](THIRD_PARTY_NOTICES.md)。
 
 QRS 自有代码与文档采用 [AGPL-3.0-only](LICENSE)，其他授权需求见 [商业授权联系](COMMERCIAL.md)。
+
+## 开发验证
+
+```bash
+git config core.hooksPath .githooks
+bash scripts/check-ci.sh all
+```
+
+推送前检查与 GitHub Actions 共用四项作业，按待推送提交创建隔离副本。作业范围、依赖准备与测试目录见 [贡献指南](CONTRIBUTING.md)。

@@ -1,3 +1,6 @@
+import { RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -114,16 +117,17 @@ const columns: Array<ColumnDef<StrategySummary>> = [
   },
 ]
 
+const dynamicOptions = (values: string[]) =>
+    [...new Set(values)].sort().map((value) => ({ value, label: humanLabel(value) }))
+
 export function StrategiesPage() {
   const navigate = useNavigate()
   const query = useQuery({
     queryKey: ['strategies'],
     queryFn: ({ signal }) => api.strategies(signal),
-    staleTime: 30_000,
+    staleTime: 300_000,
   })
-  const dynamicOptions = (values: string[]) =>
-    [...new Set(values)].sort().map((value) => ({ value, label: humanLabel(value) }))
-  const filters = [
+  const filters = useMemo(() => [
     ...strategyFilters,
     {
       columnId: 'market',
@@ -140,13 +144,18 @@ export function StrategiesPage() {
       title: '执行来源',
       options: dynamicOptions((query.data ?? []).flatMap((row) => row.backtest_engines)),
     },
-  ]
+  ], [query.data])
   return (
     <>
-      <PageHeader title="策略库" />
+      <PageHeader title="策略库" actions={
+        <Button variant="ghost" size="icon-sm" aria-label="刷新策略目录"
+          disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <RefreshCw className={query.isFetching ? 'animate-spin' : undefined} />
+        </Button>
+      } />
       {query.isPending ? (
         <LoadingState>正在读取策略目录…</LoadingState>
-      ) : query.data?.length ? (
+      ) : query.isError && !query.data ? null : query.data?.length ? (
         <DataTable
           columns={columns}
           data={query.data}

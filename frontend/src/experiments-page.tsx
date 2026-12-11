@@ -520,7 +520,7 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
     queryKey: ['experiments', mode, filters],
     queryFn: ({ signal }) => api.experiments(signal, mode, filters),
     placeholderData: keepPreviousData,
-    staleTime: 30_000,
+    staleTime: 60_000,
   })
   const rows = query.data?.items ?? []
   const resetPage = () => setPagination((current) => ({ ...current, pageIndex: 0 }))
@@ -662,7 +662,7 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
       <Section title={mode === 'research' ? '因子统计实验列表' : '策略回测实验列表'}>
         {query.isPending ? (
           <LoadingState>正在读取实验摘要…</LoadingState>
-        ) : query.data ? (
+        ) : query.isError && !query.data ? null : query.data ? (
           <DataTable
             columns={categoryColumns(
               mode,

@@ -254,6 +254,22 @@ def register_commands(app: typer.Typer) -> None:
             else:
                 broker.disconnect()
 
+    @app.command("bind-strategy")
+    def bind_strategy(
+        deployment_id: str,
+        strategy_id: str,
+        account_digest: Annotated[str, typer.Option()],
+        registration: Annotated[Path | None, typer.Option()] = None,
+    ) -> None:
+        """核验账户，为只读报表观察补绑策略并保留原登记。"""
+        from qrs.deployment.definition.deployment_registry import Deployments
+
+        output(
+            Deployments(get_settings()).bind_strategy(
+                deployment_id, strategy_id, account_digest, registration
+            )
+        )
+
     @app.command("create")
     def create(config: Annotated[Path, typer.Option()]) -> None:
         """显式创建暂停状态的 Deployment。"""
@@ -346,6 +362,7 @@ def register_commands(app: typer.Typer) -> None:
         from_release: str,
         retained_positions: Path,
         confirm: bool = False,
+        abort_input: Annotated[list[str] | None, typer.Option("--abort-input")] = None,
     ):
         """只读核对原订单及保留资产，显式交接空策略状态，账户继续暂停和停单。"""
         from qrs.deployment.controls.release_handoff import handoff_settled_release
@@ -368,6 +385,7 @@ def register_commands(app: typer.Typer) -> None:
                     session,
                     from_release=from_release,
                     retained_positions=read_json(retained_positions),
+                    abort_inputs=abort_input or (),
                 )
             )
         finally:
@@ -395,6 +413,17 @@ def register_commands(app: typer.Typer) -> None:
             switch_from=switch_from,
             continuous=continuous,
             wait_for_authorization=wait_for_authorization,
+        )
+
+    @app.command("repair-shutdown")
+    def repair_shutdown(directory: Path, sha256: str, confirm: bool = False):
+        """用已修复的平台核对原发布停机，冻结策略保持原件且账户全程停单。"""
+        from qrs.deployment.releases.releases import start_release
+
+        if not confirm:
+            raise typer.BadParameter("停机核对需要 --confirm")
+        start_release(
+            get_settings(), directory, sha256, execute=True, repair_shutdown=True
         )
 
     @app.command("set-state")

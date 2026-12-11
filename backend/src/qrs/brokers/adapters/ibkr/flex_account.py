@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,6 +19,7 @@ from .statements import AccountActivity, merge_net_assets, parse_activity
 from .statements.models import NetAsset
 
 
+@lru_cache(maxsize=4096)
 def close_at(day: str, calendar: str) -> str:
     """提供日频历史索引；保留报告日期和精度，不声称这是实际成交时刻。"""
     exchange = xcals.get_calendar(calendar)

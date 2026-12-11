@@ -99,11 +99,22 @@ def runtime_identity(manifest):
 
 
 def run_events(
-    settings, manifest, events, *, confirm: bool, switch_from=None, stop=None
+    settings,
+    manifest,
+    events,
+    *,
+    confirm: bool,
+    switch_from=None,
+    stop=None,
+    repair_shutdown=False,
 ):
     """从账户原状态恢复；未完成的外部动作需先核对，禁止重发。"""
     if manifest.observation_only or manifest.strategy_id is None:
         raise ValueError("纯观察发布禁止执行策略")
+    if repair_shutdown and (
+        manifest.native_model_sha256 or switch_from or events is None
+    ):
+        raise ValueError("停机修复只允许原 VN.py 发布的停机核对")
     if not manifest.symbols or len(set(manifest.symbols)) != len(manifest.symbols):
         raise ValueError("运行策略需要唯一的完整标的清单")
     if manifest.native_model_sha256:
@@ -187,6 +198,35 @@ def run_events(
             for e in store.iter_kind_events({"deployment_complete"})
         }
         shutdown = store.latest_payload("vnpy_shutdown") or {}
+        if repair_shutdown:
+            if (
+                switching
+                or shutdown.get("state") not in {"pending", "running"}
+                or registry.control(manifest.deployment_id)["state"] != "paused"
+                or session.kill_switch.status().state != "halted"
+            ):
+                raise PermissionError("停机修复要求原发布待核对、部署暂停且账户停单")
+            from qrs.io import sha256_file
+
+            source = Path(__file__).resolve().parents[3]
+            store.append(
+                "shutdown_repair",
+                {
+                    "state": "started",
+                    "release": manifest.release_id,
+                    "runtime_identity": runtime_identity(manifest),
+                    "maintenance_code": {
+                        str(p.relative_to(source)): sha256_file(p)
+                        for p in sorted(source.rglob("*.py"))
+                        if "_frozen_plugins" not in p.parts
+                    },
+                    "checkpoint_digest": (
+                        store.latest_event("vnpy_checkpoint").digest
+                        if store.latest_event("vnpy_checkpoint")
+                        else None
+                    ),
+                },
+            )
         if pending and shutdown.get("state") not in {"pending", "running"}:
             raise ValueError("上次部署事件中断，需核对券商事实与事件日志")
         binding = runtime_identity(manifest)
@@ -247,7 +287,17 @@ def run_events(
         acquired = True
         if getattr(runtime, "stopping", False):
             runtime.close()
+            if repair_shutdown:
+                receipt = {
+                    "state": "verified",
+                    "release": manifest.release_id,
+                    "authorization": "halted",
+                }
+                store.append("shutdown_repair", receipt)
+                return receipt
             raise PermissionError("上次停机已核对，请检查中断事件后重新授权")
+        if repair_shutdown:
+            raise PermissionError("停机修复禁止进入正常策略运行")
         if continuous and callable(getattr(inputs, "bind_inputs", None)):
             from qrs.deployment.runtime.input_resources import MarketInputResources
 
@@ -353,11 +403,26 @@ def main():
     parser.add_argument("--confirm", action="store_true")
     parser.add_argument("--switch-from")
     parser.add_argument("--continuous", action="store_true")
+    parser.add_argument("--repair-shutdown", action="store_true")
     args = parser.parse_args()
     release = args.directory.resolve()
-    if not Path(__file__).resolve().is_relative_to(release / "backend/src"):
+    if not args.repair_shutdown and not Path(__file__).resolve().is_relative_to(
+        release / "backend/src"
+    ):
         raise ValueError("策略必须从冻结发布启动")
     verify_release(release, args.sha256)
+    if args.repair_shutdown:
+        snapshots = list(
+            (release / "backend/src/qrs/_frozen_plugins").glob("*/manifest.json")
+        )
+        frozen = os.environ.get("QRS_FROZEN_PLUGIN_SNAPSHOT", "")
+        if (
+            len(snapshots) != 1
+            or not frozen
+            or Path(frozen).resolve() != snapshots[0].resolve()
+            or Path(os.environ.get("QRS_RELEASE_ROOT", "")).resolve() != release
+        ):
+            raise ValueError("停机修复必须装配已核验原发布的唯一插件快照")
     manifest = load_deployment_manifest(release / "deployment.yaml")
     if not manifest.native_model_sha256:
         state = (
@@ -384,14 +449,17 @@ def main():
         else {}
     )
     try:
-        run_events(
+        result = run_events(
             get_settings(),
             manifest,
             None if args.continuous else sys.stdin,
             confirm=args.confirm,
             switch_from=args.switch_from,
             stop=stop,
+            repair_shutdown=args.repair_shutdown,
         )
+        if args.repair_shutdown:
+            print(json.dumps(result, ensure_ascii=False))
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

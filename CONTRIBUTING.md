@@ -13,25 +13,45 @@ QRS 将公共平台能力与个人研究工作区清晰隔离：
 
 后端要求 Python 3.13 与 `uv`，前端 Node.js 与 `pnpm` 版本见 `frontend/package.json`。
 
-### 2.1 后端验证
+### 2.1 启用推送检查
 
 ```bash
-uv sync --project backend --locked --extra vnpy
-uv run --no-sync --project backend ruff check backend/src backend/tests
-uv run --no-sync --project backend ruff format --check backend/src backend/tests
-uv run --no-sync --project backend pytest backend/tests --basetemp temp/pr-pytest
-backend/.venv/bin/python examples/classic_channel/run.py temp/pr-check
+git config core.hooksPath .githooks
+bash scripts/check-ci.sh all
 ```
 
-### 2.2 前端与静态文档站验证
+`pre-commit` 保留快速构建边界检查。`pre-push` 根据 Git 输入的待推送提交选择作业，在 `temp/pre-push-*/` 创建干净快照；未提交文件不参与验收。同一提交的多个引用合并检查，删除引用无需构建。新引用或本地缺少远端基点时检查完整树。失败会阻止推送，完整日志与目标提交在该目录保留。
+
+后端代码或测试变更运行完整 `python-style` 与 `core-tests`；后端依赖和打包输入另加 `minimal-wheel`。前端与人类手册变更运行 `frontend`。公开清单、许可证据、Docker 输入、共享脚本和工作流变更运行全部作业。远端继续独立执行四项检查。
+
+### 2.2 共用作业
 
 ```bash
-pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend exec tsc -b
-pnpm --dir frontend lint
-pnpm --dir frontend build
-pnpm --dir frontend build:pages
+bash scripts/check-ci.sh python-style
+bash scripts/check-ci.sh core-tests
+bash scripts/check-ci.sh minimal-wheel
+bash scripts/check-ci.sh frontend
 ```
+
+脚本与 `.github/workflows/ci.yml` 共用同一命令。Python 使用锁定依赖与独立环境 `temp/ci-environments/`；核心测试安装 `ibkr`、`ml` 扩展和摘要固定的官方 `ibapi==10.50.2`，缺失依赖直接失败。收集时工作区尚未初始化，执行时每个测试有独立存储和主机状态。日志包含带参数的用例标识、JUnit 结果、跳过原因与耗时，另保存原生回测／模拟案例及 wheel。
+
+每次作业创建新的 `temp/ci-*/`；可用绝对路径 `QRS_CI_OUTPUT` 指定证据目录，目录须为本次新建。`QRS_CI_ENV_ROOT` 可指定依赖环境根目录。依赖下载可用 `QRS_DOWNLOAD_LAUNCHER` 或本仓 Git 配置 `qrs.downloadLauncher` 指定下载启动器，推送钩子会将该设置传入隔离检出；未配置时使用运行器网络。本机 Docker 构建默认关闭网络，需要预备基础镜像和依赖层缓存。需要安装锁定依赖时，可显式设置 `QRS_CI_DOCKER_NETWORK=host` 或 `default`，并按本机下载约定启动 Docker／BuildKit 的下载进程；该值不会改变宿主机代理。`DOCKER_HOST`、`DOCKER_CONFIG` 与 `BUILDX_BUILDER` 沿用 Docker 的正式配置，可选择已有或临时的构建器。缺 Docker、依赖安装失败或任一检查错误均返回非零退出码。
+
+前端作业按锁文件安装，核对 Node.js 与 pnpm 版本，运行类型、lint、生产构建、Pages 构建和 Docker 前端目标。发布和部署由各自工作流管理。
+
+### 2.3 按目录快速迭代
+
+```bash
+uv sync --project backend --locked --extra ibkr --extra ml
+# 官方 IB API 安装复用 scripts/install/ibapi.sh，完整依赖准备由 core-tests 自动完成。
+uv run --no-sync --project backend pytest backend/tests/unit --basetemp temp/unit-check
+uv run --no-sync --project backend pytest backend/tests/integration/data --basetemp temp/data-check
+uv run --no-sync --project backend pytest backend/tests/e2e --basetemp temp/e2e-check
+```
+
+`unit/` 核对小型输入的规则与数值，`integration/` 核对数据库、文件、引擎和接口边界，`e2e/` 从正式入口完成用户任务。第二层按业务领域分组。`support/` 只存跨模块复用的样本和回放工具，夹具由最近一级 `conftest.py` 提供。公开资格由 `release/public-manifest.yaml` 逐文件决定。缺少个人真实历史切片时明确跳过，CI 已安装扩展对应的用例必须实际执行。
+
+只读核验个人真实切片时，可用 `QRS_TEST_REAL_STORAGE_ROOT=/绝对路径/storage` 指定来源，再单独运行 `backend/tests/integration/data/test_pit_real_slice_integration.py`。该路径只供测试读取，派生表写入案例临时目录；共用 CI 作业不继承此设置。
 
 ## 三、开发与文档约定
 

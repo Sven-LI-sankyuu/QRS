@@ -76,12 +76,29 @@ class DeploymentManifest(BaseModel):
 
     def create_broker(self, settings: Settings, **injected):
         """只在建立会话时读取秘密；测试和既有行情可显式注入回调。"""
+        self.validate_strategy(settings)
         return self.broker.open(
             settings,
             self.environment,
             self.execution_policy.allow_order_submission and not self.observation_only,
             **injected,
         )
+
+    def validate_strategy(self, settings: Settings) -> None:
+        """在创建资源或连接前核验正式归属与观察占位策略的执行限制。"""
+        from qrs.strategy.definition.registry import strategy_descriptor
+
+        if self.strategy_id is None:
+            if self.environment == "live":
+                raise ValueError("实盘部署必须关联正式登记的策略")
+            return
+        definition, _ = strategy_descriptor(self.strategy_id, settings)
+        if not definition.compatibility.modes and (
+            not self.observation_only
+            or self.execution_policy.allow_order_submission
+            or self.deployment_hook
+        ):
+            raise ValueError("观察占位策略未开放执行模式，只允许关闭下单的只读观察")
 
 
 def frozen_manifest(manifest, settings):

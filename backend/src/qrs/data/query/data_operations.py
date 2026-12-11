@@ -100,10 +100,10 @@ class DataOperationsQuery:
         result = []
         for definition in definitions:
             pipeline_id = definition["pipeline_id"]
-            target = pipeline_target(self.settings, pipeline_id)
             feed_id = pipeline_feed_id(pipeline_id, definition["source_id"])
             version = feed_versions.get(feed_id)
             if definition["kind"] == "feed" or pipeline_id == "benchmark":
+                target = pipeline_target(self.settings, pipeline_id)
                 published = (
                     (pd.Timestamp(version["end_exclusive"]) - pd.Timedelta(days=1))
                     .date()
@@ -130,20 +130,16 @@ class DataOperationsQuery:
                     current["target_session"],
                     current["last_published_session"],
                 )
-                calendar = WatchCalendar(WatchMarket(pipeline_id), self.settings)
-                lag = (
-                    sum(
+                lag = None if published is None else 0
+                if published and published < target:
+                    calendar = WatchCalendar(WatchMarket(pipeline_id), self.settings)
+                    lag = sum(
                         day.date().isoformat() not in calendar.excluded
                         for day in calendar.calendar.sessions_in_range(
                             pd.Timestamp(published) + pd.Timedelta(days=1),
                             pd.Timestamp(target),
                         )
                     )
-                    if published and published < target
-                    else 0
-                    if published
-                    else None
-                )
             feed_definition = get_feed(feed_id, self.settings)
             window = schedule_window(
                 definition["schedule_rule"], feed_definition.scheduling_timezone, now

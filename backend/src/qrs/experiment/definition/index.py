@@ -311,12 +311,12 @@ class Registry(FactorIndex, DataIndex):
             WITH experiment_counts AS (
                 SELECT strategy_id, COUNT(*) AS experiment_count,
                        MAX(created_at) AS last_experiment_at
-                FROM experiments GROUP BY strategy_id
+                FROM experiments WHERE strategy_id IS NOT NULL GROUP BY strategy_id
             ), run_counts AS (
                 SELECT strategy_id,
                        SUM(status = 'completed') AS completed_run_count,
                        SUM(status IN ('failed', 'cancelled')) AS failed_run_count
-                FROM runs GROUP BY strategy_id
+                FROM runs WHERE strategy_id IS NOT NULL GROUP BY strategy_id
             )
             SELECT e.*, COALESCE(r.completed_run_count, 0) AS completed_run_count,
                    COALESCE(r.failed_run_count, 0) AS failed_run_count
@@ -483,6 +483,17 @@ class Registry(FactorIndex, DataIndex):
                 "statuses": sorted({row["status"] for row in facets}),
             },
         }
+
+    def experiment_factor_ids(self, experiment_id: str) -> list[str]:
+        """按稳定身份去重关联因子，不读取参数和结果工件。"""
+        return [
+            row["factor_id"]
+            for row in self._rows(
+                "SELECT DISTINCT factor_id FROM factor_instances "
+                "WHERE experiment_id=? ORDER BY factor_id",
+                (experiment_id,),
+            )
+        ]
 
     def register_experiment(self, contract: ExperimentContract, path: Path) -> None:
         """新增实验索引，重复 ID 会明确失败。"""

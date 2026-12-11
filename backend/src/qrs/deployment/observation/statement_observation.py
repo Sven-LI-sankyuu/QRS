@@ -265,7 +265,7 @@ def publish_statement(
 
 def statement_status(settings: Settings, published: dict[str, Any]) -> dict[str, Any]:
     """按官方报表可用日判断资料时效，订单门禁始终关闭。"""
-    from qrs.strategy.definition.registry import get_strategy
+    from qrs.strategy.definition.registry import strategy_read_descriptor
 
     registry = Deployments(settings)
     instance = registry.get(published["deployment_id"])
@@ -298,7 +298,7 @@ def statement_status(settings: Settings, published: dict[str, Any]) -> dict[str,
         deployment_id=instance.deployment_id,
         name=instance.name,
         strategy_id=instance.strategy_id,
-        strategy_name=get_strategy(instance.strategy_id)[0].name
+        strategy_name=strategy_read_descriptor(settings, instance.strategy_id)[0].name
         if instance.strategy_id
         else "账户观察",
         environment=instance.environment,

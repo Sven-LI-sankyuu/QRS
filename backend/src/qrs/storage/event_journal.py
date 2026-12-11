@@ -475,8 +475,8 @@ class EventJournal:
         self._database_stamp = (self._count, self._count)
         return results
 
-    def latest_payload(self, kind: str) -> dict[str, Any] | None:
-        """返回指定类型最后一个已经验证的事件内容。"""
+    def latest_event(self, kind: str) -> StoredTradingEvent | None:
+        """返回指定类型最后一个已验证事件，同时保留恢复所需的序号。"""
         self._refresh()
         with self._connect(readonly=True) as connection:
             row = connection.execute(
@@ -492,7 +492,12 @@ class EventJournal:
             event.model_dump(mode="json", exclude={"digest"})
         ):
             raise RuntimeError("最新交易事件摘要校验失败")
-        return event.payload
+        return event
+
+    def latest_payload(self, kind: str) -> dict[str, Any] | None:
+        """返回指定类型最后一个已经验证的事件内容。"""
+        event = self.latest_event(kind)
+        return event.payload if event else None
 
     def event(self, event_id: str) -> StoredTradingEvent | None:
         """按稳定身份返回已经验证的事件。"""

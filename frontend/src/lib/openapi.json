@@ -700,6 +700,11 @@
               }
             ],
             "title": "Public Sections"
+          },
+          "strategy_detail": {
+            "default": true,
+            "title": "Strategy Detail",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1723,6 +1728,13 @@
             "title": "Experiment Id",
             "type": "string"
           },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/ExperimentFactorReference"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
           "failed_variant_count": {
             "anyOf": [
               {
@@ -1916,6 +1928,11 @@
             ],
             "title": "Strategy Business Family"
           },
+          "strategy_detail_available": {
+            "default": true,
+            "title": "Strategy Detail Available",
+            "type": "boolean"
+          },
           "strategy_functional_kind": {
             "anyOf": [
               {
@@ -2026,6 +2043,26 @@
           "variants"
         ],
         "title": "ExperimentDetail",
+        "type": "object"
+      },
+      "ExperimentFactorReference": {
+        "additionalProperties": false,
+        "description": "提供当前可访问因子详情的轻量导航身份。",
+        "properties": {
+          "factor_id": {
+            "title": "Factor Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "factor_id",
+          "name"
+        ],
+        "title": "ExperimentFactorReference",
         "type": "object"
       },
       "ExperimentSummary": {

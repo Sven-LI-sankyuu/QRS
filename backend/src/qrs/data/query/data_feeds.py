@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 
 from qrs.data.assets.feed_index import feed_version
@@ -19,9 +21,26 @@ from qrs.data.assets.feeds import (
 )
 from qrs.data.pipelines.feed_schedule import schedule_label
 from qrs.data.pipelines.ops_store import DataOpsStore
-from qrs.io import read_json
+from qrs.io import FileIdentity, file_identity, read_json
 
 from .data_operations import DataOperationsQuery, data_run_display_state
+
+
+@lru_cache(maxsize=128)
+def _freshness_summary(path: Path, identity: FileIdentity) -> dict:
+    """同一不可变版本只解析一次逐标的新鲜度，目录仅保留四项轻量汇总。"""
+    watermarks = read_json(path).get("symbol_freshness", {})
+    result = {
+        "current": sum(item["status"] == "current" for item in watermarks.values()),
+        "deferred": sum(item["status"] == "deferred" for item in watermarks.values()),
+        "max_lag_sessions": max(
+            (item["lag_sessions"] for item in watermarks.values()), default=None
+        ),
+        "providers": sorted({item["provider_used"] for item in watermarks.values()}),
+    }
+    if file_identity(path) != identity:
+        raise ValueError("标准源目录版本在读取期间发生变化，请重新查询")
+    return result
 
 
 class DataFeedQuery:
@@ -93,12 +112,13 @@ class DataFeedQuery:
                 attempt.get("error_summary") or attempt["state"] if attempt else None
             )
             merge_summary = json.loads(row["merge_summary_json"]) if row else {}
-            symbol_watermarks = (
-                read_json(Path(row["path"]) / "manifest.json").get(
-                    "symbol_freshness", {}
+            manifest_path = Path(row["path"]) / "manifest.json" if row else None
+            freshness = (
+                deepcopy(
+                    _freshness_summary(manifest_path, file_identity(manifest_path))
                 )
                 if row and row["storage_kind"] == "partitioned"
-                else {}
+                else dict(current=0, deferred=0, max_lag_sessions=None, providers=[])
             )
             if merge_summary.get("calendar_gap_count") and (
                 not attempt or attempt["state"] == "succeeded"
@@ -140,29 +160,7 @@ class DataFeedQuery:
                     ),
                     "last_summary": last_summary,
                     "state": state,
-                    "symbol_freshness_summary": {
-                        "current": sum(
-                            item["status"] == "current"
-                            for item in symbol_watermarks.values()
-                        ),
-                        "deferred": sum(
-                            item["status"] == "deferred"
-                            for item in symbol_watermarks.values()
-                        ),
-                        "max_lag_sessions": max(
-                            (
-                                item["lag_sessions"]
-                                for item in symbol_watermarks.values()
-                            ),
-                            default=None,
-                        ),
-                        "providers": sorted(
-                            {
-                                item["provider_used"]
-                                for item in symbol_watermarks.values()
-                            }
-                        ),
-                    },
+                    "symbol_freshness_summary": freshness,
                     "revision": row["revision"] if row else None,
                     "start": row["start"] if row else None,
                     "end_exclusive": row["end_exclusive"] if row else None,

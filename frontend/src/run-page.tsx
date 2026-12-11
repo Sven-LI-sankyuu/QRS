@@ -1,3 +1,4 @@
+import { experimentBreadcrumbs } from '@/lib/breadcrumbs'
 import { runtimeConfig } from '@/lib/runtime-config'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -51,18 +52,7 @@ export function RunPage() {
         title="执行记录"
         breadcrumbs={
           experiment.data
-            ? [
-                { label: '策略库', href: '/strategies' },
-                {
-                  label: experiment.data.strategy_name,
-                  href: experiment.data.strategy_id ? `/strategies/${encodeURIComponent(experiment.data.strategy_id)}` : undefined,
-                },
-                {
-                  label: experiment.data.name,
-                  href: `/experiments/${encodeURIComponent(experiment.data.experiment_id)}`,
-                },
-                { label: runId },
-              ]
+            ? experimentBreadcrumbs(experiment.data, runId)
             : [{ label: '实验结果', href: '/experiments' }, { label: runId }]
         }
         actions={run.data && <StatusBadge status={run.data.status} />}

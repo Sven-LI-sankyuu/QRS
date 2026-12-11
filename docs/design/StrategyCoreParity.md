@@ -142,7 +142,7 @@ Ridge 和 Lasso 使用已有 scikit-learn 依赖。LightGBM 入口要求 `qrs-sv
 
 ## 正式研究案例与验收
 
-持久回归位于计划列出的 `backend/tests/test_*` 文件，执行日志和隔离账户位于 `temp/stage3/`。独立手算覆盖空头、融券费、公司行动、期货保证金及融资；双驱动覆盖股票与净额期货，另核对部分成交重启、网页投影、CLI 查询和矩阵口径。
+持久回归位于 `backend/tests/integration/brokers/`，正式研究闭环位于 `backend/tests/e2e/`，共享回放工具位于 `backend/tests/support/replay/`；原阶段执行日志和隔离账户位于 `temp/stage3/`。独立手算覆盖空头、融券费、公司行动、期货保证金及融资；双驱动覆盖股票与净额期货，另核对部分成交重启、网页投影、CLI 查询和矩阵口径。
 
 等权、滚动预测及行业中性组合案例位于测试夹具。案例以合成数据检验当时可知财报、训练边界、行业约束及退市结算。公开的可执行双端代表使用 `python examples/classic_channel/run.py WORKSPACE`。
 

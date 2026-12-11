@@ -41,13 +41,23 @@ def read_indexed_prices(path: Path, instrument_id: str) -> list[dict[str, Any]] 
 def _decode_history(table: pa.Table) -> list[dict[str, Any]]:
     """核对读取行的身份、来源水位和可选证券索引。"""
     result = []
-    for row in table.to_pylist():
-        value = json.loads(row["payload"])
+    instruments = (
+        table["instrument_id"].to_pylist()
+        if "instrument_id" in table.column_names
+        else None
+    )
+    columns = (
+        table["payload"].to_pylist(),
+        table["row_key"].to_pylist(),
+        table["source_sequence"].to_pylist(),
+    )
+    for index, (payload, row_key, sequence) in enumerate(zip(*columns, strict=True)):
+        value = json.loads(payload)
         if (
-            value["row_key"] != row["row_key"]
-            or value["source_sequence"] != row["source_sequence"]
-            or "instrument_id" in row
-            and value["instrument_id"] != row["instrument_id"]
+            value["row_key"] != row_key
+            or value["source_sequence"] != sequence
+            or instruments is not None
+            and value["instrument_id"] != instruments[index]
         ):
             raise ValueError("观察历史索引与正文不一致")
         result.append(value)

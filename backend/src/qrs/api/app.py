@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -23,6 +25,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 
 from qrs.api.queries import QueryService
@@ -102,6 +105,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             if catalog.is_file():
                 WatchCalendar(market, active_settings)
+        import exchange_calendars as xcals
+
+        from qrs.deployment.definition.deployment_registry import Deployments
+
+        for instance in Deployments(active_settings).all():
+            xcals.get_calendar(instance.calendar)
         if query_service.registry._rows("SELECT feed_id FROM data_feeds LIMIT 1"):
             from qrs.data.query.data_feeds import DataFeedQuery
 
@@ -137,7 +146,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             result = public_response(request, active_settings)
             if result is not None:
+                result.headers["Cache-Control"] = "private, no-store"
                 return result
+        if (
+            not public_readonly(request)
+            and request.method == "GET"
+            and request.url.path in {"/api/strategies", "/api/factors"}
+        ):
+            from .queries.catalog_identity import catalog_identity, registry_identity
+
+            identity = (
+                catalog_identity(active_settings),
+                registry_identity(active_settings),
+                request.url.path,
+                request.url.query,
+                "workspace",
+            )
+            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            headers = {"ETag": f'W/"{digest}"', "Cache-Control": "private, no-cache"}
+            validators = request.headers.get("if-none-match", "").split(",")
+            if any(value.strip() in {"*", headers["ETag"]} for value in validators):
+                return Response(status_code=304, headers=headers)
+            response = await call_next(request)
+            if (
+                response.status_code == 200
+                and registry_identity(active_settings) == identity[1]
+                and catalog_identity(active_settings) == identity[0]
+            ):
+                response.headers.update(headers)
+            return response
         return await call_next(request)
 
     @application.get("/api/runtime-config", response_model=RuntimeConfig)
@@ -174,6 +211,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST"],
         allow_headers=["*"],
     )
+    application.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
     def observe_read[T](reader: Callable[[], T]) -> T:
         """将观察工件缺失和校验失败转换成可定位的查询错误。"""
