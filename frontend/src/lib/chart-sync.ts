@@ -4,12 +4,35 @@ import type {
   IChartApi,
   IRange,
   ISeriesApi,
+  LogicalRange,
   MouseEventParams,
   SeriesType,
   Time,
 } from 'lightweight-charts'
 
-export type ChartTimeRange = IRange<Time>
+export type ChartTimeRange = IRange<Time> & {
+  logicalRange?: LogicalRange
+  timelineKey?: string
+}
+
+/** 鼠标与触屏共用同一交互；纵向滚轮留给页面，坐标轴拖拽保持刻度不变。 */
+export const UNIFIED_CHART_INTERACTION = {
+  handleScroll: {
+    mouseWheel: false,
+    pressedMouseMove: true,
+    horzTouchDrag: true,
+    vertTouchDrag: false,
+  },
+  handleScale: {
+    mouseWheel: false,
+    pinch: true,
+    axisPressedMouseMove: { time: false, price: false },
+    axisDoubleClickReset: { time: true, price: true },
+  },
+  kineticScroll: { touch: false, mouse: false },
+}
+
+export const SYNC_LEFT_PRICE_SCALE_WIDTH = 58
 
 export type ChartSyncOptions = {
   visibleTimeRange?: ChartTimeRange | null
@@ -17,6 +40,7 @@ export type ChartSyncOptions = {
   hoveredDate?: string | null
   onHoverDate?: (date: string | null) => void
   fitTrigger?: number
+  syncTimeline?: readonly string[]
 }
 
 type HoverPoint = { time: Time; value: number; series: ISeriesApi<SeriesType> }
@@ -42,7 +66,10 @@ function sameRange(a: ChartTimeRange | null, b: ChartTimeRange | null): boolean 
       a &&
       b &&
       formatChartTime(a.from) === formatChartTime(b.from) &&
-      formatChartTime(a.to) === formatChartTime(b.to),
+      formatChartTime(a.to) === formatChartTime(b.to) &&
+      a.logicalRange?.from === b.logicalRange?.from &&
+      a.logicalRange?.to === b.logicalRange?.to &&
+      a.timelineKey === b.timelineKey,
     )
   )
 }
@@ -69,17 +96,61 @@ export function useChartSync(options: ChartSyncOptions) {
       let lastRange: ChartTimeRange | null = null
       let gestureUntil = 0
       const element = chart.chartElement()
+      const timelineKey = optionsRef.current.syncTimeline?.join('|')
+      const readRange = (): ChartTimeRange | null => {
+        const range = chart.timeScale().getVisibleRange()
+        const logicalRange = chart.timeScale().getVisibleLogicalRange()
+        return range && logicalRange && timelineKey
+          ? { ...range, logicalRange, timelineKey }
+          : range
+      }
       const markGesture = () => {
         gestureUntil = Date.now() + 1200
       }
-      element.addEventListener('wheel', markGesture, { passive: true })
+      const markDrag = (event: PointerEvent) => {
+        if (event.buttons) markGesture()
+      }
+      const handleWheel = (event: WheelEvent) => {
+        const scale = chart.timeScale()
+        if (event.ctrlKey) {
+          const range = scale.getVisibleLogicalRange()
+          if (!range) return
+          event.preventDefault()
+          markGesture()
+          const left = chart.priceScale('left').width()
+          const width = element.clientWidth - left - chart.priceScale('right').width()
+          if (width <= 0) return
+          const ratio = Math.max(0, Math.min(1,
+            (event.clientX - element.getBoundingClientRect().left - left) / width,
+          ))
+          const anchor = range.from + (range.to - range.from) * ratio
+          const zoomFactor = Math.exp(Math.max(-1, Math.min(1, event.deltaY * 0.005)))
+          const span = (range.to - range.from) * zoomFactor
+          scale.setVisibleLogicalRange({
+            from: anchor - span * ratio,
+            to: anchor + span * (1 - ratio),
+          })
+          return
+        }
+        if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
+        event.preventDefault()
+        markGesture()
+        const pixels = event.deltaX * (event.deltaMode === 1 ? 16 : 1)
+        scale.scrollToPosition(scale.scrollPosition() - pixels / scale.options().barSpacing, false)
+      }
+      element.addEventListener('wheel', handleWheel, { passive: false })
       element.addEventListener('pointerdown', markGesture)
+      element.addEventListener('pointermove', markDrag)
       const applyRange = (range: ChartTimeRange) => {
-        if (sameRange(lastRange, range) || !chart.timeScale().getVisibleRange()) return
+        if (sameRange(readRange(), range) || !chart.timeScale().getVisibleRange()) return
         applyingRange = true
         try {
-          chart.timeScale().setVisibleRange(range)
-          lastRange = chart.timeScale().getVisibleRange()
+          if (timelineKey && range.timelineKey === timelineKey && range.logicalRange) {
+            chart.timeScale().setVisibleLogicalRange(range.logicalRange)
+          } else {
+            chart.timeScale().setVisibleRange(range)
+          }
+          lastRange = readRange()
         } finally {
           applyingRange = false
         }
@@ -100,7 +171,7 @@ export function useChartSync(options: ChartSyncOptions) {
         applyingRange = true
         try {
           chart.timeScale().fitContent()
-          lastRange = chart.timeScale().getVisibleRange()
+          lastRange = readRange()
           savedRangeRef.current = null
         } finally {
           applyingRange = false
@@ -116,13 +187,27 @@ export function useChartSync(options: ChartSyncOptions) {
       else fit()
       applyHover(optionsRef.current.hoveredDate)
 
-      const handleRange = (range: ChartTimeRange | null) => {
+      // 自动尺寸只改变画布宽度；重用当前视口，避免窄屏截掉原本可见的日期。
+      const resizeObserver = new ResizeObserver(() => {
+        const range = optionsRef.current.visibleTimeRange ?? savedRangeRef.current
+        if (range) applyRange(range)
+        else fit()
+      })
+      resizeObserver.observe(element)
+
+      const handleRange = () => {
+        const range = readRange()
         if (applyingRange || sameRange(lastRange, range)) return
         lastRange = range
         if (Date.now() > gestureUntil) return
         savedRangeRef.current = range
         optionsRef.current.onVisibleTimeRangeChange?.(range)
       }
+      const handleReset = () => {
+        fit()
+        optionsRef.current.onVisibleTimeRangeChange?.(readRange())
+      }
+      element.addEventListener('qrs-chart-reset', handleReset)
       const handleHover = (event: MouseEventParams<Time>) => {
         if (applyingHover) return
         displayedHover = formatChartTime(event.time)
@@ -131,16 +216,19 @@ export function useChartSync(options: ChartSyncOptions) {
       }
       chart.subscribeCrosshairMove(handleHover)
       const frame = requestAnimationFrame(() => {
-        lastRange = chart.timeScale().getVisibleRange()
-        chart.timeScale().subscribeVisibleTimeRangeChange(handleRange)
+        lastRange = readRange()
+        chart.timeScale().subscribeVisibleLogicalRangeChange(handleRange)
       })
       return () => {
+        resizeObserver.disconnect()
         cancelAnimationFrame(frame)
-        savedRangeRef.current = chart.timeScale().getVisibleRange()
-        chart.timeScale().unsubscribeVisibleTimeRangeChange(handleRange)
+        savedRangeRef.current = readRange()
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRange)
         chart.unsubscribeCrosshairMove(handleHover)
-        element.removeEventListener('wheel', markGesture)
+        element.removeEventListener('wheel', handleWheel)
         element.removeEventListener('pointerdown', markGesture)
+        element.removeEventListener('pointermove', markDrag)
+        element.removeEventListener('qrs-chart-reset', handleReset)
         if (connectionRef.current === connection) connectionRef.current = null
       }
     },

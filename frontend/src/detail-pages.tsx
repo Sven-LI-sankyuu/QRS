@@ -1,4 +1,4 @@
-import { inChartWindow } from '@/lib/chart-window'
+/** 实验详情复用公共绩效工作台，按冻结引擎的账户与仓位事实展示研究结果。 */
 import { runtimeConfig } from '@/lib/runtime-config'
 import { ViewTabs } from '@/components/view-tabs'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -21,8 +21,8 @@ import {
   RecordTable,
   StatusBadge,
 } from '@/components/domain'
+import { SYNC_LEFT_PRICE_SCALE_WIDTH } from '@/lib/chart-sync'
 import { StrategyPerformance, type HeadlineMetric } from '@/components/strategy-performance'
-import { TradingChart } from '@/components/trading-chart'
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -303,6 +303,11 @@ function ResultOverview({
     <div className="space-y-6">
       <StrategyPerformance
         key={runId}
+        syncLeftPriceScaleWidth={
+          hasObservedAllocations && account.data?.position_series.length === 1
+            ? SYNC_LEFT_PRICE_SCALE_WIDTH
+            : 0
+        }
         metrics={variant.metrics}
         headlineMetrics={externalHeadlines}
         availableOnlyMetrics={externalCosts}
@@ -351,48 +356,39 @@ function ResultOverview({
         }
         allocation={{
           title: hasObservedAllocations ? '仓位与合约敞口' : '仓位堆积图',
+          dates: hasObservedAllocations
+            ? [
+                ...observedPositions.map((point) => point.date),
+                ...(account.data?.position_series.flatMap((series) =>
+                  series.points.map((point) => point.date),
+                ) ?? []),
+              ]
+            : curves.map((point) => point.date.slice(0, 10)),
           loading: allocationLoading,
           error: allocationError,
           summary: allocationSummary,
           emptyMessage: '这个历史结果没有可用仓位工件。',
           render: hasObservedAllocations
             ? (sync) => (
-                <div className="flex min-h-0 flex-1 flex-col gap-4">
-                  {account.data!.position_series.length > 0 && (
-                    <TradingChart
-                      height={160}
-                      rightPriceScaleWidth={sync.rightPriceScaleWidth}
-                      visibleTimeRange={sync.visibleTimeRange}
-                      onVisibleTimeRangeChange={sync.onVisibleTimeRangeChange}
-                      fitTrigger={sync.fitTrigger}
-                      hoveredDate={sync.hoveredDate}
-                      onHoverDate={sync.onHoverDate}
-                      resolution={sync.resolution}
-                      showScaleControl={false}
-                      series={account.data!.position_series.map((item) => ({
-                        id: item.name,
-                        name: `${item.name} 净手数`,
-                        color: strategyColor,
-                        data: item.points.filter((point) => inChartWindow(point.date, sync.window)),
-                      }))}
-                    />
-                  )}
-                  <AllocationChart
-                    embedded
-                    fillHeight
-                    snapshots={observedPositions}
-                    window={sync.window}
-                    resolution={sync.resolution}
-                    scope="notional"
-                    rightPriceScaleWidth={sync.rightPriceScaleWidth}
-                    visibleTimeRange={sync.visibleTimeRange}
-                    onVisibleTimeRangeChange={sync.onVisibleTimeRangeChange}
-                    fitTrigger={sync.fitTrigger}
-                    hoveredDate={sync.hoveredDate}
-                    onHoverDate={sync.onHoverDate}
-                    sidebarHost={sync.sidebarHost}
-                  />
-                </div>
+                <AllocationChart
+                  embedded
+                  fillHeight
+                  snapshots={observedPositions}
+                  positionSeries={account.data!.position_series}
+                  window={sync.window}
+                  resolution={sync.resolution}
+                  scope="notional"
+                  rightPriceScaleWidth={sync.rightPriceScaleWidth}
+                  syncLeftPriceScaleWidth={sync.syncLeftPriceScaleWidth}
+                  onLeftPriceScaleWidthChange={sync.onLeftPriceScaleWidthChange}
+                  syncTimeline={sync.syncTimeline}
+                  visibleTimeRange={sync.visibleTimeRange}
+                  onVisibleTimeRangeChange={sync.onVisibleTimeRangeChange}
+                  fitTrigger={sync.fitTrigger}
+                  hoveredDate={sync.hoveredDate}
+                  onHoverDate={sync.onHoverDate}
+                  sidebarHost={sync.sidebarHost}
+                />
               )
             : allocationPoints.length && curves.length
               ? (sync) => (
@@ -405,6 +401,8 @@ function ResultOverview({
                     window={sync.window}
                     resolution={sync.resolution}
                     rightPriceScaleWidth={sync.rightPriceScaleWidth}
+                    syncLeftPriceScaleWidth={sync.syncLeftPriceScaleWidth}
+                    syncTimeline={sync.syncTimeline}
                     visibleTimeRange={sync.visibleTimeRange}
                     onVisibleTimeRangeChange={sync.onVisibleTimeRangeChange}
                     fitTrigger={sync.fitTrigger}
@@ -627,7 +625,7 @@ export function ExperimentDetailPage() {
                       : '合同与样本切分'}
                 </Button>
               </div>
-              {experiment.hypothesis && (
+              {(showContract || !isBacktest) && experiment.hypothesis && (
                 <p className="text-sm leading-6 text-muted-foreground">{experiment.hypothesis}</p>
               )}
               {!isBacktest && (

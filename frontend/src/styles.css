@@ -96,6 +96,14 @@
   }
 }
 
+@layer components {
+  .cockpit-pane-header {
+    @apply flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1
+      border-b border-border/60 bg-muted/20 px-3 py-1
+      xl:h-9 xl:flex-nowrap xl:py-0;
+  }
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
