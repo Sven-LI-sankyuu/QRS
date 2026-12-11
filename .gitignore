@@ -16,6 +16,7 @@ backend/storage/
 frontend/node_modules/
 frontend/dist/
 frontend/dist-public/
+frontend/dist-pages/
 frontend/.vite/
 
 # 一次性诊断程序和输出

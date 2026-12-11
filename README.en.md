@@ -1,0 +1,97 @@
+> Under active development.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/qrs-banner-light.svg" />
+  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · Quant Research System" width="100%" />
+</picture>
+
+# Quantitative Research with Your Own Coding Agent
+
+[Website](https://sven-li-sankyuu.github.io/QRS/) · [User Manual (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [Architecture (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+
+> Language: [中文](README.md) · English (Current) · 日本語 / 한국어 planned (the web UI and full user manual are currently in Chinese).
+
+**QRS** (*Quant Research System*) is a deterministic multi-market quantitative research and trading workspace built for human researchers and AI coding agents. Dropping the ambiguous "alpha" layer, QRS organizes research into **Strategies**, **Factors**, **Experiments**, and **Deployments**, backed by immutable contracts, auditable disk artifacts, and strict separation between CLI control and web observation.
+
+With QRS, researchers focus on market hypotheses, trading rules, and post-trade review while delegating data preparation, implementation, backtesting, and diagnostics to a coding agent. Built-in skills, validation rules, and execution guards keep each experiment reproducible and auditable.
+
+## Start with One Message
+
+In a coding agent that can read and write local files and run terminal commands (such as Claude Code, Codex, Cursor, Windsurf, OpenCode, or Antigravity), send:
+
+```text
+Deploy https://github.com/Sven-LI-sankyuu/QRS locally, run the built-in synthetic example end to end, start the web interface, and confirm I can open the results in a browser.
+```
+
+The built-in synthetic example runs offline with zero API keys or broker credentials, covering factor evaluation, a VN.py portfolio backtest, and a local simulated paper deployment. Your strategies, private data, and broker credentials stay inside your own local workspace; QRS runs completely locally.
+
+## Web Interface Preview
+
+<img src="docs/assets/preview-backtest.png" alt="QRS Backtest Review Cockpit (Synthetic Demo Data)" width="100%" />
+
+<img src="docs/assets/preview-factor.png" alt="QRS Factor Research View (Synthetic Demo Data)" width="100%" />
+
+[Manual Reader Preview](docs/assets/preview-docs.png)
+
+## Core Model & Capabilities
+
+| Core Object | Role in QRS |
+| --- | --- |
+| **Strategy** | Complete trading rules, position sizing, risk exits, and multi-factor combinations |
+| **Factor** | Reusable state or event features with explicit `available_at` timestamps and statistical testing |
+| **Experiment** | Immutable contract freezing code, data revision, date range, parameters, and transaction costs for side-by-side comparison |
+| **Deployment** | Continuous local paper, broker paper, or live execution with independent releases, parameters, and order gates |
+
+Key implemented capabilities:
+
+- **Shared Trading Core via VN.py**: Uses **VN.py (VeighNa)** as the primary trading framework so historical backtests and continuous deployments share full trading rules. External backtest engines such as **MT5 (MetaTrader 5)** ingest into the same review UI via Canonical Backtest Bundle v1.1 verification.
+- **Factor Catalog & Optional Compute Backends**: Ships classic factors plus public **Alpha158** (158 items) and **FactorMiner** (110 items) catalogs (for **Alpha101**, ask your agent to reproduce formulas locally from [arXiv:1601.00991](https://arxiv.org/abs/1601.00991)). Supports optional Polars, ML (`lightgbm` / `scikit-learn`), and PyTorch CUDA GPU extras.
+- **Leakage-Safe Data Pool**: Supports public daily feeds, broker feeds, and user-owned CSV / Parquet ingestion (Excel files can be converted and imported by your agent), point-in-time universes, historical revision conflict guards, and hot/warm/cold artifact lifecycle management.
+- **Read-Only Deployment Observation & Notifications**: Paper and live web pages remain strictly read-only with orthogonal lifecycle, order-gate, and health states, plus cash-flow-adjusted return views alongside real account equity for risk checks. Optional workspace-configured notifications deliver Feishu or Webhook alerts and daily close summaries.
+
+## Example Prompts
+
+You decide how brief or detailed to be. Short prompts let the agent apply sensible defaults; detailed prompts lock exact windows, filters, and cost models.
+
+- **Quick strategy test**: `Backtest a dual moving-average strategy on SPY daily data and summarize where the main drawdowns occur.`
+- **Controlled comparison**: `Add a volatility filter to the previous strategy while keeping the original experiment for comparison. Fit parameters on 2018-2022, hold out 2023 onward, include commissions and slippage, and compare drawdown and turnover.`
+- **Factor evaluation**: `Test whether 20-day return combined with up-day volume expansion predicts forward returns on US equities.`
+- **Import local data**: `Convert and import my local data/futures_daily.xlsx into the data pool and check for missing sessions.`
+- **Paper observation**: `Deploy the validated trend strategy to a paper account with the order gate disabled so I can verify sync and fills first.`
+- **Custom charts & HTML study report**: `Redraw the comparison chart with annotated drawdown periods and a monthly return heatmap, then build a standalone HTML report page for this study so I can read it in my browser.`
+
+## Isolated Workspace
+
+Strategies, factors, experiment plans, and broker configurations live in an isolated local workspace managed by its own Git repository, separate from the platform codebase. Missing data, revision conflicts, and runtime errors are surfaced directly.
+
+<details>
+<summary><strong>Developer & Quick CLI Reference</strong></summary>
+
+Requires Python 3.13, `uv`, Git, and Node.js / `pnpm` (versions specified in `frontend/package.json`):
+
+```bash
+# 1. Install backend with VN.py extra (or ./backend for core data/factor/paper-sim only)
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python './backend[vnpy]'
+
+# 2. Run the offline synthetic example (factor study + VN.py backtest + paper sim)
+.venv/bin/python examples/classic_channel/run.py ./workspace
+export QRS_WORKSPACE="$PWD/workspace"
+
+# 3. Build and start the web interface (default http://127.0.0.1:16888)
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend build
+.venv/bin/qrs api serve        # Terminal 1 (with QRS_WORKSPACE set)
+pnpm --dir frontend start      # Terminal 2 (with the same QRS_WORKSPACE)
+```
+
+Optional Python extras: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. Run `qrs --help` and `qrs <command> --help` for full CLI documentation.
+
+</details>
+
+## Acknowledgments & License
+
+Thank you to the maintainers and contributors of **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** and its ecosystem, on which QRS's primary trading path is built. Additional dependencies and attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+QRS code and documentation are licensed under [AGPL-3.0-only](LICENSE). For alternative licensing options, see [COMMERCIAL.md](COMMERCIAL.md).

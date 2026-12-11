@@ -2,15 +2,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams, useRouterState } from '@tanstack/react-router'
-import { ArrowLeft, ArrowRight, List } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUp, List } from 'lucide-react'
 import { PageHeader } from '@/components/domain'
 import { Button } from '@/components/ui/button'
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { DocsIndex } from '@/components/docs-index'
 import { MarkdownDoc } from '@/components/markdown-doc'
 import { chapters, chapterQuery, type ManualChapter } from '@/lib/docs-loader'
 import { parseHeadings, type DocHeading } from '@/lib/docs-headings'
 import { cn } from '@/lib/utils'
+import { DocsModeContext, type DocsMode } from '@/lib/docs-mode'
+import { SiteFooter, StaticSiteHeader } from '@/components/site-chrome'
 
 /** 内容异步挂载后恢复片段位置；无片段的章节从正文顶部开始。 */
 function useDocAnchor(source: string | undefined, slug: string) {
@@ -26,7 +28,15 @@ function useDocAnchor(source: string | undefined, slug: string) {
 }
 
 /** 观察标题穿过顶栏下方的位置，选取当前阅读段落并随正文更换清理观察器。 */
-function PageOutline({ headings, slug }: { headings: DocHeading[]; slug: string }) {
+function PageOutline({
+  headings,
+  slug,
+  onSelect,
+}: {
+  headings: DocHeading[]
+  slug: string
+  onSelect?: () => void
+}) {
   const [active, setActive] = useState('')
   useEffect(() => {
     const elements = headings
@@ -65,7 +75,10 @@ function PageOutline({ headings, slug }: { headings: DocHeading[]; slug: string 
             hashScrollIntoView={false}
             activeOptions={{ includeHash: true }}
             data-heading-active={active === heading.id}
-            onClick={() => document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth' })}
+            onClick={() => {
+              onSelect?.()
+              document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth' })
+            }}
             className={cn(
               '-ml-px block border-l px-3 py-1 leading-6',
               heading.depth === 3 && 'pl-6',
@@ -109,6 +122,16 @@ function ChapterLink({ chapter, previous }: { chapter: ManualChapter; previous?:
 
 export function DocsPage() {
   const { slug } = useParams({ from: '/docs/$slug' })
+  return <DocsView slug={slug} mode="workspace" />
+}
+
+export function StaticDocsPage() {
+  const { slug } = useParams({ from: '/docs/$slug' })
+  return <DocsView slug={slug} mode="static" />
+}
+
+/** 工作区与静态站共用正文、检索和大纲，外层导航按入口装配。 */
+export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
   const chapterIndex = chapters.findIndex((chapter) => chapter.slug === slug)
   const chapter = chapters[chapterIndex]
   const document = useQuery(chapterQuery(slug))
@@ -116,57 +139,103 @@ export function DocsPage() {
     () => parseHeadings(document.data ?? '').filter((heading) => [2, 3].includes(heading.depth)),
     [document.data],
   )
-  const [open, setOpen] = useState(false)
+  const [drawer, setDrawer] = useState<'index' | 'outline' | null>(null)
   useDocAnchor(document.data, slug)
-  return (
-    <>
-      <PageHeader
-        title="文档"
-        breadcrumbs={[
-          { label: '文档', href: '/docs' },
-          ...(chapter?.volume ? [{ label: chapter.volume }] : []),
-          { label: chapter?.title ?? '章节不存在' },
-        ]}
-        actions={
-          <Sheet open={open} onOpenChange={setOpen}>
-            <SheetTrigger render={<Button variant="outline" size="sm" className="md:hidden" />}>
-              <List />
-              目录
-            </SheetTrigger>
-            <SheetContent side="left" aria-describedby={undefined} className="w-[min(320px,90vw)]">
-              <SheetHeader>
-                <SheetTitle>文档目录</SheetTitle>
-              </SheetHeader>
-              <div className="overflow-y-auto px-4 pb-6">
-                <DocsIndex slug={slug} onSelect={() => setOpen(false)} />
-              </div>
-            </SheetContent>
-          </Sheet>
-        }
-      />
-      <div className="grid min-w-0 items-start gap-8 md:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_200px]">
-        <aside className="sticky top-20 hidden max-h-[calc(100svh-7rem)] overflow-y-auto pr-2 md:block">
-          <DocsIndex slug={slug} />
-        </aside>
-        <div className="mx-auto w-full min-w-0 max-w-3xl">
-          {document.error && <p role="alert">手册加载失败：{document.error.message}</p>}
-          {document.isPending && <p role="status">正在加载章节…</p>}
-          {document.data !== undefined && (
-            <>
-              <article key={slug} aria-label={chapter?.title}>
-                <MarkdownDoc source={document.data} />
-              </article>
-              <nav aria-label="连续阅读" className="mt-12 grid grid-cols-2 gap-4 border-t pt-6">
-                {chapterIndex > 0 ? <ChapterLink chapter={chapters[chapterIndex - 1]} previous /> : <div />}
-                {chapterIndex < chapters.length - 1 && <ChapterLink chapter={chapters[chapterIndex + 1]} />}
-              </nav>
-            </>
+  useEffect(() => {
+    globalThis.document.title = `${chapter?.title ?? '章节不存在'} · QRS 文档`
+  }, [chapter?.title])
+  const mobileNavigation = (
+    <Sheet
+      open={drawer !== null}
+      onOpenChange={(open) => {
+        if (!open) setDrawer(null)
+      }}
+    >
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" className="md:hidden" onClick={() => setDrawer('index')}>
+          <List />
+          目录
+        </Button>
+        <Button variant="outline" size="sm" className="xl:hidden" onClick={() => setDrawer('outline')}>
+          <List />
+          本页大纲
+        </Button>
+      </div>
+      <SheetContent
+        side={drawer === 'outline' ? 'right' : 'left'}
+        aria-describedby={undefined}
+        className="w-[min(320px,90vw)]"
+      >
+        <SheetHeader>
+          <SheetTitle>{drawer === 'outline' ? '本页大纲' : '文档目录'}</SheetTitle>
+        </SheetHeader>
+        <div className="overflow-y-auto px-4 pb-6">
+          {drawer === 'outline' ? (
+            <PageOutline headings={headings} slug={slug} onSelect={() => setDrawer(null)} />
+          ) : (
+            <DocsIndex slug={slug} onSelect={() => setDrawer(null)} />
           )}
         </div>
-        <aside className="sticky top-20 hidden max-h-[calc(100svh-7rem)] overflow-y-auto xl:block">
-          <PageOutline headings={headings} slug={slug} />
-        </aside>
-      </div>
-    </>
+      </SheetContent>
+    </Sheet>
+  )
+  return (
+    <DocsModeContext.Provider value={mode}>
+      {mode === 'static' && <StaticSiteHeader />}
+      <main
+        className={mode === 'static'
+          ? 'mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-6 lg:p-8'
+          : 'flex min-w-0 flex-col gap-6'}
+      >
+        {mode === 'workspace' ? (
+          <PageHeader
+            title="文档"
+            breadcrumbs={[
+              { label: '文档', href: '/docs' },
+              ...(chapter?.volume ? [{ label: chapter.volume }] : []),
+              { label: chapter?.title ?? '章节不存在' },
+            ]}
+            actions={mobileNavigation}
+          />
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4 text-sm">
+            <span className="text-muted-foreground">
+              {chapter?.volume ?? '序章'} · {chapter?.title ?? '章节不存在'}
+            </span>
+            {mobileNavigation}
+          </div>
+        )}
+        <div className="grid min-w-0 items-start gap-8 md:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_200px]">
+          <aside className="sticky top-20 hidden max-h-[calc(100svh-7rem)] overflow-y-auto pr-2 md:block">
+            <DocsIndex slug={slug} />
+          </aside>
+          <div className="mx-auto w-full min-w-0 max-w-3xl">
+            {document.error && <p role="alert">手册加载失败：{document.error.message}</p>}
+            {document.isPending && <p role="status">正在加载章节…</p>}
+            {document.data !== undefined && (
+              <>
+                <article key={slug} aria-label={chapter?.title}>
+                  <MarkdownDoc source={document.data} />
+                </article>
+                <nav aria-label="连续阅读" className="mt-12 grid grid-cols-2 gap-4 border-t pt-6">
+                  {chapterIndex > 0 ? <ChapterLink chapter={chapters[chapterIndex - 1]} previous /> : <div />}
+                  {chapterIndex < chapters.length - 1 && <ChapterLink chapter={chapters[chapterIndex + 1]} />}
+                </nav>
+                <div className="mt-6 flex justify-end">
+                  <Button variant="ghost" size="sm" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
+                    <ArrowUp />
+                    返回顶部
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+          <aside className="sticky top-20 hidden max-h-[calc(100svh-7rem)] overflow-y-auto xl:block">
+            <PageOutline headings={headings} slug={slug} />
+          </aside>
+        </div>
+      </main>
+      {mode === 'static' && <SiteFooter />}
+    </DocsModeContext.Provider>
   )
 }

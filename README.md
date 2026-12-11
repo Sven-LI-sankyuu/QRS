@@ -1,3 +1,5 @@
+> 尚在开发中
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/qrs-banner-light.svg" />
@@ -6,78 +8,140 @@
 
 # 和你自己的 Agent 一起做量化研究
 
-**QRS**（*Quant Research System*，量化研究系统）是一套 Agent 原生的量化研究平台，用于与你的 coding agent 合作开发、验证和运行量化策略。
+[官网](https://sven-li-sankyuu.github.io/QRS/) · [在线手册](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
-使用 QRS 时，人类不需要学习命令语法或操作步骤。仓库已经为 agent 写好了完整的工作指引、数据校验和运行约束；你只需要在对话里告诉自己的 coding agent 想做什么，心里对平台有哪些功能、实验和部署处于什么状态有个大致概念，跑完后打开网页看结果即可。
+> 语言：中文（当前） · [English](README.en.md) · 日本語 / 한국어 待支持（网页界面与完整手册当前提供中文版）。
+
+**QRS**（*Quant Research System*，量化研究系统）是一套面向人机协作的量化研究与交易工作区。
+
+使用 QRS 时，研究员可以专注市场假设、交易规则和复盘判断，把准备数据、编写代码、运行回测和排查异常交给编程 Agent（coding agent）完成。仓库内置完整的工作指引、数据校验与运行约束；你只需要了解平台的基本板块，在对话里提出研究想法，跑完后打开网页查看图表和账本即可。
 
 ## 从一句话开始
 
-复制下面这段话，发给你自己的编程 Agent：
+在能够读写本机目录并执行终端命令的编程 Agent（例如 Claude Code、Codex、Cursor、Windsurf、OpenCode 或 Antigravity）中，直接发送下面这段话：
 
 ```text
-帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地。先阅读项目文档和相关技能指引，创建独立工作区，跑通自带的合成案例并启动网页，确认我能打开页面查看实验结果。
+帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地，跑通自带的案例并启动网页，确认我能打开页面查看实验结果。
 ```
 
-自带案例无需券商账户或付费数据。接入自己的行情和账户时，再按研究需要配置。
+自带的离线合成案例可直接走通因子检验、VN.py 策略回测与本地模拟运行；接入外部行情或券商账户时再按研究需要配置。你的策略源码、私有数据和券商凭据全部保存在本机独立工作区，QRS 平台本身纯本地运行。
 
-## 从想法到持续观察
+## 网页界面预览
 
-| 你要做的事 | QRS 中的结果 |
+<img src="docs/assets/preview-backtest.png" alt="QRS 策略回测单页复盘视图（纯合成演示数据）" width="100%" />
+
+<img src="docs/assets/preview-factor.png" alt="QRS 因子统计检验视图（纯合成演示数据）" width="100%" />
+
+[手册阅读器预览](docs/assets/preview-docs.png)
+
+## 四个核心概念与平台能力
+
+| 核心概念 | 在 QRS 中承载的内容 |
 | --- | --- |
-| **策略研究 · Strategy** | 保存完整交易规则，检验入场、仓位管理和退出方式 |
-| **因子研究 · Factor** | 定义可复用的状态或事件特征，检查预测能力、稳定性和样本外表现 |
-| **实验对照 · Experiment** | 固定代码、数据与研究条件，对比收益、回撤、成本和逐笔记录 |
-| **持续部署 · Deployment** | 将策略安排到模拟或实盘账户，观察订单、持仓、账户状态和运行问题 |
+| **策略 · Strategy** | 完整交易规则、仓位管理、止盈止损与多因子组合逻辑 |
+| **因子 · Factor** | 按状态型与事件型归类的可复用市场特征，携带最早可用时间与统计检验 |
+| **实验 · Experiment** | 封存代码、数据版本、区间、参数与交易成本的不可变研究快照，支持多组并排对比 |
+| **部署 · Deployment** | 绑定本地模拟账户、券商模拟盘或实盘账户的持续运行安排，独立管理参数与下单门禁 |
+
+平台当前已落地的主要能力包括：
+
+- **同源交易主线**：以 **VN.py（VeighNa）** 为主交易框架，使策略在历史回测与持续部署中复用完整交易规则；支持通过标准回测包验账导入 **MT5（MetaTrader 5）** 等外部引擎结果。
+- **内置因子库与可选加速**：内置经典因子及 **Alpha158**（158 项）、**FactorMiner**（110 项）公开目录（Alpha101 可让 Agent 参考 [arXiv:1601.00991](https://arxiv.org/abs/1601.00991) 在工作区按需复现），支持可选 Polars、机器学习（LightGBM / scikit-learn）与 PyTorch CUDA GPU 计算后端。
+- **防泄漏统一数据池**：支持公开行情、券商源与自有 CSV / Parquet 文件正式入库，Excel 由 Agent 转换后导入；提供历史时点标的池（Point-in-Time Universe）、历史修订拦截与热温冷分层存储。
+- **只读观察与独立通知**：模拟与实盘部署网页保持严格只读观察，通过三维状态呈现生命周期、下单门禁与运行健康，收益展示自动剔除外部出入金影响；可选启用独立通知服务推送飞书或 Webhook 告警与收盘摘要。
 
 ## 你可以这样提问
 
-**准备研究数据**
+向 Agent 提任务可粗可细，完全按你的习惯决定。随口抛出简短想法时，Agent 会按平台默认规矩补齐样本外切分与成本假设；有明确要求时，也可以一次指定时间段、过滤条件和风控参数。
+
+**简短试测一个策略想法**
 
 ```text
-帮我准备 SPY 和 QQQ 从 2018 年至今的日线行情，优先复用本地已有数据，缺少的部分从可用数据源获取。检查缺失和复权口径，存入 QRS 数据池供后续实验复用，并告诉我实际覆盖的范围。
+帮我用 SPY 日线测一下双均线策略，看看整体表现和主要回撤出在哪里。
 ```
 
-**导入自己的数据**
+**指定区间与条件做严谨对照**
 
 ```text
-我有一批 CSV 或 Parquet 行情文件。先问我文件位置，检查字段、时区、重复和缺失记录，再接入 QRS 数据池，让后续回测和因子研究都能使用。
-```
-
-**回测一套具体策略**
-
-```text
-用 SPY 日线研究 20 日与 60 日双均线策略：短均线上穿时买入，下穿时清仓。用 2018—2022 年开发验证，2023 年起作为样本外检验，计入手续费和滑点，与买入持有比较。把收益、回撤和逐笔成交放到网页里，解释主要亏损发生在哪些阶段。
+给刚才的双均线策略加上波动率过滤，保留原实验做对照。用 2018 到 2022 年选参数，2023 年以后留作样本外，计入手续费和滑点，对比改进前后的回撤和换手。
 ```
 
 **检验因子是否有用**
 
 ```text
-在同一股票池上比较 20 日动量和 20 日波动率，看它们能否区分未来 5 个交易日的收益。股票池使用各历史时点的成员，预留后段数据做样本外检验；在网页展示分组收益、预测关系的稳定性和两个因子的相关性，并说明数据覆盖与结论的局限。
+帮我看看“过去 20 天涨幅叠加上涨日放量”在美股里有没有选股效果，做成因子测一下。
 ```
 
-**继续改进并保留对照**
+**导入自己的数据文件**
 
 ```text
-给刚才的策略加一个波动率过滤条件，保留原实验，用相同的数据和成本假设做对照。参数只在开发区间选择，再查看样本外表现；比较收益、回撤和换手，说明改善来自哪里、又牺牲了什么。
+帮我把本地的 data/futures_daily.xlsx 转换后导入系统，检查日期连续性和缺失情况。
 ```
 
-**进入模拟运行**
+**接入模拟盘持续观察**
 
 ```text
-把已验证的策略接到模拟账户持续运行，沿用回测中的交易规则。先确认所需行情和账户配置，再让我在网页查看订单、持仓和运行状态，核对模拟成交与策略预期的差异。
+刚才那个趋势策略回测不错，帮我接到模拟账户先跑着观察，下单开关先保持关闭。
 ```
 
-## 研究留在自己的工作区
+**定制图表或生成专题研究网页**
 
-策略、因子和部署方案保存在独立工作区，使用自己的本地 Git 管理版本，默认不进入平台仓库。每次实验保留当时的代码、数据与参数，便于复盘和继续研究。
+```text
+帮我把刚才几组对照回测重新画成带回撤区间标注和月度收益热力图的图表，再给这个专题研究创建一个独立的 HTML 网页给我阅读。
+```
 
-回测与持续部署优先复用同一套交易规则，具体账户连接与下单权限独立配置。
+**查看收盘摘要与告警回执**
 
-数据缺口、运行失败和待核对状态会明确显示。网页提供结果和证据，研究判断由你与 Agent 共同完成。
+```text
+帮我预览一下模拟盘今天的收盘摘要，顺便核对今天的提醒有没有正常送达。
+```
+
+## 研究留在独立工作区
+
+你的策略、因子、实验方案与账户配置保存在独立工作区，由工作区自己的本地 Git 管理版本，与平台核心源码清晰隔离。每次实验完整封存当时的代码、数据与参数，数据缺口、口径冲突与运行异常均直接呈现。
+
+<details>
+<summary><strong>开发者与快速 CLI 参考（展开查看安装、运行与命令速查）</strong></summary>
+
+### 环境准备与自带案例
+
+要求 Python 3.13、`uv`、Git，前端 Node.js 与 `pnpm` 版本以 `frontend/package.json` 为准。在仓库根目录执行：
+
+```bash
+# 1. 安装后端（含 VN.py 主框架扩展；仅用数据与离线因子可安装 ./backend）
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python './backend[vnpy]'
+# 2. 跑通自带零密钥合成案例（因子检验 + VN.py 回测 + 本地模拟部署）
+.venv/bin/python examples/classic_channel/run.py ./workspace
+export QRS_WORKSPACE="$PWD/workspace"
+# 3. 构建并启动网页（默认访问 http://127.0.0.1:16888）
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend build
+.venv/bin/qrs api serve        # 终端一（继承同一 QRS_WORKSPACE）
+pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
+```
+
+### 常用 `qrs` 命令速查
+
+| 命令族 | 代表子命令 | 用途 |
+| --- | --- | --- |
+| `qrs init` | `--dir` / `--with-examples` / `--with-demo` | 初始化独立工作区及可选案例与合成演示数据 |
+| `qrs workspace` | `register` / `retire` | 显式登记或退役工作区策略、因子、数据合同与钩子 |
+| `qrs data` / `universe` | `feeds` / `merge` / `import-feeds` / `doctor` | 管理标准数据源、四步校验合并、导入自有文件与诊断 |
+| `qrs strategy` / `factor` | `list` / `show` / `validate` / `show-run` | 浏览策略与因子目录、校验纯计算与因果时间 |
+| `qrs experiment` / `run` | `register` / `run` / `verify-bundle` / `ingest-bundle` | 冻结并运行实验、验账导入 MT5 等外部标准回测包 |
+| `qrs deployment` / `broker` | `create` / `prepare-release` / `set-state` / `view` | 管理模拟与实盘部署、冻结发布版本与账户状态 |
+| `qrs storage` | `report` / `prune --tier warm\|cold` / `rehydrate` | 空间报告、热温冷清理与按原合同核验恢复 |
+| `qrs notifications` / `ops` | `produce` / `preview` / `serve` / `supervise` | 通知事件生产、离线预览、独立投递与常驻进程托管 |
+
+详细参数以 `qrs --help` 与各子命令帮助为准；完整安装、可选扩展（`ibkr` / `data` / `research` / `ml` / `gpu`）与验收步骤见 [安装与验证指南](docs/GettingStarted.md)。
+
+</details>
 
 ## 进一步了解
 
-[使用指南](docs/GettingStarted.md) · [核心原则](docs/Principle.md) · [系统架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues)
+- **面向量化与程序化交易研究员**：[快速上手](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [设计理念](https://sven-li-sankyuu.github.io/QRS/docs/philosophy) · [四个核心概念](https://sven-li-sankyuu.github.io/QRS/docs/domain-model) · [策略研究](https://sven-li-sankyuu.github.io/QRS/docs/strategy-research) · [因子研究](https://sven-li-sankyuu.github.io/QRS/docs/factor-research) · [策略部署](https://sven-li-sankyuu.github.io/QRS/docs/deployments-and-ops)
+- **面向开发者与贡献者**：[系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [扩展开发](https://sven-li-sankyuu.github.io/QRS/docs/extending-qrs) · [贡献指南](CONTRIBUTING.md) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md)
 
 ## 致谢与许可
 

@@ -21,8 +21,7 @@ export function checkBuildInputs() {
       for (const child of readdirSync(real)) inspect(join(real, child))
     }
   }
-  const docs = existsSync(resolve(root, 'release/docs-navigation.json')) ? 'docs' : 'docs/manual'
-  for (const name of ['frontend/src', 'frontend/server', 'frontend/public', 'frontend/vendor/next-shadcn-dashboard-starter/src', docs, 'release/licenses']) {
+  for (const name of ['frontend/src', 'frontend/server', 'frontend/scripts', 'frontend/public', 'frontend/vendor/next-shadcn-dashboard-starter/src', 'docs/manual', 'release/licenses']) {
     const path = resolve(root, name)
     if (existsSync(path)) inspect(path)
   }

@@ -1,0 +1,52 @@
+[
+  {
+    "slug": "tldr",
+    "title": "快速上手",
+    "volume": null
+  },
+  {
+    "slug": "philosophy",
+    "title": "设计理念",
+    "volume": "卷一：核心概念"
+  },
+  {
+    "slug": "domain-model",
+    "title": "四个核心概念",
+    "volume": "卷一：核心概念"
+  },
+  {
+    "slug": "data-and-storage",
+    "title": "数据管理",
+    "volume": "卷一：核心概念"
+  },
+  {
+    "slug": "strategy-research",
+    "title": "策略研究",
+    "volume": "卷二：研究实践"
+  },
+  {
+    "slug": "factor-research",
+    "title": "因子研究",
+    "volume": "卷二：研究实践"
+  },
+  {
+    "slug": "deployments-and-ops",
+    "title": "策略部署",
+    "volume": "卷二：研究实践"
+  },
+  {
+    "slug": "system-architecture",
+    "title": "系统架构",
+    "volume": "卷三：架构与开发"
+  },
+  {
+    "slug": "extending-qrs",
+    "title": "扩展开发",
+    "volume": "卷三：架构与开发"
+  },
+  {
+    "slug": "frontend-and-skills",
+    "title": "开发规范",
+    "volume": "卷三：架构与开发"
+  }
+]
