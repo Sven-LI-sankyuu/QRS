@@ -14,6 +14,7 @@ from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from pydantic_core import from_json
 
 from qrs.data.instruments.calendar import session_date
 
@@ -52,7 +53,7 @@ def _decode_history(table: pa.Table) -> list[dict[str, Any]]:
         table["source_sequence"].to_pylist(),
     )
     for index, (payload, row_key, sequence) in enumerate(zip(*columns, strict=True)):
-        value = json.loads(payload)
+        value = from_json(payload, cache_strings=True, allow_partial=False)
         if (
             value["row_key"] != row_key
             or value["source_sequence"] != sequence

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from qrs.brokers.accounts.account_snapshots import daily_account_snapshots
-from qrs.data.instruments.calendar import session_date, session_dates
+from qrs.data.instruments.calendar import calendar_from, session_date, session_dates
 
 
 @pytest.mark.parametrize("calendar", ["XNYS", "24/5", "CMES", "XHKG"])
@@ -17,6 +17,16 @@ def test_batch_sessions_preserve_scalar_contract(calendar):
     assert session_dates(stamps, calendar, "America/New_York") == [
         session_date(value, calendar, "America/New_York") for value in stamps
     ]
+    if calendar != "XNYS":
+        exchange = xcals.get_calendar(calendar)
+        assert session_dates(stamps, calendar) == [
+            exchange.minute_to_session(
+                pd.Timestamp(value).tz_convert("UTC").floor("min"), direction="previous"
+            )
+            .date()
+            .isoformat()
+            for value in stamps
+        ]
 
 
 @pytest.mark.parametrize("calendar", ["24/5", "CMES", "XHKG"])
@@ -28,6 +38,8 @@ def test_batch_session_boundaries_fail_like_scalar(calendar):
         exchange.last_minute + pd.Timedelta(minutes=1),
     ]:
         with pytest.raises(ValueError) as original:
+            exchange.minute_to_session(value, direction="previous")
+        with pytest.raises(type(original.value)):
             session_date(value.isoformat(), calendar)
         with pytest.raises(type(original.value)):
             session_dates([value.isoformat()], calendar)
@@ -53,3 +65,27 @@ def test_overnight_mapping_and_complete_statement_priority():
     assert daily_account_snapshots([statement, later], "24/5", "UTC") == {
         "2026-12-07": statement
     }
+
+
+@pytest.mark.parametrize("name", ["XNYS", "XSHG", "XHKG"])
+def test_bounded_calendar_preserves_sessions_and_explicit_history(name):
+    """查询窗口共用实例，显式较早历史和供应商结束边界继续有效。"""
+    recent = pd.Timestamp.now(tz="UTC").tz_localize(None).normalize() - pd.Timedelta(
+        days=20
+    )
+    narrow = calendar_from(name, recent.date().isoformat())
+    assert narrow is calendar_from(
+        name, (recent - pd.Timedelta(days=1)).date().isoformat()
+    )
+    full = xcals.get_calendar(name)
+    end = min(recent, full.last_session)
+    start = end - pd.Timedelta(days=10)
+    pd.testing.assert_index_equal(
+        narrow.sessions_in_range(start, end), full.sessions_in_range(start, end)
+    )
+    historical = calendar_from(name, "2020-01-01")
+    pd.testing.assert_index_equal(
+        historical.sessions_in_range("2020-01-02", "2020-01-15"),
+        full.sessions_in_range("2020-01-02", "2020-01-15"),
+    )
+    assert historical.last_session == full.last_session

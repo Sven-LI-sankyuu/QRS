@@ -3,11 +3,35 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import exchange_calendars as xcals
 import pandas as pd
+
+
+def calendar_from(calendar: str, first: str):
+    """同一市场共用至少一年的查询窗口，显式更早起点和默认结束边界保留。"""
+    today = datetime.now(UTC).date()
+    first_day = min(datetime.fromisoformat(first).date(), today - timedelta(days=370))
+    return _calendar_window(calendar, first_day.isoformat(), today)
+
+
+@lru_cache(maxsize=32)
+def _calendar_window(calendar: str, first: str, built_on):
+    """构造日参与缓存身份，避免日历库的默认结束日期长期停留在旧日。"""
+    value = xcals.get_calendar(calendar, start=first)
+    if datetime.now(UTC).date() != built_on:
+        raise ValueError("日历构造期间日期发生变化，请重新查询")
+    return value
+
+
+def _check_minutes(exchange, first: pd.Timestamp, last: pd.Timestamp) -> None:
+    """有效分钟只核对场次端点，越界时由原入口给出原有异常。"""
+    if first < exchange.first_minutes.iloc[0] or last > exchange.last_minutes.iloc[-1]:
+        exchange.minute_to_session(first, direction="previous")
+        exchange.minute_to_session(last, direction="previous")
 
 
 def session_date(
@@ -21,7 +45,9 @@ def session_date(
         return value.astimezone(ZoneInfo(timezone)).date().isoformat()
     exchange = xcals.get_calendar(calendar)
     minute = pd.Timestamp(value).tz_convert("UTC").floor("min")
-    session = exchange.minute_to_session(minute, direction="previous")
+    _check_minutes(exchange, minute, minute)
+    index = exchange.first_minutes.searchsorted(minute, side="right") - 1
+    session = exchange.sessions[index]
     return session.date().isoformat()
 
 
@@ -41,8 +67,7 @@ def session_dates(
         return [value.astimezone(zone).date().isoformat() for value in values]
     exchange = xcals.get_calendar(calendar)
     minutes = pd.to_datetime(values, utc=True).floor("min")
-    exchange.minute_to_session(minutes.min(), direction="previous")
-    exchange.minute_to_session(minutes.max(), direction="previous")
+    _check_minutes(exchange, minutes.min(), minutes.max())
     positions = exchange.first_minutes.searchsorted(minutes, side="right") - 1
     return exchange.sessions.take(positions).strftime("%Y-%m-%d").tolist()
 

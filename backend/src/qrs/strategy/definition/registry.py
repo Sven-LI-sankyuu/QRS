@@ -586,12 +586,17 @@ def strategy_descriptor(
         )
     from qrs.storage.workspace_sources import records
 
-    row = records(settings or get_settings(), "qrs.strategy_plugins").get(strategy_id)
+    row = records(
+        settings or get_settings(), "qrs.strategy_plugins", names={strategy_id}
+    ).get(strategy_id)
     if row:
         return StrategyDefinition.model_validate(row["plugin"]["definition"]), row[
             "plugin"
         ]["parameter_schema"]
-    if strategy_id not in STRATEGIES and strategy_id not in mt5_registrations(settings):
+    native = mt5_registrations(settings).get(strategy_id)
+    if native is not None:
+        return native.definition, native.parameter_schema()
+    if strategy_id not in STRATEGIES:
         raise StrategyNotFoundError(f"未知 strategy_id: {strategy_id}")
     definition, _, parameters = get_strategy(strategy_id)
     return definition, parameters.model_json_schema()

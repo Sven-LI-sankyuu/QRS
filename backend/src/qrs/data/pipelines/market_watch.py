@@ -12,6 +12,7 @@ import pandas as pd
 
 from qrs.config import Settings, get_settings
 from qrs.data.assets.market_watch import MARKETS, MarketWatchSnapshot, WatchMarket
+from qrs.data.instruments.calendar import calendar_from
 from qrs.data.sources.benchmark import load_benchmark_catalog
 from qrs.io import read_json, sha256_file
 from qrs.notifications.reports import (
@@ -34,11 +35,21 @@ def maintenance_root(settings: Settings, market: WatchMarket) -> Path:
 class WatchCalendar:
     """按市场日历和有日线发布的日期定位收盘与前收。"""
 
-    def __init__(self, market: WatchMarket, settings: Settings | None = None):
+    def __init__(
+        self,
+        market: WatchMarket,
+        settings: Settings | None = None,
+        *,
+        first: str | None = None,
+    ):
         """商品合约共用同一份有日结算的日期表，供审计和查询使用。"""
         self.market = market
         spec = MARKETS[market]
-        self.calendar = xcals.get_calendar(spec.calendar)
+        self.calendar = (
+            calendar_from(spec.calendar, first)
+            if first
+            else xcals.get_calendar(spec.calendar)
+        )
         self.zone = ZoneInfo(spec.timezone)
         self.excluded: set[str] = set()
         if market == WatchMarket.COMMODITIES:
@@ -76,7 +87,9 @@ def previous_session(
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
         raise ValueError("看盘时间必须含时区")
-    schedule = WatchCalendar(market, settings)
+    schedule = WatchCalendar(
+        market, settings, first=(clock.date() - timedelta(days=370)).isoformat()
+    )
     today = pd.Timestamp(clock.astimezone(schedule.zone).date())
     day = schedule.on_or_before(today)
     if schedule.close(day) + timedelta(minutes=30) <= clock:

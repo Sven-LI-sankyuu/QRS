@@ -187,9 +187,11 @@ def _cached_catalog(
     identifiers = [item.benchmark_id for item in catalog.benchmarks]
     if len(identifiers) != len(set(identifiers)):
         raise ValueError("基准目录含重复 benchmark_id")
+    calendars = set(xcals.get_calendar_names())
     for item in catalog.benchmarks:
         ZoneInfo(item.timezone)
-        xcals.get_calendar(item.calendar)
+        if item.calendar not in calendars:
+            xcals.get_calendar(item.calendar)
     return catalog
 
 
