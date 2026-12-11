@@ -174,7 +174,7 @@
     },
     {
       "path": ".agents/skills/qrs-workflow/SKILL.md",
-      "sha256": "7eeb49173b0fb7c3674f3e6e9e501baf5411d132d00ee921f09b58c7d82852aa"
+      "sha256": "d606e84e3b29b49e00ca3d1d7c618594f3c803632d43d76ca5419c338d90ddce"
     },
     {
       "path": ".agents/skills/qrs-workflow/agents/openai.yaml",
