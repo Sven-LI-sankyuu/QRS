@@ -258,7 +258,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
   ) : null
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <QueryError
         error={
           query.error && result
@@ -388,12 +388,13 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
         }
         allocation={{
           title: '仓位堆积图',
+          dates: allocationRows.map((point) => point.date),
           loading: allocationLoading,
           error: allocationError,
           emptyMessage: '本期间尚无已保存持仓快照。',
           render: allocationRows.length
             ? (sync) => (
-                <div className="flex flex-1 flex-col gap-2">
+                <div className="flex min-h-0 flex-1 flex-col gap-2">
                   {allocationView && allocations.error && (
                     <QueryError
                       error={
@@ -414,6 +415,8 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
                     date={day}
                     onDateChange={setSelectedDay}
                     rightPriceScaleWidth={sync.rightPriceScaleWidth}
+                    syncLeftPriceScaleWidth={sync.syncLeftPriceScaleWidth}
+                    syncTimeline={sync.syncTimeline}
                     visibleTimeRange={sync.visibleTimeRange}
                     onVisibleTimeRangeChange={sync.onVisibleTimeRangeChange}
                     fitTrigger={sync.fitTrigger}

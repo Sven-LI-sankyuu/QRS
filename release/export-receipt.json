@@ -166,7 +166,7 @@
     },
     {
       "path": ".agents/skills/qrs-development/SKILL.md",
-      "sha256": "f57a6593bd9339bc6e7c7997c45d6608f1326d76b67107d35581d5294b8d30f6"
+      "sha256": "9e9469cdeffa46412c593f72f6ec273d6d2ea43ecd917be6c250d3890fda26d1"
     },
     {
       "path": ".agents/skills/qrs-development/agents/openai.yaml",
@@ -2226,7 +2226,7 @@
     },
     {
       "path": "docs/design/DataFeed.md",
-      "sha256": "16c3d61f6dec172f4279e47fbeaccff073131fee22abf017f2a6e10a1185cb1a"
+      "sha256": "f966ed91f28a9de5e82728d07bda47143029b718f9411975614b63632798ef0d"
     },
     {
       "path": "docs/design/FactorResearch.md",
@@ -2390,7 +2390,7 @@
     },
     {
       "path": "frontend/src/components/allocation-chart.tsx",
-      "sha256": "c9e64a624c1e7ab5d8ce744bfdf9537375848cd128d87566bbfa7413183fb051"
+      "sha256": "4e1198f6f151861a176dd882c31d0fe70b090d4d1bd18e2268a1f3dd2ac8553e"
     },
     {
       "path": "frontend/src/components/artifact-recovery.tsx",
@@ -2470,7 +2470,7 @@
     },
     {
       "path": "frontend/src/components/deployment-result.tsx",
-      "sha256": "22ae1f2a922737492ebc0d638b935b50f616a1103155131d31a910a94287bf2d"
+      "sha256": "c7409468334b3ec70ab87f9dbc9cbdc81e000cd4c0da89452bfd153750c7312b"
     },
     {
       "path": "frontend/src/components/deployment-root.tsx",
@@ -2590,7 +2590,7 @@
     },
     {
       "path": "frontend/src/components/strategy-performance.tsx",
-      "sha256": "458adc2dc96c17d9e6ee06d9458a7412219e9f764de0c5cf4bfab36cf61164c9"
+      "sha256": "fdb47599e35b97bf5c9dac42ad80674fca7a60ba6436823b4b2034846ef6c38a"
     },
     {
       "path": "frontend/src/components/themes/active-theme.tsx",
@@ -2634,7 +2634,7 @@
     },
     {
       "path": "frontend/src/components/trading-chart.tsx",
-      "sha256": "951e0a7c6383854541d8c745a5738b12636cd69f6c55fddd873bcccbd29ef741"
+      "sha256": "7cb749e19afdcf3d8beb54e671e0d5cea922a6052473b099f4022661e58ba611"
     },
     {
       "path": "frontend/src/components/trading-report.tsx",
@@ -2750,7 +2750,7 @@
     },
     {
       "path": "frontend/src/detail-pages.tsx",
-      "sha256": "60df8895f6aa10d9cd3fc37003824d41f29f7ea91e8d0a4958763a60e0f0c03c"
+      "sha256": "1e571fa7547f3e386587d288d83dcfa7186e06eef7fa6cda5fe84e24d1b66112"
     },
     {
       "path": "frontend/src/docs-page.tsx",
@@ -2786,11 +2786,11 @@
     },
     {
       "path": "frontend/src/lib/chart-sync.ts",
-      "sha256": "301b72741afc1b4a5d7f09f47c86f88834ff53d3fc261c576d78e53ef570a054"
+      "sha256": "e0a7f3fb9b57f939aa62a240a5ebdf433a4e46887afacb313c4a22cecaf67909"
     },
     {
       "path": "frontend/src/lib/chart-view.ts",
-      "sha256": "67497b19604e74bf75b4f3d0065821878c4e3b494b8274a5c18c27c310de2244"
+      "sha256": "aa8776b2a647f079d5633df0a2de231a5c4139c7c3abbf036dd7a644cd0316dc"
     },
     {
       "path": "frontend/src/lib/chart-window.ts",
@@ -2934,7 +2934,7 @@
     },
     {
       "path": "frontend/src/styles.css",
-      "sha256": "a8836d1cbbbfc4a5a9a446ab2145e1820bfa14c1f1787bb847ab08964e0c9409"
+      "sha256": "a45ede5b9ad7d0e26e8a67dc9d0a6da63884bb0d06902394d355c7cb6d2ae155"
     },
     {
       "path": "frontend/src/vite-env.d.ts",

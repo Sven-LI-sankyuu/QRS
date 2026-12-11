@@ -8,4 +8,5 @@ export function resetChartView(chart: IChartApi | null) {
     for (const scale of scales) pane.priceScale(scale ?? 'right').applyOptions({ autoScale: true })
   }
   chart.timeScale().fitContent()
+  chart.chartElement().dispatchEvent(new Event('qrs-chart-reset'))
 }

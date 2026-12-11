@@ -14,7 +14,13 @@ import {
   type Time,
 } from 'lightweight-charts'
 import { ChartContextMenu } from '@/components/chart-context-menu'
-import { formatChartTime, useChartSync, type ChartTimeRange } from '@/lib/chart-sync'
+import {
+  formatChartTime,
+  UNIFIED_CHART_INTERACTION,
+  SYNC_LEFT_PRICE_SCALE_WIDTH,
+  useChartSync,
+  type ChartTimeRange,
+} from '@/lib/chart-sync'
 import {
   chartTime,
   withWindowBounds,
@@ -65,6 +71,7 @@ const colors = [
   '#6879a3',
 ]
 const directionLabels: Record<string, string> = { active: '全部方向', long: '多头', short: '空头' }
+const lotFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 })
 type PreparedAllocation =
   | ReturnType<typeof allocationHistory>
   | ReturnType<typeof prepareObservedAllocation>
@@ -81,6 +88,10 @@ type AllocationInput = (
   scope?: 'strategy' | 'account' | 'estimated' | 'notional'
   embedded?: boolean
   rightPriceScaleWidth?: number
+  syncLeftPriceScaleWidth?: number
+  onLeftPriceScaleWidthChange?: (width: number) => void
+  syncTimeline?: readonly string[]
+  positionSeries?: Array<{ name: string; points: Array<{ date: string; value: number | null }> }>
   visibleTimeRange?: ChartTimeRange | null
   onVisibleTimeRangeChange?: (range: ChartTimeRange | null) => void
   fitTrigger?: number
@@ -158,6 +169,10 @@ export function AllocationChart({
   scope = 'strategy',
   embedded = false,
   rightPriceScaleWidth,
+  syncLeftPriceScaleWidth = 0,
+  onLeftPriceScaleWidthChange,
+  syncTimeline,
+  positionSeries,
   visibleTimeRange,
   onVisibleTimeRangeChange,
   fitTrigger = 0,
@@ -169,7 +184,7 @@ export function AllocationChart({
   window = null,
   resolution: declaredResolution,
 }: AllocationInput) {
-  const chartHeight = height ?? (embedded ? 300 : 520)
+  const chartHeight = height ?? (embedded ? 180 : 520)
   const container = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const timelineRef = useRef<ISeriesApi<'Line'> | null>(null)
@@ -193,6 +208,7 @@ export function AllocationChart({
     hoveredDate,
     onHoverDate,
     fitTrigger,
+    syncTimeline,
   })
 
   const result = useMemo(() => {
@@ -224,6 +240,9 @@ export function AllocationChart({
     prepared?.data.map((point) => point.date) ?? [],
     declaredResolution,
   )
+  const netPosition = scope === 'notional' && positionSeries?.length === 1
+    ? positionSeries[0]
+    : null
   const estimated = scope === 'estimated'
   const latestActiveDate = prepared
     ? ([...prepared.data].reverse().find((point) => point.gross >= activeWeightThreshold)?.date ??
@@ -254,6 +273,9 @@ export function AllocationChart({
   const displayPoint = displayDate
     ? prepared?.data.find((point) => toEpochSec(point.date) === toEpochSec(displayDate))
     : null
+  const displayPosition = netPosition?.points.find((point) =>
+    displayDate && toEpochSec(point.date) === toEpochSec(displayDate),
+  )?.value
 
   useEffect(
     () => () => {
@@ -273,6 +295,7 @@ export function AllocationChart({
     const chart =
       chartRef.current ??
       createChart(container.current, {
+        ...UNIFIED_CHART_INTERACTION,
         ...(fillHeight ? {} : { height: chartHeight }),
         autoSize: true,
         layout: {
@@ -300,10 +323,16 @@ export function AllocationChart({
           timeVisible: resolution !== 'day',
           secondsVisible: resolution === 'second',
         },
-        localization: { priceFormatter: (value: number) => percent(value / 100) },
       })
     chartRef.current = chart
     chart.applyOptions({
+      ...UNIFIED_CHART_INTERACTION,
+      leftPriceScale: {
+        visible: Boolean(netPosition) || syncLeftPriceScaleWidth > 0,
+        minimumWidth: syncLeftPriceScaleWidth || SYNC_LEFT_PRICE_SCALE_WIDTH,
+        borderColor: dark ? '#3f3f46' : '#e4e4e7',
+        scaleMargins: { top: 0.12, bottom: 0.06 },
+      },
       timeScale: { timeVisible: resolution !== 'day', secondsVisible: resolution === 'second' },
     })
     const bandColors = prepared.symbols.map((_, index) => ({
@@ -318,6 +347,11 @@ export function AllocationChart({
       percent: false,
       priceLineVisible: false,
       lastValueVisible: false,
+      priceFormat: {
+        type: 'custom' as const,
+        minMove: 0.01,
+        formatter: (value: number) => percent(value / 100),
+      },
     }
     const segments: Array<typeof prepared.data> = [[]]
     for (const point of prepared.data) {
@@ -398,12 +432,54 @@ export function AllocationChart({
     const timeline = timelineRef.current ?? chart.addSeries(LineSeries, netOptions)
     timelineRef.current = timeline
     timeline.applyOptions(netOptions)
-    timeline.setData(
-      withWindowBounds(
+    const timelinePoints = [
+      ...withWindowBounds(
         prepared.data.map((point) => ({ date: point.date, value: null })),
         window,
-      ).map((point) => ({ time: chartTime(point.date, resolution) as Time })),
+      ),
+      ...(syncTimeline ?? []).map((date) => ({ date, value: null })),
+      ...(netPosition?.points ?? []).filter((point) => inChartWindow(point.date, window)),
+    ]
+    timeline.setData(
+      [...new Map(timelinePoints.map((point) => [toEpochSec(point.date), point.date])).entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([, date]) => ({ time: chartTime(date, resolution) as Time })),
     )
+    const positionLines: ISeriesApi<'Line'>[] = []
+    const positionSegments: Array<Array<{ date: string; value: number }>> = [[]]
+    const lotPrecision = [0, 1, 2, 3, 4, 5, 6].find((precision) =>
+      netPosition?.points.every((point) =>
+        point.value == null || Number(point.value.toFixed(precision)) === point.value,
+      ),
+    ) ?? 6
+    const scaleLotFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: lotPrecision })
+    for (const point of netPosition?.points ?? []) {
+      if (!inChartWindow(point.date, window)) continue
+      if (point.value === null) {
+        if (positionSegments.at(-1)!.length) positionSegments.push([])
+      } else positionSegments.at(-1)!.push({ date: point.date, value: point.value })
+    }
+    for (const segment of positionSegments.filter((points) => points.length)) {
+      const line = chart.addSeries(LineSeries, {
+        priceScaleId: 'left',
+        color: dark ? '#fbbf24' : '#b45309',
+        lineType: LineType.WithSteps,
+        lineWidth: 2,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        pointMarkersVisible: segment.length === 1,
+        priceFormat: {
+          type: 'custom',
+          minMove: 10 ** -lotPrecision,
+          formatter: (value: number) => `${scaleLotFormatter.format(value)} 手`,
+        },
+      })
+      line.setData(segment.map((point) => ({
+        time: chartTime(point.date, resolution) as Time,
+        value: point.value,
+      })))
+      positionLines.push(line)
+    }
     const changes =
       turnoverRef.current ??
       chart.addSeries(
@@ -425,7 +501,7 @@ export function AllocationChart({
           : { time: chartTime(point.date, resolution) as Time },
       ),
     )
-    chart.panes()[0].setStretchFactor(embedded ? 3.2 : 4)
+    chart.panes()[0].setStretchFactor(embedded ? 4.5 : 4)
     chart.panes()[1].setStretchFactor(1)
     highlightRef.current = (symbol) => {
       const focused = prepared.symbols.indexOf(symbol ?? '')
@@ -475,7 +551,9 @@ export function AllocationChart({
       disconnectSync()
       chart.unsubscribeClick(handleClick)
       highlightRef.current = null
-      for (const plotted of [...positives, ...negatives, ...netLines]) chart.removeSeries(plotted)
+      for (const plotted of [...positives, ...negatives, ...netLines, ...positionLines]) {
+        chart.removeSeries(plotted)
+      }
       if (cleanupDataRef.current === cleanup) cleanupDataRef.current = null
     }
     cleanupDataRef.current = cleanup
@@ -492,11 +570,37 @@ export function AllocationChart({
     connectSync,
     resolution,
     window,
+    syncTimeline,
+    syncLeftPriceScaleWidth,
+    netPosition,
   ])
 
   useEffect(() => {
     highlightRef.current?.(focusSymbol)
   }, [focusSymbol, prepared, resolvedTheme])
+
+  /** 轴标签的实际宽度随手数精度变化，将测量结果回传给同组收益与回撤图。 */
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart || !container.current || !netPosition || !onLeftPriceScaleWidthChange) return
+    let frame = 0
+    const reportWidth = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const width = chart.priceScale('left').width()
+        if (width > syncLeftPriceScaleWidth) onLeftPriceScaleWidthChange(width)
+      })
+    }
+    const observer = new ResizeObserver(reportWidth)
+    observer.observe(container.current)
+    chart.timeScale().subscribeVisibleLogicalRangeChange(reportWidth)
+    reportWidth()
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(reportWidth)
+    }
+  }, [netPosition, onLeftPriceScaleWidthChange, syncLeftPriceScaleWidth, prepared, resolvedTheme])
 
   if (result.error) {
     return (
@@ -533,6 +637,21 @@ export function AllocationChart({
   const renderUnifiedHoldings = (compact: boolean) => {
     const snapshot = detailSnapshot
     if (!snapshot) {
+      if (compact) {
+        return (
+          <div className="flex min-h-0 flex-1 flex-col" aria-label="选定日持仓明细">
+            <div className="cockpit-pane-header">
+              <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
+                选定日持仓
+              </h4>
+              <span className="font-mono text-xs tabular-nums">{detailDate}</span>
+            </div>
+            <p className="px-3 py-3 text-xs text-muted-foreground" role="status">
+              {detailDate} 没有已保存的仓位快照。
+            </p>
+          </div>
+        )
+      }
       return (
         <div
           className="px-4 py-3 text-xs text-muted-foreground"
@@ -550,7 +669,7 @@ export function AllocationChart({
       >
         {compact ? (
           <>
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-4 py-2">
+            <div className="cockpit-pane-header">
               <h4 className="min-w-0 truncate text-xs font-medium tracking-wide text-muted-foreground">
                 选定日持仓（{filtered.length}/{activeRows.length}）
               </h4>
@@ -562,7 +681,7 @@ export function AllocationChart({
               </div>
             </div>
             <div
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 px-4 py-2 text-xs text-muted-foreground"
+              className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground"
               role="status"
               aria-label="仓位敞口"
             >
@@ -597,7 +716,7 @@ export function AllocationChart({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
+            <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1">
               <Input
                 className="h-7 flex-1 text-xs"
                 placeholder={`搜索${assetLabel}代码…`}
@@ -624,7 +743,7 @@ export function AllocationChart({
                 </Select>
               )}
             </div>
-            <div className="h-[256px] overflow-y-auto px-2">
+            <div className="max-h-64 min-h-0 flex-1 overflow-y-auto px-2" data-testid="holdings-scroll">
               <Table>
                 <TableHeader className="sticky top-0 z-10 bg-background">
                   <TableRow className="hover:bg-transparent">
@@ -826,8 +945,8 @@ export function AllocationChart({
           )}
         <ChartContextMenu
           chartRef={chartRef}
-          className={fillHeight ? 'min-h-0 flex-1' : undefined}
-          style={fillHeight ? { minHeight: chartHeight } : { height: chartHeight }}
+          className={fillHeight ? 'min-h-[180px] flex-1 xl:min-h-0' : undefined}
+          style={fillHeight ? undefined : { height: chartHeight }}
         >
           {/* 外层分配高度，自动尺寸画布只读取绘图区，不参与父容器定高。 */}
           <div
@@ -835,6 +954,18 @@ export function AllocationChart({
             className="absolute inset-0"
             aria-label={scope === 'notional' ? '逐合约名义敞口堆积图' : '逐标的仓位堆积图'}
           />
+          {netPosition && (
+            <div
+              className="pointer-events-none absolute top-1 z-10 flex flex-wrap gap-x-3 bg-background/85 px-1 text-[11px]"
+              style={{ left: syncLeftPriceScaleWidth || SYNC_LEFT_PRICE_SCALE_WIDTH }}
+              aria-label="名义敞口与净手数"
+            >
+              <span>名义敞口 {percent(displayPoint?.complete ? displayPoint.net : null)}</span>
+              <span className="text-amber-700 dark:text-amber-400">
+                净手数 {displayPosition == null ? '—' : lotFormatter.format(displayPosition)} 手
+              </span>
+            </div>
+          )}
         </ChartContextMenu>
         {sidebarHost
           ? createPortal(renderUnifiedHoldings(true), sidebarHost)

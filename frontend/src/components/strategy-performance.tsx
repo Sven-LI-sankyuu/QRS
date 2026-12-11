@@ -17,10 +17,12 @@ import { marketChangeClass, marketMetricClass } from '@/lib/market-colors'
 import { TimeRangeBar, type ChartScaleMode } from '@/components/time-range-bar'
 import {
   inferResolution,
+  inChartWindow,
   resolveChartWindow,
   seriesBounds,
   sliceAndRebaseSeries,
   toEpochSec,
+  withWindowBounds,
   type ChartWindow,
   type RangeContext,
   type RangeMode,
@@ -44,6 +46,9 @@ export type MetricGroupOverride = {
 
 export type ChartSyncContext = {
   rightPriceScaleWidth: number
+  syncLeftPriceScaleWidth: number
+  onLeftPriceScaleWidthChange: (width: number) => void
+  syncTimeline: readonly string[]
   visibleTimeRange: ChartTimeRange | null
   onVisibleTimeRangeChange: (range: ChartTimeRange | null) => void
   fitTrigger: number
@@ -57,6 +62,7 @@ export type ChartSyncContext = {
 
 export type AllocationPaneConfig = {
   title: string
+  dates?: string[]
   loading?: boolean
   error?: Error | null
   summary?: string
@@ -186,10 +192,10 @@ function CompactMetricRows({
       <TableBody>
         {rows.map(([label, value]) => (
           <TableRow key={label} className="border-border/50 hover:bg-transparent">
-            <TableCell className="w-[46%] py-1.5 pl-0 pr-2 align-top text-xs whitespace-normal text-muted-foreground">
+            <TableCell className="w-[46%] py-1 pl-0 pr-2 align-top text-xs whitespace-normal text-muted-foreground">
               {label}
             </TableCell>
-            <TableCell className="py-1.5 pl-2 pr-0 text-right align-top font-mono text-xs font-medium whitespace-normal break-words tabular-nums">
+            <TableCell className="py-1 pl-2 pr-0 text-right align-top font-mono text-xs font-medium whitespace-normal break-words tabular-nums">
               {value}
             </TableCell>
           </TableRow>
@@ -224,6 +230,7 @@ export function StrategyPerformance({
   rangeContext = 'research',
   rangeMode = 'data_anchored',
   resolution: declaredResolution,
+  syncLeftPriceScaleWidth = 0,
 }: {
   metrics: MetricSummary | null | undefined
   headlineMetrics?: HeadlineMetric[]
@@ -249,6 +256,7 @@ export function StrategyPerformance({
   rangeContext?: RangeContext
   rangeMode?: RangeMode
   resolution?: TimeResolution
+  syncLeftPriceScaleWidth?: number
 }) {
   const [visibleTimeRange, setVisibleTimeRange] = useState<ChartTimeRange | null>(null)
   const [fitTrigger, setFitTrigger] = useState(0)
@@ -257,7 +265,23 @@ export function StrategyPerformance({
   const [allocationFooterEl, setAllocationFooterEl] = useState<HTMLDivElement | null>(null)
   const [selectedWindow, setSelectedWindow] = useState<ChartWindow | null>(null)
   const [scaleMode, setScaleMode] = useState<ChartScaleMode>('linear')
-  const dates = useMemo(() => fullReturns[0]?.data.map((point) => point.date) ?? [], [fullReturns])
+  const [measuredLeftPriceScaleWidth, setMeasuredLeftPriceScaleWidth] = useState(0)
+  const effectiveLeftPriceScaleWidth = syncLeftPriceScaleWidth > 0
+    ? Math.max(syncLeftPriceScaleWidth, measuredLeftPriceScaleWidth)
+    : 0
+  const dates = useMemo(
+    () => {
+      const observations = [
+        ...fullReturns.flatMap((series) => series.data.map((point) => point.date)),
+        ...fullDrawdowns.flatMap((series) => series.data.map((point) => point.date)),
+        ...(allocation?.dates ?? []),
+      ]
+      return [...new Set(observations.map(toEpochSec))]
+        .sort((a, b) => a - b)
+        .map((second) => new Date(second * 1000).toISOString())
+    },
+    [fullReturns, fullDrawdowns, allocation?.dates],
+  )
   const inferredResolution = inferResolution(dates)
   const resolution =
     declaredResolution ?? (intraday && inferredResolution === 'day' ? 'minute' : inferredResolution)
@@ -265,6 +289,16 @@ export function StrategyPerformance({
     () => resolveChartWindow(selectedWindow, dates, rangeContext, rangeMode, resolution),
     [selectedWindow, dates, rangeContext, rangeMode, resolution],
   )
+  const syncTimeline = useMemo(() => {
+    const boundaryDates = withWindowBounds([], window).map((point) => point.date)
+    const observations = [...dates.filter((date) => inChartWindow(date, window)), ...boundaryDates]
+    return [...new Set(observations.map(toEpochSec))]
+      .sort((a, b) => a - b)
+      .map((second) => {
+        const iso = new Date(second * 1000).toISOString()
+        return resolution === 'day' && second % 86400 === 0 ? iso.slice(0, 10) : iso
+      })
+  }, [dates, window, resolution])
   const windowed = useMemo(
     () =>
       window
@@ -334,6 +368,9 @@ export function StrategyPerformance({
   const syncContext = useMemo<ChartSyncContext>(
     () => ({
       rightPriceScaleWidth: SYNC_PRICE_SCALE_WIDTH,
+      syncLeftPriceScaleWidth: effectiveLeftPriceScaleWidth,
+      onLeftPriceScaleWidthChange: setMeasuredLeftPriceScaleWidth,
+      syncTimeline,
       visibleTimeRange,
       onVisibleTimeRangeChange: handleRangeChange,
       fitTrigger,
@@ -353,6 +390,8 @@ export function StrategyPerformance({
       allocationFooterEl,
       window,
       resolution,
+      effectiveLeftPriceScaleWidth,
+      syncTimeline,
     ],
   )
 
@@ -436,7 +475,7 @@ export function StrategyPerformance({
   const drawdownReadout = primaryDrawdown ? lookupPoint(primaryDrawdown, hoveredDate) : null
 
   const buildPerformanceRows = useCallback(
-    (skipHeadlineKeys: boolean): Array<[string, ReactNode]> => {
+    (): Array<[string, ReactNode]> => {
       if (partial && windowed)
         return [
           ['区间首点', returns[0]?.data[0]?.date ?? '—'],
@@ -468,7 +507,7 @@ export function StrategyPerformance({
         .filter(({ group, key }) => {
           if (group !== 'performance') return false
           if (metricGroups && !metricGroups.includes(group)) return false
-          if (skipHeadlineKeys && headlineKeySet.has(key)) return false
+          if (headlineKeySet.has(key)) return false
           const value = metrics[key]
           return !availableOnlyMetrics || (value != null && Number.isFinite(value))
         })
@@ -498,11 +537,9 @@ export function StrategyPerformance({
   )
 
   const returnMetricRows = useMemo<Array<[string, ReactNode]>>(() => {
-    const deduped = buildPerformanceRows(true)
-    const combined = [...deduped, ...(extraReturnRows ?? [])]
-    if (availableOnlyMetrics || combined.length >= 4) return combined
-    return [...buildPerformanceRows(false), ...(extraReturnRows ?? [])]
-  }, [buildPerformanceRows, extraReturnRows, availableOnlyMetrics])
+    const deduped = buildPerformanceRows()
+    return [...deduped, ...(extraReturnRows ?? [])]
+  }, [buildPerformanceRows, extraReturnRows])
 
   /** 第二行右栏：将换手与交易成本按总量/日均配对合并，零丢失且与回撤图等高。 */
   const frictionRows = useMemo<Array<[string, ReactNode]>>(() => {
@@ -607,7 +644,7 @@ export function StrategyPerformance({
     returnPercentage ? `${formatNumber(value)}%` : formatNumber(value, 4)
 
   return (
-    <div className="space-y-5" data-testid="strategy-performance">
+    <div className="space-y-3" data-testid="strategy-performance">
       <TimeRangeBar
         bounds={seriesBounds(dates)}
         window={window}
@@ -629,7 +666,7 @@ export function StrategyPerformance({
             <div
               key={item.label}
               className={cn(
-                'px-3.5 py-3',
+                'px-3 py-2',
                 index > 0 && 'border-t border-border sm:border-t-0',
                 index % 2 === 1 && 'border-l border-border',
                 index % 3 !== 0 && 'sm:border-l sm:border-border',
@@ -640,7 +677,7 @@ export function StrategyPerformance({
               <div className="truncate text-xs text-muted-foreground">{item.label}</div>
               <div
                 className={cn(
-                  'mt-1 font-mono text-lg font-semibold tracking-tight tabular-nums',
+                  'mt-0.5 font-mono text-lg font-semibold tracking-tight tabular-nums',
                   item.tone === 'positive' && 'text-market-up',
                   item.tone === 'negative' && 'text-market-down',
                 )}
@@ -657,9 +694,9 @@ export function StrategyPerformance({
 
       <div className="divide-y divide-border border border-border" data-testid="cockpit-matrix">
         {/* 第一行：累计收益曲线 ↔ 日期快照与收益风险评估 */}
-        <div className="grid xl:grid-cols-12 xl:divide-x xl:divide-border">
-          <div className="flex min-w-0 flex-col xl:col-span-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-4 py-2">
+        <div className="grid xl:h-[225px] 2xl:h-[240px] xl:grid-cols-12 xl:divide-x xl:divide-border">
+          <div className="flex min-h-0 min-w-0 flex-col xl:col-span-8">
+            <div className="cockpit-pane-header">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <h3 className="text-sm font-medium">{returnLabel}</h3>
                 {returnsLoading ? (
@@ -676,9 +713,9 @@ export function StrategyPerformance({
                 )}
               </div>
             </div>
-            <div className="flex flex-1 flex-col px-2 py-2">
+            <div className="flex min-h-0 flex-1 flex-col px-2 py-1.5">
               {returnsLoading ? (
-                <PaneLoading minHeight={260} label="获取收益数据中…" />
+                <PaneLoading minHeight={170} label="获取收益数据中…" />
               ) : returnsError ? (
                 <div className="px-2 py-3">
                   <QueryError error={returnsError} />
@@ -686,7 +723,7 @@ export function StrategyPerformance({
               ) : returns.some((item) => item.data.length) ? (
                 <TradingChart
                   fillHeight
-                  minHeight={260}
+                  minHeight={170}
                   percentage={returnPercentage}
                   intraday={intraday}
                   resolution={resolution}
@@ -698,6 +735,8 @@ export function StrategyPerformance({
                   zeroLine
                   hideTimeScale
                   rightPriceScaleWidth={SYNC_PRICE_SCALE_WIDTH}
+                  syncLeftPriceScaleWidth={effectiveLeftPriceScaleWidth}
+                  syncTimeline={syncTimeline}
                   visibleTimeRange={visibleTimeRange}
                   onVisibleTimeRangeChange={handleRangeChange}
                   fitTrigger={fitTrigger}
@@ -710,17 +749,17 @@ export function StrategyPerformance({
             </div>
           </div>
 
-          <div className="flex min-w-0 flex-col divide-y divide-border/60 border-t border-border xl:col-span-4 xl:border-t-0">
-            <div className="bg-muted/20 px-4 py-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
-                  {hoveredDate ? '悬停日期快照' : '最新交易日快照'}
-                </h4>
-                <span className="font-mono text-xs font-medium tabular-nums">
-                  {activeSnapshotDate ?? '—'}
-                </span>
-              </div>
-              <div className="mt-2 space-y-1">
+          <div className="flex min-h-0 min-w-0 flex-col border-t border-border xl:col-span-4 xl:border-t-0">
+            <div className="cockpit-pane-header">
+              <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
+                {hoveredDate ? '悬停日期快照' : '最新交易日快照'}
+              </h4>
+              <span className="font-mono text-xs font-medium tabular-nums">
+                {activeSnapshotDate ?? '—'}
+              </span>
+            </div>
+            <div className="min-h-0 flex-1 divide-y divide-border/60 xl:overflow-y-auto">
+              <div className="space-y-1 px-3 py-1.5">
                 {returns.map((series) => {
                   const point = lookupPoint(series, activeSnapshotDate)
                   return (
@@ -782,20 +821,20 @@ export function StrategyPerformance({
                   </div>
                 )}
               </div>
-            </div>
-            <div className="flex-1 px-4 py-3">
-              <h4 className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground">
-                {partial ? '区间与共同观测' : '收益与风险细项'}
-              </h4>
-              <CompactMetricRows rows={returnMetricRows} emptyText="暂无收益与风险细项。" />
+              <div className="shrink-0 px-3 py-1.5">
+                <h4 className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground">
+                  {partial ? '区间与共同观测' : '收益与风险细项'}
+                </h4>
+                <CompactMetricRows rows={returnMetricRows} emptyText="暂无收益与风险细项。" />
+              </div>
             </div>
           </div>
         </div>
 
         {/* 第二行：水下回撤曲线 ↔ 换手与交易成本（执行摩擦） */}
-        <div className="grid xl:grid-cols-12 xl:divide-x xl:divide-border">
-          <div className="flex min-w-0 flex-col xl:col-span-8">
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-4 py-2">
+        <div className="grid xl:h-[145px] 2xl:h-[155px] xl:grid-cols-12 xl:divide-x xl:divide-border">
+          <div className="flex min-h-0 min-w-0 flex-col xl:col-span-8">
+            <div className="cockpit-pane-header">
               <h3 className="text-sm font-medium">{drawdownLabel}</h3>
               <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 {drawdownsLoading
@@ -805,9 +844,9 @@ export function StrategyPerformance({
                     : '—'}
               </span>
             </div>
-            <div className="flex flex-1 flex-col px-2 py-2">
+            <div className="flex min-h-0 flex-1 flex-col px-2 py-1.5">
               {drawdownsLoading ? (
-                <PaneLoading minHeight={190} label="获取回撤数据中…" />
+                <PaneLoading minHeight={95} label="获取回撤数据中…" />
               ) : drawdownsError ? (
                 <div className="px-2 py-3">
                   <QueryError error={drawdownsError} />
@@ -815,7 +854,7 @@ export function StrategyPerformance({
               ) : drawdowns.some((item) => item.data.length) ? (
                 <TradingChart
                   fillHeight
-                  minHeight={190}
+                  minHeight={95}
                   percentage
                   intraday={intraday}
                   resolution={resolution}
@@ -827,6 +866,8 @@ export function StrategyPerformance({
                   underwaterFill={hasNegativeDrawdown}
                   hideTimeScale={allocationHasChart}
                   rightPriceScaleWidth={SYNC_PRICE_SCALE_WIDTH}
+                  syncLeftPriceScaleWidth={effectiveLeftPriceScaleWidth}
+                  syncTimeline={syncTimeline}
                   visibleTimeRange={visibleTimeRange}
                   onVisibleTimeRangeChange={handleRangeChange}
                   fitTrigger={fitTrigger}
@@ -839,8 +880,8 @@ export function StrategyPerformance({
             </div>
           </div>
 
-          <div className="flex min-w-0 flex-col border-t border-border xl:col-span-4 xl:border-t-0">
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-4 py-2">
+          <div className="flex min-h-0 min-w-0 flex-col border-t border-border xl:col-span-4 xl:border-t-0">
+            <div className="cockpit-pane-header">
               <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
                 {partial ? '全期间 · ' : ''}
                 {frictionGroupOverride?.title ?? '换手与交易成本'}
@@ -851,7 +892,7 @@ export function StrategyPerformance({
                 </span>
               )}
             </div>
-            <div className="flex-1 px-4 py-3">
+            <div className="min-h-0 flex-1 px-3 py-1.5 xl:overflow-y-auto">
               <CompactMetricRows
                 rows={frictionRows}
                 emptyText="当前口径未提供换手与交易成本明细。"
@@ -862,9 +903,9 @@ export function StrategyPerformance({
 
         {/* 第三行：仓位堆积图与换手柱图 ↔ 选定日持仓明细单一表 */}
         {allocation && (
-          <div className="grid xl:grid-cols-12 xl:divide-x xl:divide-border">
-            <div className="flex min-w-0 flex-col xl:col-span-8">
-              <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-4 py-2">
+          <div className="grid xl:h-[205px] 2xl:h-[220px] xl:grid-cols-12 xl:divide-x xl:divide-border">
+            <div className="flex min-h-0 min-w-0 flex-col xl:col-span-8">
+              <div className="cockpit-pane-header">
                 <h3 className="text-sm font-medium">{allocation.title}</h3>
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">
                   {allocation.loading
@@ -874,9 +915,9 @@ export function StrategyPerformance({
                       : (allocation.summary ?? '')}
                 </span>
               </div>
-              <div className="flex flex-1 flex-col px-2 py-2.5">
+              <div className="flex min-h-0 flex-1 flex-col px-2 py-1.5">
                 {allocation.loading ? (
-                  <PaneLoading minHeight={310} label="获取仓位数据中…" />
+                  <PaneLoading minHeight={150} label="获取仓位数据中…" />
                 ) : allocation.error ? (
                   <div className="px-2 py-3">
                     <QueryError error={allocation.error} />
@@ -889,12 +930,19 @@ export function StrategyPerformance({
               </div>
             </div>
 
-            <div className="flex min-w-0 flex-col border-t border-border xl:col-span-4 xl:border-t-0">
+            <div className="flex min-h-0 min-w-0 flex-col border-t border-border xl:col-span-4 xl:border-t-0">
               {allocation.loading ? (
-                <PaneLoading minHeight={310} label="获取持仓明细中…" />
+                <>
+                  <div className="cockpit-pane-header">
+                    <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
+                      选定日持仓
+                    </h4>
+                  </div>
+                  <PaneLoading minHeight={150} label="获取持仓明细中…" />
+                </>
               ) : allocation.error || !allocation.render ? (
                 <div className="flex flex-1 flex-col">
-                  <div className="border-b border-border/60 bg-muted/20 px-4 py-2">
+                  <div className="cockpit-pane-header">
                     <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
                       选定日持仓
                     </h4>

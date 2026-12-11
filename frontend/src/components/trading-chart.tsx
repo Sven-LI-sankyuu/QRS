@@ -19,7 +19,12 @@ import { ChartContextMenu } from '@/components/chart-context-menu'
 import { useAppearance } from '@/components/themes/theme-provider'
 import { formatNumber } from '@/lib/format'
 import { readMarketPalette } from '@/lib/market-colors'
-import { formatChartTime, useChartSync, type ChartTimeRange } from '@/lib/chart-sync'
+import {
+  formatChartTime,
+  UNIFIED_CHART_INTERACTION,
+  useChartSync,
+  type ChartTimeRange,
+} from '@/lib/chart-sync'
 import {
   chartTime,
   inferResolution,
@@ -61,6 +66,8 @@ export function TradingChart({
   showCrosshairValues = false,
   hideTimeScale = false,
   rightPriceScaleWidth,
+  syncLeftPriceScaleWidth = 0,
+  syncTimeline,
   zeroLine = false,
   underwaterFill = false,
   visibleTimeRange,
@@ -88,6 +95,8 @@ export function TradingChart({
   showCrosshairValues?: boolean
   hideTimeScale?: boolean
   rightPriceScaleWidth?: number
+  syncLeftPriceScaleWidth?: number
+  syncTimeline?: readonly string[]
   zeroLine?: boolean
   underwaterFill?: boolean
   visibleTimeRange?: ChartTimeRange | null
@@ -103,6 +112,7 @@ export function TradingChart({
 }) {
   const container = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
+  const timelineRef = useRef<ReturnType<IChartApi['addSeries']> | null>(null)
   const plottedRef = useRef(
     new Map<
       string,
@@ -137,11 +147,13 @@ export function TradingChart({
     hoveredDate,
     onHoverDate,
     fitTrigger,
+    syncTimeline,
   })
 
   useEffect(() => {
     if (!container.current) return
     const chart = createChart(container.current, {
+      ...UNIFIED_CHART_INTERACTION,
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
@@ -154,6 +166,7 @@ export function TradingChart({
       disconnectRef.current?.()
       disconnectRef.current = null
       chartRef.current = null
+      timelineRef.current = null
       plotted.clear()
       chart.remove()
     }
@@ -184,7 +197,9 @@ export function TradingChart({
         minimumWidth: rightPriceScaleWidth,
       },
       leftPriceScale: {
-        visible: false,
+        visible: syncLeftPriceScaleWidth > 0 || series.some((item) => item.priceScaleId === 'left'),
+        minimumWidth: syncLeftPriceScaleWidth,
+        ticksVisible: false,
         borderColor: dark ? '#3f3f46' : '#e4e4e7',
         scaleMargins:
           marginTop != null && marginBottom != null
@@ -204,8 +219,7 @@ export function TradingChart({
         vertLine: { labelBackgroundColor: dark ? '#fafafa' : '#18181b' },
         horzLine: { labelBackgroundColor: dark ? '#fafafa' : '#18181b' },
       },
-      handleScroll: true,
-      handleScale: true,
+      ...UNIFIED_CHART_INTERACTION,
       localization: {
         priceFormatter: percentage ? (value: number) => `${value.toFixed(2)}%` : undefined,
         timeFormatter: tradeSequence ? (value: Time) => `第 ${String(value)} 笔交易` : undefined,
@@ -222,6 +236,8 @@ export function TradingChart({
     hideTimeScale,
     rightPriceScaleWidth,
     fillHeight,
+    syncLeftPriceScaleWidth,
+    series,
   ])
 
   useEffect(() => {
@@ -237,8 +253,21 @@ export function TradingChart({
     const used = new Set<string>()
     const palette = readMarketPalette()
     chart.applyOptions({
-      leftPriceScale: { visible: series.some((item) => item.priceScaleId === 'left') },
+      leftPriceScale: {
+        visible: syncLeftPriceScaleWidth > 0 || series.some((item) => item.priceScaleId === 'left'),
+        minimumWidth: syncLeftPriceScaleWidth,
+      },
     })
+    const timeline = timelineRef.current ?? chart.addSeries(LineSeries, {
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerVisible: false,
+    })
+    timelineRef.current = timeline
+    timeline.applyOptions({ priceScaleId: syncLeftPriceScaleWidth > 0 ? 'left' : 'right' })
+    timeline.setData((syncTimeline ?? []).map((date) => ({
+      time: chartTime(date, effectiveResolution) as Time,
+    })))
     const seriesIndices = new Map<ReturnType<typeof chart.addSeries>, number>()
     let zeroLineAdded = false
 
@@ -446,6 +475,8 @@ export function TradingChart({
     showCrosshairValues,
     hideTimeScale,
     rightPriceScaleWidth,
+    syncLeftPriceScaleWidth,
+    syncTimeline,
     zeroLine,
     underwaterFill,
     fillHeight,
