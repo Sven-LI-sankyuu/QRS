@@ -1,5 +1,7 @@
 """读取本机 MT5 策略登记，并按既有策略合同校验原生参数。"""
 
+from copy import deepcopy
+from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, create_model
@@ -27,6 +29,10 @@ class Mt5Registration(StrictModel):
     label_parameter: str | None = None
     labels: dict[str, str] = Field(default_factory=dict)
 
+    def parameter_schema(self) -> dict:
+        """按完整登记内容复用参数描述，不装载执行工厂或枚举插件。"""
+        return deepcopy(_parameter_schema(self.model_dump_json()))
+
     def registration(self) -> tuple[StrategyDefinition, type, type[BaseModel]]:
         """生成 Pydantic 模型，未知值留空且未知键被拒绝。"""
         kinds = {"int": int, "float": float, "bool": bool, "str": str}
@@ -41,6 +47,16 @@ class Mt5Registration(StrictModel):
             f"{self.definition.strategy_id}_parameters", __base__=StrictModel, **fields
         )
         return self.definition, Mt5ImportedStrategy, model
+
+
+@lru_cache(maxsize=16)
+def _parameter_schema(declaration: str) -> dict:
+    """正式参数模型保持唯一生成合同，同一登记只生成一次 Schema。"""
+    return (
+        Mt5Registration.model_validate_json(declaration)
+        .registration()[2]
+        .model_json_schema()
+    )
 
 
 def freeze_native_model(settings, manifest, stage):

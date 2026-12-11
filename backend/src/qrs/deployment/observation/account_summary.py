@@ -24,6 +24,12 @@ def summarize_account(
     instance: Deployment, rows: list[dict[str, Any]]
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """核对同刻冲突、全部金额和明确期初，返回同一口径的摘要及两端事实。"""
+    summary, endpoints, _ = _summarize_account(instance, rows)
+    return summary, endpoints
+
+
+def _summarize_account(instance: Deployment, rows: list[dict[str, Any]]):
+    """一次完成排序、冲突和金额核验，并供完整绩效复用已核验快照。"""
     ordered = unique_account_snapshots(rows)
     baseline = None
     for row in ordered:
@@ -44,14 +50,18 @@ def summarize_account(
         raise ValueError("期初账户净值必须为有限正数")
     latest = ordered[-1]
     equity = latest["account"]["equity"]
-    return dict(
-        schema_version=ACCOUNT_SUMMARY_SCHEMA,
-        equity=equity,
-        initial_equity=initial,
-        change_percent=(equity / initial - 1) * 100,
-        return_verified=instance.cash_flow_coverage == "verified_no_external_flows",
-        as_of=latest["at"],
-    ), [baseline, latest]
+    return (
+        dict(
+            schema_version=ACCOUNT_SUMMARY_SCHEMA,
+            equity=equity,
+            initial_equity=initial,
+            change_percent=(equity / initial - 1) * 100,
+            return_verified=instance.cash_flow_coverage == "verified_no_external_flows",
+            as_of=latest["at"],
+        ),
+        [baseline, latest],
+        ordered,
+    )
 
 
 def observe_account_summary(

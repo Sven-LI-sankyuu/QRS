@@ -16,6 +16,8 @@ from qrs.factor.definition.registry import FACTORS
 
 def test_configuration_cache_preserves_identity_and_caller_isolation(tmp_path):
     """同长度原地更新立即生效，调用者修改和损坏配置均不污染缓存。"""
+    import os
+
     from qrs.io import read_yaml_cached
 
     path = tmp_path / "config.yaml"
@@ -23,7 +25,10 @@ def test_configuration_cache_preserves_identity_and_caller_isolation(tmp_path):
     first = read_yaml_cached(path)
     first["feeds"]["value"] = "caller"
     assert read_yaml_cached(path)["feeds"]["value"] == "one"
+    previous = path.stat()
     path.write_text("feeds: {value: two}\n")
+    # 粗粒度文件系统可能把快速写入记在同一时钟刻度，显式建立新文件身份。
+    os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns + 1_000_000_000))
     assert read_yaml_cached(path)["feeds"]["value"] == "two"
     path.write_text("- invalid-top-level\n")
     for _ in range(2):
@@ -52,6 +57,83 @@ def test_strategy_catalog_cache_rechecks_changed_files(tmp_path):
     _, schema = registry.strategy_descriptor("multi_factor_rank")
     schema["properties"].clear()
     assert registry.strategy_descriptor("multi_factor_rank")[1]["properties"]
+
+
+def test_registration_cache_rechecks_manifest_and_isolates_callers(tmp_path):
+    """命中后仍拒绝原件改写，字段筛选和调用者修改不影响登记内容。"""
+    import hashlib
+    import json
+    from types import SimpleNamespace
+
+    from qrs.io import write_json
+    from qrs.storage.workspace_sources import records, registration_versions
+
+    settings = SimpleNamespace(storage_root=tmp_path)
+    plugin = dict(
+        name="sample", group="qrs.factor_plugins", parameter_schema={"value": 1}
+    )
+    manifest = dict(plugins=[plugin], files={})
+    digest = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    path = tmp_path / "plugin_snapshots" / digest / "manifest.json"
+    write_json(path, manifest)
+    pointer = tmp_path / "factors/registrations/sample/current.json"
+    write_json(pointer, dict(snapshot=digest, plugin=plugin))
+    first = records(settings, "qrs.factor_plugins")
+    first["sample"]["plugin"]["parameter_schema"]["value"] = 2
+    assert records(settings, "qrs.factor_plugins")["sample"]["plugin"] == plugin
+    assert registration_versions(settings, "qrs.factor_plugins") == (
+        ("sample", digest),
+    )
+    write_json(path, dict(plugins=[plugin], files={"changed": "invalid"}))
+    for read in (records, registration_versions):
+        with pytest.raises(ValueError, match="冻结快照不一致"):
+            read(settings, "qrs.factor_plugins")
+    assert records(settings, "qrs.factor_plugins", names={"other"}) == {}
+
+
+def test_native_strategy_descriptor_uses_registered_schema_without_plugins(
+    tmp_path, monkeypatch
+):
+    """只读查询保留完整参数并拒绝插件枚举，定义变化使参数缓存失效。"""
+    from qrs.io import write_json
+    from qrs.strategy.definition import registry
+    from qrs.strategy.definition.mt5 import Mt5Registration
+
+    definition = registry.strategy_descriptor("dual_moving_average")[0].model_dump(
+        mode="json"
+    )
+    definition.update(strategy_id="native_sample", backtest_engines=["mt5"])
+    native = Mt5Registration.model_validate(
+        dict(
+            definition=definition,
+            program="Sample",
+            parameters={
+                "Window": dict(name="window", kind="int", description="窗口长度")
+            },
+        )
+    )
+    settings = Settings(BACKEND_ROOT, tmp_path)
+    path = tmp_path / "mt5_strategies.json"
+    write_json(path, dict(strategies=[native.model_dump(mode="json")]))
+
+    def forbid_plugins(*args, **kwargs):
+        """当前本地描述查询不依赖已安装插件发现或执行。"""
+        raise AssertionError("读取原生策略时枚举了插件")
+
+    monkeypatch.setattr("qrs.plugins.plugin_entries", forbid_plugins)
+    actual, schema = registry.strategy_descriptor("native_sample", settings)
+    assert actual == native.definition
+    assert schema == native.registration()[2].model_json_schema()
+    schema["properties"].clear()
+    assert registry.strategy_descriptor("native_sample", settings)[1]["properties"]
+    native.parameters["Window"].description = "更新窗口说明"
+    write_json(path, dict(strategies=[native.model_dump(mode="json")]))
+    assert (
+        registry.strategy_descriptor("native_sample", settings)[1]["properties"][
+            "window"
+        ]["description"]
+        == "更新窗口说明"
+    )
 
 
 @pytest.fixture

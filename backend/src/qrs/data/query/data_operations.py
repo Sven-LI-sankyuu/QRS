@@ -132,7 +132,13 @@ class DataOperationsQuery:
                 )
                 lag = None if published is None else 0
                 if published and published < target:
-                    calendar = WatchCalendar(WatchMarket(pipeline_id), self.settings)
+                    calendar = WatchCalendar(
+                        WatchMarket(pipeline_id),
+                        self.settings,
+                        first=(pd.Timestamp(published) - pd.Timedelta(days=1))
+                        .date()
+                        .isoformat(),
+                    )
                     lag = sum(
                         day.date().isoformat() not in calendar.excluded
                         for day in calendar.calendar.sessions_in_range(

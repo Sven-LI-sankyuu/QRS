@@ -13,6 +13,93 @@ from qrs.brokers.accounts.returns import (
 )
 
 
+def test_statement_cache_rechecks_receipts_and_preserves_observation_time(
+    tmp_path, monkeypatch
+):
+    """缓存命中仍核对原件与接收清单，返回列表可修改且接收时间变化及时生效。"""
+    import hashlib
+    import os
+    from datetime import date
+    from types import SimpleNamespace
+
+    from qrs.brokers.adapters.ibkr.statements.models import (
+        AccountActivity,
+        ActivityPeriod,
+        NetAsset,
+    )
+    from qrs.deployment.observation import statement_sources as sources
+    from qrs.io import write_json
+
+    raw = b"synthetic-account-report"
+    digest = hashlib.sha256(raw).hexdigest()
+    first, last = date(2026, 12, 9), date(2026, 12, 10)
+    navs = tuple(
+        NetAsset(
+            day,
+            Decimal(value),
+            Decimal(value),
+            Decimal(0),
+            Decimal(0),
+            Decimal(0),
+            (),
+            digest + "/nav",
+        )
+        for day, value in [(first, 100), (last, 110)]
+    )
+    period = ActivityPeriod(
+        start=last,
+        end=last,
+        generated_raw="synthetic",
+        net_assets=navs,
+        cash=(),
+        movements=(),
+        fills=(),
+        recurring_raw="",
+        opening_equity=Decimal(100),
+        external_flow_base=Decimal(0),
+        time_weighted_return=Decimal(10),
+        has_external_flows=False,
+    )
+    activity = AccountActivity(
+        "fixture-account", "paper", "USD", None, digest, (period,)
+    )
+    instance = SimpleNamespace(
+        account_digest=activity.account_digest,
+        environment="paper",
+        currency="USD",
+        calendar="XNYS",
+    )
+    settings = SimpleNamespace(storage_root=tmp_path)
+    root = tmp_path / "trading_statements/paper/fixture-account/reports" / digest
+    root.mkdir(parents=True)
+    path = root / "report.xml"
+    path.write_bytes(raw)
+    received = "2026-12-11T01:00:00+00:00"
+    selected = [dict(sha256=digest, received_at=received)]
+    receipt = dict(**selected[0], account_digest=instance.account_digest)
+    write_json(root / "manifest.json", receipt)
+    monkeypatch.setattr(sources, "parse_activity", lambda *_: activity)
+    periods, fills = sources.performance_facts(settings, instance, selected)
+    assert len(periods) == 1 and fills == []
+    assert periods[0].return_percent == Decimal(10)
+    assert periods[0].observed_at == datetime.fromisoformat(received)
+    periods.clear()
+    assert len(sources.performance_facts(settings, instance, selected)[0]) == 1
+    later = "2026-12-11T02:00:00+00:00"
+    write_json(root / "manifest.json", {**receipt, "received_at": later})
+    with pytest.raises(ValueError, match="接收清单不符"):
+        sources.performance_facts(settings, instance, selected)
+    selected[0]["received_at"] = later
+    assert sources.performance_facts(settings, instance, selected)[0][
+        0
+    ].observed_at == datetime.fromisoformat(later)
+    previous = path.stat()
+    path.write_bytes(raw.replace(b"synthetic", b"corrupted"))
+    os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns + 1_000_000_000))
+    with pytest.raises(ValueError, match="原件发生改写"):
+        sources.performance_facts(settings, instance, selected)
+
+
 def calculate(opening, closing, events, *, total=None):
     """以同一个账户日创建可追溯的资金和估值证据。"""
     start = datetime(2025, 3, 3, tzinfo=UTC)

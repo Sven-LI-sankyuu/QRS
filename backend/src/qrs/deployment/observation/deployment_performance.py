@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import math
 from datetime import UTC, datetime, time, timedelta
 from datetime import date as calendar_date
 from typing import Any
@@ -30,7 +29,7 @@ from qrs.brokers.accounts.returns import account_return_path
 from qrs.brokers.accounts.statement_facts import StatementExecution
 from qrs.data.instruments.calendar import session_date
 from qrs.deployment.definition.deployment_registry import Deployment
-from qrs.deployment.observation.account_summary import summarize_account
+from qrs.deployment.observation.account_summary import _summarize_account
 from qrs.notifications.reports import sample_point_indexes
 
 from .deployment_metrics import daily_metrics, execution_metrics
@@ -101,8 +100,7 @@ def account_performance(
             for row in snapshots
             if session_day(datetime.fromisoformat(row["at"])) <= session
         ]
-    snapshots = unique_account_snapshots(snapshots)
-    summary, endpoints = summarize_account(instance, snapshots)
+    summary, endpoints, snapshots = _summarize_account(instance, snapshots)
     baseline = endpoints[0]
     initial = summary["initial_equity"]
     points = {}
@@ -113,12 +111,6 @@ def account_performance(
     }
     for row in snapshots:
         value = row["account"].get("equity")
-        if (
-            row["account"].get("currency") != instance.currency
-            or value is None
-            or not math.isfinite(value)
-        ):
-            raise ValueError("账户净值的币种或数值无效")
         at = datetime.fromisoformat(row["at"]).astimezone(UTC)
         points[at] = {
             "at": at.isoformat(),

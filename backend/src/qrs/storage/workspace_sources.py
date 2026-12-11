@@ -9,6 +9,8 @@ import shutil
 import sys
 import tempfile
 import tomllib
+from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 from platform import python_version
 
@@ -16,7 +18,7 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
-from qrs.io import file_lock, read_json, sha256_file, write_json
+from qrs.io import file_identity, file_lock, read_json, sha256_file, write_json
 
 DOMAINS = {
     "strategy": ("strategies", "qrs.strategy_plugins"),
@@ -255,29 +257,66 @@ def local_snapshot(settings, group, name, spec):
         return publish(settings, stage, [plugin], files)
 
 
-def records(settings, group):
-    """按领域读取已发布指针，不查找或装载用户模块。"""
+@lru_cache(maxsize=128)
+def _registration_pointer(path, identity):
+    """同一指针只解析一次，缓存内容不直接交给调用者修改。"""
+    row = read_json(path)
+    if not re.fullmatch("[0-9a-f]{64}", row["snapshot"]):
+        raise ValueError("登记记录的快照摘要无效")
+    if file_identity(path) != identity:
+        raise ValueError("登记指针在读取期间发生变化")
+    return row
+
+
+@lru_cache(maxsize=128)
+def _registration_version(pointer, identity, path, manifest_identity, group):
+    """按指针及清单身份复用原有摘要核验，任一原件改动立即重新验证。"""
+    row = _registration_pointer(pointer, identity)
+    manifest = read_json(path)
+    actual = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    plugin = row["plugin"]
+    if (
+        row["snapshot"] != actual
+        or plugin not in manifest["plugins"]
+        or (plugin["name"], plugin["group"]) != (pointer.parent.name, group)
+        or file_identity(pointer) != identity
+        or file_identity(path) != manifest_identity
+    ):
+        raise ValueError("登记描述与冻结快照不一致")
+    return row
+
+
+def _registered_rows(settings, group, names=None):
+    """逐项核验指针及清单，内部消费者只读取缓存值。"""
     domain = next(d for d, g in DOMAINS.values() if g == group)
     directory = settings.storage_root / domain / "registrations"
-    result = {}
     for pointer in directory.glob("*/current.json"):
-        row = read_json(pointer)
+        if names is not None and pointer.parent.name not in names:
+            continue
+        identity = file_identity(pointer)
+        row = _registration_pointer(pointer, identity)
         digest = row["snapshot"]
-        if not re.fullmatch("[0-9a-f]{64}", digest):
-            raise ValueError("登记记录的快照摘要无效")
-        manifest = read_json(snapshot_root(settings) / digest / "manifest.json")
-        actual = hashlib.sha256(
-            json.dumps(manifest, sort_keys=True).encode()
-        ).hexdigest()
-        plugin = row["plugin"]
-        if (
-            digest != actual
-            or plugin not in manifest["plugins"]
-            or (plugin["name"], plugin["group"]) != (pointer.parent.name, group)
-        ):
-            raise ValueError("登记描述与冻结快照不一致")
-        result[pointer.parent.name] = row
-    return result
+        path = snapshot_root(settings) / digest / "manifest.json"
+        yield (
+            pointer.parent.name,
+            _registration_version(pointer, identity, path, file_identity(path), group),
+        )
+
+
+def registration_versions(settings, group):
+    """版本身份复用完整核验，无需复制参数 Schema 等未消费的描述。"""
+    return tuple(
+        sorted(
+            (name, row["snapshot"]) for name, row in _registered_rows(settings, group)
+        )
+    )
+
+
+def records(settings, group, *, names=None):
+    """按领域读取已发布指针，返回独立副本，不装载用户模块。"""
+    return {
+        name: deepcopy(row) for name, row in _registered_rows(settings, group, names)
+    }
 
 
 def combine(settings, rows):

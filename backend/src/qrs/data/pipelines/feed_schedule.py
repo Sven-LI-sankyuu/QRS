@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 import exchange_calendars as xcals
 import pandas as pd
 
+from qrs.data.instruments.calendar import calendar_from
+
 
 @lru_cache(maxsize=256)
 def schedule_slots(
@@ -32,7 +34,7 @@ def schedule_slots(
                 due += timedelta(minutes=delay)
                 slots.append((due.astimezone(UTC), session.isoformat()))
         else:
-            calendar = xcals.get_calendar(parts[1])
+            calendar = calendar_from(parts[1], (first - timedelta(days=15)).isoformat())
             first = max(first, calendar.first_session.date())
             last = min(last, calendar.last_session.date())
             if first > last:

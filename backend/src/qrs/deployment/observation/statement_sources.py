@@ -96,7 +96,13 @@ def load_activity(
         ):
             raise ValueError("报表环境或基础币种与部署不符")
         activities.append(activity)
-    return combine_activities(tuple(activities))
+    return _combined_activity(tuple(activities))
+
+
+@lru_cache(maxsize=16)
+def _combined_activity(activities: tuple[AccountActivity, ...]) -> AccountActivity:
+    """不可变报表集合只合并验账一次；各次读取仍先核对全部来源原件。"""
+    return combine_activities(activities)
 
 
 def publish_statement_source(
@@ -181,9 +187,21 @@ def performance_facts(settings, instance, sources):
     if not sources:
         return (), ()
     activity = load_activity(settings, instance, sources)
-    return activity_return_periods(
-        activity, sources, instance.calendar
-    ), statement_executions(activity)
+    periods, executions = _performance_facts(
+        activity,
+        tuple((row["sha256"], row["received_at"]) for row in sources),
+        instance.calendar,
+    )
+    return list(periods), list(executions)
+
+
+@lru_cache(maxsize=16)
+def _performance_facts(activity, sources, calendar):
+    """仅缓存已验证不可变原件导出的事实，取得时间与日历独立参与身份。"""
+    references = [{"sha256": sha, "received_at": at} for sha, at in sources]
+    return tuple(activity_return_periods(activity, references, calendar)), tuple(
+        statement_executions(activity)
+    )
 
 
 def period_cash_evidence(settings, instance, sources, end):
