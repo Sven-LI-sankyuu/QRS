@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { api } from '@/lib/api'
 import type { MarketColorConvention } from '@/lib/market-colors'
 import { runtimeConfig } from '@/lib/runtime-config'
+import { ThemeContext, useThemeState } from './appearance'
 
 type Appearance = 'light' | 'dark'
 type AppearanceContextValue = {
@@ -14,27 +15,11 @@ type AppearanceContextValue = {
 }
 
 const AppearanceContext = createContext<AppearanceContextValue | undefined>(undefined)
-const STORAGE_KEY = 'theme'
 const MARKET_COLOR_KEY = 'market-color-convention'
 
-/** 先更新根节点，再触发 React 渲染，使画布读取到本次外观的实际颜色。 */
-function applyAppearance(theme: Appearance) {
-  document.documentElement.classList.toggle('dark', theme === 'dark')
-  document.documentElement.style.colorScheme = theme
-}
-
-function initialAppearance(): Appearance {
-  const stored = window.localStorage.getItem(STORAGE_KEY)
-  if (stored === 'light' || stored === 'dark') return stored
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-}
-
 export default function ThemeProvider({ children }: { children: ReactNode }) {
-  const [resolvedTheme, updateTheme] = useState<Appearance>(() => {
-    const theme = initialAppearance()
-    applyAppearance(theme)
-    return theme
-  })
+  const theme = useThemeState()
+  const { resolvedTheme, setTheme } = theme
   const [marketColorConvention, updateMarketColor] = useState<MarketColorConvention>(() => {
     const config = runtimeConfig()
     const stored = config.access_mode === 'public_readonly'
@@ -48,11 +33,6 @@ export default function ThemeProvider({ children }: { children: ReactNode }) {
   })
   const [marketColorSaving, setMarketColorSaving] = useState(false)
   const saving = useRef(false)
-  const setTheme = useCallback((theme: Appearance) => {
-    window.localStorage.setItem(STORAGE_KEY, theme)
-    applyAppearance(theme)
-    updateTheme(theme)
-  }, [])
   const setMarketColorConvention = useCallback(async (convention: MarketColorConvention) => {
     if (saving.current) throw new Error('涨跌配色正在保存')
     if (convention === marketColorConvention) return
@@ -86,7 +66,11 @@ export default function ThemeProvider({ children }: { children: ReactNode }) {
     marketColorSaving,
     setMarketColorConvention,
   }), [resolvedTheme, setTheme, marketColorConvention, marketColorSaving, setMarketColorConvention])
-  return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>
+  return (
+    <ThemeContext.Provider value={theme}>
+      <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>
+    </ThemeContext.Provider>
+  )
 }
 
 export function useAppearance(): AppearanceContextValue {

@@ -129,8 +129,14 @@ def start_run(
     environment = {
         **os.environ,
         "QRS_STORAGE_ROOT": str(store.settings.storage_root),
+        "QRS_RUNTIME_ROOT": str(store.settings.runtime_root),
         "PYTHONPATH": str(store.settings.backend_root / "src"),
     }
+    if store.settings.workspace_root is not None:
+        environment["QRS_WORKSPACE"] = str(store.settings.workspace_root)
+    else:
+        environment.pop("QRS_WORKSPACE", None)
+        environment.pop("QRS_PROJECT_ROOT", None)
     environment.pop("QRS_DATA_APPROVED_PROXY_AUTH", None)
     if download_authorization is not None:
         environment["QRS_DATA_APPROVED_PROXY_AUTH"] = str(download_authorization)

@@ -451,11 +451,15 @@ export function ExperimentDetailPage() {
     ? experiment?.variants.find((item) => item.variant_key === search.variant)
     : (experiment?.representative_variant ?? experiment?.browser_variant ?? experiment?.variants[0])
   const researchOutputOptions = selected?.research_output_keys ?? []
-  const activeResearchOutput = search.output ?? researchOutputOptions[0]
   const selectedExecutions = selected?.executions ?? []
   if (experiment && search.variant && !selected)
     return <QueryError error={new Error(`无效参数方案：${search.variant}`)} />
-  if (experiment && search.output && !researchOutputOptions.includes(search.output))
+  if (
+    experiment &&
+    search.output &&
+    researchOutputOptions.length > 0 &&
+    !researchOutputOptions.includes(search.output)
+  )
     return <QueryError error={new Error(`无效输出：${search.output}`)} />
 
   const isBacktest = experiment?.mode === 'backtest'
@@ -694,7 +698,7 @@ export function ExperimentDetailPage() {
           ) : (
             <>
               {selected ? (
-                selected.result_run_id && activeResearchOutput ? (
+                selected.result_run_id ? (
                   <FactorResearchResult
                     runId={selected.result_run_id}
                     experimentId={experimentId}

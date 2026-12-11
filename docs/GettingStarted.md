@@ -65,6 +65,19 @@ pnpm --dir frontend start
 
 默认访问 `http://127.0.0.1:16888`。根据案例返回的身份核对策略、因子、实验与部署页面，确认图表和明细可读；向用户提供实际访问地址。API 默认监听回环地址，公开访问与账户控制另按 [部署设计](design/BrokerDeployment.md) 配置。
 
+## 静态官网与在线手册
+
+官网与手册共用 `frontend/` 展示组件和 `docs/manual/` 正文，静态入口不依赖后端。构建和本地预览使用：
+
+```bash
+QRS_PAGES_BASE=/QRS/ pnpm --dir frontend build:pages
+QRS_PAGES_BASE=/QRS/ pnpm --dir frontend preview:pages
+```
+
+预览地址以命令实际输出为准，默认路径为 `/QRS/`；自定义域名根路径在构建与预览时均设 `QRS_PAGES_BASE=/`。产物位于 `frontend/dist-pages/`，含首页、十章手册入口与 `404.html`。主应用仍使用 `pnpm build`，本地工作区与公网只读模式继续共用同一应用产物。
+
+公开仓库的 `.github/workflows/pages.yml` 在 `main` 分支的前端、手册或许可资源变化时构建部署，也支持手动触发。仓库 Pages 来源须设为 GitHub Actions；仓库变量 `QRS_PAGES_BASE` 可以覆盖默认 `/QRS/`。公开导出保留原始手册与加载器，不在构建时改写章节内容。
+
 ## 开始自己的研究
 
 策略、因子和部署方案进入工作区，平台仓库默认忽略根目录的 `workspace/`。工作区初始化自己的 Git，默认没有远端；重要修改或大规模实验前适时提交。实验与部署以实际冻结内容为准，日常切换源码不自动改变正在运行的发布。

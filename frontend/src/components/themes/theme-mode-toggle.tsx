@@ -4,10 +4,10 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { startThemeTransition } from '@/lib/theme-transition'
-import { useAppearance } from './theme-provider'
+import { useTheme } from './appearance'
 
 export function ThemeModeToggle() {
-  const { setTheme, resolvedTheme } = useAppearance()
+  const { setTheme, resolvedTheme } = useTheme()
   const handleThemeToggle = useCallback(
     (event?: MouseEvent) => {
       const newMode = resolvedTheme === 'dark' ? 'light' : 'dark'

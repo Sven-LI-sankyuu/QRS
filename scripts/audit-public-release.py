@@ -19,7 +19,9 @@ from pathlib import Path
 
 PATTERNS = {
     "secrets": re.compile(
-        r"(?:gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{24,}|https://open.feishu.cn/open-apis/bot/v2/hook/[0-9a-f-]{30,}|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)"
+        r"(?:gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{24,}|"
+        r"https://open.feishu.cn/open-apis/bot/v2/hook/[0-9a-f-]{30,}|"
+        r"-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)"
     ),
     "accounts_and_private_domains": re.compile(r"\b(?:DU|U)\d{6,10}\b"),
     "local_paths": re.compile(r"/(?:Users|home)/[A-Za-z0-9_-]+/"),
@@ -44,6 +46,7 @@ def source_files(root: Path):
         ".venv",
         "temp",
         "dist",
+        "dist-pages",
     }
     for path in root.rglob("*"):
         relative = path.relative_to(root)
@@ -159,11 +162,31 @@ class ReadmeImages(HTMLParser):
 def audit_links(root: Path) -> list:
     """公开文档与技能的相对链接必须指向同一公开树中的可达材料。"""
     issues = []
+    manual = root / "docs/manual"
+    chapters = {
+        item["slug"] for item in json.loads((manual / "manifest.json").read_text())
+    }
+    workspace_routes = {
+        "/",
+        "/strategies",
+        "/factors",
+        "/experiments",
+        "/deployments",
+        "/data",
+        "/market-watch",
+        "/settings",
+    }
     paths = [
         root / "README.md",
         root / "COMMERCIAL.md",
         root / "THIRD_PARTY_NOTICES.md",
     ]
+    paths += [
+        root / name
+        for name in ("README.en.md", "CONTRIBUTING.md")
+        if (root / name).is_file()
+    ]
+    paths += list((root / ".github/ISSUE_TEMPLATE").glob("*.md"))
     paths += list((root / "docs").rglob("*.md")) + list(
         (root / ".agents/skills").rglob("*.md")
     )
@@ -174,7 +197,7 @@ def audit_links(root: Path) -> list:
                 {"file": str(path.relative_to(root)), "reason": "unclosed_code_fence"}
             )
         targets = re.findall(r"\]\(([^)]+)\)", source)
-        if path == root / "README.md":
+        if path.parent == root and path.name in {"README.md", "README.en.md"}:
             images = ReadmeImages()
             images.feed(source)
             images.close()
@@ -183,6 +206,14 @@ def audit_links(root: Path) -> list:
             target = target.strip("<>").split("#")[0]
             if not target or re.match(r"\w+://|mailto:", target):
                 continue
+            if path.is_relative_to(manual) and target.startswith("/"):
+                route = target.split("?")[0].rstrip("/") or "/"
+                if (
+                    route in workspace_routes
+                    or route == "/docs"
+                    or route in {f"/docs/{slug}" for slug in chapters}
+                ):
+                    continue
             resolved = (path.parent / target).resolve()
             if not resolved.is_relative_to(root) or not resolved.exists():
                 issues.append({"file": str(path.relative_to(root)), "target": target})
@@ -214,7 +245,9 @@ results = []
 with socket.socket() as listener:
     listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
-    worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+    worker = threading.Thread(
+        target=server.run, kwargs={"sockets": [listener]}, daemon=True
+    )
     worker.start()
     try:
         deadline = time.monotonic() + 30
@@ -231,9 +264,16 @@ with socket.socket() as listener:
                 path = re.sub(r"\{[^}]+\}", "unavailable", route.path)
                 client = HTTPConnection("127.0.0.1", port, timeout=5)
                 try:
-                    client.request(method, path, body="{}", headers={"content-type": "application/json", "x-quant-reader": "workspace"})
+                    client.request(
+                        method, path, body="{}",
+                        headers={"content-type": "application/json",
+                                 "x-quant-reader": "workspace"},
+                    )
                     response = client.getresponse()
-                    results.append({"method": method, "path": route.path, "status": response.status})
+                    results.append(
+                        {"method": method, "path": route.path,
+                         "status": response.status}
+                    )
                     if response.status != 403:
                         raise RuntimeError((method, route.path, response.status))
                 finally:

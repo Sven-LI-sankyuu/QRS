@@ -1,11 +1,11 @@
-/** 全书索引按目录分卷；输入关键词后才加载全书小标题，结果共享逐章缓存。 */
+/** 全书索引按目录分卷；输入关键词后按需解析正文，并共享逐章缓存。 */
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { chapters, chapterQuery } from '@/lib/docs-loader'
-import { parseHeadings } from '@/lib/docs-headings'
+import { parseSections } from '@/lib/docs-headings'
 import { cn } from '@/lib/utils'
 
 const volumes = [...new Set(chapters.map((chapter) => chapter.volume))]
@@ -15,12 +15,12 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
   const client = useQueryClient()
   const keyword = search.trim().toLocaleLowerCase()
   const index = useQuery({
-    queryKey: ['manual-heading-index'],
+    queryKey: ['manual-fulltext-index'],
     queryFn: () =>
       Promise.all(
         chapters.map(async (chapter) => ({
           ...chapter,
-          headings: parseHeadings(await client.fetchQuery(chapterQuery(chapter.slug))),
+          sections: parseSections(await client.fetchQuery(chapterQuery(chapter.slug))),
         })),
       ),
     enabled: Boolean(keyword),
@@ -29,21 +29,21 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
   })
   const results = chapters.flatMap((chapter) => {
     const matchTitle = chapter.title.toLocaleLowerCase().includes(keyword)
-    const headings =
+    const sections =
       index.data
         ?.find((item) => item.slug === chapter.slug)
-        ?.headings.filter(
-          (heading) => heading.depth > 1 && heading.title.toLocaleLowerCase().includes(keyword),
+        ?.sections.filter(
+          (section) => `${section.title}\n${section.text}`.toLocaleLowerCase().includes(keyword),
         ) ?? []
-    return matchTitle || headings.length ? [{ chapter, matchTitle, headings }] : []
+    return matchTitle || sections.length ? [{ chapter, matchTitle, sections }] : []
   })
   return (
     <nav aria-label="全书索引" className="space-y-6 text-sm">
       <div className="relative">
         <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
         <Input
-          aria-label="搜索文档与小标题"
-          placeholder="搜索文档与小标题"
+          aria-label="搜索文档全文"
+          placeholder="搜索文档全文"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           className="pl-9"
@@ -52,12 +52,12 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
       </div>
       {keyword ? (
         <div aria-live="polite" className="space-y-4">
-          {index.isPending && <p role="status">正在检索小标题…</p>}
+          {index.isPending && <p role="status">正在检索正文…</p>}
           {index.error && <p role="alert">检索失败：{index.error.message}</p>}
           {index.isSuccess && !results.length && (
-            <p className="text-muted-foreground">没有匹配的章节或小标题</p>
+            <p className="text-muted-foreground">没有匹配的内容</p>
           )}
-          {results.map(({ chapter, matchTitle, headings }) => (
+          {results.map(({ chapter, matchTitle, sections }) => (
             <div key={chapter.slug} className="space-y-1">
               <Link
                 to="/docs/$slug"
@@ -70,17 +70,22 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
               >
                 {chapter.title}
               </Link>
-              {headings.map((heading) => (
+              {sections.map((section) => (
                 <Link
-                  key={heading.id}
+                  key={section.id}
                   to="/docs/$slug"
                   params={{ slug: chapter.slug }}
-                  hash={heading.id}
+                  hash={section.id}
                   hashScrollIntoView={false}
                   onClick={onSelect}
                   className="block rounded-md px-2 py-1.5 pl-4 leading-6 hover:bg-accent"
                 >
-                  {heading.title}
+                  <span className="block">{section.title}</span>
+                  {section.text.toLocaleLowerCase().includes(keyword) && (
+                    <span className="mt-1 block break-words text-xs leading-5 text-muted-foreground">
+                      {excerpt(section.text, keyword)}
+                    </span>
+                  )}
                 </Link>
               ))}
             </div>
@@ -123,4 +128,13 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
       )}
     </nav>
   )
+}
+
+/** 在正文命中位置两侧保留短上下文，帮助读者判断结果。 */
+function excerpt(text: string, keyword: string): string {
+  const normalized = text.replace(/\s+/g, ' ')
+  const position = normalized.toLocaleLowerCase().indexOf(keyword)
+  const start = Math.max(0, position - 24)
+  const end = Math.min(normalized.length, position + keyword.length + 56)
+  return `${start > 0 ? '…' : ''}${normalized.slice(start, end)}${end < normalized.length ? '…' : ''}`
 }

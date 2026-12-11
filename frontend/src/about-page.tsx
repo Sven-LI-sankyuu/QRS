@@ -19,7 +19,9 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
-import { useAppearance } from '@/components/themes/theme-provider'
+import { useTheme } from '@/components/themes/appearance'
+import { ThemeModeToggle } from '@/components/themes/theme-mode-toggle'
+import { SiteFooter } from '@/components/site-chrome'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -28,7 +30,7 @@ const ASCII_ROWS = 13
 const ASCII_RAMP = '  .:-=+/\\#'
 
 const TUI_PROMPT =
-  '帮我实现一套多资产趋势轮动策略（美股 SPY、长债 TLT、黄金 GLD、商品 DBC 按 12 周动量筛选并做波动率加权，弱势自动转现金），跑三年回测并分析优势和回撤原因。'
+  '帮我测一下 SPY、TLT、GLD、DBC 的趋势轮动，强的多配、弱的转现金，看看三年表现和主要回撤。'
 
 const TUI_STEPS = [
   {
@@ -62,7 +64,7 @@ const TUI_REPLY =
   '回测已入库。三年年化 +10.7%，夏普 0.99，最大回撤 -7.2%（60/40 基准最大回撤 -12.9%）。弱势期转入现金和黄金有效压低了回撤，但在 2024 末权益单边拉升段略微落后基准；下一轮可测试缩短动量回看周期做对照。'
 
 const DEPLOY_PROMPT =
-  '帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地，拉起前后端服务，确认浏览器能正常打开。'
+  '帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地，跑通自带的案例并启动网页，确认我能打开页面查看实验结果。'
 
 const SYSTEM_OBJECTS = [
   {
@@ -75,19 +77,19 @@ const SYSTEM_OBJECTS = [
     index: '02',
     name: 'Factor',
     label: '因子',
-    summary: '附带最早可用时间的可复用数值特征，按状态型与事件型归类，独立完成统计验真。',
+    summary: '可重复使用的市场特征，记录最早可用时间，检验预测能力并防止研究用到未来数据。',
   },
   {
     index: '03',
     name: 'Experiment',
     label: '实验',
-    summary: '冻结代码版本、数据版本、区间、固定参数与成本的研究合同，确保每一条曲线均可追溯。',
+    summary: '封存当时的代码、数据、区间、参数与成本，让每条曲线都能追溯和重现。',
   },
   {
     index: '04',
     name: 'Deployment',
     label: '部署',
-    summary: '绑定具体模拟盘或实盘账户的持续运行安排，通过冻结发布版本按账户独立演进。',
+    summary: '在具体模拟或实盘账户上持续运行，按账户独立管理参数、风控和下单权限。',
   },
 ]
 
@@ -104,8 +106,13 @@ const CORE_CHOICES = [
   },
   {
     index: '03',
-    title: '回测引擎平权，实盘部署解耦',
-    body: 'VN.py、MT5 等回测引擎通过统一规范回测包接入同一套复盘界面；模拟与实盘部署默认继承策略参数，同时保留独立修改适配脚本与账户风控的完整自由。',
+    title: 'VN.py 主框架双端复用，多引擎统一验账',
+    body: '历史回测与持续交易默认复用 VN.py 的完整策略规则。MT5 等外部引擎通过标准回测包核对成交、费用和账户权益，再进入统一复盘界面。',
+  },
+  {
+    index: '04',
+    title: '研究留在你的独立工作区，出错直接暴露',
+    body: '策略、因子和账户配置由工作区自己的 Git 管理。实验封存当时的研究条件，缺失数据、口径冲突和运行错误直接呈现，方便核查和修正。',
   },
 ]
 
@@ -586,7 +593,7 @@ function AgentTuiSection() {
 
             {/* TUI 底部状态条 */}
             <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-900/50 px-4 py-2 font-mono text-[10px] text-zinc-500">
-              <span>skills: qrs-workflow · qrs-backtest-ingest · research-factor</span>
+              <span>skills: qrs-workflow · qrs-data · qrs-deployment · research-factor</span>
               <span>AUTO STREAMING</span>
             </div>
           </div>
@@ -598,7 +605,7 @@ function AgentTuiSection() {
 
 /** 监听当前明暗主题状态（同时兼容 ThemeProvider 与直接切换 html.dark 类）。 */
 function useDarkClass() {
-  const { resolvedTheme } = useAppearance()
+  const { resolvedTheme } = useTheme()
   const [domDark, setDomDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
   )
@@ -845,6 +852,9 @@ function LiveBacktestSection() {
           <h2 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
             净值、权重与归因，人机共同复盘
           </h2>
+          <div className="font-mono text-[10px] tracking-wider text-muted-foreground">
+            SYNTHETIC DEMO · 4-ASSET MOMENTUM
+          </div>
         </div>
         <p className="max-w-md text-sm leading-7 text-muted-foreground">
           同一套组合回测事实以交互式金融图表呈现给人类，同时以结构化指标和逐笔明细暴露给 coding agent。你在图上直观识别仓位切换与回撤，Agent 读取同源数据做归因。
@@ -1143,9 +1153,19 @@ function WeaveMonolithSection() {
 }
 
 export function AboutPage() {
+  return <AboutView mode="workspace" />
+}
+
+/** 两种入口复用五幕展示，仅导航和主题控制随使用环境变化。 */
+export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
   const router = useRouter()
   const [scrollProgress, setScrollProgress] = useState(0)
   const [copiedDeploy, setCopiedDeploy] = useState(false)
+  const [copyError, setCopyError] = useState('')
+
+  useEffect(() => {
+    document.title = 'QRS · Quant Research System'
+  }, [])
 
   useEffect(() => {
     const onScroll = () => {
@@ -1173,9 +1193,11 @@ export function AboutPage() {
   async function copyDeployPrompt() {
     try {
       await navigator.clipboard.writeText(DEPLOY_PROMPT)
+      setCopyError('')
       setCopiedDeploy(true)
       window.setTimeout(() => setCopiedDeploy(false), 1600)
-    } catch {
+    } catch (error) {
+      setCopyError(`复制失败：${error instanceof Error ? error.message : String(error)}`)
       setCopiedDeploy(false)
     }
   }
@@ -1195,8 +1217,8 @@ export function AboutPage() {
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-6 lg:px-10">
           <button
             type="button"
-            onClick={handleReturnToWorkspace}
-            aria-label="去往工作区"
+            onClick={mode === 'static' ? () => window.scrollTo({ top: 0, behavior: 'smooth' }) : handleReturnToWorkspace}
+            aria-label={mode === 'static' ? '返回官网顶部' : '去往工作区'}
             className="inline-flex items-center gap-2.5 text-foreground transition-opacity hover:opacity-80"
           >
             <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
@@ -1240,10 +1262,12 @@ export function AboutPage() {
               GitHub
               <ExternalLink className="size-3" />
             </a>
-            <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
-              去往工作区
-              <ArrowRight />
-            </Button>
+            {mode === 'static' ? <ThemeModeToggle /> : (
+              <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
+                去往工作区
+                <ArrowRight />
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -1283,6 +1307,15 @@ export function AboutPage() {
               </Button>
             </div>
             <p className="text-xs leading-6 text-foreground sm:text-sm">{DEPLOY_PROMPT}</p>
+            {copyError && <p role="alert" className="mt-2 text-xs">{copyError}</p>}
+          </div>
+          <div className="mt-5 flex items-center gap-6 text-xs">
+            <Link to="/docs/$slug" params={{ slug: 'tldr' }} className="inline-flex items-center gap-2">
+              <BookOpen className="size-3.5" />阅读手册
+            </Link>
+            <a href="https://github.com/Sven-LI-sankyuu/QRS" target="_blank" rel="noreferrer">
+              查看源码
+            </a>
           </div>
         </div>
 
@@ -1338,16 +1371,23 @@ export function AboutPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-4">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Button size="sm" render={<Link to="/docs/$slug" params={{ slug: 'tldr' }} />}>
                 <BookOpen />
-                阅读手册
+                阅读完整手册
                 <ArrowRight />
               </Button>
-              <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
-                去往工作区
-                <ArrowRight />
-              </Button>
+              {mode === 'static' ? (
+                <Button size="sm" variant="outline" render={<Link to="/docs/$slug" params={{ slug: 'system-architecture' }} />}>
+                  开发者架构文档
+                  <ArrowRight />
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
+                  去往工作区
+                  <ArrowRight />
+                </Button>
+              )}
             </div>
             <a
               href="https://github.com/Sven-LI-sankyuu/QRS"
@@ -1362,11 +1402,7 @@ export function AboutPage() {
         </section>
       </ScrollReveal>
 
-      <footer className="border-t">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-center px-6 py-8 text-center text-xs leading-6 text-muted-foreground lg:px-10">
-          仅供学术交流使用，不代表任何组织、机构或个人的观点和看法，不构成投资或法律建议。
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   )
 }

@@ -1,6 +1,6 @@
 /** 只有 Mermaid 围栏挂载时才加载图表引擎，串行渲染避免全局主题配置互相覆盖。 */
 import { useQuery } from '@tanstack/react-query'
-import { useAppearance } from '@/components/themes/theme-provider'
+import { useTheme } from '@/components/themes/appearance'
 import { loadMermaid } from '@/lib/mermaid-engine'
 
 let renderQueue: Promise<unknown> = Promise.resolve()
@@ -22,7 +22,7 @@ async function renderDiagram(source: string, dark: boolean): Promise<string> {
 }
 
 export function MermaidDoc({ source }: { source: string }) {
-  const { resolvedTheme } = useAppearance()
+  const { resolvedTheme } = useTheme()
   const diagram = useQuery({
     queryKey: ['manual-mermaid', source, resolvedTheme],
     queryFn: () => renderDiagram(source, resolvedTheme === 'dark'),
