@@ -1,4 +1,5 @@
 import { Fragment, useContext, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
 import { Link } from '@tanstack/react-router'
 import { AlertCircle } from 'lucide-react'
@@ -90,6 +91,7 @@ function PageBreadcrumbLink({ href, children }: { href: string; children: ReactN
           to={target.pathname}
           search={Object.fromEntries(target.searchParams)}
           hash={target.hash.slice(1)}
+          activeOptions={{ exact: true }}
           preload="intent"
         />
       }
@@ -112,7 +114,8 @@ export function PageHeader({
 }) {
   const target = useContext(PageHeaderPortalContext)
   if (!target) return null
-  const items = breadcrumbs?.length ? breadcrumbs : [{ label: title }]
+  const path = breadcrumbs?.length ? breadcrumbs : [{ label: title }]
+  const items = path.filter((item, index) => index === path.length - 1 || item.href)
   return createPortal(
     <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
       <div className="min-w-0">
@@ -188,12 +191,21 @@ export function LoadingState({ children }: { children: ReactNode }) {
 }
 
 export function QueryError({ error }: { error: Error | null }) {
+  const client = useQueryClient()
+  const queries = error ? client.getQueryCache().findAll({
+    predicate: (query) => query.state.error === error,
+  }) : []
+  const background = queries.some((query) => query.state.data !== undefined)
   if (error instanceof ApiError && error.warmArtifact)
     return <ArtifactRecovery runId={error.warmArtifact.run_id} />
   return error ? (
     <div className="flex items-start gap-2 border-l-2 border-destructive px-4 py-3 text-sm text-destructive">
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
-      {error.message}
+      <span>{background ? '刷新失败：' : ''}{error.message}</span>
+      {queries.length > 0 && <Button variant="outline" size="sm"
+        onClick={() => void client.refetchQueries({ predicate: (query) => queries.includes(query) })}>
+        重试
+      </Button>}
     </div>
   ) : null
 }

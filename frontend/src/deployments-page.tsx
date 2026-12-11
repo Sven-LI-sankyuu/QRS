@@ -39,7 +39,7 @@ export function DeploymentsPage() {
       {rows.length > 0 && <MetricStrip items={summary} />}
       {query.isPending ? (
         <LoadingState>正在读取部署目录…</LoadingState>
-      ) : (
+      ) : query.isError && !query.data ? null : (
         <DeploymentTable deployments={query.data ?? []} />
       )}
     </>

@@ -66,7 +66,9 @@ class MarketWatchQuery:
         """定位最新审计来源，缺版本时返回空结果。"""
         from qrs.data.pipelines.display_feeds import display_source
 
-        current = display_source(self.settings, MARKETS[self.market].dataset)
+        current = display_source(
+            self.settings, MARKETS[self.market].dataset, registry=self.registry
+        )
         if current is not None:
             root, manifest = current
             identity = tuple(

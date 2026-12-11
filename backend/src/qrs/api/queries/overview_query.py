@@ -19,7 +19,6 @@ from qrs.data.query.market_watch import MarketWatchQuery
 from qrs.experiment.definition.index import EXPERIMENT_LIST_VERSION
 from qrs.factor.definition.registry import list_factors
 from qrs.io import file_identity
-from qrs.strategy.definition.registry import list_strategies
 
 
 def _brief(text: str) -> str:
@@ -300,6 +299,8 @@ class OverviewQuery:
 
     def _overview_index(self, recent_limit: int) -> tuple:
         """按数据库及定义身份缓存研究摘要，事实变更或读取错误立即使缓存失效。"""
+        from .catalog_identity import catalog_identity
+
         paths = [self.settings.registry_path]
         wal = self.settings.registry_path.with_name(
             self.settings.registry_path.name + "-wal"
@@ -308,7 +309,7 @@ class OverviewQuery:
             paths.append(wal)
         identity = (
             tuple(file_identity(path) for path in paths),
-            tuple(id(item) for item in list_strategies(self.settings)),
+            catalog_identity(self.settings),
             recent_limit,
         )
         cached = getattr(self, "_overview_index_cache", None)

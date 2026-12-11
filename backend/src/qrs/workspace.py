@@ -300,7 +300,20 @@ def retire(settings, kind, name, version):
     if name in _discover(os.environ.get("QRS_PLUGIN_PATHS", ""), "")[group]:
         raise ValueError("请先卸载声明同名入口的插件")
     dest = settings.storage_root / domain / "registrations" / name
-    with file_lock(dest / ".register.lock"):
+    from qrs.storage.locking import exclusive_lock
+
+    with (
+        file_lock(dest / ".register.lock"),
+        exclusive_lock(settings.storage_root / "deployments/registry.lock"),
+    ):
+        if kind == "strategy":
+            from qrs.deployment.definition.deployment_registry import Deployments
+
+            if any(
+                item.environment == "live" and item.strategy_id == name
+                for item in Deployments(settings).all()
+            ):
+                raise ValueError("实盘部署仍引用该策略，不能撤下当前登记")
         current, retired = dest / "current.json", dest / "retired.json"
         row = read_json(current if current.is_file() else retired)
         if row["snapshot"] != version:

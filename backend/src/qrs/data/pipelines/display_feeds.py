@@ -34,7 +34,13 @@ from qrs.io import (
 from .ops_store import DataOpsStore
 
 
-def display_source(settings: Settings, dataset: str, revision: str | None = None):
+def display_source(
+    settings: Settings,
+    dataset: str,
+    revision: str | None = None,
+    *,
+    registry: DataIndex | None = None,
+):
     """定位已审计的标准分区版本，尚未发布时返回空结果。"""
     from qrs.data.assets.market_watch import MARKETS
 
@@ -42,7 +48,7 @@ def display_source(settings: Settings, dataset: str, revision: str | None = None
         (key.value for key, value in MARKETS.items() if value.dataset == dataset),
         "benchmark",
     )
-    registry = DataIndex(settings)
+    registry = registry if registry is not None else DataIndex(settings)
     if not registry._rows("SELECT feed_id FROM data_feeds LIMIT 1"):
         return None
     configured = next(

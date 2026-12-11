@@ -228,6 +228,20 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
                 f"实验 {experiment_id} 引用了当前后端未登记的策略: {strategy_id}"
             ) from exc
 
+    def _factor_references(self, experiment_id: str) -> list[dict[str, str]]:
+        """批量解析当前定义；任何关联已撤下时整体回到因子库导航。"""
+        from qrs.factor.definition.registry import list_factors
+
+        identities = self.registry.experiment_factor_ids(experiment_id)
+        if not identities:
+            return []
+        names = {row.factor_id: row.name for row in list_factors(self.settings)}
+        if any(identity not in names for identity in identities):
+            return []
+        return [
+            {"factor_id": identity, "name": names[identity]} for identity in identities
+        ]
+
     def _experiment_detail(self, experiment_id: str) -> ExperimentDetail:
         """从冻结合同和运行工件构造一项完整研究视图。"""
         experiment_path = self.registry.get_experiment_path(experiment_id)
@@ -460,6 +474,7 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
 
         plugins = plugin_snapshot_reference(experiment_path)
         return ExperimentDetail(
+            factors=self._factor_references(experiment_id),
             plugin_snapshot=plugins["sha256"] if plugins else None,
             **common,
             engine=engine,

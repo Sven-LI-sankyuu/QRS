@@ -2,8 +2,8 @@ import { DataOperations } from '@/components/data-operations'
 import { DataFeedCatalog } from '@/components/data-feed-catalog'
 import { ViewTabs } from '@/components/view-tabs'
 /** 数据页先读取轻量目录，完整主体和审计资料在打开版本抽屉时读取。 */
-import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
 import {
@@ -187,8 +187,9 @@ export function DataPage() {
   const [secondary, setSecondary] = useState('operations')
   const datasets = useQuery({
     queryKey: ['datasets', allVersions],
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) => api.datasets(signal, allVersions),
-    staleTime: 30_000,
+    staleTime: 60_000,
     enabled: secondary === 'legacy' || secondary === 'derived',
   })
   const metadata = useQuery({
@@ -200,8 +201,8 @@ export function DataPage() {
   const rows = (datasets.data ?? []).filter(
     (row) => row.asset_layer === (secondary === 'derived' ? 'derived' : 'legacy_slices'),
   )
-  const sources = metadata.data?.sources ?? []
-  const columns: ColumnDef<DatasetSummary>[] = [
+  const sources = useMemo(() => metadata.data?.sources ?? [], [metadata.data?.sources])
+  const columns = useMemo<ColumnDef<DatasetSummary>[]>(() => [
     {
       accessorKey: 'dataset_id',
       header: '数据集 / 版本',
@@ -264,7 +265,33 @@ export function DataPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="发布时间" />,
       cell: ({ row }) => formatDate(row.original.completed_at),
     },
-  ]
+  ], [])
+  const datasetFilters = useMemo(() => [
+                {
+                  columnId: 'source_id',
+                  title: '数据源',
+                  options: sources.map((source) => ({
+                    value: source.source_id,
+                    label: source.name,
+                  })),
+                },
+                {
+                  columnId: 'audit_state',
+                  title: '质量',
+                  options: auditStatusSchema.options.map((value) => ({
+                    value,
+                    label: auditLabels[value],
+                  })),
+                },
+                {
+                  columnId: 'eligibility',
+                  title: '研究用途',
+                  options: Object.entries(eligibilityLabels).map(([value, label]) => ({
+                    value,
+                    label,
+                  })),
+                },
+              ], [sources])
   return (
     <>
       <PageHeader
@@ -307,7 +334,7 @@ export function DataPage() {
         <Section title={secondary === 'derived' ? '派生输入' : '历史兼容快照'}>
           {datasets.isPending ? (
             <LoadingState>正在读取目录…</LoadingState>
-          ) : (
+          ) : datasets.isError && !datasets.data ? null : (
             <DataTable
               toolbarFilters={
                 <div className="mb-4 flex items-center justify-between gap-3 text-sm">
@@ -328,32 +355,7 @@ export function DataPage() {
               data={rows}
               getRowId={identity}
               searchPlaceholder="搜索数据集与版本…"
-              filters={[
-                {
-                  columnId: 'source_id',
-                  title: '数据源',
-                  options: sources.map((source) => ({
-                    value: source.source_id,
-                    label: source.name,
-                  })),
-                },
-                {
-                  columnId: 'audit_state',
-                  title: '质量',
-                  options: auditStatusSchema.options.map((value) => ({
-                    value,
-                    label: auditLabels[value],
-                  })),
-                },
-                {
-                  columnId: 'eligibility',
-                  title: '研究用途',
-                  options: Object.entries(eligibilityLabels).map(([value, label]) => ({
-                    value,
-                    label,
-                  })),
-                },
-              ]}
+              filters={datasetFilters}
               initialSorting={[{ id: 'completed_at', desc: true }]}
             />
           )}
@@ -362,7 +364,9 @@ export function DataPage() {
       )}
       {(secondary === 'capabilities' || secondary === 'derived') && (
         <div className="space-y-6">
-          {secondary === 'capabilities' && (
+          <QueryError error={metadata.error} />
+          {metadata.isPending && <LoadingState>正在读取接入目录…</LoadingState>}
+          {secondary === 'capabilities' && metadata.data && (
             <Section title="供应商接入能力">
               <Table>
                 <TableHeader>
@@ -394,7 +398,7 @@ export function DataPage() {
               </Table>
             </Section>
           )}
-          {secondary === 'derived' && (
+          {secondary === 'derived' && metadata.data && (
             <Section title="标的池版本">
               <RecordTable
                 value={Object.fromEntries(
@@ -404,7 +408,6 @@ export function DataPage() {
                   ]),
                 )}
               />
-              <QueryError error={metadata.error} />
             </Section>
           )}
         </div>

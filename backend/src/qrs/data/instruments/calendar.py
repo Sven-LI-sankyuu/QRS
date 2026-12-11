@@ -25,6 +25,28 @@ def session_date(
     return session.date().isoformat()
 
 
+def session_dates(
+    timestamps: list[str],
+    calendar: str = "XNYS",
+    timezone: str = "America/New_York",
+) -> list[str]:
+    """批量定位交易日；保持逐条函数的时区、前场归属和日历边界合同。"""
+    if not timestamps:
+        return []
+    values = [datetime.fromisoformat(value) for value in timestamps]
+    if any(value.tzinfo is None for value in values):
+        raise ValueError("观察历史时间缺少时区")
+    if calendar == "XNYS":
+        zone = ZoneInfo(timezone)
+        return [value.astimezone(zone).date().isoformat() for value in values]
+    exchange = xcals.get_calendar(calendar)
+    minutes = pd.to_datetime(values, utc=True).floor("min")
+    exchange.minute_to_session(minutes.min(), direction="previous")
+    exchange.minute_to_session(minutes.max(), direction="previous")
+    positions = exchange.first_minutes.searchsorted(minutes, side="right") - 1
+    return exchange.sessions.take(positions).strftime("%Y-%m-%d").tolist()
+
+
 def session_clock(at: datetime, calendar: str, timezone: str) -> dict[str, Any]:
     """投影当前交易日与收盘边界，标明结果可直接使用至哪一时刻。"""
     if at.tzinfo is None:

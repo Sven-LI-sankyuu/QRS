@@ -73,11 +73,11 @@ export class ApiError extends Error {
   }
 }
 
-/** 为进程退避与启动保留三次短重试，权限和数据错误立即暴露。 */
+/** 仅对网关、超时、限流及网络错误重试两次，业务故障立即呈现。 */
 export function shouldRetryQuery(failureCount: number, error: Error): boolean {
-  if (failureCount >= 3) return false
+  if (failureCount >= 2) return false
   if (error instanceof ApiError)
-    return error.status >= 500 || error.status === 408 || error.status === 429
+    return [502, 503, 504, 408, 429].includes(error.status)
   return error instanceof TypeError
 }
 

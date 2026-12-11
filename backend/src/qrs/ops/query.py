@@ -3,7 +3,7 @@
 from typing import Any
 
 from qrs.config import Settings
-from qrs.io import read_yaml
+from qrs.io import read_yaml_cached
 from qrs.ops.store import OpsStore
 
 
@@ -12,7 +12,7 @@ def ops_status(settings: Settings) -> list[dict[str, Any]]:
     rows = OpsStore.read(settings.storage_root / "ops.db")
     if not rows:
         return []
-    config = read_yaml(settings.config_root / "ops/services.yaml")
+    config = read_yaml_cached(settings.config_root / "ops/services.yaml")
     identities = {row["service_id"] for row in config["services"]}
     return [row for row in rows if row["service_id"] in identities]
 

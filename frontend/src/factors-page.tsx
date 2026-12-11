@@ -1,3 +1,6 @@
+import { RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { useMemo } from 'react'
 /** 因子目录与策略目录共享表格范式，字段筛选均位于工具栏。 */
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -107,7 +110,8 @@ export function FactorsPage() {
     queryFn: ({ signal }) => api.factors(signal),
     staleTime: 300000,
   })
-  const data = query.data ?? []
+  const data = useMemo(() => query.data ?? [], [query.data])
+  const filters = useMemo(() => {
   const tagFilters = (['source', 'theme', 'method'] as const).map((key) => ({
     columnId: key,
     title: { source: '来源', theme: '主题', method: '方法' }[key],
@@ -115,7 +119,7 @@ export function FactorsPage() {
       .sort()
       .map((value) => ({ value, label: humanLabel(value) })),
   }))
-  const filters = [
+  return [
     {
       columnId: 'source_library',
       title: '公式来源',
@@ -132,13 +136,19 @@ export function FactorsPage() {
     },
     ...tagFilters,
   ]
+  }, [data])
   return (
     <>
-      <PageHeader title="因子库" />
+      <PageHeader title="因子库" actions={
+        <Button variant="ghost" size="icon-sm" aria-label="刷新因子目录"
+          disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <RefreshCw className={query.isFetching ? 'animate-spin' : undefined} />
+        </Button>
+      } />
       <QueryError error={query.error} />
       {query.isPending ? (
         <LoadingState>正在读取因子定义…</LoadingState>
-      ) : (
+      ) : query.isError && !query.data ? null : (
         <DataTable
           columns={columns}
           data={data}

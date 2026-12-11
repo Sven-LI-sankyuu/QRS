@@ -25,7 +25,7 @@ MT5 原生发布先用 `qrs strategy register-mt5 REGISTRATION INSTALLATION` 在
 
 ## 一、部署上线与发版硬规程（`Strategy -> Release -> Deployment`）
 
-1. **显式创建与不可变身份**：通过 `qrs deployment create` 创建默认处于 `paused` 状态的 `Deployment`，绑定已注册的 `strategy_id`、核验过的账户摘要（`account_digest`）与 `environment=paper|live`。账户与环境身份创建后不可静默更改；同一未结束真实账户保持排他。
+1. **显式创建与不可变身份**：通过 `qrs deployment create` 创建默认处于 `paused` 状态的 `Deployment`，绑定已注册的 `strategy_id`、核验过的账户摘要（`account_digest`）与 `environment=paper|live`。实盘报表观察同样必须绑定正式策略，观察占位声明空执行模式；模拟观察可省略策略。存量报表观察经 `qrs deployment bind-strategy` 核对账户后补绑，保留原登记、历史事实及停单状态。账户与环境身份创建后不可静默更改；同一未结束真实账户保持排他。
 2. **独立发版冻结（`Release`）**：通过 `qrs deployment prepare-release` 冻结部署专属源码、必要资源、依赖、参数和适配入口，默认关闭下单权限且不自动启动服务。修改规则、参数或风控阈值通过新 Release 生效，切换前说明与现行发布的差异。恢复目标必须符合现行架构，失败保持停单，不自动回退归档运行器；沿用用户已有明确授权，不因内部实现选择反复申请许可。
 3. **下单安全闸门（`execution_gate`）**：进程拉起、服务重启与 `lifecycle=active` 均不自动解锁实盘下单授权。有状态交易服务（`tier=trading_stateful`）严格遵守 `never_auto_restart_armed`：一旦进程异常退出进入 `crashed_locked`，必须先查清 `.runtime/logs/<service_id>.log` 根因并核对券商持仓与未结委托，待人工确认后再执行 `qrs ops restart` 或恢复下单权限。
 4. **生命周期启停边界**：通过 `qrs deployment set-state` 切换 `active` / `paused` / `ended`。部署暂停或结束后停止普通运行及周期提醒；已确认成交、未知订单、风险停单、保护缺口和未完成账户责任继续通知，按 `docs/design/Notifications.md` 核对。

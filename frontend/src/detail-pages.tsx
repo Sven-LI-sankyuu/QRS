@@ -1,3 +1,4 @@
+import { experimentBreadcrumbs } from '@/lib/breadcrumbs'
 /** 实验详情复用公共绩效工作台，按冻结引擎的账户与仓位事实展示研究结果。 */
 import { runtimeConfig } from '@/lib/runtime-config'
 import { ViewTabs } from '@/components/view-tabs'
@@ -559,17 +560,7 @@ export function ExperimentDetailPage() {
         title={experiment?.name ?? '实验结果详情'}
         breadcrumbs={
           experiment
-            ? [
-                {
-                  label: experiment.mode === 'research' ? '因子统计实验' : '策略回测实验',
-                  href: `/experiments?mode=${experiment.mode}`,
-                },
-                {
-                  label: experiment.strategy_name,
-                  href: experiment.strategy_id ? `/strategies/${encodeURIComponent(experiment.strategy_id)}` : undefined,
-                },
-                { label: experiment.name },
-              ]
+            ? experimentBreadcrumbs(experiment)
             : [
                 { label: '策略回测实验', href: '/experiments?mode=backtest' },
                 { label: query.isError ? '实验详情' : '正在读取…' },
@@ -583,13 +574,15 @@ export function ExperimentDetailPage() {
             <div className="space-y-3" data-testid="experiment-identity-strip">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                  {experiment.strategy_id ? <Link
+                  {experiment.strategy_id && experiment.strategy_detail_available ? <Link
                     className="font-medium hover:underline"
                     to="/strategies/$strategyId"
                     params={{ strategyId: experiment.strategy_id }}
                   >
                     {experiment.strategy_name}
-                  </Link> : <span>因子研究</span>}
+                  </Link> : experiment.strategy_id ? <Link className="font-medium hover:underline" to="/strategies">策略库</Link> : experiment.factors.length ? experiment.factors.map(factor => (
+                    <Link key={factor.factor_id} className="font-medium hover:underline" to="/factors/$factorId" params={{ factorId: factor.factor_id }}>{factor.name}</Link>
+                  )) : <Link className="font-medium hover:underline" to="/factors">因子库</Link>}
                   <span className="text-muted-foreground">·</span>
                   <span className="font-mono text-xs text-muted-foreground">
                     {experiment.start} 至 {experiment.end_exclusive}（结束日不含）

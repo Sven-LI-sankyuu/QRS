@@ -30,7 +30,9 @@ class StrategyQuery:
         """读取一次 SQL 聚合，避免按实验反复查询 Run。"""
         progress = self.registry.strategy_progress()
         definitions = list_strategies(self.settings)
-        missing = set(progress) - {item.strategy_id for item in definitions}
+        missing = {key for key in progress if key is not None} - {
+            item.strategy_id for item in definitions
+        }
         definitions.extend(
             item[0] for item in self._historical_descriptors(missing).values()
         )

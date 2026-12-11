@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from itertools import pairwise
+from math import isfinite
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -80,15 +81,27 @@ class ReportContent(BaseModel):
 def sample_points(
     points: list[ReportLinePoint], maximum: int = 100
 ) -> list[ReportLinePoint]:
-    """保留首尾、全局及完整桶极值，并保留选中点之间的真实缺口。"""
+    """复用同一索引选择规则，保留报告点合同及短序列的原对象。"""
     if maximum < 12:
         raise ValueError("曲线采样上限不能小于十二点")
     if len(points) <= maximum:
         return points
-    valid = {
-        i: point.value for i, point in enumerate(points) if point.value is not None
-    }
-    indexes = {0, len(points) - 1}
+    return [
+        points[index]
+        for index in sample_point_indexes([point.value for point in points], maximum)
+    ]
+
+
+def sample_point_indexes(values: list[float | None], maximum: int = 100) -> list[int]:
+    """在已核验数值上选择首尾、极值和真实缺口，返回稳定索引。"""
+    if maximum < 12:
+        raise ValueError("曲线采样上限不能小于十二点")
+    if any(value is not None and not isfinite(value) for value in values):
+        raise ValueError("折线图数值必须有限")
+    if len(values) <= maximum:
+        return list(range(len(values)))
+    valid = {i: value for i, value in enumerate(values) if value is not None}
+    indexes = {0, len(values) - 1}
     if valid:
         indexes.update(
             (
@@ -98,8 +111,8 @@ def sample_points(
         )
     buckets = max(1, (maximum // 2 - 4) // 2)
     for bucket in range(buckets):
-        start = 1 + (len(points) - 2) * bucket // buckets
-        end = 1 + (len(points) - 2) * (bucket + 1) // buckets
+        start = 1 + (len(values) - 2) * bucket // buckets
+        end = 1 + (len(values) - 2) * (bucket + 1) // buckets
         present = {i: valid[i] for i in range(start, end) if i in valid}
         missing = [i for i in range(start, end) if i not in valid]
         if missing:
@@ -117,7 +130,7 @@ def sample_points(
             gap = next((i for i in range(left + 1, right) if i not in valid), None)
             if gap is not None:
                 indexes.add(gap)
-    return [points[i] for i in sorted(indexes)]
+    return sorted(indexes)
 
 
 def refresh_report_identity(report: ReportContent) -> ReportContent:

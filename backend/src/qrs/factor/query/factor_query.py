@@ -106,12 +106,14 @@ class FactorQuery(RunTableReader):
         """读取当前公式定义、严格参数 Schema 和关联研究。"""
         definition, schema = factor_descriptor(self.settings, factor_id)
         summary = self._factor_summary(definition)
+        detail = summary.model_dump()
+        detail["source_metadata"] = definition.source_metadata
         from qrs.storage.workspace_sources import records
 
         row = records(self.settings, "qrs.factor_plugins").get(factor_id)
         return FactorDetail(
             definition_version=row["snapshot"] if row else None,
-            **summary.model_dump(),
+            **detail,
             formula=definition.formula,
             update_rule=definition.update_rule,
             field_units=definition.field_units,
@@ -472,6 +474,11 @@ class FactorQuery(RunTableReader):
         if progress is None:
             progress = self.registry.factor_progress().get(definition.factor_id, {})
         values = definition.model_dump(mode="json")
+        values["source_metadata"] = {
+            key: value
+            for key, value in values["source_metadata"].items()
+            if key in {"catalog", "language", "execution_backends"}
+        }
         fields = FactorSummary.model_fields
         return FactorSummary(
             **{key: value for key, value in values.items() if key in fields},

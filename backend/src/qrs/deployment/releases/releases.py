@@ -41,6 +41,7 @@ def _files(directory: Path) -> dict[str, str]:
 def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
     """核验已登记的账户和策略，将完整发布原子写入新目录。"""
     manifest = load_deployment_manifest(path)
+    manifest.validate_strategy(settings)
     deployment = Deployments(settings).get(manifest.deployment_id)
     if (deployment.strategy_id, deployment.environment, deployment.account_digest) != (
         manifest.strategy_id,
@@ -168,11 +169,16 @@ def start_release(
     switch_from: str | None = None,
     continuous: bool = False,
     wait_for_authorization: bool = False,
+    repair_shutdown: bool = False,
 ) -> None:
     """核验完整副本后启动冻结代码，读取当前账户事实并发布观察。"""
     import sys
 
     directory = directory.resolve()
+    if repair_shutdown and (
+        not execute or continuous or switch_from or wait_for_authorization
+    ):
+        raise ValueError("停机修复不能附带正常运行或交接选项")
     recorded = verify_release(directory, sha256)
     if execute and recorded.get("sender_protocol") != 2:
         raise PermissionError("旧发布缺少账户所有权及检查点切换协议，请准备新发布")
@@ -211,6 +217,8 @@ def start_release(
 
         wait_for_release_authorization(settings, manifest, registry)
     source = directory / "backend/src"
+    if repair_shutdown:
+        source = settings.backend_root / "src"
     env = dict(
         os.environ,
         PYTHONPATH=str(source),
@@ -223,6 +231,13 @@ def start_release(
         env["QRS_WORKSPACE"] = str(settings.workspace_root)
     env["QRS_RUNTIME_ROOT"] = str(settings.runtime_root)
     env.pop("QRS_FROZEN_PLUGIN_SNAPSHOT", None)
+    if repair_shutdown:
+        snapshots = list(
+            (directory / "backend/src/qrs/_frozen_plugins").glob("*/manifest.json")
+        )
+        if len(snapshots) != 1:
+            raise ValueError("停机修复要求唯一的原发布插件快照")
+        env["QRS_FROZEN_PLUGIN_SNAPSHOT"] = str(snapshots[0])
     os.chdir(source)
     arguments = [
         sys.executable,
@@ -245,6 +260,8 @@ def start_release(
             arguments.extend(["--switch-from", switch_from])
         if continuous:
             arguments.append("--continuous")
+        if repair_shutdown:
+            arguments.append("--repair-shutdown")
     elif once:
         arguments.append("--once")
     os.execve(sys.executable, arguments, env)

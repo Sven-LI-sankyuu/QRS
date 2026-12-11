@@ -1,5 +1,5 @@
 /** 数据页首屏只列稳定数据源，来源快照、能力和运行记录放在次级视图。 */
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
@@ -176,9 +176,26 @@ export function DataFeedCatalog() {
   const query = useQuery({
     queryKey: ['data-feeds'],
     queryFn: ({ signal }) => api.dataFeeds(signal),
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: (query) => query.state.data?.some((row) => row.state === 'running') ? 5000 : false,
   })
-  const rows = query.data ?? []
+  const rows = useMemo(() => query.data ?? [], [query.data])
+  const displayColumns = useMemo<ColumnDef<DataFeed>[]>(() => [
+    {
+      ...columns[0],
+      cell: ({ row }: { row: { original: DataFeed } }) => (
+        <Button
+          variant="link"
+          className="h-auto max-w-64 whitespace-normal p-0 text-left"
+          onClick={() => setSelected(row.original)}
+        >
+          {row.original.name}
+        </Button>
+      ),
+    },
+    ...columns.slice(1),
+  ], [])
+  const filters = useMemo(() => {
   const options = (key: 'provider' | 'data_kind' | 'state' | 'update_mode') =>
     [...new Set(rows.map((row) => row[key]))].sort().map((value) => ({
       value,
@@ -193,27 +210,19 @@ export function DataFeedCatalog() {
                 : '手工'
               : value,
     }))
-  const displayColumns: ColumnDef<DataFeed>[] = [
-    {
-      ...columns[0],
-      cell: ({ row }: { row: { original: DataFeed } }) => (
-        <Button
-          variant="link"
-          className="h-auto max-w-64 whitespace-normal p-0 text-left"
-          onClick={() => setSelected(row.original)}
-        >
-          {row.original.name}
-        </Button>
-      ),
-    },
-    ...columns.slice(1),
-  ]
+    return [
+              { columnId: 'provider', title: '供应商', options: options('provider') },
+              { columnId: 'data_kind', title: '内容域', options: options('data_kind') },
+              { columnId: 'update_mode', title: '更新模式', options: options('update_mode') },
+              { columnId: 'state', title: '当前状态', options: options('state') },
+            ]
+  }, [rows])
   return (
     <>
       <Section title="数据源总表">
         {query.isPending ? (
           <LoadingState>正在读取数据源…</LoadingState>
-        ) : (
+        ) : query.isError && !query.data ? null : (
           <DataTable
             columns={displayColumns}
             data={rows}
@@ -222,12 +231,7 @@ export function DataFeedCatalog() {
             initialPageSize={20}
             initialColumnVisibility={{ provider: false }}
             searchPlaceholder="搜索数据源…"
-            filters={[
-              { columnId: 'provider', title: '供应商', options: options('provider') },
-              { columnId: 'data_kind', title: '内容域', options: options('data_kind') },
-              { columnId: 'update_mode', title: '更新模式', options: options('update_mode') },
-              { columnId: 'state', title: '当前状态', options: options('state') },
-            ]}
+            filters={filters}
           />
         )}
         <QueryError error={query.error} />

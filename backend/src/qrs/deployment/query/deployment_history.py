@@ -164,7 +164,11 @@ class DeploymentHistoryQuery:
             else:
                 raise ValueError("Deployment 观察代已更新且不再保留，请刷新后重新分页")
         if type(instance).model_validate(view["instance"]) != instance:
-            raise ValueError("Deployment 登记与已发布观察不一致")
+            from qrs.deployment.definition.strategy_binding import (
+                validate_bound_observation,
+            )
+
+            validate_bound_observation(self.registry, instance, view["instance"])
         return view
 
     def list_deployments(self, allowed: set[str] | None = None) -> list[dict[str, Any]]:
@@ -384,6 +388,7 @@ class DeploymentHistoryQuery:
         ].get("cash_activity_estimates", [])
         view.positions = deepcopy(snapshot["positions"])
         view.deployment_id = deployment_id
+        view.strategy_id = instance.strategy_id
         view.trading_name = instance.name
         view.instance = instance.model_dump(mode="json")
         from qrs.deployment.definition.summary import DeploymentSummary

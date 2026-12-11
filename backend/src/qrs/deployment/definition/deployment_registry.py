@@ -91,7 +91,10 @@ class Deployments:
         path = self.directory(deployment_id) / "deployment.json"
         if not path.exists():
             raise KeyError("Deployment 不存在")
-        return Deployment.model_validate(read_json(path))
+        instance = Deployment.model_validate(read_json(path))
+        if instance.environment == "live" and instance.strategy_id is None:
+            raise ValueError("存量实盘缺少策略归属，请用 deployment bind-strategy 补绑")
+        return instance
 
     def all(self) -> list[Deployment]:
         """只列出明确登记过的实例。"""
@@ -103,10 +106,6 @@ class Deployments:
         """原子创建独立实例，初始暂停，历史关联不授予交易权限。"""
         from qrs.strategy.definition.registry import strategy_descriptor
 
-        if instance.strategy_id is not None:
-            strategy_descriptor(instance.strategy_id)
-        elif instance.source_experiment_id is not None:
-            raise ValueError("纯观察部署不绑定策略实验")
         if instance.source_experiment_id is not None:
             from qrs.experiment.definition.index import Registry
 
@@ -116,6 +115,12 @@ class Deployments:
             if source["strategy_id"] != instance.strategy_id:
                 raise ValueError("来源实验与部署所属策略不一致")
         with exclusive_lock(self.root / "registry.lock"):
+            if instance.strategy_id is not None:
+                strategy_descriptor(instance.strategy_id, self.settings)
+            elif instance.environment == "live":
+                raise ValueError("实盘部署必须关联正式登记的策略")
+            elif instance.source_experiment_id is not None:
+                raise ValueError("纯观察部署不绑定策略实验")
             directory = self.directory(instance.deployment_id)
             if (directory / "deployment.json").exists():
                 raise ValueError("Deployment 已存在")
@@ -142,6 +147,20 @@ class Deployments:
             )
             atomic_json(directory / "deployment.json", instance.model_dump(mode="json"))
         return instance
+
+    def bind_strategy(
+        self,
+        deployment_id: str,
+        strategy_id: str,
+        account_digest: str,
+        registration: Path | None = None,
+    ) -> dict[str, Any]:
+        """为既有只读报表观察补绑正式策略，保留原登记和历史观察。"""
+        from .strategy_binding import bind_strategy
+
+        return bind_strategy(
+            self, deployment_id, strategy_id, account_digest, registration
+        )
 
     def control(self, deployment_id: str) -> dict[str, Any]:
         """读取用户意图，执行健康与订单授权单独核对。"""

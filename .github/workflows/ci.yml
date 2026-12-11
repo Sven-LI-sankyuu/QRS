@@ -13,20 +13,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 backend/hatch_build.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - uses: astral-sh/setup-uv@v6
-      - run: bash scripts/verify-minimal-install.sh temp/ci-minimal
+      - run: bash scripts/check-ci.sh minimal-wheel
+        env:
+          QRS_CI_OUTPUT: ${{ github.workspace }}/temp/ci-minimal-wheel
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: minimal-wheel-evidence
           path: |
-            temp/ci-minimal/*.json
-            temp/ci-minimal/*.log
-            temp/ci-minimal/dist/*.whl
+            temp/ci-minimal-wheel/**/*.log
+            temp/ci-minimal-wheel/**/*.xml
+            temp/ci-minimal-wheel/**/*.json
+            temp/ci-minimal-wheel/**/*.txt
+            temp/ci-minimal-wheel/**/*.whl
           retention-days: 7
 
   core-tests:
@@ -37,33 +40,43 @@ jobs:
         with:
           python-version: '3.13'
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --project backend --locked --extra ibkr --extra ml
-      - run: mkdir -p temp
-      - name: Install pinned official IBKR API for adapter tests
-        run: |
-          curl --fail --location --retry 3 --output temp/twsapi.zip https://interactivebrokers.github.io/downloads/twsapi_macunix.1050.02.zip
-          echo '673129e5cba58c4d77bc40647265f84ea42f605eccf88fa4c1221d62d12454f3  temp/twsapi.zip' | sha256sum --check
-          unzip -q temp/twsapi.zip -d temp/ibkr-api
-          uv pip install --python backend/.venv/bin/python temp/ibkr-api/IBJts/source/pythonclient
-          uv run --no-sync --project backend python -c 'from importlib.metadata import version; assert version("ibapi") == "10.50.2"'
-      - run: uv run --no-sync pytest --basetemp ../temp/pytest-ci
-        working-directory: backend
-      - name: Run native portfolio backtest and paper deployment
-        run: backend/.venv/bin/python examples/classic_channel/run.py temp/native-channel
-      - run: uv build --project backend --wheel --out-dir temp/dist
+      - run: bash scripts/check-ci.sh core-tests
+        env:
+          QRS_CI_OUTPUT: ${{ github.workspace }}/temp/ci-core-tests
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: wheel
-          path: temp/dist/*.whl
+          name: core-tests-evidence
+          path: |
+            temp/ci-core-tests/**/*.log
+            temp/ci-core-tests/**/*.xml
+            temp/ci-core-tests/**/*.json
+            temp/ci-core-tests/**/*.txt
+            temp/ci-core-tests/**/*.whl
+          retention-days: 7
 
   python-style:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --project backend --locked
-      - run: uv run --no-sync --project backend ruff check backend/src backend/tests
-      - run: uv run --no-sync --project backend ruff format --check backend/src backend/tests
+      - run: bash scripts/check-ci.sh python-style
+        env:
+          QRS_CI_OUTPUT: ${{ github.workspace }}/temp/ci-python-style
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-style-evidence
+          path: |
+            temp/ci-python-style/**/*.log
+            temp/ci-python-style/**/*.xml
+            temp/ci-python-style/**/*.json
+            temp/ci-python-style/**/*.txt
+            temp/ci-python-style/**/*.whl
+          retention-days: 7
 
   frontend:
     runs-on: ubuntu-latest
@@ -75,11 +88,17 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
-      - run: pnpm install --frozen-lockfile
-        working-directory: frontend
-      - run: pnpm exec tsc -b
-        working-directory: frontend
-      - run: pnpm build
-        working-directory: frontend
-      - name: Build frontend image with the shipped Docker context
-        run: docker build --target frontend -t qrs-frontend:ci .
+      - run: bash scripts/check-ci.sh frontend
+        env:
+          QRS_CI_OUTPUT: ${{ github.workspace }}/temp/ci-frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-evidence
+          path: |
+            temp/ci-frontend/**/*.log
+            temp/ci-frontend/**/*.xml
+            temp/ci-frontend/**/*.json
+            temp/ci-frontend/**/*.txt
+            temp/ci-frontend/**/*.whl
+          retention-days: 7

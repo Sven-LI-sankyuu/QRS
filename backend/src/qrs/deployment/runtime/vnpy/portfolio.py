@@ -126,7 +126,8 @@ class NativePortfolio:
             self.gateway.connect({"session": session, "store": store})
             self.engine = self.main.add_engine(FrozenPortfolioEngine)
             # 先恢复订单管理器缓存，随后才注册策略回调，避免再次投递旧终态。
-            old = store.latest_payload("vnpy_checkpoint") or {}
+            checkpoint = store.latest_event("vnpy_checkpoint")
+            old = checkpoint.payload if checkpoint else {}
             self.gateway.restore(old.get("tickets", {}))
             self.engine.working = WorkingInstructions(old.get("instructions", {}))
             known = self.engine.working.done.keys() | {
@@ -178,7 +179,10 @@ class NativePortfolio:
             self.events.call(self.engine._init_strategy, self.name)
             if old and hasattr(getattr(self.strategy, "rule", None), "restore_inputs"):
                 self.strategy.rule.restore_inputs(
-                    e.payload for e in store.iter_kind_events({"strategy_input"})
+                    e.payload
+                    for e in store.iter_kind_events(
+                        {"strategy_input"}, through_sequence=checkpoint.sequence
+                    )
                 )
             store.append(
                 "vnpy_shutdown", {"state": "pending" if self.stopping else "running"}
@@ -452,11 +456,12 @@ class NativePortfolio:
                     "paused",
                     "原生会话停止，核对挂单与保护",
                 )
+            # 决策回调失败时事件队列保持失败；仍须先撤销已知普通挂单。
+            self._cancel_ordinary()
             self._retire_pending()
             # 只有成功投递的回报和变量才可一起进入检查点。
             if self.events.error is None:
                 self.checkpoint()
-            self._cancel_ordinary()
             self.events.call(self.strategy.on_stop)
             deadline = time.monotonic() + timeout
             while True:

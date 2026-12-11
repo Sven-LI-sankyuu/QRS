@@ -96,6 +96,18 @@ def validate_public_view(objects):
         """递归核对公开身份，拒绝账户、路径、配置和内部关联。"""
         if isinstance(value, dict):
             for key, child in value.items():
+                if key == "engine":
+                    if not isinstance(child, dict) or child.keys() - {
+                        "engine_id",
+                        "name",
+                        "capabilities",
+                        "configuration",
+                        "extra_metrics",
+                        "notes",
+                    }:
+                        raise ValueError("公开引擎仅允许已审阅的展示描述")
+                    verify(child)
+                    continue
                 if key in {
                     "account",
                     "metadata",
@@ -106,7 +118,6 @@ def validate_public_view(objects):
                     "strategy_parameters",
                     "parameters_summary",
                     "execution",
-                    "engine",
                     "data",
                     "portfolio",
                     "cost",
@@ -167,10 +178,29 @@ def validate_public_view(objects):
                     raise ValueError("公开响应包含领域合同以外的字段")
                 if body.get(DOMAINS[domain]) != identity:
                     raise ValueError("公开对象与响应身份不一致")
+                if domain == "experiments" and kind == "detail":
+                    body["strategy_detail_available"] = bool(
+                        objects.get("strategies", {})
+                        .get(body.get("strategy_id"), {})
+                        .get("detail")
+                    )
+                    references = body.get("factors", [])
+                    # 任一关联不可访问时回到目录，避免把多因子误判为唯一因子。
+                    factors = objects.get("factors", {})
+                    body["factors"] = (
+                        [
+                            {"factor_id": key, "name": factors[key]["summary"]["name"]}
+                            for key in sorted({ref["factor_id"] for ref in references})
+                        ]
+                        if all(
+                            factors.get(ref["factor_id"], {}).get("detail")
+                            for ref in references
+                        )
+                        else []
+                    )
                 verify(body)
                 validated = model.model_validate(body)
-                if kind == "summary" or domain == "deployments":
-                    row[kind] = validated.model_dump(mode="json")
+                row[kind] = validated.model_dump(mode="json")
             if domain == "deployments":
                 summary = row["summary"]
                 status = summary["status"]
@@ -182,6 +212,11 @@ def validate_public_view(objects):
                         raise ValueError("公开部署摘要、状态和观察的身份必须一致")
                 status["capabilities"] = {
                     "candidates": False,
+                    "strategy_detail": bool(
+                        objects.get("strategies", {})
+                        .get(summary["strategy_id"], {})
+                        .get("detail")
+                    ),
                     "public_sections": list(deployment_sections(row)),
                 }
     return objects

@@ -127,10 +127,19 @@ class ExperimentSummary(QueryModel):
     browser_variant: ParameterVariantSummary | None = None
 
 
+class ExperimentFactorReference(QueryModel):
+    """提供当前可访问因子详情的轻量导航身份。"""
+
+    factor_id: str
+    name: str
+
+
 class ExperimentDetail(ExperimentSummary):
     """返回冻结研究合同、参数方案和执行记录。"""
 
     description: str | None = None
+    factors: list[ExperimentFactorReference] = Field(default_factory=list)
+    strategy_detail_available: bool = True
     plugin_snapshot: str | None = None
     code_revision: str
     data: dict[str, Any]

@@ -26,6 +26,7 @@
 !backend/src/qrs/api/distribution.py
 !backend/src/qrs/api/public_view.py
 !backend/src/qrs/api/queries/__init__.py
+!backend/src/qrs/api/queries/catalog_identity.py
 !backend/src/qrs/api/queries/overview_models.py
 !backend/src/qrs/api/queries/overview_query.py
 !backend/src/qrs/api/queries/service.py
@@ -214,6 +215,7 @@
 !backend/src/qrs/deployment/definition/deployment_registry.py
 !backend/src/qrs/deployment/definition/deployments.py
 !backend/src/qrs/deployment/definition/manifest.py
+!backend/src/qrs/deployment/definition/strategy_binding.py
 !backend/src/qrs/deployment/definition/summary.py
 !backend/src/qrs/deployment/observation/account_report.py
 !backend/src/qrs/deployment/observation/account_summary.py
@@ -584,6 +586,7 @@
 !frontend/src/lib/allocation.ts
 !frontend/src/lib/api-types.generated.ts
 !frontend/src/lib/api.ts
+!frontend/src/lib/breadcrumbs.ts
 !frontend/src/lib/chart-sync.ts
 !frontend/src/lib/chart-view.ts
 !frontend/src/lib/chart-window.ts

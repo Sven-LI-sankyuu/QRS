@@ -146,7 +146,8 @@ export function DataOperations() {
   const pipelines = useQuery({
     queryKey: ['data-pipelines'],
     queryFn: ({ signal }) => api.dataPipelines(signal),
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: (query) => query.state.data?.pipelines.some((row) => row.last_run?.state === 'running') ? 5000 : false,
   })
   const filters = {
     ...(view === 'manual' ? { recent_days: 30 } : {}),
@@ -165,7 +166,8 @@ export function DataOperations() {
   const runs = useQuery({
     queryKey: ['data-runs', filters],
     queryFn: ({ signal }) => api.dataRuns(filters, signal),
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: (query) => query.state.data?.items.some((row) => row.state === 'running') ? 5000 : false,
     placeholderData: keepPreviousData,
   })
   const resetPage = () => setPagination((current) => ({ ...current, pageIndex: 0 }))
@@ -175,7 +177,7 @@ export function DataOperations() {
       <Section title="定时维护流水线">
         {pipelines.isPending ? (
           <LoadingState>正在读取流水线…</LoadingState>
-        ) : (
+        ) : pipelines.isError && !pipelines.data ? null : (
           <DataTable
             columns={pipelineColumns}
             data={pipelines.data?.pipelines ?? []}
@@ -201,7 +203,7 @@ export function DataOperations() {
         />
         {runs.isPending ? (
           <LoadingState>正在读取采集记录…</LoadingState>
-        ) : (
+        ) : runs.isError && !runs.data ? null : (
           <DataTable
             columns={runColumns}
             data={runs.data?.items ?? []}

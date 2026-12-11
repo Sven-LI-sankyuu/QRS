@@ -93,7 +93,11 @@ class TradingStatusQuery:
         instance = self.registry.get(deployment_id)
         published = published_status(self.settings, deployment_id)
         if Deployment.model_validate(published["instance"]) != instance:
-            raise ValueError("部署登记与已发布观察身份不一致")
+            from qrs.deployment.definition.strategy_binding import (
+                validate_bound_observation,
+            )
+
+            validate_bound_observation(self.registry, instance, published["instance"])
         if published["execution_view"].get("observation_source") == "broker":
             from qrs.deployment.observation.broker_observation import broker_status
 

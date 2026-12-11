@@ -31,7 +31,7 @@ from qrs.brokers.accounts.statement_facts import StatementExecution
 from qrs.data.instruments.calendar import session_date
 from qrs.deployment.definition.deployment_registry import Deployment
 from qrs.deployment.observation.account_summary import summarize_account
-from qrs.notifications.reports import ReportLinePoint, sample_points
+from qrs.notifications.reports import sample_point_indexes
 
 from .deployment_metrics import daily_metrics, execution_metrics
 
@@ -193,10 +193,9 @@ def account_performance(
     keep: set[str] = set()
     for field in ("return_percent", "drawdown_percent"):
         keep.update(
-            p.at
-            for p in sample_points(
-                [ReportLinePoint(at=r["at"], value=r[field]) for r in all_points],
-                maximum=1000,
+            all_points[index]["at"]
+            for index in sample_point_indexes(
+                [row[field] for row in all_points], maximum=1000
             )
         )
     allocations = []

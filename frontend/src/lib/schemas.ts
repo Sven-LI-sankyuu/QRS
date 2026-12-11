@@ -114,6 +114,8 @@ export const experimentPageSchema = z.object({
 
 export const experimentDetailSchema = z.object({
   ...experimentBase,
+  factors: z.array(z.object({ factor_id: z.string(), name: z.string() })).default([]),
+  strategy_detail_available: z.boolean().default(true),
   description: z.string().nullable(),
   plugin_snapshot: z.string().nullable().optional(),
   code_revision: z.string(),
@@ -455,7 +457,14 @@ const factorBase = {
   latest_research_at: z.string().nullable(),
 }
 
-export const factorSchema = z.object(factorBase)
+export const factorSchema = z.object({
+  ...factorBase,
+  source_metadata: z.object({
+    catalog: z.string().optional(),
+    language: z.string().optional(),
+    execution_backends: z.array(z.string()).optional(),
+  }).default({}),
+})
 export const factorDetailSchema = z.object({
   definition_version: z.string().nullable().optional(),
   experiments: z.array(experimentSummarySchema),

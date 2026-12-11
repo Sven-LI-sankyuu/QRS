@@ -1,0 +1,215 @@
+"""以空工作区和真实索引核对空策略聚合、目录传输与访问范围缓存。"""
+
+from dataclasses import replace
+
+import pytest
+from fastapi.testclient import TestClient
+from support.paths import BACKEND_ROOT
+
+from qrs.api.app import create_app
+from qrs.api.queries import QueryService
+from qrs.api.queries.catalog_identity import catalog_identity
+from qrs.config import Settings
+from qrs.experiment.definition.index import Registry
+from qrs.factor.definition.registry import FACTORS
+
+
+def test_configuration_cache_preserves_identity_and_caller_isolation(tmp_path):
+    """同长度原地更新立即生效，调用者修改和损坏配置均不污染缓存。"""
+    from qrs.io import read_yaml_cached
+
+    path = tmp_path / "config.yaml"
+    path.write_text("feeds: {value: one}\n")
+    first = read_yaml_cached(path)
+    first["feeds"]["value"] = "caller"
+    assert read_yaml_cached(path)["feeds"]["value"] == "one"
+    path.write_text("feeds: {value: two}\n")
+    assert read_yaml_cached(path)["feeds"]["value"] == "two"
+    path.write_text("- invalid-top-level\n")
+    for _ in range(2):
+        with pytest.raises(TypeError, match="YAML 顶层"):
+            read_yaml_cached(path)
+
+
+def test_strategy_catalog_cache_rechecks_changed_files(tmp_path):
+    """源码摘要错误及时拒绝，参数描述副本不会反向改写目录。"""
+    from pathlib import Path
+
+    from qrs.io import file_identity, read_json, write_json
+    from qrs.strategy.definition import registry
+
+    source = Path(registry.__file__)
+    path = tmp_path / "catalog.json"
+    payload = read_json(source.with_name("catalog.json"))
+    write_json(path, payload)
+    assert (
+        registry._catalog_version(path, file_identity(path), file_identity(source))
+        == payload
+    )
+    write_json(path, {**payload, "registry_sha256": "0" * 64})
+    with pytest.raises(ValueError, match="策略目录与源码不一致"):
+        registry._catalog_version(path, file_identity(path), file_identity(source))
+    _, schema = registry.strategy_descriptor("multi_factor_rank")
+    schema["properties"].clear()
+    assert registry.strategy_descriptor("multi_factor_rank")[1]["properties"]
+
+
+@pytest.fixture
+def catalog_service(tmp_path):
+    """实际创建独立数据库，不读取贡献者工作区。"""
+    settings = Settings(BACKEND_ROOT, tmp_path / "storage")
+    settings.ensure_directories()
+    registry = Registry(settings)
+    return settings, registry, QueryService(settings, registry)
+
+
+def test_null_strategy_progress_and_historical_lookup(catalog_service, monkeypatch):
+    """独立因子实验保留空归属，历史策略单独解析且聚合不会混入空键。"""
+    settings, registry, query = catalog_service
+    with registry._connect() as connection:
+        for identity, strategy in [
+            ("factor-only", None),
+            ("past-study", "retired-strategy"),
+        ]:
+            connection.execute(
+                "INSERT INTO experiments "
+                "(experiment_id,strategy_id,name,created_at,path) VALUES (?,?,?,?,?)",
+                (
+                    identity,
+                    strategy,
+                    identity,
+                    "2026-01-01T00:00:00+00:00",
+                    str(settings.storage_root / identity),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO runs "
+                "(run_id,experiment_id,strategy_id,status,created_at,path) "
+                "VALUES (?,?,?,?,?,?)",
+                (
+                    "run-" + identity,
+                    identity,
+                    strategy,
+                    "completed",
+                    "2026-01-01T00:00:00+00:00",
+                    str(settings.storage_root / identity),
+                ),
+            )
+    assert None not in registry.strategy_progress()
+    assert registry.strategy_progress()["retired-strategy"]["completed_run_count"] == 1
+    seen = []
+
+    def historical(identities):
+        """记录实际进入历史描述读取的身份集合。"""
+        seen.append(identities)
+        return {}
+
+    monkeypatch.setattr(query, "_historical_descriptors", historical)
+    original = registry.strategy_progress()
+    monkeypatch.setattr(registry, "strategy_progress", lambda: original | {None: {}})
+    assert query.strategies()
+    assert seen == [{"retired-strategy"}]
+    assert (
+        registry._rows(
+            "SELECT strategy_id FROM experiments WHERE experiment_id=?",
+            ("factor-only",),
+        )[0]["strategy_id"]
+        is None
+    )
+
+
+def test_catalog_compression_conditionals_and_detail(catalog_service):
+    """目录瘦身保留详情出处，条件命中无正文且公开入口不接受工作区缓存。"""
+    settings, registry, query = catalog_service
+    client = TestClient(create_app(settings))
+    response = client.get("/api/factors", headers={"Accept-Encoding": "gzip"})
+    assert (
+        response.status_code == 200 and response.headers["content-encoding"] == "gzip"
+    )
+    assert response.headers["cache-control"] == "private, no-cache"
+    assert all(
+        set(row["source_metadata"]) <= {"catalog", "language", "execution_backends"}
+        for row in response.json()
+    )
+    definition = next(
+        item.definition
+        for item in FACTORS.values()
+        if set(item.definition.source_metadata)
+        - {"catalog", "language", "execution_backends"}
+    )
+    detail = client.get("/api/factors/" + definition.factor_id)
+    assert (
+        detail.status_code == 200
+        and detail.json()["source_metadata"] == definition.source_metadata
+    )
+    etag = response.headers["etag"]
+    second = client.get("/api/factors", headers={"If-None-Match": etag})
+    assert second.status_code == 304 and second.content == b""
+    filtered = client.get(
+        "/api/factors?search=unknown-catalog-item", headers={"If-None-Match": etag}
+    )
+    assert filtered.status_code == 200 and filtered.json() == []
+    with registry._connect() as connection:
+        connection.execute("CREATE TABLE cache_invalidation_probe (value TEXT)")
+    assert (
+        client.get("/api/factors", headers={"If-None-Match": etag}).status_code == 200
+    )
+    public = client.get(
+        "/api/factors", headers={"X-Quant-Reader": "public", "If-None-Match": etag}
+    )
+    assert public.status_code != 304
+    assert public.headers.get("cache-control") == "private, no-store"
+
+
+def test_overview_cache_includes_factor_definition_version(
+    catalog_service, monkeypatch
+):
+    """缓存重复读取命中，单独更新和撤下因子也会改变目录身份。"""
+    settings, _, query = catalog_service
+    first = query._overview_index(8)
+    assert query._overview_index(8) is first
+    identity = catalog_identity(settings)
+    key, registration = next(iter(FACTORS.items()))
+    updated = replace(
+        registration,
+        definition=registration.definition.model_copy(
+            update={"name": "独立更新后的因子"}
+        ),
+    )
+    monkeypatch.setitem(FACTORS, key, updated)
+    assert catalog_identity(settings) != identity
+    assert query._overview_index(8) is not first
+    monkeypatch.delitem(FACTORS, key)
+    assert all(row.factor_id != key for row in query._overview_index(8)[1])
+
+
+def test_feed_freshness_cache_tracks_exact_manifest(tmp_path):
+    """同一版本复用小汇总，原路径被原子替换后立即反映新事实。"""
+    from qrs.data.query.data_feeds import _freshness_summary
+    from qrs.io import file_identity, write_json
+
+    path = tmp_path / "manifest.json"
+    write_json(
+        path,
+        {
+            "symbol_freshness": {
+                "A": dict(status="current", lag_sessions=0, provider_used="synthetic")
+            }
+        },
+    )
+    first = _freshness_summary(path, file_identity(path))
+    assert first == dict(
+        current=1, deferred=0, max_lag_sessions=0, providers=["synthetic"]
+    )
+    assert _freshness_summary(path, file_identity(path)) is first
+    write_json(
+        path,
+        {
+            "symbol_freshness": {
+                "A": dict(status="deferred", lag_sessions=2, provider_used="synthetic")
+            }
+        },
+    )
+    assert _freshness_summary(path, file_identity(path)) == dict(
+        current=0, deferred=1, max_lag_sessions=2, providers=["synthetic"]
+    )

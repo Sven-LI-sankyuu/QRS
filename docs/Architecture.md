@@ -250,7 +250,7 @@ storage/
 
 `registry.db` 的实验索引保存 `mode/status/source_id/start/end_exclusive` 与独立版本化 `list_json` 轻量目录；完整 `summary_json` 继续服务 CLI 与历史读取。启动迁移和显式重建从冻结合同及完整摘要回填目录，运行提交与摘要刷新同步更新投影；摘要更新会使旧目录版本失效，损坏、缺失或归属矛盾直接报错。目录只保存短假设、少量参数与标的摘要和列表所需指标，不保存执行历史、年度收益或评价切片。合同、Run 与 Dataset 原件保持只读。策略目录通过一条分组 SQL 读取实验数量、最近实验时间与 Run 成败数量，不逐实验查 Run；策略定义按本机登记文件路径、大小及修改身份缓存，文件变化即重新校验，实验进度每次读取。
 
-`GET /api/experiments` 返回 `{items,total,offset,limit,facets}`，默认 50 条、上限 50 条。`mode/strategy_id/status/source_id/functional_kind/business_family/q/start/end_exclusive` 在服务端筛选，日期按半开区间重叠判断，起点须早于结束日；分类多选使用逗号分隔。`sort_by/sort_desc` 使用白名单字段在完整筛选范围排序，空指标排后，并以实验编号稳定消除并列。`facets` 提供当前实验类别的全部策略、来源和状态选项。计数、行与选项在同一读取事务内取得；`q` 检索完整冻结假设，界面只显示其短摘要。策略详情复用轻量目录，完整方案和执行事实仅在实验详情读取。历史单方案完成结果读时统一为 `single`，不改变冻结选择合同。
+`GET /api/experiments` 返回 `{items,total,offset,limit,facets}`，默认 50 条、上限 50 条。`mode/strategy_id/status/source_id/functional_kind/business_family/q/start/end_exclusive` 在服务端筛选，日期按半开区间重叠判断，起点须早于结束日；分类多选使用逗号分隔。`sort_by/sort_desc` 使用白名单字段在完整筛选范围排序，空指标排后，并以实验编号稳定消除并列。`facets` 提供当前实验类别的全部策略、来源和状态选项。计数、行与选项在同一读取事务内取得；`q` 检索完整冻结假设，界面只显示其短摘要。策略详情复用轻量目录，完整方案和执行事实仅在实验详情读取。实验详情通过 `factors` 提供按身份去重、稳定排序的当前可访问因子引用（身份、名称），定义已撤下时回到因子库导航；Run 页复用所属实验响应。公开投影只保留有已审阅详情的完整引用集合，名称取公开版本，缺项时返回空数组。`strategy_detail_available` 与部署能力的 `strategy_detail` 共同限定上级策略链接，浏览器无需为导航追加目录请求。历史单方案完成结果读时统一为 `single`，不改变冻结选择合同。
 
 实验目录逐项校验父策略存在，缺失定义保留该行并标记 `missing_strategy`，详情和比较返回明确错误；其余实验和策略可独立浏览。Run、合同和索引的身份冲突仍直接失败。日常结果通过 `/api/experiments/{id}/diagnostics|weights|benchmarks|logs|factors|rehydrate` 读取，`variant` 仅选择所属历史方案；旧 Run API 服务折叠执行审计。恢复接口只接受已冻结方案，不接受正文或新研究参数。
 

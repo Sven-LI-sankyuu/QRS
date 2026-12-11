@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from qrs.io import read_yaml
+from qrs.io import read_yaml_cached
 
 
 class Subscription(BaseModel):
@@ -129,4 +129,4 @@ def load_settings(directory: Path) -> NotificationSettings:
         ).exists():
             raise ValueError("通知配置缺少 settings.yaml，请明确设置 enabled")
         return NotificationSettings()
-    return NotificationSettings.model_validate(read_yaml(path))
+    return NotificationSettings.model_validate(read_yaml_cached(path))

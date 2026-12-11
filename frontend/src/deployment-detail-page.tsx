@@ -175,10 +175,10 @@ export function DeploymentDetailPage() {
                   label: state.environment === 'live' ? '实盘交易' : '模拟交易',
                   href: '/deployments?env=' + state.environment,
                 },
-                {
+                ...(state.strategy_id && (!published || state.capabilities.strategy_detail) ? [{
                   label: state.strategy_name,
-                  href: state.strategy_id ? '/strategies/' + encodeURIComponent(state.strategy_id) : undefined,
-                },
+                  href: '/strategies/' + encodeURIComponent(state.strategy_id),
+                }] : []),
                 { label: state.name },
               ]
             : [{ label: '部署详情' }]
@@ -209,14 +209,14 @@ export function DeploymentDetailPage() {
               extensions: state.extensions,
             }}
           />
-          <CollapsibleSection title={view.strategy_id ? '策略决策与订单成交流水' : '订单与成交流水'}>
+          <CollapsibleSection title={state.observation_source !== 'statement' && view.strategy_id ? '策略决策与订单成交流水' : '订单与成交流水'}>
             <Events view={view} />
           </CollapsibleSection>
           {state.capabilities.candidates && <CollapsibleSection title="市场状态与候选标的">
             <Candidates view={view} />
           </CollapsibleSection>}
           <DeploymentDiagnostics view={view} />
-          {view.strategy_id && <CollapsibleSection title="执行偏差分析"><ExecutionDiff state={state} /></CollapsibleSection>}
+          {state.observation_source !== 'statement' && view.strategy_id && <CollapsibleSection title="执行偏差分析"><ExecutionDiff state={state} /></CollapsibleSection>}
         </div>
       )}
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) &&
