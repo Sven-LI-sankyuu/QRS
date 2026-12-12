@@ -1,24 +1,26 @@
-> 尚在开发中
+<p align="center">
+  <strong>中文（当前）</strong> · <a href="README.en.md"><strong>English</strong></a> · 日本語 / 한국어（待支持）
+</p>
+
+> **早期预览版（Early Preview）**：QRS 处于活跃演进阶段，欢迎用你的 Coding Agent 本地体验、提出 Issue 或一起参与共创（网页界面与完整手册当前提供中文版，英文核心文档与指引同步演进中）。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/qrs-banner-light.svg" />
-  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · Quant Research System" width="100%" />
+  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · 为 Coding Agent 而构建的量化研究工作区" width="100%" />
 </picture>
 
-# 和你自己的 Agent 一起做量化研究
+# QRS：为 Coding Agent 而构建的量化研究工作区
 
-[官网](https://sven-li-sankyuu.github.io/QRS/) · [在线手册](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues)
+[官网](https://sven-li-sankyuu.github.io/QRS/) · [在线手册](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [长期路线图](docs/Roadmap.md) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
 
-> 语言：中文（当前） · [English](README.en.md) · 日本語 / 한국어 待支持（网页界面与完整手册当前提供中文版）。
+**QRS**（*Quant Research System*，量化研究系统）是**为 Coding Agent 而构建的开源量化研究与交易工作区**。使用 Claude Code、Codex、DeepSeek Harness（`dsh`）、Cursor、Windsurf、OpenCode 或 Antigravity，将市场假设转化为可复现的因子研究、策略回测与持续运行的交易策略。
 
-**QRS**（*Quant Research System*，量化研究系统）是一套面向人机协作的量化研究与交易工作区。
-
-使用 QRS 时，研究员可以专注市场假设、交易规则和复盘判断，把准备数据、编写代码、运行回测和排查异常交给编程 Agent（coding agent）完成。仓库内置完整的工作指引、数据校验与运行约束；你只需要了解平台的基本板块，在对话里提出研究想法，跑完后打开网页查看图表和账本即可。
+使用 QRS 时，研究员专注市场假设、交易规则和复盘判断，把数据入库、代码编写、回测执行和异常排查交给自己的 Coding Agent。仓库内置完整的工作指引（Skills）、防泄漏数据校验与冻结合同约束；你在对话里提出研究想法，跑完后打开只读网页复盘图表和账本即可。
 
 ## 从一句话开始
 
-在能够读写本机目录并执行终端命令的编程 Agent（例如 Claude Code、Codex、Cursor、Windsurf、OpenCode 或 Antigravity）中，直接发送下面这段话：
+在能够读写本机目录并执行终端命令的编程 Agent（例如 Claude Code、Codex、DeepSeek Harness、Cursor、Windsurf、OpenCode 或 Antigravity）中，直接发送下面这段话：
 
 ```text
 帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地，跑通自带的案例并启动网页，确认我能打开页面查看实验结果。
@@ -100,6 +102,23 @@
 
 你的策略、因子、实验方案与账户配置保存在独立工作区，由工作区自己的本地 Git 管理版本，与平台核心源码清晰隔离。每次实验完整封存当时的代码、数据与参数，数据缺口、口径冲突与运行异常均直接呈现。
 
+## 与常见量化及 AI 交易项目的定位分工
+
+| 项目 | 核心定位 | 与 QRS 的关系与差异 |
+| --- | --- | --- |
+| **VN.py（VeighNa）** | 程序化交易框架与券商网关基础设施 | QRS 的主交易引擎底座，在回测与持续部署中直接复用其交易规则执行能力 |
+| **Qlib** | 面向机器学习量化投资的研发平台 | 偏重模型训练与预测流程；QRS 聚焦“Coding Agent 协作 + 冻结合同 + 交易部署观测”，并内置公开 Alpha158 公式目录 |
+| **RD-Agent** | 自动化因子与模型研发 Agent | 自带自动研发循环；QRS 保持客户端与模型中立，服务用户自选的通用 Coding Agent |
+| **TradingAgents / Vibe-Trading** | 多 Agent 决策模拟与对话式交易工具 | 侧重自然语言交易编排与入门工具；QRS 侧重确定性防泄漏数据池、账本对平验账与长期实盘观察 |
+| **QRS** | **为 Coding Agent 而构建的量化研究工作区** | 提供金融领域专用 Harness（数据池、冻结合同、Skills、只读复盘驾驶舱与安全部署门禁） |
+
+## 常见问题（FAQ）
+
+- **QRS 和 VN.py 是什么关系？** VN.py 是 QRS 默认复用的主回测与实盘交易框架；QRS 在其上层提供统一防泄漏数据池、实验登记冻结、因子统计、多引擎统一验账（含 MT5 标准回测包导入）、只读复盘界面和持续部署安全门禁。
+- **QRS 支持哪些 Coding Agent 与大模型？** QRS 完全保持模型与客户端中立。任何可读写本地目录并执行命令的 Coding Agent（如 Claude Code、Codex、DeepSeek Harness、Cursor、Windsurf、OpenCode、Antigravity）均可通过内置 `.agents/skills/` 与 `qrs` CLI 直接驱动。
+- **如何防止回测和因子研究出现未来数据泄漏？** 所有行情、财务、宏观与成分表统一经 `DataFeed` 与 PIT（Point-in-Time，历史时点可知）读取器进入研究，严格记录并校验每条记录的 `available_at`、交易日历与标签成熟时刻，并冻结精确数据版本与代码摘要。
+- **我的策略代码、私有数据和券商凭据安全吗？** 全部策略、因子、自有数据与券商凭据仅保存在本机独立工作区；QRS 纯本地运行，部署网页严格保持只读观察，默认关闭下单权限。
+
 <details>
 <summary><strong>开发者与快速 CLI 参考（展开查看安装、运行与命令速查）</strong></summary>
 
@@ -143,7 +162,7 @@ pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
 ## 进一步了解
 
 - **面向量化与程序化交易研究员**：[快速上手](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [设计理念](https://sven-li-sankyuu.github.io/QRS/docs/philosophy) · [四个核心概念](https://sven-li-sankyuu.github.io/QRS/docs/domain-model) · [策略研究](https://sven-li-sankyuu.github.io/QRS/docs/strategy-research) · [因子研究](https://sven-li-sankyuu.github.io/QRS/docs/factor-research) · [策略部署](https://sven-li-sankyuu.github.io/QRS/docs/deployments-and-ops)
-- **面向开发者与贡献者**：[系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [扩展开发](https://sven-li-sankyuu.github.io/QRS/docs/extending-qrs) · [贡献指南](CONTRIBUTING.md) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md)
+- **面向开发者、专家与贡献者**：[长期路线图](docs/Roadmap.md) · [因子闭环与 Binance 需求](docs/design/FactorToDeploymentRequirements.md) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [扩展开发](https://sven-li-sankyuu.github.io/QRS/docs/extending-qrs) · [贡献指南](CONTRIBUTING.md) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md)
 
 ## 致谢与许可
 

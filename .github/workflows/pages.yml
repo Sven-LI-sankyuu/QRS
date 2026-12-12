@@ -7,6 +7,7 @@ on:
     paths:
       - 'frontend/**'
       - 'docs/manual/**'
+      - 'docs/assets/preview-backtest.png'
       - 'release/licenses/**'
       - '.github/workflows/pages.yml'
 

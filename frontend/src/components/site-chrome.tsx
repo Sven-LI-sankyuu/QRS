@@ -109,7 +109,15 @@ export function SiteFooter() {
             TradingView Lightweight Charts
           </a>
           <span aria-hidden="true" className="text-border">·</span>
-          <span>中文可用（English / 日本語 / 한국어 待支持）</span>
+          <a href={`${repository}/blob/main/README.en.md`} target="_blank" rel="noreferrer" className={linkClass}>
+            English README
+          </a>
+          <span aria-hidden="true" className="text-border">·</span>
+          <a href={`${import.meta.env.BASE_URL}llms.txt`} className={linkClass}>
+            llms.txt
+          </a>
+          <span aria-hidden="true" className="text-border">·</span>
+          <span>早期预览版 · 欢迎共创</span>
         </p>
       </div>
     </footer>
