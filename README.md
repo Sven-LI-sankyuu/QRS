@@ -12,7 +12,7 @@
 
 # QRS：为 Coding Agent 而构建的量化研究工作区
 
-[官网](https://sven-li-sankyuu.github.io/QRS/) · [在线手册](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [长期路线图](docs/Roadmap.md) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
+[官网](https://sven-li-sankyuu.github.io/QRS/) · [在线手册](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
 
 **QRS**（*Quant Research System*，量化研究系统）是**为 Coding Agent 而构建的开源量化研究与交易工作区**。使用 Claude Code、Codex、DeepSeek Harness（`dsh`）、Cursor、Windsurf、OpenCode 或 Antigravity，将市场假设转化为可复现的因子研究、策略回测与持续运行的交易策略。
 
@@ -162,7 +162,7 @@ pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
 ## 进一步了解
 
 - **面向量化与程序化交易研究员**：[快速上手](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [设计理念](https://sven-li-sankyuu.github.io/QRS/docs/philosophy) · [四个核心概念](https://sven-li-sankyuu.github.io/QRS/docs/domain-model) · [策略研究](https://sven-li-sankyuu.github.io/QRS/docs/strategy-research) · [因子研究](https://sven-li-sankyuu.github.io/QRS/docs/factor-research) · [策略部署](https://sven-li-sankyuu.github.io/QRS/docs/deployments-and-ops)
-- **面向开发者、专家与贡献者**：[长期路线图](docs/Roadmap.md) · [因子闭环与 Binance 需求](docs/design/FactorToDeploymentRequirements.md) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [扩展开发](https://sven-li-sankyuu.github.io/QRS/docs/extending-qrs) · [贡献指南](CONTRIBUTING.md) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md)
+- **面向开发者与贡献者**：[系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [扩展开发](https://sven-li-sankyuu.github.io/QRS/docs/extending-qrs) · [贡献指南](CONTRIBUTING.md) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md)
 
 ## 致谢与许可
 
