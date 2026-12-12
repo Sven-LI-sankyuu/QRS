@@ -437,7 +437,6 @@
 !docs/Architecture.md
 !docs/GettingStarted.md
 !docs/Principle.md
-!docs/Roadmap.md
 !docs/assets/preview-backtest.png
 !docs/assets/preview-docs.png
 !docs/assets/preview-factor.png
@@ -447,7 +446,6 @@
 !docs/design/BrokerDeployment.md
 !docs/design/DataFeed.md
 !docs/design/FactorResearch.md
-!docs/design/FactorToDeploymentRequirements.md
 !docs/design/Notifications.md
 !docs/design/StrategyCoreParity.md
 !docs/manual/data-and-storage.md

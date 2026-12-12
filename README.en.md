@@ -12,7 +12,7 @@
 
 # QRS: The Quant Research Workspace for Coding Agents
 
-[Website](https://sven-li-sankyuu.github.io/QRS/) · [User Manual (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [Architecture (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [Roadmap (ZH)](docs/Roadmap.md) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
+[Website](https://sven-li-sankyuu.github.io/QRS/) · [User Manual (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [Architecture (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
 
 **QRS** (*Quant Research System*) is **the deterministic multi-market quantitative research and trading workspace built for coding agents**. Turn market hypotheses into reproducible factor studies, strategy backtests, and continuous live deployments with Claude Code, Codex, DeepSeek Harness (`dsh`), Cursor, Windsurf, OpenCode, or Antigravity.
 
