@@ -1,24 +1,26 @@
-> Under active development.
+<p align="center">
+  <a href="README.md"><strong>中文</strong></a> · <strong>English (Current)</strong> · 日本語 / 한국어 (Planned)
+</p>
+
+> **Early Preview**: QRS is actively evolving. Try it locally with your coding agent, open issues, or co-build with us (the web interface and full user manual are currently in Chinese, with English core guides expanding alongside).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/qrs-banner-light.svg" />
-  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · Quant Research System" width="100%" />
+  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · The Quant Research Workspace for Coding Agents" width="100%" />
 </picture>
 
-# Quantitative Research with Your Own Coding Agent
+# QRS: The Quant Research Workspace for Coding Agents
 
-[Website](https://sven-li-sankyuu.github.io/QRS/) · [User Manual (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [Architecture (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+[Website](https://sven-li-sankyuu.github.io/QRS/) · [User Manual (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [Architecture (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [Roadmap (ZH)](docs/Roadmap.md) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
 
-> Language: [中文](README.md) · English (Current) · 日本語 / 한국어 planned (the web UI and full user manual are currently in Chinese).
+**QRS** (*Quant Research System*) is **the deterministic multi-market quantitative research and trading workspace built for coding agents**. Turn market hypotheses into reproducible factor studies, strategy backtests, and continuous live deployments with Claude Code, Codex, DeepSeek Harness (`dsh`), Cursor, Windsurf, OpenCode, or Antigravity.
 
-**QRS** (*Quant Research System*) is a deterministic multi-market quantitative research and trading workspace built for human researchers and AI coding agents. Dropping the ambiguous "alpha" layer, QRS organizes research into **Strategies**, **Factors**, **Experiments**, and **Deployments**, backed by immutable contracts, auditable disk artifacts, and strict separation between CLI control and web observation.
-
-With QRS, researchers focus on market hypotheses, trading rules, and post-trade review while delegating data preparation, implementation, backtesting, and diagnostics to a coding agent. Built-in skills, validation rules, and execution guards keep each experiment reproducible and auditable.
+Dropping the ambiguous "alpha" layer, QRS organizes research into **Strategies**, **Factors**, **Experiments**, and **Deployments**, backed by immutable contracts, auditable disk artifacts, and strict separation between CLI control and read-only web observation.
 
 ## Start with One Message
 
-In a coding agent that can read and write local files and run terminal commands (such as Claude Code, Codex, Cursor, Windsurf, OpenCode, or Antigravity), send:
+In a coding agent that can read and write local files and run terminal commands (such as Claude Code, Codex, DeepSeek Harness, Cursor, Windsurf, OpenCode, or Antigravity), send:
 
 ```text
 Deploy https://github.com/Sven-LI-sankyuu/QRS locally, run the built-in synthetic example end to end, start the web interface, and confirm I can open the results in a browser.
@@ -64,6 +66,23 @@ You decide how brief or detailed to be. Short prompts let the agent apply sensib
 ## Isolated Workspace
 
 Strategies, factors, experiment plans, and broker configurations live in an isolated local workspace managed by its own Git repository, separate from the platform codebase. Missing data, revision conflicts, and runtime errors are surfaced directly.
+
+## Positioning Alongside Quant & AI Trading Projects
+
+| Project | Primary Focus | Relationship & Distinction |
+| --- | --- | --- |
+| **VN.py (VeighNa)** | Algorithmic trading framework & broker gateways | Primary trading framework reused by QRS for backtests and continuous deployments |
+| **Qlib** | AI-oriented ML quant investment platform | Focused on ML workflows; QRS focuses on coding-agent orchestration, immutable experiment contracts, and deployment observation (also shipping public Alpha158 catalog) |
+| **RD-Agent** | Autonomous factor & model R&D agent | Built-in autonomous loop; QRS stays model- and client-agnostic for your own coding agent |
+| **TradingAgents / Vibe-Trading** | Multi-agent decision simulation & conversational tools | Focused on natural-language trading loops; QRS focuses on leakage-safe PIT data pools, reconciled ledgers, and guarded live observation |
+| **QRS** | **The Quant Research Workspace for Coding Agents** | Domain-specific financial agent harness with unified data pools, immutable contracts, built-in skills, read-only cockpits, and order gates |
+
+## FAQ
+
+- **How does QRS relate to VN.py?** VN.py is the default backtest and live execution framework reused by QRS. QRS adds a leakage-safe `DataFeed` pool, immutable experiment registration, factor statistics, canonical multi-engine bundle ingestion (including MT5), read-only review dashboards, and guarded deployment controls.
+- **Which coding agents and models work with QRS?** QRS is completely model- and client-agnostic. Any local coding agent that can edit files and run shell commands (Claude Code, Codex, DeepSeek Harness, Cursor, Windsurf, OpenCode, Antigravity) works directly via `.agents/skills/` and the `qrs` CLI.
+- **How does QRS prevent look-ahead bias?** Market, fundamental, macro, and constituent datasets flow through versioned `DataFeed` snapshots and a point-in-time (`PITDataPanel`) reader that enforces per-row `available_at`, exchange calendars, and label maturity timestamps.
+- **Where do my strategies, private data, and broker keys stay?** Everything stays locally inside your isolated workspace directory. QRS runs fully self-hosted, and the web dashboard stays strictly read-only with order submission disabled by default.
 
 <details>
 <summary><strong>Developer & Quick CLI Reference</strong></summary>

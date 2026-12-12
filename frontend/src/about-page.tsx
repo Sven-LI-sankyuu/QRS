@@ -517,7 +517,9 @@ function AgentTuiSection() {
                 </span>
                 <span className="text-zinc-600">~/QRS</span>
               </div>
-              <span className="tracking-wider text-zinc-400">{statusLabel}</span>
+              <span className="tracking-wider text-zinc-400">
+                SYNTHETIC DEMO · {statusLabel}
+              </span>
             </div>
 
             {/* TUI 主体流式区域 */}
@@ -1181,7 +1183,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
   const [copyError, setCopyError] = useState('')
 
   useEffect(() => {
-    document.title = 'QRS · Quant Research System'
+    document.title = 'QRS · 为 Coding Agent 而构建的量化研究工作区'
   }, [])
 
   useEffect(() => {
@@ -1326,14 +1328,14 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
             <QrsMark className="size-8 text-foreground" />
           </div>
           <div className="mb-4 font-mono text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-            QUANT RESEARCH SYSTEM
+            QUANT RESEARCH SYSTEM · EARLY PREVIEW
           </div>
-          <h1 className="rounded-2xl bg-background/60 px-4 py-1 text-4xl font-semibold tracking-[-0.04em] text-foreground backdrop-blur-[1px] sm:text-5xl lg:text-[58px] lg:leading-[1.1]">
-            <span className="inline-block">和你自己的 Agent</span>{' '}
-            <span className="inline-block">一起做量化研究</span>
+          <h1 className="rounded-2xl bg-background/60 px-4 py-1 text-4xl font-semibold tracking-[-0.04em] text-foreground backdrop-blur-[1px] sm:text-5xl lg:text-[56px] lg:leading-[1.12]">
+            <span className="inline-block">为 Coding Agent 而构建的</span>{' '}
+            <span className="inline-block">量化研究工作区</span>
           </h1>
-          <p className="mt-5 max-w-xl rounded-xl bg-background/85 px-4 py-2 text-sm leading-8 text-muted-foreground backdrop-blur-xs sm:text-base">
-            把数据校验、回测合同与运行约束收进系统。日常通过对话推进策略研究与实盘部署，打开轻量只读网页复盘曲线与账本。
+          <p className="mt-5 max-w-2xl text-balance rounded-xl bg-background/85 px-4 py-2 text-sm leading-8 text-muted-foreground backdrop-blur-xs sm:text-base">
+            使用 Claude Code、Codex、DeepSeek Harness 或任何 Coding Agent，将市场假设转化为可复现的因子研究、VN.py 策略回测与持续部署，在只读网页复盘曲线与账本。
           </p>
 
           {/* 前置的本地部署对话条：首屏直接可复制发给 coding agent */}
