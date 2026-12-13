@@ -12,7 +12,7 @@
 
 # QRS：为 Coding Agent 而构建的量化研究工作区
 
-[官网](https://qrs.sven-li.com/) · [演示视频](https://qrs.sven-li.com/#demo) · [在线手册](https://qrs.sven-li.com/docs/tldr) · [系统架构](https://qrs.sven-li.com/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
+[官网](https://qrs.sven-li.com/) · [演示视频](https://qrs.sven-li.com/media/qrs-launch-zh.mp4) · [在线手册](https://qrs.sven-li.com/docs/tldr) · [系统架构](https://qrs.sven-li.com/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
 
 **QRS**（*Quant Research System*，量化研究系统）是**为 Coding Agent 而构建的开源量化研究与交易工作区**。使用 Claude Code、Codex、DeepSeek Harness（`dsh`）、WorkBuddy、Cursor、Windsurf、OpenCode 或 Antigravity，将市场假设转化为可复现的因子研究、策略回测与持续运行的交易策略。
 
@@ -32,11 +32,11 @@
 
 ## 演示视频与界面预览
 
-<a href="https://qrs.sven-li.com/#demo">
+<a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">
   <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20 秒产品精华演示：因子验真、K 线买卖复盘与盘中回撤对比（公开示例）" width="100%" />
 </a>
 
-> 观看 88 秒完整有声演示片（中文 / English）：[在官网在线播放（qrs.sven-li.com/#demo）](https://qrs.sven-li.com/#demo)
+> 点击预览图或链接观看 88 秒完整有声演示片：[中文版（MP4）](https://qrs.sven-li.com/media/qrs-launch-zh.mp4) · [English（MP4）](https://qrs.sven-li.com/media/qrs-launch-en.mp4)
 
 <img src="docs/assets/preview-backtest.png" alt="QRS 单资产 K 线复盘驾驶舱：叠画策略冻结通道上下轨、买卖标记、成交理由与收益回撤双子图（公开示例）" width="100%" />
 

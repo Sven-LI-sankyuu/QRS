@@ -89,7 +89,7 @@ async function writeEntry({
 await copyFile(new URL('docs/assets/preview-backtest.png', repoRoot), new URL('og-preview.png', output))
 const mediaOutput = new URL('media/', output)
 await mkdir(mediaOutput, { recursive: true })
-for (const mediaFile of ['qrs-launch-zh.mp4', 'qrs-launch-en.mp4', 'qrs-launch-poster.jpg']) {
+for (const mediaFile of ['qrs-launch-zh.mp4', 'qrs-launch-en.mp4']) {
   await copyFile(new URL(`docs/assets/${mediaFile}`, repoRoot), new URL(mediaFile, mediaOutput))
 }
 
@@ -211,7 +211,6 @@ QRS is a deterministic, self-hosted quantitative research and trading workspace 
 ## Key Links
 
 - Website: ${SITE_URL}
-- Product Demo Film (ZH / EN): ${SITE_URL}#demo
 - GitHub Repository: ${REPO_URL}
 - README (Chinese, primary): ${REPO_URL}/blob/main/README.md
 - README (English): ${REPO_URL}/blob/main/README.en.md
