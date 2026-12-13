@@ -17,6 +17,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Play,
   RotateCcw,
 } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
@@ -1171,6 +1172,110 @@ function WeaveMonolithSection() {
   )
 }
 
+/** 官网产品演示短片区块：极简黑白影院画框，支持中文 / English 双轨切换与按需播放。 */
+function ProductFilmSection() {
+  const [lang, setLang] = useState<'zh' | 'en'>('zh')
+  const [started, setStarted] = useState(false)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const baseUrl = import.meta.env.BASE_URL
+  const videoSrc = `${baseUrl}media/qrs-launch-${lang}.mp4`
+  const posterSrc = `${baseUrl}media/qrs-launch-poster.jpg`
+
+  function handleSwitchLang(nextLang: 'zh' | 'en') {
+    if (nextLang === lang) return
+    const wasPlaying = Boolean(videoRef.current && !videoRef.current.paused)
+    setLang(nextLang)
+    if (!wasPlaying) {
+      setStarted(false)
+      return
+    }
+    window.requestAnimationFrame(() => {
+      void videoRef.current?.play().catch(() => {
+        setStarted(false)
+      })
+    })
+  }
+
+  function handleStartPlay() {
+    setStarted(true)
+    void videoRef.current?.play().catch(() => {
+      setStarted(false)
+    })
+  }
+
+  return (
+    <section id="demo" className="mx-auto w-full max-w-5xl scroll-mt-16 px-6 pb-8 pt-6 lg:px-10">
+      <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-sm">
+        <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-2.5 sm:px-5">
+          <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-400">
+            00 / PRODUCT FILM
+          </span>
+          <div className="flex items-center gap-3">
+            <div
+              role="group"
+              aria-label="演示视频语言"
+              className="inline-flex items-center rounded-md border border-zinc-800 bg-zinc-900/90 p-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                onClick={() => handleSwitchLang('zh')}
+                className={cn(
+                  'rounded px-2 py-0.5 transition-colors',
+                  lang === 'zh'
+                    ? 'bg-zinc-100 font-medium text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-100',
+                )}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchLang('en')}
+                className={cn(
+                  'rounded px-2 py-0.5 transition-colors',
+                  lang === 'en'
+                    ? 'bg-zinc-100 font-medium text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-100',
+                )}
+              >
+                EN
+              </button>
+            </div>
+            <span className="font-mono text-[11px] text-zinc-500">01:28</span>
+          </div>
+        </div>
+
+        <div className="relative aspect-video w-full bg-black">
+          <video
+            key={lang}
+            ref={videoRef}
+            src={videoSrc}
+            poster={posterSrc}
+            controls={started}
+            playsInline
+            preload="metadata"
+            onPlay={() => setStarted(true)}
+            className="h-full w-full object-contain"
+          />
+          {!started && (
+            <button
+              type="button"
+              onClick={handleStartPlay}
+              aria-label="播放 QRS 演示视频"
+              className="group absolute inset-0 flex items-end justify-center pb-10 transition-colors hover:bg-white/[0.02] sm:pb-12"
+            >
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-zinc-950/85 px-4 py-2 text-xs font-medium tracking-wide text-zinc-100 shadow-lg backdrop-blur-sm transition-all duration-200 group-hover:scale-[1.03] group-hover:border-white/40 group-hover:bg-zinc-900">
+                <Play className="size-3.5 fill-current" />
+                {lang === 'zh' ? '播放演示' : 'Play Film'}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export function AboutPage() {
   return <AboutView mode="workspace" />
 }
@@ -1240,6 +1345,9 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
               aria-label="页面导览"
               className="hidden items-center gap-7 text-xs text-muted-foreground md:flex"
             >
+              <a href="#demo" className="transition-colors hover:text-foreground">
+                演示
+              </a>
               <a href="#tui" className="transition-colors hover:text-foreground">
                 协作
               </a>
@@ -1359,6 +1467,12 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
               阅读手册
               <ArrowRight />
             </Button>
+            {mode === 'static' && (
+              <Button size="sm" variant="outline" render={<a href="#demo" />}>
+                <Play />
+                观看演示
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -1371,13 +1485,16 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
         </div>
 
         <a
-          href="#tui"
+          href={mode === 'static' ? '#demo' : '#tui'}
           className="absolute bottom-7 flex flex-col items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground transition-colors hover:text-foreground"
         >
           <span>SCROLL</span>
           <span className="qrs-scroll-drop block h-7 w-px bg-foreground/60" />
         </a>
       </section>
+
+      {/* 官网产品演示片（静态站直接呈现，避免带 #demo 锚点直达时等待滚入动画） */}
+      {mode === 'static' && <ProductFilmSection />}
 
       {/* 第二幕：Coding Agent TUI 流式输出动画 */}
       <ScrollReveal>

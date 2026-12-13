@@ -12,7 +12,7 @@
 
 # QRS: The Quant Research Workspace for Coding Agents
 
-[Website](https://qrs.sven-li.com/) · [User Manual (ZH)](https://qrs.sven-li.com/docs/tldr) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
+[Website](https://qrs.sven-li.com/) · [Demo Video](https://qrs.sven-li.com/#demo) · [User Manual (ZH)](https://qrs.sven-li.com/docs/tldr) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
 
 **QRS** (*Quant Research System*) is **the deterministic multi-market quantitative research and trading workspace built for coding agents**. Turn market hypotheses into reproducible factor studies, strategy backtests, and continuous live deployments with Claude Code, Codex, DeepSeek Harness (`dsh`), WorkBuddy, Cursor, Windsurf, OpenCode, or Antigravity.
 
@@ -30,7 +30,13 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 
 > **Ask any AI directly about this repo**: Unsure how a feature works or whether QRS fits your trading idea? Drop `https://github.com/Sven-LI-sankyuu/QRS` and `https://qrs.sven-li.com/llms.txt` into ChatGPT, Claude, DeepSeek, WorkBuddy, or any web-connected AI assistant and ask in plain language.
 
-## Web Interface Preview
+## Demo Video & Interface Preview
+
+<a href="https://qrs.sven-li.com/#demo">
+  <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20-second product teaser: factor evaluation, frozen K-line trade review, and intraday drawdown comparison (Public Demo)" width="100%" />
+</a>
+
+> Watch the full 88-second product launch film (ZH / EN with audio) at [qrs.sven-li.com/#demo](https://qrs.sven-li.com/#demo).
 
 <img src="docs/assets/preview-backtest.png" alt="QRS Single-Asset K-Line Cockpit with Frozen Strategy Bands, Trade Markers, and Account Return/Drawdown (Public Demo)" width="100%" />
 
