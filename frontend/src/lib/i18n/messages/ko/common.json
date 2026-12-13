@@ -199,5 +199,6 @@
   "common.warnings_other": "경고 {{count}}건",
   "common.instruments2_other": "{{count}}개 종목",
   "common.factors_other": "팩터 {{count}}개",
-  "common.invalidServerResponse": "잘못된 서버 응답입니다."
+  "common.invalidServerResponse": "잘못된 서버 응답입니다.",
+  "common.toggleSidebar": "사이드바 전환"
 }

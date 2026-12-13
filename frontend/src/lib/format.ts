@@ -1,5 +1,4 @@
-import { msg } from '@/lib/i18n'
-import { localeTag } from '@/lib/i18n'
+import { msg, localeTag } from '@/lib/i18n'
 import type { MetricSummary } from '@/lib/schemas'
 
 /** 从说明正文提取首个非空段落，供页头和目录摘要复用。 */

@@ -1,5 +1,5 @@
 import { msg } from '@/lib/i18n'
-import { numberFormat } from '@/lib/format'
+import { numberFormat, zonedTime } from '@/lib/format'
 /** 部署身份、统一状态和目录摘要共用的读取合同。 */
 import { z } from 'zod'
 import type { components } from '@/lib/api-types.generated'
@@ -22,7 +22,7 @@ export const deploymentStatusSchema = z.custom<DeploymentStatus>(
     typeof value.health === 'object' &&
     'status' in value.health &&
     ['ok', 'degraded', 'stale', 'offline'].includes(String(value.health.status)),
-  msg('deployment.deploymentIdVersionOrHealthMissing'),
+  { error: () => msg('deployment.deploymentIdVersionOrHealthMissing') },
 )
 
 export const deploymentSummarySchema = z.custom<DeploymentSummary>(
@@ -33,7 +33,7 @@ export const deploymentSummarySchema = z.custom<DeploymentSummary>(
     typeof value.deployment_id === 'string' &&
     'status' in value &&
     deploymentStatusSchema.safeParse(value.status).success,
-  msg('deployment.deploymentIdOrStatusMissing'),
+  { error: () => msg('deployment.deploymentIdOrStatusMissing') },
 )
 
 /** 券商观察与共用报告的网络边界，缺失值保持明确。 */
@@ -144,7 +144,7 @@ export const deploymentReportSchema = z.object({
   chart_measure: z.enum(['equity_percent', 'market_value']).nullish(),
   chart_unit: z.string().nullish(),
   chart_missing_reason: z.string().nullish(),
-  chart_title: z.string().default(msg('deployment.marketValueInASingleCurrency')),
+  chart_title: z.string().default(() => msg('deployment.marketValueInASingleCurrency')),
   chart: z.array(z.object({ label: z.string(), value: z.number() })),
   source_sequence: z.number(),
   source_digest: z.string().nullable(),
@@ -716,12 +716,10 @@ export const benchmarkColors: Record<string, string> = {
 export function viewSessionDay(view: BrokerView): string {
   if (view.session_date) return view.session_date
   if (view.calendar !== 'XNYS') throw new Error(msg('deployment.serverTradingDayMissingForThisMarket'))
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: view.instance?.timezone ?? view.timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(view.account.as_of ?? view.as_of ?? view.created_at))
+  return zonedTime(
+    view.account.as_of ?? view.as_of ?? view.created_at,
+    view.instance?.timezone ?? view.timezone,
+  ).slice(0, 10)
 }
 
 /** 期货以名义敞口展示，股票保留券商市值。 */

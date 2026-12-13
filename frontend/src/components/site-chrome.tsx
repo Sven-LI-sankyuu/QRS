@@ -3,7 +3,7 @@ import { LanguageSelect } from '@/components/language-select'
 /** 静态官网与手册的公共导航及许可归属；仅使用本地路由和主题。 */
 import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ExternalLink } from 'lucide-react'
+import { BookOpen, ExternalLink } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
 import { ThemeModeToggle } from '@/components/themes/theme-mode-toggle'
 import { cn } from '@/lib/utils'
@@ -69,7 +69,8 @@ export function StaticSiteHeader({
                 : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
             )}
           >
-            {msg('terms.documentation')}
+            <BookOpen aria-hidden className="size-4 min-[410px]:hidden" />
+            <span className="max-[410px]:sr-only">{msg('terms.documentation')}</span>
           </Link>
           <a
             href={repository}

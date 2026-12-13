@@ -1,5 +1,4 @@
 import { msg } from '@/lib/i18n'
-import '@/lib/i18n'
 /** GitHub Pages 独立入口：本地主题、静态手册缓存和官网路由。 */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

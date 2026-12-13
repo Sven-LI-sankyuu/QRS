@@ -199,5 +199,6 @@
   "common.warnings_other": "警告 {{count}} 件",
   "common.instruments2_other": "{{count}} 銘柄",
   "common.factors_other": "{{count}} 因子",
-  "common.invalidServerResponse": "サーバーの応答形式が無効です。"
+  "common.invalidServerResponse": "サーバーの応答形式が無効です。",
+  "common.toggleSidebar": "サイドバーを切り替え"
 }

@@ -2646,7 +2646,7 @@
     },
     {
       "path": "frontend/src/about-page.tsx",
-      "sha256": "198a4b6d86ab0431892eb3d9c04abb593626b011d86e1462d1b92dd536429aa2"
+      "sha256": "cec6223cc71f16616b5b5a53cc1da1c93dadab33074ff3ff8caf0b3623964a25"
     },
     {
       "path": "frontend/src/bootstrap.tsx",
@@ -2834,7 +2834,7 @@
     },
     {
       "path": "frontend/src/components/layout.tsx",
-      "sha256": "8c182577bebf5f927e1d0669339b1fb3e412ee1685cbc165ac6cfe41c78ac0c6"
+      "sha256": "6db68d9c951956474df057f1312633a15afc9948a0f2c80c3d8fc5ec03460b5a"
     },
     {
       "path": "frontend/src/components/lineage.tsx",
@@ -2886,7 +2886,7 @@
     },
     {
       "path": "frontend/src/components/site-chrome.tsx",
-      "sha256": "aaf1a55028e773bf56f5053dcbe7a6f7e724e6827c2a2718ac5439a783c72f78"
+      "sha256": "919d4846db683e598140f5b6750d0d0e21399ddc388bc536d7b7282815d11155"
     },
     {
       "path": "frontend/src/components/strategy-performance.tsx",
@@ -3126,7 +3126,7 @@
     },
     {
       "path": "frontend/src/lib/deployment-schemas.ts",
-      "sha256": "6e831662181f292a363ea18da16037a405216f108b5e53c328bcaa451ec689cc"
+      "sha256": "a9e9120689d763fbb681cc9ca601f961caf9d101c773a83d049e47521a1be494"
     },
     {
       "path": "frontend/src/lib/docs-headings.ts",
@@ -3150,7 +3150,7 @@
     },
     {
       "path": "frontend/src/lib/format.ts",
-      "sha256": "8666942c4dbe23117fe4662921819d911211daa3aca4f31dd1f3b28d479c43bb"
+      "sha256": "caccb31bedf4e8f0fe31b79d30cbc071fd1eacfe87e8f7bc61815ee1cf6e1911"
     },
     {
       "path": "frontend/src/lib/i18n/index.ts",
@@ -3162,7 +3162,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/common.json",
-      "sha256": "f940915d0b5ae9b149feb1047eb85f3e086a7aa9897c765df62178cb74630355"
+      "sha256": "e7baf55c8afe73a54d6d3db06fd63fb3a36c817db7e29d16338707d2c4a9d83b"
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/data.json",
@@ -3206,7 +3206,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/common.json",
-      "sha256": "f9b83ddc543e37575027358e13c55cae100aa94743d95a88ace0b037c662fadb"
+      "sha256": "2e881a3881b4ad812c617113a2ea4ece4f9213f364de099ed8728c205fd9e800"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/data.json",
@@ -3250,7 +3250,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/common.json",
-      "sha256": "b3f04b571e2b6c2863dc519380d472c004d0bcb0b3af5f42ea21df8b4a10340f"
+      "sha256": "81955fd5c2211e70635f5e2c4a12af81ea0c98e08dec93d926bf64e7a64ddcd7"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/data.json",
@@ -3306,7 +3306,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/common.json",
-      "sha256": "d4e3465189a398f7307344a1c69bafe04423bd54966b9612e1ba1416780952bf"
+      "sha256": "d72183522dc0053bf1a9def53f99ff1bab37a8baad8152d636bd178ad9848b92"
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/data.json",
@@ -3374,7 +3374,7 @@
     },
     {
       "path": "frontend/src/lib/review-comparison.ts",
-      "sha256": "d77e6bc3215bea207358e7476e2bab84a52218da667ef75d0c25b341c67de9e8"
+      "sha256": "8e35fa75d886f0f8c6ea1c34c9b3ae1627003a11fc35daa620978a253c3f2c95"
     },
     {
       "path": "frontend/src/lib/runtime-config.ts",
@@ -3398,7 +3398,7 @@
     },
     {
       "path": "frontend/src/main.tsx",
-      "sha256": "dae7875eae1ee7ae05f1514fe92d90306479991c33211025206e4fc1d18e167f"
+      "sha256": "765526ea0bcd6dab3f4cd8e9e02c885d3e72238e33ffc845b4b0db90c7c224a1"
     },
     {
       "path": "frontend/src/market-watch-page.tsx",
@@ -3414,7 +3414,7 @@
     },
     {
       "path": "frontend/src/pages-main.tsx",
-      "sha256": "e535396b9a0c463237994497af970cd1b35d01a951cb418d1aeff1887d22426d"
+      "sha256": "1cd7632ddcde7f7b9a7ef7a8335b3f33f3b8571d0aa890b61b3b99a4fb58b485"
     },
     {
       "path": "frontend/src/pages-router.tsx",
@@ -3422,7 +3422,7 @@
     },
     {
       "path": "frontend/src/public-login-page.tsx",
-      "sha256": "374c8ea5d5865a84acf5d79edc3074451dfba39226340d216d779dfccd169178"
+      "sha256": "ce5f0c4aa99add023667ce7cd9b0d0026e2f92586304ba33c34f673b9f92eb5c"
     },
     {
       "path": "frontend/src/router.tsx",

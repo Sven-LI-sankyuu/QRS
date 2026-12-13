@@ -1,5 +1,4 @@
 import { msg } from '@/lib/i18n'
-import '@/lib/i18n'
 import { loadRuntimeConfig } from '@/lib/runtime-config'
 
 /** 先取得真实入口权限，再加载路由与业务页面。 */

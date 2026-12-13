@@ -364,5 +364,6 @@
   "common.warnings_other": "{{count}} 警告",
   "common.instruments2_other": "{{count}} 个标的",
   "common.factors_other": "{{count}} 个因子",
-  "common.invalidServerResponse": "服务器响应格式无效。"
+  "common.invalidServerResponse": "服务器响应格式无效。",
+  "common.toggleSidebar": "切换侧栏"
 }

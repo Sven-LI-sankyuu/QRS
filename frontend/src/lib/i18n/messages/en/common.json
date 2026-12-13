@@ -368,5 +368,6 @@
   "common.instruments2_other": "{{count}} instruments",
   "common.factors_one": "{{count}} factor",
   "common.factors_other": "{{count}} factors",
-  "common.invalidServerResponse": "Invalid server response."
+  "common.invalidServerResponse": "Invalid server response.",
+  "common.toggleSidebar": "Toggle sidebar"
 }

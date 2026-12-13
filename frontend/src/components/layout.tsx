@@ -257,15 +257,16 @@ function AppSidebar() {
           <NavigationLink item={settings} active={active(settings)} />
         </SidebarMenu>
       </SidebarFooter>
-      <SidebarRail />
+      <SidebarRail title={msg('common.toggleSidebar')} aria-label={msg('common.toggleSidebar')} />
     </Sidebar>
   )
 }
 
 function AppHeader({ onTargetChange }: { onTargetChange: (node: HTMLDivElement | null) => void }) {
+  useLocale()
   return (
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur-md">
-      <SidebarTrigger className="md:hidden" />
+      <SidebarTrigger aria-label={msg('common.toggleSidebar')} className="md:hidden" />
       <div className="flex min-w-0 flex-1" ref={onTargetChange} />
     </header>
   )

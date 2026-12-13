@@ -1,5 +1,5 @@
 import { msg } from '@/lib/i18n'
-import { localeTag } from '@/lib/i18n'
+import { zonedTime, numberFormat } from '@/lib/format'
 /** 首图只比较收盘价。默认共同起点由初始集合确定，临时加入的证券保留自己的起点。 */
 import { toEpochSec } from './chart-window'
 
@@ -55,19 +55,12 @@ export function quantity(value: number | undefined | null) {
   if (value == null || !Number.isFinite(value)) return '—'
   return value !== 0 && Math.abs(value) < 1e-12
     ? value.toExponential(4)
-    : value.toLocaleString(localeTag(), { maximumFractionDigits: 16 })
+    : numberFormat({ maximumFractionDigits: 16 }).format(value)
 }
 
 export function reviewTime(value: string | undefined | null, zone: string, seconds = false) {
   if (!value) return '—'
   if (value.length === 10) return value
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    ...(seconds ? { second: '2-digit' } : {}),
-  }).format(new Date(value))
+  const timestamp = zonedTime(value, zone)
+  return seconds ? timestamp : timestamp.slice(0, 16)
 }

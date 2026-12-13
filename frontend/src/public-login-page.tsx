@@ -1,7 +1,7 @@
 import { msg, useLocale } from '@/lib/i18n'
 import { LanguageSelect } from '@/components/language-select'
 /** 公网交易页的共享账号登录表单，认证结果由本机页面入口判定。 */
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -11,6 +11,10 @@ import { publicReturnPath } from '@/lib/public-return'
 /** 用现有组件库展示登录，页面不保存或校验密码。 */
 export function PublicLoginPage() {
   useLocale()
+  const signIn = msg('common.signIn')
+  useEffect(() => {
+    document.title = signIn + ' · QRS'
+  }, [signIn])
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)

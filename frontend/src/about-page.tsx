@@ -1337,7 +1337,8 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
                 params={{ slug: 'tldr' }}
                 className="rounded-md px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
               >
-                {msg('terms.documentation')}
+                <BookOpen aria-hidden className="size-4 sm:hidden" />
+                <span className="max-sm:sr-only">{msg('terms.documentation')}</span>
               </Link>
               <a
                 href="https://github.com/Sven-LI-sankyuu/QRS"
@@ -1348,8 +1349,13 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
                 GitHub
                 <ExternalLink className="size-3" />
               </a>
-              <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
-                {msg('brand.openWorkspace')}
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={msg('brand.openWorkspace')}
+                onClick={handleReturnToWorkspace}
+              >
+                <span className="hidden sm:inline">{msg('brand.openWorkspace')}</span>
                 <ArrowRight />
               </Button>
             </div>
