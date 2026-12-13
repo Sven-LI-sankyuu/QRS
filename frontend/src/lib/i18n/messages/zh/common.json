@@ -134,6 +134,7 @@
   "common.market": "市场",
   "common.tradingActivity": "交易活动",
   "common.usethemeRequiresAThemeProvider": "useTheme 必须在主题 Provider 内使用",
+  "common.followSystem": "跟随系统",
   "common.toggleLightDarkMode": "切换明暗模式",
   "common.savingMarketColors": "涨跌配色正在保存",
   "common.thisSiteCannotModifyWorkspacePreferences": "当前入口禁止修改工作区偏好",

@@ -83,7 +83,7 @@ export function StaticSiteHeader({
             <ExternalLink className="size-3.5 sm:size-3" />
           </a>
           <LanguageSelect compact brand />
-          <ThemeModeToggle />
+          <ThemeModeToggle compact />
         </nav>
       </div>
     </header>

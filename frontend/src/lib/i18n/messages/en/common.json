@@ -134,6 +134,7 @@
   "common.market": "Market",
   "common.tradingActivity": "Trading activity",
   "common.usethemeRequiresAThemeProvider": "useTheme requires a theme provider",
+  "common.followSystem": "Follow system",
   "common.toggleLightDarkMode": "Toggle light / dark mode",
   "common.savingMarketColors": "Saving market colors",
   "common.thisSiteCannotModifyWorkspacePreferences": "This site cannot modify workspace preferences",

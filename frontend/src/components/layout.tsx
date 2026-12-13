@@ -1,5 +1,4 @@
 import { msg, useLocale } from '@/lib/i18n'
-import { LanguageSelect } from '@/components/language-select'
 /** 用正交导航组织工作区，内容顶栏只承载当前页面的身份与动作。 */
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -169,11 +168,7 @@ const groups: Array<{ label: string; items: NavigationItem[] }> = [
 function NavigationLink({ item, active }: { item: NavigationItem; active: boolean }) {
   const Icon = item.icon
   return (
-    <SidebarMenuItem
-      className={
-        item === settings ? 'flex items-center gap-1 group-data-[collapsible=icon]:flex-col' : undefined
-      }
-    >
+    <SidebarMenuItem>
       <SidebarMenuButton
         tooltip={item.label}
         isActive={active}
@@ -187,7 +182,6 @@ function NavigationLink({ item, active }: { item: NavigationItem; active: boolea
         <Icon />
         <span>{item.label}</span>
       </SidebarMenuButton>
-      {item === settings && <LanguageSelect compact />}
     </SidebarMenuItem>
   )
 }

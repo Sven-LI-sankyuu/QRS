@@ -29,6 +29,32 @@ function valid(choice: string | null): choice is Choice {
   return choice !== null && Object.hasOwn(languages, choice)
 }
 
+const browserLanguages = new Map<string, Choice>([
+  ['zh', 'zh-CN'],
+  ['en', 'en-US'],
+  ['ja', 'ja-JP'],
+  ['ko', 'ko-KR'],
+])
+
+/** 按浏览器偏好匹配语种。中文优先只允许读者主动选择。 */
+function browserChoice(): Choice {
+  if (typeof navigator === 'undefined') return 'en-US'
+  try {
+    const tags = navigator.languages?.length ? navigator.languages : [navigator.language]
+    for (const tag of tags) {
+      try {
+        const choice = browserLanguages.get(new Intl.Locale(tag).language)
+        if (choice) return choice
+      } catch {
+        // 忽略单个无效的语言标记，继续检查其余偏好。
+      }
+    }
+  } catch {
+    // 浏览器可能限制读取语言信息。
+  }
+  return 'en-US'
+}
+
 let storageUnavailable = false
 function initialChoice(): Choice {
   try {
@@ -37,7 +63,7 @@ function initialChoice(): Choice {
   } catch {
     storageUnavailable = true
   }
-  return 'zh-CN'
+  return browserChoice()
 }
 
 const engine = createInstance()
@@ -80,6 +106,12 @@ export function useMessages(): typeof msg {
   return useCallback((key, values) => t(key, values ?? {}), [t])
 }
 
+/** 固定的英文提示便于读者在陌生语言中找到设置。 */
+export function languageLabel() {
+  const label = msg('terms.interfaceLanguage')
+  return engine.language === 'en-US' ? label : label + ' (Language)'
+}
+
 export function cannotSaveLanguage() {
   return storageUnavailable
 }
@@ -105,6 +137,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key !== preference && event.key !== null) return
     if (event.storageArea !== localStorage) return
-    void engine.changeLanguage(valid(event.newValue) ? event.newValue : 'zh-CN')
+    void engine.changeLanguage(valid(event.newValue) ? event.newValue : browserChoice())
   })
 }

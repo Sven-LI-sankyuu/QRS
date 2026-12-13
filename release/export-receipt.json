@@ -2450,7 +2450,7 @@
     },
     {
       "path": "docs/design/Internationalization.md",
-      "sha256": "d9740b38abf3982f640748af8a61129dbc3a86561a6d2f3469769cd22563c874"
+      "sha256": "9c09628d3c8becff28b28225e725cf7ccf93c12dd4c9160a076d7f445bf691e8"
     },
     {
       "path": "docs/design/Notifications.md",
@@ -2482,7 +2482,7 @@
     },
     {
       "path": "docs/manual/frontend-and-skills.md",
-      "sha256": "a938b688f6fd680eed97748d5cbd648940bacaa167c08830a9bce1fc3aa8b2ab"
+      "sha256": "9c3ccaed45c87dcebe206c940d509bd2cfa8ff1c24ce6e0dc1f01a5c45df4526"
     },
     {
       "path": "docs/manual/manifest.json",
@@ -2830,11 +2830,11 @@
     },
     {
       "path": "frontend/src/components/language-select.tsx",
-      "sha256": "b00ee27eb225e68e024f0b0ddb15e4dee7beb05241902c85f7f147078ffcd431"
+      "sha256": "5eab7e1d40f6be9611a1a9ad1542889d2de7c4708684d36586bbc8e06be11f9c"
     },
     {
       "path": "frontend/src/components/layout.tsx",
-      "sha256": "6db68d9c951956474df057f1312633a15afc9948a0f2c80c3d8fc5ec03460b5a"
+      "sha256": "e5c81ecd13ac5bad70f1abe5e4f8d71c2a06f2aa758f9bb06ee764563fa3c418"
     },
     {
       "path": "frontend/src/components/lineage.tsx",
@@ -2886,7 +2886,7 @@
     },
     {
       "path": "frontend/src/components/site-chrome.tsx",
-      "sha256": "919d4846db683e598140f5b6750d0d0e21399ddc388bc536d7b7282815d11155"
+      "sha256": "af8b9baf1d034a6e4a52f9717c3ec9586e140ba0a30a3c8458202819e9ab316c"
     },
     {
       "path": "frontend/src/components/strategy-performance.tsx",
@@ -2902,7 +2902,7 @@
     },
     {
       "path": "frontend/src/components/themes/appearance.ts",
-      "sha256": "859f71b21e415684b1b39e2569966fe9652a95bc9fe4cca97f9b37b8ace7af19"
+      "sha256": "a6eeae14c74d80622c200cba56676d9ab0e173ddffadf6fc85c14602dc2c9d63"
     },
     {
       "path": "frontend/src/components/themes/static-theme-provider.tsx",
@@ -2910,7 +2910,7 @@
     },
     {
       "path": "frontend/src/components/themes/theme-mode-toggle.tsx",
-      "sha256": "272fa5be0bbfcf2176296ee6e9842f7d4c909d750247d15332e736a8a2c5e6a5"
+      "sha256": "a1df49dd9ddc1de3cffbdc6c52ed6d3628e5d427940e92cf189e3a19603cc607"
     },
     {
       "path": "frontend/src/components/themes/theme-provider.tsx",
@@ -3154,7 +3154,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/index.ts",
-      "sha256": "fcf993b59aba5d13b789528461c525eae24e42bf6f4ba102ef5de4a200bc3c3b"
+      "sha256": "5f225ed66d3e555451a01a1b7628747539c003035c52e5d16c6c5654545557a8"
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/brand.json",
@@ -3162,7 +3162,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/common.json",
-      "sha256": "e7baf55c8afe73a54d6d3db06fd63fb3a36c817db7e29d16338707d2c4a9d83b"
+      "sha256": "1ef56104d6bb94793babc4c93b98946437280104370b201d4075546959bfb6d3"
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/data.json",
@@ -3206,7 +3206,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/common.json",
-      "sha256": "2e881a3881b4ad812c617113a2ea4ece4f9213f364de099ed8728c205fd9e800"
+      "sha256": "bea4348684e5b258010889d50d0b6ad341e9e204a6126ad4e5d79265f2b5f7ae"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/data.json",
@@ -3250,7 +3250,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/common.json",
-      "sha256": "81955fd5c2211e70635f5e2c4a12af81ea0c98e08dec93d926bf64e7a64ddcd7"
+      "sha256": "b810a4a0685be6ea19a354506772a25b14e30c27e317cc170464f42627acb0bb"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/data.json",
@@ -3306,7 +3306,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/common.json",
-      "sha256": "d72183522dc0053bf1a9def53f99ff1bab37a8baad8152d636bd178ad9848b92"
+      "sha256": "8048c083bc2a9ca6a15e03a80ee5336c33560a40813c82e3ca46b6c4c6e33ed7"
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/data.json",
@@ -3434,7 +3434,7 @@
     },
     {
       "path": "frontend/src/settings-page.tsx",
-      "sha256": "eca397c22327027eab23ed04eafd2df8f81fe2a1445eab1e2d7fb983b1c00867"
+      "sha256": "c92d6fe34aa753e02d1eb5500f25dcfc75e17cf0371e27f787cdb86b2c9d200e"
     },
     {
       "path": "frontend/src/strategies-page.tsx",

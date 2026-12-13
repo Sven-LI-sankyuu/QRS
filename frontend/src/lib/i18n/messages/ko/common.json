@@ -93,6 +93,7 @@
   "common.periodChange": "구간 등락률",
   "common.market": "시장",
   "common.tradingActivity": "거래 활동",
+  "common.followSystem": "시스템 설정 따르기",
   "common.toggleLightDarkMode": "화면 모드 전환",
   "common.savingMarketColors": "등락 색상 저장 중",
   "common.thisSiteCannotModifyWorkspacePreferences": "이 화면에서는 작업 공간 설정을 변경할 수 없습니다",

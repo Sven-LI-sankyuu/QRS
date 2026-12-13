@@ -93,6 +93,7 @@
   "common.periodChange": "期間騰落率",
   "common.market": "市場",
   "common.tradingActivity": "取引履歴",
+  "common.followSystem": "システム設定に従う",
   "common.toggleLightDarkMode": "表示モードを切り替え",
   "common.savingMarketColors": "騰落の配色を保存中",
   "common.thisSiteCannotModifyWorkspacePreferences": "この画面ではワークスペースの設定を変更できません",

@@ -1,4 +1,4 @@
-import { msg, useLocale } from '@/lib/i18n'
+import { languageLabel, msg, useLocale } from '@/lib/i18n'
 import { LanguageSelect } from '@/components/language-select'
 import { DistributionAbout } from '@/components/distribution-about'
 import { ViewTabs } from '@/components/view-tabs'
@@ -14,8 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 export function SettingsPage() {
   useLocale()
-  const { resolvedTheme, marketColorConvention, marketColorSaving, setMarketColorConvention } =
-    useAppearance()
+  const { marketColorConvention, marketColorSaving, setMarketColorConvention } = useAppearance()
   const [tab, setTab] = useState('appearance')
   const [marketColorError, setMarketColorError] = useState<Error | null>(null)
   const [error, setError] = useState<Error | null>(null)
@@ -51,15 +50,9 @@ export function SettingsPage() {
           <Section title={msg('common.appearance')}>
             <DescriptionTable
               rows={[
-                [
-                  msg('common.colorMode'),
-                  <div className="flex items-center gap-3">
-                    <ThemeModeToggle />
-                    <span>{resolvedTheme === 'dark' ? msg('common.dark') : msg('common.light')}</span>
-                  </div>,
-                ],
+                [msg('common.colorMode'), <ThemeModeToggle />],
                 [msg('common.themePreset'), <ThemeSelector />],
-                [msg('terms.interfaceLanguage'), <LanguageSelect />],
+                [languageLabel(), <LanguageSelect />],
                 [
                   msg('common.marketColors'),
                   <Select
@@ -74,7 +67,7 @@ export function SettingsPage() {
                       })
                     }}
                   >
-                    <SelectTrigger aria-label={msg('common.marketColors')} className="w-40">
+                    <SelectTrigger aria-label={msg('common.marketColors')} className="min-w-44">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
