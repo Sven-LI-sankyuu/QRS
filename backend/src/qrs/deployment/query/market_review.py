@@ -516,7 +516,7 @@ def deployment_review_equity(
 def deployment_review_positions(query, deployment_id, revision=None, **filters):
     """读取已发布且在截止前获知的逐时完整实仓，沿用账户风险权重。"""
     from qrs.brokers.accounts.futures_economics import position_risk_weight
-    from qrs.data.instruments.calendar import session_date
+    from qrs.data.instruments.calendar import session_dates
     from qrs.strategy.query.review_positions import project_positions
 
     published = query.published(deployment_id, revision)
@@ -535,7 +535,10 @@ def deployment_review_positions(query, deployment_id, revision=None, **filters):
         ]
     )
     rows = []
-    for row in sorted(snapshots, key=lambda r: pd.Timestamp(r["at"])):
+    days = session_dates(
+        [row["at"] for row in snapshots], instance.calendar, instance.timezone
+    )
+    for row, day in zip(snapshots, days, strict=True):
         weights = []
         complete = row["account"].get("positions_complete", False)
         for p in row["positions"]:
@@ -562,7 +565,7 @@ def deployment_review_positions(query, deployment_id, revision=None, **filters):
         rows.append(
             dict(
                 at=row["at"],
-                date=session_date(row["at"], instance.calendar, instance.timezone),
+                date=day,
                 complete=complete,
                 weights=weights if complete else [],
                 reason=None if complete else "逐标的账户估值不完整",

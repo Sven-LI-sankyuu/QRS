@@ -515,7 +515,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """在传输前按统计窗口限制色带规模，完整明细仅按指定时刻读取。"""
         from qrs.deployment.query.market_review import deployment_review_positions
 
-        return observe_read(
+        result = observe_read(
             lambda: deployment_review_positions(
                 deployment_queries,
                 deployment_id,
@@ -528,6 +528,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 focus=focus,
             )
         )
+        # 大账户有数万条快照，在同步查询线程编码，避免阻塞服务的健康检查。
+        return JSONResponse(result)
 
     @application.get(
         "/api/deployments/{deployment_id}/market-review",
