@@ -22,7 +22,7 @@ export type EquityRequest = {
 export type MarketReviewSource = {
   key: string
   indicators: (filters: IndicatorRequest, signal: AbortSignal) => Promise<IndicatorResult>
-  prices: (filters: CandleRequest, signal: AbortSignal) => Promise<import('./review-comparison').PricePath>
+  prices: (filters: CandleRequest & { trades?: boolean }, signal: AbortSignal) => Promise<import('./review-comparison').PricePath>
   positions: (filters: PositionRequest, signal: AbortSignal) => Promise<PositionResult>
   capabilities: (signal: AbortSignal) => Promise<ReviewCapabilities>
   candles: (filters: CandleRequest, signal: AbortSignal) => Promise<ReviewCandles>

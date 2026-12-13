@@ -43,6 +43,73 @@ def verified_run_file(query, run_id, name):
     return path
 
 
+def _mixed_minute_source(query, run_id, data, capabilities, capital):
+    """仅读取本次运行声明的动态标的和分钟原件摘要，不执行工作区插件。"""
+    from qrs.data.assets.paths import resolve_dataset
+
+    path = verified_run_file(query, run_id, "review_universe.parquet")
+    if not path:
+        capabilities.reason = "跨频回放未记录实际交易范围"
+        return capabilities, None
+    scope = pd.read_parquet(path)
+    if (
+        scope.empty
+        or scope.symbol.isna().any()
+        or scope.symbol.duplicated().any()
+        or scope.first_at.isna().any()
+        or any(
+            scope[k].nunique(dropna=False) != 1 or scope[k].isna().any()
+            for k in ("price_adjustment", "currency", "sha256")
+        )
+    ):
+        raise ValueError("跨频回放的标的、原件摘要或价格口径不唯一")
+    first = scope.iloc[0]
+    symbols = scope.symbol.tolist()
+    capabilities.symbols = symbols
+    capabilities.scope = "single" if len(symbols) == 1 else "portfolio"
+    capabilities.instrument_id = symbols[0] if len(symbols) == 1 else None
+    if not capabilities.calendar or not capabilities.timezone:
+        capabilities.reason = "跨频回放没有冻结交易时钟"
+        return capabilities, None
+    root = resolve_dataset(
+        query.settings, data["source_id"], data["dataset_id"], data["revision"]
+    )
+    manifest = read_json(root / "manifest.json")
+    entries = [e for e in manifest["files"] if e["path"] == "one_minute_bars.parquet"]
+    if (
+        any(manifest[k] != data[k] for k in ("source_id", "dataset_id", "revision"))
+        or len(entries) != 1
+        or entries[0]["sha256"] != first.sha256
+        or manifest["data_kind"] != "cross_frequency_bars"
+    ):
+        raise ValueError("跨频分钟原件与本次回放身份不符")
+    starts = dict(zip(symbols, scope.first_at, strict=True))
+    if any(
+        pd.Timestamp(at).tzinfo is None
+        or not pd.Timestamp(capabilities.start) <= at < pd.Timestamp(capabilities.end)
+        for at in starts.values()
+    ):
+        raise ValueError("跨频标的起点超出回放区间")
+    capabilities = capabilities.model_copy(
+        update=dict(
+            available=True,
+            native_interval="1m",
+            default_interval="5m",
+            intervals=allowed_intervals("1m"),
+            price_adjustment=first.price_adjustment,
+            currency=first.currency,
+            price_currency=first.currency,
+        )
+    )
+    return capabilities, {
+        **capabilities.model_dump(),
+        "capital": capital,
+        "feed_id": data["dataset_id"],
+        "feed_revision": data["revision"],
+        "minute_scope": {"root": root, "sha256": first.sha256, "starts": starts},
+    }
+
+
 def run_review_source(query, run_id):
     """由冻结声明决定单资产身份；纯收盘价或未知来源不生成 OHLC。"""
     capabilities = ReviewCapabilities(
@@ -86,6 +153,10 @@ def run_review_source(query, run_id):
                     capabilities.intraday_equity_reason = None
         except (ValueError, OSError) as error:
             capabilities.intraday_equity_reason = f"日内权益核验失败：{error}"
+    if data["frequency"] == "mixed":
+        return _mixed_minute_source(
+            query, run_id, data, capabilities, config["portfolio"]["capital"]
+        )
     if not symbols:
         capabilities.reason = "运行未声明可核对的交易范围"
         return capabilities, None

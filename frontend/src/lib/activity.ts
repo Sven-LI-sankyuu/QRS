@@ -62,14 +62,7 @@ export function activityMarkers(
     const date = valid.get(toEpochSec(day.date))
     if (!date) return []
     if (activity.scope === 'single') {
-      const text = [
-        day.buy_count ? `B${day.buy_count > 1 ? day.buy_count : ''}` : '',
-        day.sell_count ? `S${day.sell_count > 1 ? day.sell_count : ''}` : '',
-      ]
-        .filter(Boolean)
-        .join(' / ')
-      const kind = day.buy_count && day.sell_count ? 'mixed' : day.buy_count ? 'buy' : 'sell'
-      return text ? [{ date, text, kind } as ActivityMarker] : []
+      return tradeMarkers(date, day.buy_count, day.sell_count)
     }
     return day.preview.length || day.account_fill_count
       ? [
@@ -81,4 +74,13 @@ export function activityMarkers(
         ]
       : []
   })
+}
+
+/** 同柱分方向计数，组合活动点不参与买卖判断。 */
+export function tradeMarkers(date: string, buys = 0, sells = 0): ActivityMarker[] {
+  const text = [buys ? `B${buys > 1 ? buys : ''}` : '', sells ? `S${sells > 1 ? sells : ''}` : '']
+    .filter(Boolean)
+    .join(' / ')
+  const kind = buys && sells ? 'mixed' : buys ? 'buy' : 'sell'
+  return text ? [{ date, text, kind }] : []
 }

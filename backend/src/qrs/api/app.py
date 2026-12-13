@@ -12,6 +12,7 @@ import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import partial
 from threading import Lock, Thread
 from typing import Annotated, Any
 
@@ -459,23 +460,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         revision: int | None = Query(None, ge=1),
         start: str | None = None,
         end: str | None = None,
+        trades: bool = False,
     ):
-        """对比图只读取所选标的的收盘价。"""
+        """按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。"""
         from qrs.deployment.query.market_review import deployment_review_source
         from qrs.strategy.query.market_review import review_prices
 
-        return observe_read(
-            lambda: review_prices(
+        def read():
+            """固定同一观察版本，避免行情与成交跨代。"""
+            _, source, published = deployment_review_source(
+                deployment_queries, deployment_id, revision
+            )
+            activity = (
+                partial(
+                    deployment_queries.activity,
+                    deployment_id,
+                    revision=published["revision"],
+                )
+                if trades and source
+                else None
+            )
+            return review_prices(
                 active_settings,
-                deployment_review_source(deployment_queries, deployment_id, revision)[
-                    1
-                ],
+                source,
                 instrument_id,
                 interval,
                 start,
                 end,
+                read_activity=activity,
             )
-        )
+
+        return observe_read(read)
 
     @application.get("/api/deployments/{deployment_id}/review-positions")
     def deployment_review_positions(
@@ -1160,23 +1175,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         variant: str | None = None,
         start: str | None = None,
         end: str | None = None,
+        trades: bool = False,
     ):
-        """对比图只读取所选标的的收盘价。"""
+        """按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。"""
         from qrs.experiment.query.market_review import run_review_source
         from qrs.strategy.query.market_review import review_prices
 
-        return observe_read(
-            lambda: review_prices(
+        def read():
+            """解析一次变体，行情与成交共用同一运行。"""
+            run_id = experiment_run(experiment_id, variant)
+            _, source = run_review_source(query_service, run_id)
+            activity = partial(query_service.run_activity, run_id) if trades else None
+            return review_prices(
                 active_settings,
-                run_review_source(
-                    query_service, experiment_run(experiment_id, variant)
-                )[1],
+                source,
                 instrument_id,
                 interval,
                 start,
                 end,
+                read_activity=activity,
             )
-        )
+
+        return observe_read(read)
 
     @application.get("/api/experiments/{experiment_id}/review-positions")
     def experiment_review_positions(

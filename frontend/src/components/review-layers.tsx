@@ -1,6 +1,13 @@
 /** 冻结图层只读原记录；参考图层由用户显式添加，按窗口和来源隔离缓存。 */
 import { useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
+import { ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { Button } from './ui/button'
+import { Input } from './ui/input'
+import { Checkbox } from './ui/checkbox'
+import { Label } from './ui/label'
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './ui/popover'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { ChartChoice } from './chart-choice'
 import type { MarketReviewSource, CandleBar, IndicatorLine } from '@/lib/market-review'
 import { quantity, reviewTime } from '@/lib/review-comparison'
@@ -27,7 +34,7 @@ export function useReviewLayers(
   const [added, setAdded] = useState<string[]>([])
   const [hidden, setHidden] = useState<string[]>([])
   const [panes, setPanes] = useState(true)
-  const [period, setPeriod] = useState(20)
+  const [period, setPeriod] = useState('20')
   const [kind, setKind] = useState('MA')
   const start = bars[0]?.open_at,
     end = bars.at(-1)?.close_at
@@ -67,81 +74,108 @@ export function useReviewLayers(
   const code = kind === 'factor' ? kind : kind + ':' + period
   const at = active && Date.parse(active.close_at)
   const current = (l: IndicatorLine) => l.points.filter((p) => at && Date.parse(p.at) === at)
+  const valid =
+    kind === 'factor' || (/^[1-9]\d*$/.test(period) && Number(period) >= 2 && Number(period) <= 500)
   const control = (
-    <details className="review-picker shrink-0">
-      <summary>指标 {visible.length || ''}</summary>
-      <div className="space-y-1">
+    <Popover>
+      <PopoverTrigger render={<ChartChoice />}>
+        指标 {visible.length || ''}
+        <ChevronDown className="size-3" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="max-h-[min(26rem,var(--available-height))] w-[min(19rem,90vw)] overflow-y-auto p-3 text-xs"
+      >
         <div className="flex items-center justify-between">
-          策略实际使用
-          <ChartChoice selected={panes} onClick={() => setPanes(!panes)}>
-            附图
-          </ChartChoice>
+          <PopoverTitle>策略实际使用</PopoverTitle>
+          <Label className="gap-1.5 text-xs">
+            <Checkbox checked={panes} onCheckedChange={setPanes} />
+            显示附图
+          </Label>
         </div>
-        {results[0]?.data?.lines.length === 0 && (
-          <div className="text-muted-foreground">该窗口无冻结指标</div>
-        )}
         {types.map((t, i) => (
-          <div key={t}>
+          <div key={t} className="space-y-1.5">
             {i > 0 && (
-              <div className="flex justify-between">
-                临时参考 · {t}
-                <ChartChoice onClick={() => setAdded(added.filter((a) => a !== t))}>移除</ChartChoice>
+              <div className="flex items-center justify-between border-t pt-1 font-medium">
+                临时参考 · {t.replace(':', ' ')}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={'移除 ' + t}
+                  className="size-6 p-0"
+                  onClick={() => setAdded(added.filter((a) => a !== t))}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
               </div>
+            )}
+            {results[i]?.isFetching && <div role="status">读取中…</div>}
+            {results[i]?.data?.lines.length === 0 && (
+              <div className="text-muted-foreground">{i ? '该窗口无可用读数' : '该窗口无冻结指标'}</div>
             )}
             {results[i]?.error && <div role="status">{results[i].error.message}</div>}
             {lines
               .filter((l) => l.group === t)
               .map((l) => (
-                <ChartChoice key={l.id} onClick={() => toggle(l.id)} selected={!hidden.includes(l.id)}>
-                  <i className="size-2 rounded-full" style={{ background: l.color }} />
+                <Label key={l.id} className="gap-2 py-0.5 text-xs font-normal">
+                  <Checkbox checked={!hidden.includes(l.id)} onCheckedChange={() => toggle(l.id)} />
+                  <i className="h-0.5 w-4 rounded" style={{ background: l.color }} />
                   {l.name}
-                </ChartChoice>
+                </Label>
               ))}
           </div>
         ))}
-        <div className="border-t pt-1">临时参考</div>
-        <select
-          className="w-full bg-background"
-          aria-label="参考指标"
+        <div className="border-t pt-2 font-medium">临时参考</div>
+        <Select
           value={kind}
-          onChange={(e) => {
-            setKind(e.target.value)
-            setPeriod(e.target.value === 'MACD' ? 9 : e.target.value === 'RSI' ? 14 : 20)
+          onValueChange={(v) => {
+            if (!v) return
+            setKind(v)
+            setPeriod(v === 'MACD' ? '9' : v === 'RSI' ? '14' : '20')
           }}
         >
-          {Object.entries(options).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-        {kind !== 'factor' && (
-          <label>
-            {kind === 'MACD' ? '12 / 26 · 信号周期' : '周期'}{' '}
-            <input
-              className="w-14 border px-1"
-              type="number"
-              min={2}
-              max={500}
-              value={period}
-              onChange={(e) => setPeriod(Number(e.target.value))}
-            />
-          </label>
-        )}
-        <ChartChoice
-          disabled={
-            added.includes(code) ||
-            added.length >= 5 ||
-            !Number.isInteger(period) ||
-            period < 2 ||
-            period > 500
-          }
-          onClick={() => setAdded([...added, code])}
-        >
-          添加
-        </ChartChoice>
-      </div>
-    </details>
+          <SelectTrigger size="sm" aria-label="参考指标" className="w-full text-xs">
+            <SelectValue>{options[kind as keyof typeof options]}</SelectValue>
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            {Object.entries(options).map(([k, v]) => (
+              <SelectItem key={k} value={k}>
+                {v}
+                {k !== 'factor' && ' · ' + k}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <div className="flex items-center justify-between gap-2">
+          {kind !== 'factor' && (
+            <Label className="text-xs">
+              {kind === 'MACD' ? '12 / 26 · 信号周期' : '周期'}
+              <Input
+                className="h-7 w-16 px-2"
+                aria-label="指标周期"
+                type="number"
+                min={2}
+                max={500}
+                value={period}
+                aria-invalid={!valid}
+                onChange={(e) => setPeriod(e.target.value)}
+              />
+            </Label>
+          )}
+          <Button
+            className="ml-auto h-7 text-xs"
+            size="sm"
+            disabled={added.includes(code) || added.length >= 5 || !valid}
+            onClick={() => setAdded([...added, code])}
+          >
+            <Plus className="size-3" />
+            {added.includes(code) ? '已添加' : '添加'}
+          </Button>
+        </div>
+        {!valid && <div role="alert">周期须为 2 至 500 的整数</div>}
+        {added.length >= 5 && <div role="status">临时参考已达 5 组上限</div>}
+      </PopoverContent>
+    </Popover>
   )
   const details = (
     <>

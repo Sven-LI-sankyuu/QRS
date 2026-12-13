@@ -8423,7 +8423,7 @@
     },
     "/api/deployments/{deployment_id}/review-prices": {
       "get": {
-        "description": "对比图只读取所选标的的收盘价。",
+        "description": "按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。",
         "operationId": "deployment_review_prices_api_deployments__deployment_id__review_prices_get",
         "parameters": [
           {
@@ -8500,6 +8500,16 @@
                 }
               ],
               "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trades",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Trades",
+              "type": "boolean"
             }
           }
         ],
@@ -10211,7 +10221,7 @@
     },
     "/api/experiments/{experiment_id}/review-prices": {
       "get": {
-        "description": "对比图只读取所选标的的收盘价。",
+        "description": "按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。",
         "operationId": "experiment_review_prices_api_experiments__experiment_id__review_prices_get",
         "parameters": [
           {
@@ -10287,6 +10297,16 @@
                 }
               ],
               "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trades",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Trades",
+              "type": "boolean"
             }
           }
         ],

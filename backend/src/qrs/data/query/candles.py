@@ -179,6 +179,42 @@ def aggregate_candles(frame, contract, interval):
     return bars, incomplete
 
 
+def _scope_minutes(scope, symbol, scan_first, scan_last):
+    """动态范围只读取正式分钟表中该标的已进入回放的常规时段，不合成稀疏分钟。"""
+    start = max(scan_first, scope["starts"][symbol])
+    if start >= scan_last:
+        return pd.DataFrame()
+    with open_verified_dataset_file(
+        scope["root"], "one_minute_bars.parquet", scope["sha256"]
+    ) as handle:
+        frame = pq.read_table(
+            handle,
+            columns=[
+                "bar_start",
+                "session_open",
+                "session_close",
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+            ],
+            filters=[
+                ("source_symbol", "=", symbol),
+                ("bar_start", ">=", start),
+                ("bar_start", "<", scan_last),
+            ],
+            use_threads=False,
+        ).to_pandas()
+    frame = frame.loc[
+        (frame.bar_start >= frame.session_open)
+        & (frame.bar_start < frame.session_close)
+    ]
+    if len(frame) > 1_000_000:
+        raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
+    return frame.rename(columns={"bar_start": "timestamp"})
+
+
 def feed_candles(
     settings,
     source,
@@ -194,11 +230,23 @@ def feed_candles(
         raise ValueError("K 线页大小须为 1 至 2000")
     if direction not in {"backward", "forward"}:
         raise ValueError("K 线读取方向须为 backward 或 forward")
-    contract, manifest = frozen_feed_contract(
-        settings,
-        f"{source['feed_id']}@{source['feed_revision']}",
-        require_research=False,
-    )
+    scope = source.get("minute_scope")
+    if scope is not None:
+        from types import SimpleNamespace
+
+        contract = SimpleNamespace(
+            frequency="1m",
+            time_basis="bar_start",
+            calendar=source["calendar"],
+            timezone=source["timezone"],
+            data_kind="cross_frequency_bars",
+        )
+    else:
+        contract, manifest = frozen_feed_contract(
+            settings,
+            f"{source['feed_id']}@{source['feed_revision']}",
+            require_research=False,
+        )
     if interval not in allowed_intervals(contract.frequency):
         raise ValueError("展示周期必须为原生周期的整数倍，禁止细分或不对齐聚合")
     lower = pd.Timestamp(source["start"])
@@ -233,47 +281,50 @@ def feed_candles(
     scan_last = pd.Timestamp(
         local_last + timedelta(days=1), tz=contract.timezone
     ).tz_convert("UTC")
-    tables = []
-    count = 0
-    for entry in manifest["partitions"]:
-        if (
-            source["instrument_id"] not in entry["symbols"]
-            or pd.Timestamp(entry["last"]) < scan_first
-            or pd.Timestamp(entry["start"]) >= scan_last
-        ):
-            continue
-        with open_verified_dataset_file(
-            feed_root(settings, source["feed_id"]), entry["file"], entry["sha256"]
-        ) as handle:
-            columns = [
-                "symbol",
-                "timestamp",
-                "open",
-                "high",
-                "low",
-                "close",
-                "volume",
-                "available_at",
-            ]
-            frame = pq.read_table(
-                handle,
-                columns=columns,
-                filters=[
-                    ("symbol", "=", source["instrument_id"]),
-                    ("timestamp", ">=", scan_first),
-                    ("timestamp", "<", scan_last),
-                ],
-            ).to_pandas()
-        if source.get("through"):
-            frame = frame.loc[
-                pd.to_datetime(frame.available_at, utc=True)
-                <= pd.Timestamp(source["through"])
-            ]
-        count += len(frame)
-        if count > 1_000_000:
-            raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
-        tables.append(frame)
-    frame = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame()
+    if scope is not None:
+        frame = _scope_minutes(scope, source["instrument_id"], scan_first, scan_last)
+    else:
+        tables = []
+        count = 0
+        for entry in manifest["partitions"]:
+            if (
+                source["instrument_id"] not in entry["symbols"]
+                or pd.Timestamp(entry["last"]) < scan_first
+                or pd.Timestamp(entry["start"]) >= scan_last
+            ):
+                continue
+            with open_verified_dataset_file(
+                feed_root(settings, source["feed_id"]), entry["file"], entry["sha256"]
+            ) as handle:
+                columns = [
+                    "symbol",
+                    "timestamp",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "volume",
+                    "available_at",
+                ]
+                frame = pq.read_table(
+                    handle,
+                    columns=columns,
+                    filters=[
+                        ("symbol", "=", source["instrument_id"]),
+                        ("timestamp", ">=", scan_first),
+                        ("timestamp", "<", scan_last),
+                    ],
+                ).to_pandas()
+            if source.get("through"):
+                frame = frame.loc[
+                    pd.to_datetime(frame.available_at, utc=True)
+                    <= pd.Timestamp(source["through"])
+                ]
+            count += len(frame)
+            if count > 1_000_000:
+                raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
+            tables.append(frame)
+        frame = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame()
     if not frame.empty and source.get("availability_policy") == "session_close":
         frame = frame.drop(columns=["available_at"])
     bars, incomplete = aggregate_candles(frame, contract, interval)

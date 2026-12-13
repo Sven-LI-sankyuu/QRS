@@ -27,6 +27,7 @@ import { readMarketPalette } from '@/lib/market-colors'
 import {
   formatChartTime,
   formatChartAxisTime,
+  intradayTicks,
   chartTapGuard,
   UNIFIED_CHART_INTERACTION,
   useChartSync,
@@ -48,6 +49,8 @@ const EMPTY_MARKERS: ActivityMarker[] = []
 
 export type ChartSeries = {
   id?: string
+  markers?: ActivityMarker[]
+  sparse?: boolean
   name: string
   color: string
   dashed?: boolean
@@ -248,16 +251,8 @@ export function TradingChart({
         minBarSpacing: 0.001,
         tickMarkFormatter: tradeSequence
           ? (value: Time) => String(value)
-          : timezone && effectiveResolution !== 'day'
-            ? (value: Time, type: number) =>
-                typeof value === 'number'
-                  ? new Intl.DateTimeFormat('zh-CN', {
-                      timeZone: timezone,
-                      ...(type >= 3
-                        ? { hour: '2-digit', minute: '2-digit', hour12: false }
-                        : { month: '2-digit', day: '2-digit' }),
-                    }).format(new Date(Number(value) * 1000))
-                  : (formatChartTime(value) ?? '')
+          : effectiveResolution !== 'day'
+            ? intradayTicks(timezone)
             : undefined,
       },
       ...UNIFIED_CHART_INTERACTION,
@@ -334,21 +329,44 @@ export function TradingChart({
             : item.color
       const chunks: Array<Array<LineData<Time> | WhitespaceData<Time>>> = [[]]
       const data = index === 0 && !tradeSequence ? withWindowBounds(item.data, window) : item.data
-      data.forEach((point) => {
-        const time = (tradeSequence ? Number(point.date) : chartTime(point.date, effectiveResolution)) as Time
-        if (point.value === null) {
-          chunks[chunks.length - 1].push({ time })
-          if (chunks[chunks.length - 1].some((entry) => 'value' in entry)) chunks.push([])
-        } else {
-          chunks[chunks.length - 1].push({ time, value: point.value })
-        }
-      })
+      if (item.sparse) {
+        // 普通折线按起点颜色绘制下一段。缺口前关闭这一段，孤立报价集中画点，
+        // 避免为每个行情缺口创建独立图层、末值标签和缩放监听器。
+        const dots: LineData<Time>[] = []
+        data.forEach((point, i) => {
+          const time = chartTime(point.date, effectiveResolution) as Time
+          if (point.value === null) {
+            chunks[0].push({ time })
+            return
+          }
+          const value = point.value
+          if (data[i - 1]?.value == null && data[i + 1]?.value == null) dots.push({ time, value })
+          else
+            chunks[0].push(
+              data[i + 1]?.value === null ? { time, value, color: 'transparent' } : { time, value },
+            )
+        })
+        if (dots.length) chunks.push(dots)
+      } else {
+        data.forEach((point) => {
+          const time = (
+            tradeSequence ? Number(point.date) : chartTime(point.date, effectiveResolution)
+          ) as Time
+          if (point.value === null) {
+            chunks[chunks.length - 1].push({ time })
+            if (chunks[chunks.length - 1].some((entry) => 'value' in entry)) chunks.push([])
+          } else {
+            chunks[chunks.length - 1].push({ time, value: point.value })
+          }
+        })
+      }
       const lastPricedChunk = chunks.reduce(
         (last, data, chunkIdx) => (data.some((point) => 'value' in point) ? chunkIdx : last),
         -1,
       )
       chunks.forEach((data, chunkIndex) => {
         if (!data.length) return
+        const dotsOnly = item.sparse && chunkIndex === 1
         const commonOptions = {
           title: '',
           lastValueVisible:
@@ -356,7 +374,10 @@ export function TradingChart({
           priceLineVisible:
             !showVisibleEndLabel && chunkIndex === lastPricedChunk && (item.priceLineVisible ?? true),
           priceScaleId: item.priceScaleId ?? 'right',
-          pointMarkersVisible: pointSelection || data.filter((point) => 'value' in point).length === 1,
+          lineVisible: !dotsOnly,
+          pointMarkersRadius: dotsOnly ? 1.5 : undefined,
+          pointMarkersVisible:
+            dotsOnly || pointSelection || data.filter((point) => 'value' in point).length === 1,
           autoscaleInfoProvider:
             correlation && item.priceScaleId !== 'left'
               ? () => ({ priceRange: { minValue: -1, maxValue: 1 } })
@@ -488,12 +509,9 @@ export function TradingChart({
         const validTimes = new Set(
           data.filter((point) => 'value' in point).map((point) => String(point.time)),
         )
-        const anchors =
-          index === 0
-            ? markers
-                .filter((marker) => validTimes.has(String(chartTime(marker.date, effectiveResolution))))
-                .sort((left, right) => toEpochSec(left.date) - toEpochSec(right.date))
-            : []
+        const anchors = (item.markers ?? (index === 0 ? markers : EMPTY_MARKERS))
+          .filter((marker) => validTimes.has(String(chartTime(marker.date, effectiveResolution))))
+          .sort((left, right) => toEpochSec(left.date) - toEpochSec(right.date))
         if (anchors.length || entry.markers) {
           entry.markers ??= createSeriesMarkers(plotted, [], { autoScale: false })
           const updateMarkers = () => {

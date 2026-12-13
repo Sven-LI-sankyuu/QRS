@@ -613,7 +613,7 @@ export interface paths {
         };
         /**
          * Deployment Review Prices
-         * @description 对比图只读取所选标的的收盘价。
+         * @description 按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。
          */
         get: operations["deployment_review_prices_api_deployments__deployment_id__review_prices_get"];
         put?: never;
@@ -973,7 +973,7 @@ export interface paths {
         };
         /**
          * Experiment Review Prices
-         * @description 对比图只读取所选标的的收盘价。
+         * @description 按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。
          */
         get: operations["experiment_review_prices_api_experiments__experiment_id__review_prices_get"];
         put?: never;
@@ -4738,6 +4738,7 @@ export interface operations {
                 revision?: number | null;
                 start?: string | null;
                 end?: string | null;
+                trades?: boolean;
             };
             header?: never;
             path: {
@@ -5379,6 +5380,7 @@ export interface operations {
                 variant?: string | null;
                 start?: string | null;
                 end?: string | null;
+                trades?: boolean;
             };
             header?: never;
             path: {

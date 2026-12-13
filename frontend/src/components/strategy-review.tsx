@@ -1,13 +1,21 @@
 /** 回测和部署共用市场、账户和实仓。只在首图切换对比或单标的 K 线。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Plus, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button } from './ui/button'
+import { Input } from './ui/input'
+import { Checkbox } from './ui/checkbox'
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+import { Command, CommandInput, CommandList, CommandGroup, CommandEmpty, CommandItem } from './ui/command'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import type { Time } from 'lightweight-charts'
 import { CandleChart } from '@/components/candle-chart'
 import { ActivitySnapshot } from '@/components/activity-review'
 import { EmptyState, QueryError } from '@/components/domain'
 import { ChartChoice } from '@/components/chart-choice'
 import { TradingChart, type ChartSeries } from '@/components/trading-chart'
-import { activityMarkers, type ActivityResponse } from '@/lib/activity'
+import { activityMarkers, tradeMarkers, type ActivityResponse } from '@/lib/activity'
 import { toEpochSec, type ChartWindow, type TimeResolution, sliceAndRebaseSeries } from '@/lib/chart-window'
 import type { ChartTimeRange } from '@/lib/chart-sync'
 import type { CandleRequest, MarketReviewSource, ReviewCapabilities } from '@/lib/market-review'
@@ -15,7 +23,7 @@ import { formatNumber, formatPercent } from '@/lib/format'
 import type { MetricSummary } from '@/lib/schemas'
 import type { ChartScaleMode } from '@/components/time-range-bar'
 import type { AllocationPaneConfig, ChartSyncContext } from './strategy-performance'
-import { comparePrices, quantity, reviewTime, shortSymbol } from '@/lib/review-comparison'
+import { type PricePath, comparePrices, quantity, reviewTime, shortSymbol } from '@/lib/review-comparison'
 import { marketChangeClass } from '@/lib/market-colors'
 import { useReviewLayers } from './review-layers'
 import { useReviewLayout } from './review-layout'
@@ -38,6 +46,156 @@ const empty: ReviewCapabilities = {
   scope: 'unknown',
   has_intraday_equity: false,
 }
+/** 互斥的首图视图沿用 Tabs 的键盘和选中语义，同时支持横向拖动。 */
+function MarketMode({
+  compare,
+  disabled,
+  change,
+}: {
+  compare: boolean
+  disabled: boolean
+  change: (compare: boolean) => void
+}) {
+  const drag = useRef<number | null>(null)
+  const moved = useRef(false)
+  return (
+    <Tabs
+      value={compare ? 'compare' : 'candle'}
+      onValueChange={(v) => change(v === 'compare')}
+      className="shrink-0"
+    >
+      <TabsList
+        aria-label="市场视图"
+        className="review-mode relative touch-pan-y select-none"
+        onPointerDown={(e) => {
+          if (e.button !== 0 || disabled) return
+          moved.current = false
+          drag.current = e.clientX
+          const target = e.target as HTMLElement
+          target.setPointerCapture(e.pointerId)
+        }}
+        onPointerCancel={() => {
+          drag.current = null
+        }}
+        onPointerUp={(e) => {
+          if (drag.current === null) return
+          const delta = e.clientX - drag.current
+          drag.current = null
+          if (Math.abs(delta) < 10) return
+          moved.current = true
+          change(delta < 0)
+        }}
+        onClickCapture={(e) => {
+          if (moved.current && e.detail) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+          moved.current = false
+        }}
+      >
+        <span
+          aria-hidden
+          className={
+            'pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-background shadow-sm motion-safe:transition-transform dark:bg-accent ' +
+            (compare ? '' : 'translate-x-full')
+          }
+        />
+        <TabsTrigger value="compare">走势</TabsTrigger>
+        <TabsTrigger value="candle" disabled={disabled}>
+          K 线
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  )
+}
+
+/** 已打开的 K 线可直接切换。新标的在当前运行的交易范围内检索，独立于走势选线。 */
+function CandlePicker({
+  symbols,
+  opened,
+  active,
+  select,
+  close,
+}: {
+  symbols: string[]
+  opened: string[]
+  active: string
+  select: (symbol: string) => void
+  close: (symbol: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const current = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const item = current.current
+    if (!item || !item.parentElement) return
+    const list = item.parentElement.parentElement!
+    const left = item.getBoundingClientRect().left - list.getBoundingClientRect().left
+    if (left < 0 || left + item.offsetWidth > list.clientWidth)
+      list.scrollLeft += left - (list.clientWidth - item.offsetWidth) / 2
+  }, [active, opened.length])
+  return (
+    <div className="flex min-w-48 flex-1 items-center gap-1">
+      <div className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]">
+        {opened.map((s) => (
+          <div
+            key={s}
+            className={'flex shrink-0 items-center rounded-sm ' + (s === active ? 'bg-accent' : '')}
+          >
+            <ChartChoice
+              ref={s === active ? current : null}
+              selected={s === active}
+              onClick={() => select(s)}
+            >
+              {s}
+            </ChartChoice>
+            {opened.length > 1 && (
+              <ChartChoice aria-label={'关闭 ' + s + ' K 线'} className="size-5 p-0" onClick={() => close(s)}>
+                <X className="size-3" />
+              </ChartChoice>
+            )}
+          </div>
+        ))}
+      </div>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          render={<Button variant="outline" size="sm" className="h-6 shrink-0 gap-1 px-1.5 text-xs" />}
+        >
+          <Plus className="size-3" />
+          添加 K 线
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-64 p-0" aria-label="添加或切换 K 线">
+          <Command>
+            <CommandInput placeholder="搜索交易标的" />
+            <CommandList>
+              <CommandEmpty>没有匹配的交易标的</CommandEmpty>
+              {[opened, symbols.filter((s) => !opened.includes(s))].map(
+                (group, i) =>
+                  group.length > 0 && (
+                    <CommandGroup key={i} heading={i ? '可添加' : '已打开'}>
+                      {group.map((s) => (
+                        <CommandItem
+                          key={s}
+                          value={s}
+                          data-checked={s === active}
+                          onSelect={() => {
+                            select(s)
+                            setOpen(false)
+                          }}
+                        >
+                          {s}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  ),
+              )}
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
+}
+
 export function StrategyReview({
   identity,
   detailsOpen,
@@ -117,7 +275,7 @@ export function StrategyReview({
   const [period, setInterval] = useState('')
   const interval = period || capabilities.default_interval || '1d'
   const [focus, setFocus] = useState<string | null>(null)
-  const closeOnly = capabilities.available && !capabilities.feed_id
+  const closeOnly = capabilities.available && !capabilities.feed_id && capabilities.native_interval === '1d'
   const instrument = closeOnly ? null : single ? capabilities.instrument_id : focus
   const compare = !instrument
   const [highlight, setHighlight] = useState<string | null>(null)
@@ -174,36 +332,71 @@ export function StrategyReview({
             : positions.data?.average.map((r) => r.symbol)
           )?.filter((s) => symbols.includes(s)) ?? [])
   const selected = picked ?? defaults
-  const prices = useQueries({
-    queries: (single && !closeOnly ? [] : selected).map((symbol) => ({
-      queryKey: ['review-prices', source?.key, symbol, interval, start, end],
+  const [opened, setOpened] = useState<string[]>([])
+  const [showTrades, setShowTrades] = useState(false)
+  const cache = useQueryClient()
+  const { paths, errors, pending } = useQueries({
+    queries: (compare ? selected : []).map((symbol) => ({
+      queryKey: ['review-prices', source?.key, symbol, interval, start, end, showTrades],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        source!.prices({ instrument_id: symbol, interval, start, end }, signal),
+        source!.prices({ instrument_id: symbol, interval, start, end, trades: showTrades }, signal),
+      placeholderData: () =>
+        cache.getQueryData<PricePath>([
+          'review-prices',
+          source?.key,
+          symbol,
+          interval,
+          start,
+          end,
+          !showTrades,
+        ]),
       enabled: !!source && capabilities.available,
       staleTime: Infinity,
     })),
+    combine: (results) => ({
+      paths: results.flatMap((q) => (q.data ? [q.data] : [])),
+      pending: results.some((q) => q.isPending),
+      errors: results.map((q) => q.error?.message),
+    }),
   })
   const basisScope = [interval, start, end].join('|')
   const base = anchor?.scope === basisScope ? anchor.value : undefined
   const setBase = (value?: string) => setAnchor({ scope: basisScope, value })
-  const paths = prices.flatMap((q) => (q.data ? [q.data] : []))
-  const comparison = comparePrices(
-    paths.map((p) => ({ ...p, prices: p.prices.map((v) => ({ ...v, date: daily ? v.date : v.at })) })),
-    selected,
-    base,
+  const comparison = useMemo(
+    () =>
+      comparePrices(
+        paths.map((p) => ({ ...p, prices: p.prices.map((v) => ({ ...v, date: daily ? v.date : v.at })) })),
+        paths.map((p) => p.symbol),
+        base,
+      ),
+    [paths, daily, base],
   )
   const saved = useRef<{ range: ChartTimeRange | null; date: string | null; period: string } | null>(null)
   const [jumpAt, setJumpAt] = useState<string>()
+  const [quoteAt, setQuoteAt] = useState<string>()
+  const windowAt = quoteAt ?? jumpAt
   function enter(symbol: string, date?: string) {
     if (closeOnly || !symbols.includes(symbol)) return
     if (compare) saved.current = { range: visibleTimeRange, date: locked ? hoveredDate : null, period }
+    if (!single)
+      setOpened((prev) => [
+        ...new Set([...(prev.length ? prev : selected.filter((s) => !hidden.includes(s))), symbol]),
+      ])
     setFocus(symbol)
     setHighlight(symbol)
+    setQuoteAt(undefined)
     setJumpAt(date)
     if (date) lockDate(date)
   }
+  function closeCandle(symbol: string) {
+    if (opened.length <= 1) return
+    const next = opened.filter((s) => s !== symbol)
+    if (instrument === symbol) enter(next[Math.min(opened.indexOf(symbol), next.length - 1)])
+    setOpened(next)
+  }
   function back() {
     setFocus(null)
+    setQuoteAt(undefined)
     setJumpAt(undefined)
     if (saved.current) {
       setInterval(saved.current.period)
@@ -218,12 +411,14 @@ export function StrategyReview({
     handled.current = focusRequest
     enter(shortSymbol(focusRequest.symbol, symbols), focusRequest.date)
   })
-  const pageKey = [source?.key, instrument, interval, start, end, jumpAt].join(':')
+  const pageKey = [source?.key, instrument, interval, start, end, windowAt].join(':')
   const candles = useInfiniteQuery({
     queryKey: ['review-candles', pageKey],
     enabled: !!source && !!instrument && capabilities.available,
     initialPageParam: {
-      end: jumpAt ? new Date(Date.parse(jumpAt) + 86400000).toISOString() : end,
+      end: windowAt
+        ? new Date(Math.min(Date.parse(windowAt) + 86400000, end ? Date.parse(end) : Infinity)).toISOString()
+        : end,
       direction: 'backward',
     } as Omit<CandleRequest, 'interval'>,
     queryFn: async ({ pageParam, signal }) => {
@@ -526,14 +721,24 @@ export function StrategyReview({
       </div>
     </div>
   )
+  const commonCurrency =
+    paths.length && paths.every((p) => p.currency === paths[0].currency) ? paths[0].currency : null
+  const lineColors = new Map(selected.map((s, i) => [s, colors[i % colors.length]]))
   const marketLines = comparison.lines
     .filter((l) => !hidden.includes(l.symbol))
     .map((l) => ({
       id: l.symbol,
       name: l.symbol,
+      sparse: true,
       color:
-        colors[symbols.indexOf(l.symbol) % colors.length] + (highlight && highlight !== l.symbol ? '70' : ''),
-      data: l.data,
+        lineColors.get(l.symbol)! +
+        (highlight && selected.includes(highlight) && !hidden.includes(highlight) && highlight !== l.symbol
+          ? '70'
+          : ''),
+      data: l.data.map(({ date, value }) => ({ date, value })),
+      markers: showTrades
+        ? l.data.flatMap((q) => (q.value == null ? [] : tradeMarkers(q.date, q.buy_count, q.sell_count)))
+        : undefined,
     }))
   const previousDay = activeDays.filter((d) => day && d.session_date < day).at(-1)
   const nextDay = activeDays.find((d) => day && d.session_date > day)
@@ -566,7 +771,28 @@ export function StrategyReview({
       <span className="font-mono font-medium">{v}</span>
     </div>
   )
-  const periodPicker = (
+  const periodPicker = !single ? (
+    <Select
+      value={interval}
+      onValueChange={(value) => {
+        if (value) {
+          setInterval(value)
+          setBase(undefined)
+        }
+      }}
+    >
+      <SelectTrigger size="sm" className="shrink-0 text-xs" aria-label="行情周期">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false}>
+        {capabilities.intervals?.map((v) => (
+          <SelectItem key={v} value={v}>
+            {v}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  ) : (
     <div className="flex min-w-0 items-center overflow-x-auto">
       {[...new Set([...PERIODS, ...(capabilities.intervals ?? [])])].map((v) => (
         <ChartChoice
@@ -594,75 +820,86 @@ export function StrategyReview({
       ? '总回报复权'
       : capabilities.price_adjustment === 'none'
         ? '原价'
-        : capabilities.price_adjustment
+        : capabilities.price_adjustment === 'split'
+          ? '拆股复权'
+          : capabilities.price_adjustment
   const layers = useReviewLayers(source, instrument, interval, bars, active, zone)
   const marketControls = (
     <>
       {!single && (
-        <ChartChoice selected={compare} onClick={back}>
-          走势对比
-        </ChartChoice>
+        <MarketMode
+          compare={compare}
+          disabled={closeOnly || !symbols.length}
+          change={(toCompare) => {
+            if (toCompare === compare) return
+            if (toCompare) back()
+            else enter(highlight ?? opened[0] ?? selected.find((s) => !hidden.includes(s)) ?? symbols[0])
+          }}
+        />
       )}
       {compare ? (
         <>
-          <ChartChoice
-            disabled={closeOnly || !selected.length}
-            onClick={() => enter(highlight ?? selected[0])}
-          >
-            K 线
-          </ChartChoice>
-          <details className="review-picker">
-            <summary>
-              标的 {selected.length}/{symbols.length}
-            </summary>
-            <div>
-              <input
-                className="w-full border px-2 py-1"
+          <Popover>
+            <PopoverTrigger
+              render={<Button variant="ghost" size="sm" className="h-6 shrink-0 gap-1 px-1.5 text-xs" />}
+            >
+              标的 {selected.length}/{symbols.length} <ChevronDown className="size-3" />
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-72 text-xs" aria-label="选择走势标的">
+              <Input
+                className="h-8"
                 aria-label="搜索标的"
                 placeholder="搜索标的"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
-              {(['average', 'latest'] as const).map((v) => (
+              <div className="flex flex-wrap gap-1">
+                {(['average', 'latest'] as const).map((v) => (
+                  <ChartChoice
+                    key={v}
+                    selected={!picked && v === basis}
+                    onClick={() => {
+                      setPicked(null)
+                      setHidden([])
+                      setBasis(v)
+                      setBase(undefined)
+                    }}
+                  >
+                    {v === 'latest' ? '最新实仓' : '平均绝对权重'}
+                  </ChartChoice>
+                ))}
                 <ChartChoice
-                  key={v}
-                  selected={!picked && v === basis}
+                  selected={!picked && basis === 'turnover'}
+                  disabled={!positions.data?.turnover?.length}
+                  title={
+                    positions.data?.turnover?.length ? '同币种已核对成交额' : '缺少可核对的同币种完整成交额'
+                  }
                   onClick={() => {
                     setPicked(null)
                     setHidden([])
-                    setBasis(v)
+                    setBasis('turnover')
                     setBase(undefined)
                   }}
                 >
-                  {v === 'latest' ? '最新实仓' : '平均绝对权重'}
+                  成交额
                 </ChartChoice>
-              ))}
-              <ChartChoice
-                selected={!picked && basis === 'turnover'}
-                disabled={!positions.data?.turnover?.length}
-                title={
-                  positions.data?.turnover?.length ? '同币种已核对成交额' : '缺少可核对的同币种完整成交额'
-                }
-                onClick={() => {
-                  setPicked(null)
-                  setHidden([])
-                  setBasis('turnover')
-                  setBase(undefined)
-                }}
-              >
-                成交额
-              </ChartChoice>
-              {symbols
-                .filter((s) => s.toLowerCase().includes(search.toLowerCase()))
-                .map((s) => (
-                  <label className="flex gap-2 py-1" key={s}>
-                    <input type="checkbox" checked={selected.includes(s)} onChange={() => togglePick(s)} />
-                    {s}
-                  </label>
-                ))}
-            </div>
-          </details>
-          <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
+              </div>
+              <div className="max-h-56 overflow-y-auto">
+                {symbols
+                  .filter((s) => s.toLowerCase().includes(search.toLowerCase()))
+                  .map((s) => (
+                    <label
+                      className="flex cursor-pointer items-center gap-2 rounded px-1 py-1.5 hover:bg-muted"
+                      key={s}
+                    >
+                      <Checkbox checked={selected.includes(s)} onCheckedChange={() => togglePick(s)} />
+                      {s}
+                    </label>
+                  ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+          <div className="flex min-w-28 flex-1 items-center overflow-x-auto [scrollbar-width:none]">
             {comparison.lines.map((l) => (
               <ChartChoice
                 key={l.symbol}
@@ -673,41 +910,59 @@ export function StrategyReview({
                   )
                 }
               >
-                <i
-                  className="size-2 rounded-full"
-                  style={{ background: colors[symbols.indexOf(l.symbol) % colors.length] }}
-                />
-                {l.symbol} · {l.currency}
+                <i className="size-2 rounded-full" style={{ background: lineColors.get(l.symbol)! }} />
+                {l.symbol}
+                {!commonCurrency && ' · ' + l.currency}
                 {l.own && ' 自 ' + reviewTime(l.base, zone) + ' 起归零'}
               </ChartChoice>
             ))}
           </div>
+          {commonCurrency && <span className="text-muted-foreground">{commonCurrency}</span>}
           {comparison.lines.some((l) => l.own) && (
             <ChartChoice disabled={!comparison.shared} onClick={() => setBase(comparison.shared)}>
               对齐共同起点
             </ChartChoice>
           )}
+          <ChartChoice selected={showTrades} onClick={() => setShowTrades(!showTrades)}>
+            买卖标记
+          </ChartChoice>
           {periodPicker}
         </>
       ) : (
         <>
-          <span className="shrink-0">
-            {instrument} · K 线 {capabilities.price_currency}
-          </span>
+          {single ? (
+            <span className="shrink-0">
+              {instrument} · K 线 {capabilities.price_currency}
+            </span>
+          ) : (
+            <CandlePicker
+              symbols={symbols}
+              opened={opened}
+              active={instrument!}
+              select={(s) => enter(s)}
+              close={closeCandle}
+            />
+          )}
           {layers.control}
           {periodPicker}
-          <div className="flex min-w-0 overflow-x-auto">
+          <div className="flex shrink-0">
             <ChartChoice
+              aria-label="上一笔"
+              title="上一笔"
+              className={single ? undefined : 'size-6 p-0'}
               disabled={jumping || (!prior && !candles.hasNextPage)}
               onClick={() => void jumpTrade('previous')}
             >
-              上一笔
+              {single ? '上一笔' : <ChevronLeft className="size-4" />}
             </ChartChoice>
             <ChartChoice
+              aria-label="下一笔"
+              title="下一笔"
+              className={single ? undefined : 'size-6 p-0'}
               disabled={jumping || (!next && !candles.hasPreviousPage)}
               onClick={() => void jumpTrade('next')}
             >
-              下一笔
+              {single ? '下一笔' : <ChevronRight className="size-4" />}
             </ChartChoice>
             <ChartChoice selected={showMarkers} onClick={toggleMarkers}>
               交易标记
@@ -751,18 +1006,39 @@ export function StrategyReview({
             </span>
             <span className={marketChangeClass(p?.value)}>{l.reason ?? formatPercent(p?.value)}</span>
             <span>{formatNumber(p?.close)}</span>
+            {showTrades &&
+              p &&
+              tradeMarkers(p.date, p.buy_count, p.sell_count).map((m) => (
+                <span key={m.date} className="col-span-3 text-left font-medium">
+                  {p.buy_count ? (
+                    <span className="mr-2 text-blue-600 dark:text-blue-400">买入 {p.buy_count} 笔</span>
+                  ) : null}
+                  {p.sell_count ? (
+                    <span className="text-amber-700 dark:text-amber-400">卖出 {p.sell_count} 笔</span>
+                  ) : null}
+                </span>
+              ))}
           </button>
         )
       })}
       {new Set(paths.map((p) => p.currency)).size > 1 && <div>各自计价币涨跌，不含汇兑</div>}
-      {prices.map(
-        (q, i) =>
-          q.error && (
+      {errors.map(
+        (message, i) =>
+          message && (
             <div key={selected[i]}>
-              {selected[i]} · {q.error.message}
+              {selected[i]} · {message}
             </div>
           ),
       )}
+      {showTrades &&
+        paths.map(
+          (p) =>
+            p.trade_reason && (
+              <div key={p.symbol} role="status">
+                {p.symbol} · {p.trade_reason}
+              </div>
+            ),
+        )}
       {eventDay && (
         <ChartChoice onClick={() => openDetails(day)}>
           成交 {eventDay.fill_count ?? '—'} · 决策 {eventDay.decision_count ?? '—'} · 当日流水
@@ -806,7 +1082,9 @@ export function StrategyReview({
         <details>
           <summary>时间与技术口径</summary>
           {active.open_at} 至 {active.close_at} · 成交量 {quantity(active.volume)} · {label} ·{' '}
-          {capabilities.feed_id}@{capabilities.feed_revision}
+          {capabilities.feed_id
+            ? capabilities.feed_id + '@' + capabilities.feed_revision
+            : capabilities.source_id}
         </details>
       )}
       {candles.data?.pages.some((p) => p.incomplete_buckets > 0) && <div>行情缺口保留为空白</div>}
@@ -869,16 +1147,16 @@ export function StrategyReview({
                 {...shared}
                 series={marketLines}
                 onSeriesSelect={(s, d) => {
+                  // 走势点代表收盘时刻。读取覆盖该时刻的页面，保留原时刻，避免跳到下一根开盘。
                   enter(s)
+                  setQuoteAt(d)
                   lockDate(d)
                 }}
                 percentage
                 showVisibleEndLabel
               />
             ) : (
-              <EmptyState>
-                {prices.some((p) => p.isPending) ? '读取收盘价…' : '请选择可用的交易标的'}
-              </EmptyState>
+              <EmptyState>{pending ? '读取收盘价…' : '请选择可用的交易标的'}</EmptyState>
             )
           ) : candles.error ? (
             <QueryError error={candles.error} />
@@ -902,7 +1180,12 @@ export function StrategyReview({
             <EmptyState>{candles.isPending ? '读取同源行情…' : '该窗口没有完整 K 线'}</EmptyState>
           ),
           <>
-            <span>{compare ? '市场对比' : locked ? '锁定 K 线' : 'K 线快照'}</span>
+            <span>
+              {compare
+                ? '市场对比'
+                : (locked ? '锁定 K 线' : 'K 线快照') +
+                  (!single && capabilities.price_currency ? ' · ' + capabilities.price_currency : '')}
+            </span>
             {stamp(selectedDate)}
             {source && <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>}
           </>,
@@ -949,10 +1232,14 @@ export function StrategyReview({
                     日内
                   </ChartChoice>
                   {!capabilities.has_intraday_equity && (
-                    <details className="review-picker">
-                      <summary aria-label="日内权益说明">?</summary>
-                      <div>{capabilities.intraday_equity_reason ?? '没有已核验的日内路径'}</div>
-                    </details>
+                    <Popover>
+                      <PopoverTrigger aria-label="日内权益说明" render={<ChartChoice />}>
+                        ?
+                      </PopoverTrigger>
+                      <PopoverContent className="w-56 text-xs">
+                        {capabilities.intraday_equity_reason ?? '没有已核验的日内路径'}
+                      </PopoverContent>
+                    </Popover>
                   )}
                 </>
               )}

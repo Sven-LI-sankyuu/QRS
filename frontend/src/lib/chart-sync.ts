@@ -15,7 +15,7 @@ export type ChartTimeRange = IRange<Time> & {
   timelineKey?: string
 }
 
-/** 鼠标与触屏共用同一交互；纵向滚轮留给页面，坐标轴拖拽保持刻度不变。 */
+/** 鼠标与触屏共用同一交互；纵向滚轮留给页面，拖动坐标轴缩放对应刻度。 */
 export const UNIFIED_CHART_INTERACTION = {
   handleScroll: {
     mouseWheel: false,
@@ -26,7 +26,7 @@ export const UNIFIED_CHART_INTERACTION = {
   handleScale: {
     mouseWheel: false,
     pinch: true,
-    axisPressedMouseMove: { time: false, price: false },
+    axisPressedMouseMove: { time: true, price: true },
     axisDoubleClickReset: { time: true, price: true },
   },
   kineticScroll: { touch: false, mouse: false },
@@ -90,6 +90,22 @@ export function formatChartTime(time: Time | undefined): string | null {
   if (typeof time === 'string') return time
   if (typeof time === 'number') return new Date(time * 1000).toISOString()
   return `${time.year}-${String(time.month).padStart(2, '0')}-${String(time.day).padStart(2, '0')}`
+}
+
+/** 联动图共用同一交易时区。每次切换时区或周期时创建格式器，避免逐个刻度重复初始化。 */
+export function intradayTicks(timeZone?: string) {
+  if (!timeZone) return undefined
+  const day = new Intl.DateTimeFormat('zh-CN', { timeZone, month: '2-digit', day: '2-digit' })
+  const clock = new Intl.DateTimeFormat('zh-CN', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  return (value: Time, type: number) =>
+    typeof value === 'number'
+      ? (type >= 3 ? clock : day).format(value * 1000)
+      : (formatChartTime(value) ?? '')
 }
 
 /** 所有金融图表共用十字线日期格式；日内时刻使用已声明时区，未声明时按 UTC。 */

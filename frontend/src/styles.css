@@ -242,8 +242,7 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
-.review-side summary,
-.review-picker summary {
+.review-side summary {
   font-size: 11px;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -251,23 +250,26 @@
 .review-side details {
   overflow-wrap: anywhere;
 }
-.review-picker > div {
-  position: absolute;
-  z-index: 35;
-  max-height: 240px;
-  overflow: auto;
-  width: 220px;
-  background: var(--background);
-  padding: 10px;
-  border: 1px solid var(--border);
+.cockpit-pane-header:has(.review-mode) {
+  flex-wrap: wrap;
+  column-gap: 0.25rem;
+}
+.review-mode[data-slot='tabs-list'] {
+  width: 6rem;
+  height: 1.625rem;
+  padding: 2px;
+}
+.review-mode [data-slot='tabs-trigger'] {
+  font-size: 12px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 @media (max-width: 1279px) {
   .review-account {
     height: 300px;
     flex: none;
-  }
-  .review-picker > div {
-    left: 8%;
   }
 }
 
@@ -313,7 +315,25 @@
     transform: translateY(-50%);
     cursor: row-resize;
   }
-  .review-separator:is(:hover, :active, :focus-visible) {
-    background: color-mix(in srgb, var(--primary) 15%, transparent);
+  .review-separator::before,
+  .review-separator::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--color-slate-500) 46%, var(--background));
+    transition: background 130ms;
+  }
+  .review-separator[aria-orientation='horizontal']::before { height: 2px; }
+  .review-separator[aria-orientation='vertical']::before { width: 2px; }
+  .review-separator[aria-orientation='horizontal']::after { height: 4px; width: 32px; }
+  .review-separator[aria-orientation='vertical']::after { width: 4px; height: 32px; }
+  .review-separator::after,
+  .review-separator:is(:hover, :active, :focus-visible)::before {
+    background: color-mix(in srgb, var(--color-slate-500) 82%, var(--background));
+  }
+  .review-separator:is(:hover, :active, :focus-visible)::after {
+    background: var(--color-slate-400);
   }
 }

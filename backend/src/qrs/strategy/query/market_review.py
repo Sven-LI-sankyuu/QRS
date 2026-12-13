@@ -7,7 +7,7 @@ import pandas as pd
 
 from qrs.strategy.query.activity import activity_response
 from qrs.strategy.query.activity_models import ActivityPoint
-from qrs.strategy.query.review_models import ReviewEquity, ReviewEquityPoint
+from qrs.strategy.query.review_models import CandleBar, ReviewEquity, ReviewEquityPoint
 
 
 def has_intraday_observations(times, calendar, timezone):
@@ -42,17 +42,17 @@ def select_instrument(source, instrument):
     return {**source, "instrument_id": instrument}
 
 
-def candle_activity(
-    read_activity, bars, source_id, revision, instrument=None, symbols=()
-):
-    """只给真实 K 线区间内的已验证事件归组，原始时刻和关联决策保留。"""
-    if not bars:
-        return None
-    first, last = bars[0].session_date, bars[-1].session_date
+def _window_rows(read_activity, first, last, instrument, symbols, *, fills_only=False):
+    """先按交易日取完整分页，再按冻结标的身份筛选。"""
     rows, cursor = [], 0
     while True:
         result = read_activity(
-            start=first, end=last, detail=True, cursor=cursor, limit=500
+            start=first,
+            end=last,
+            detail=True,
+            fills_only=fills_only,
+            cursor=cursor,
+            limit=500,
         )
         rows.extend(
             item.model_dump()
@@ -65,6 +65,11 @@ def candle_activity(
         if result.next_cursor is None:
             break
         cursor = result.next_cursor
+    return rows, result.evidence
+
+
+def _bar_groups(bars, rows):
+    """走势图和 K 线共用半开区间、会话收盘与柱级精度规则。"""
     opens = [pd.Timestamp(bar.open_at).timestamp() for bar in bars]
     grouped = {}
     for row in rows:
@@ -93,7 +98,20 @@ def candle_activity(
         )
         if moment < end or final_close:
             grouped.setdefault(index, []).append(row)
-    evidence = {key: value.model_dump() for key, value in result.evidence.items()}
+    return grouped
+
+
+def candle_activity(
+    read_activity, bars, source_id, revision, instrument=None, symbols=()
+):
+    """只给真实 K 线区间内的已验证事件归组，原始时刻和关联决策保留。"""
+    if not bars:
+        return None
+    rows, evidence = _window_rows(
+        read_activity, bars[0].session_date, bars[-1].session_date, instrument, symbols
+    )
+    grouped = _bar_groups(bars, rows)
+    evidence = {key: value.model_dump() for key, value in evidence.items()}
     response = activity_response(
         source_id,
         revision,
@@ -267,7 +285,59 @@ def observed_equity(
     )
 
 
-def review_prices(settings, source, instrument_id, interval, start=None, end=None):
+def _price_trades(path, source, read_activity, bars=None, quotes=None):
+    """只给有价格的时点附带策略实际成交笔数，日终原价按已核对交易日匹配。"""
+    if not read_activity or not path["prices"]:
+        return path
+    if quotes is None:
+        quotes = [p for p in path["prices"] if p["close"] is not None]
+    if not quotes:
+        return path
+    first = bars[0].session_date if bars else quotes[0]["date"]
+    last = bars[-1].session_date if bars else quotes[-1]["date"]
+    try:
+        rows, evidence = _window_rows(
+            read_activity,
+            first,
+            last,
+            source["instrument_id"],
+            source["symbols"],
+            fills_only=True,
+        )
+    except (ValueError, OSError) as error:
+        return {**path, "trade_reason": str(error)}
+    fills = evidence.get("fills")
+    if fills and fills.state != "complete":
+        path["trade_reason"] = fills.reason or "成交记录覆盖范围不完整"
+    trades = [
+        r
+        for r in rows
+        if r["kind"] == "fill" and r["scope"] == "strategy" and r["side"]
+    ]
+    if bars:
+        groups = _bar_groups(bars, trades)
+    else:
+        index = {q["date"]: i for i, q in enumerate(quotes)}
+        groups = {}
+        for row in trades:
+            if row["session_date"] in index:
+                groups.setdefault(index[row["session_date"]], []).append(row)
+    for i, items in groups.items():
+        for side in ("buy", "sell"):
+            quotes[i][side + "_count"] = sum(item["side"] == side for item in items)
+    return path
+
+
+def review_prices(
+    settings,
+    source,
+    instrument_id,
+    interval,
+    start=None,
+    end=None,
+    *,
+    read_activity=None,
+):
     """只对明确选择的标的读取同一版本价格，按原生会话分页，空桶保留断点。"""
     from qrs.data.query.candles import feed_candles, interval_seconds
 
@@ -279,8 +349,11 @@ def review_prices(settings, source, instrument_id, interval, start=None, end=Non
     if "read_closes" in source:
         if interval != "1d":
             raise ValueError("本次运行只有日终收盘价")
-        return source["read_closes"](instrument_id, start, end)
+        return _price_trades(
+            source["read_closes"](instrument_id, start, end), source, read_activity
+        )
     values = {}
+    bars, quotes = [], []
     while True:
         page = feed_candles(
             settings,
@@ -299,6 +372,10 @@ def review_prices(settings, source, instrument_id, interval, start=None, end=Non
             if key in values:
                 raise ValueError("同一时刻有多条收盘价，无法对齐")
             values[key] = dict(date=key, at=at, close=b["close"])
+            if read_activity:
+                # 行情可知时间可能晚于后续柱。按开盘顺序关联成交，再按可知时间展示。
+                bars.append(CandleBar.model_validate(b))
+                quotes.append(values[key])
         for gap in page["gaps"]:
             at = pd.Timestamp(gap)
             key = (
@@ -312,8 +389,9 @@ def review_prices(settings, source, instrument_id, interval, start=None, end=Non
         if not page["has_more_after"]:
             break
         start = page["bars"][-1]["close_at"] if page["bars"] else page["window_end"]
-    return dict(
+    path = dict(
         symbol=instrument_id,
         currency=source["price_currency"] or "计价币未知",
         prices=sorted(values.values(), key=lambda p: p["at"]),
     )
+    return _price_trades(path, source, read_activity, bars, quotes)

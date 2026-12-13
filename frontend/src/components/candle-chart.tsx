@@ -21,6 +21,7 @@ import {
   chartTapGuard,
   formatChartTime,
   formatChartAxisTime,
+  intradayTicks,
   UNIFIED_CHART_INTERACTION,
   useChartSync,
   type ChartTimeRange,
@@ -96,7 +97,7 @@ export function CandleChart({
         scaleMargins: { top: 0.18, bottom: 0.18 },
       },
       leftPriceScale: { visible: true, minimumWidth: 58, borderVisible: false },
-      timeScale: { borderVisible: false, minBarSpacing: 0.01 },
+      timeScale: { borderVisible: false, minBarSpacing: 0.001 },
     })
     chartRef.current = chart
     candles.current = chart.addSeries(CandlestickSeries, { priceLineVisible: false })
@@ -136,17 +137,7 @@ export function CandleChart({
       timeScale: {
         timeVisible: !daily,
         secondsVisible: false,
-        tickMarkFormatter: !daily
-          ? (value: Time, type: number) =>
-              typeof value === 'number'
-                ? new Intl.DateTimeFormat('zh-CN', {
-                    timeZone: timezone,
-                    ...(type >= 3
-                      ? { hour: '2-digit', minute: '2-digit', hour12: false }
-                      : { month: '2-digit', day: '2-digit' }),
-                  }).format(new Date(Number(value) * 1000))
-                : (formatChartTime(value) ?? '')
-          : undefined,
+        tickMarkFormatter: !daily ? intradayTicks(timezone) : undefined,
       },
       localization: {
         locale: 'zh-CN',

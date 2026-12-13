@@ -1,8 +1,14 @@
 /** 首图只比较收盘价。默认共同起点由初始集合确定，临时加入的证券保留自己的起点。 */
 import { toEpochSec } from './chart-window'
 
-export type Quote = { date: string; close: number | null; at: string }
-export type PricePath = { symbol: string; currency: string; prices: Quote[] }
+export type Quote = {
+  date: string
+  close: number | null
+  at: string
+  buy_count?: number
+  sell_count?: number
+}
+export type PricePath = { symbol: string; currency: string; prices: Quote[]; trade_reason?: string }
 export function comparePrices(paths: PricePath[], anchorSymbols: string[], fixedBase?: string) {
   const sets = paths.map(
     (p) => new Set(p.prices.filter((v) => v.close != null).map((v) => toEpochSec(v.date))),

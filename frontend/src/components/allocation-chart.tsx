@@ -18,6 +18,7 @@ import { ChartContextMenu } from '@/components/chart-context-menu'
 import {
   formatChartTime,
   formatChartAxisTime,
+  intradayTicks,
   chartTapGuard,
   UNIFIED_CHART_INTERACTION,
   SYNC_LEFT_PRICE_SCALE_WIDTH,
@@ -87,6 +88,7 @@ type AllocationInput = (
   highlight?: string | null
   extraDetails?: ReactNode
   window?: ChartWindow | null
+  timezone?: string
   resolution?: TimeResolution
 }
 
@@ -173,6 +175,7 @@ export function AllocationChart({
   highlight,
   extraDetails,
   window = null,
+  timezone,
   resolution: declaredResolution,
 }: AllocationInput) {
   const chartHeight = height ?? (embedded ? 180 : 520)
@@ -334,8 +337,12 @@ export function AllocationChart({
         borderColor: dark ? '#3f3f46' : '#e4e4e7',
         scaleMargins: { top: 0.12, bottom: 0.06 },
       },
-      timeScale: { timeVisible: resolution !== 'day', secondsVisible: resolution === 'second' },
-      localization: { locale: 'zh-CN', timeFormatter: formatChartAxisTime },
+      timeScale: {
+        timeVisible: resolution !== 'day',
+        secondsVisible: resolution === 'second',
+        tickMarkFormatter: resolution !== 'day' ? intradayTicks(timezone) : undefined,
+      },
+      localization: { locale: 'zh-CN', timeFormatter: (value: Time) => formatChartAxisTime(value, timezone) },
     })
     const bandColors = prepared.symbols.map((_, index) => ({
       line: colors[index % colors.length],
@@ -578,6 +585,7 @@ export function AllocationChart({
     fillHeight,
     connectSync,
     resolution,
+    timezone,
     window,
     syncTimeline,
     syncLeftPriceScaleWidth,
