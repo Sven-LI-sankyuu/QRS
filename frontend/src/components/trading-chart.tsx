@@ -360,6 +360,12 @@ export function TradingChart({
           }
         })
       }
+      // 每次平移只二分查找当前可见末值，不为每个分段重新解析整条曲线的时间。
+      const priced = showVisibleEndLabel
+        ? item.data.flatMap((point) =>
+            point.value == null ? [] : [{ ...point, at: toEpochSec(point.date) }],
+          )
+        : []
       const lastPricedChunk = chunks.reduce(
         (last, data, chunkIdx) => (data.some((point) => 'value' in point) ? chunkIdx : last),
         -1,
@@ -461,27 +467,28 @@ export function TradingChart({
         entry.signature = signature
         entry.color = item.color
         plottedRef.current.set(key, entry)
+        const validTimes = new Set(
+          data.filter((point) => 'value' in point).map((point) => String(point.time)),
+        )
         if (showVisibleEndLabel && item.lastValueVisible !== false && data.some((p) => 'value' in p)) {
           let endLine: IPriceLine | undefined
           const updateEnd = () => {
             const range = chart.timeScale().getVisibleRange()
             const until = range ? formatChartTime(range.to) : null
             const since = range ? formatChartTime(range.from) : null
-            const last = item.data
-              .filter(
-                (point) =>
-                  point.value != null &&
-                  (!until || toEpochSec(point.date) <= toEpochSec(until)) &&
-                  (!since || toEpochSec(point.date) >= toEpochSec(since)),
-              )
-              .at(-1)
+            const end = until ? toEpochSec(until) : Infinity
+            let left = 0
+            let right = priced.length
+            while (left < right) {
+              const mid = Math.floor((left + right) / 2)
+              if (priced[mid].at <= end) left = mid + 1
+              else right = mid
+            }
+            const last = priced[left - 1]
             const inChunk =
               last &&
-              data.some(
-                (point) =>
-                  'value' in point &&
-                  String(point.time) === String(chartTime(last.date, effectiveResolution)),
-              )
+              (!since || last.at >= toEpochSec(since)) &&
+              validTimes.has(String(chartTime(last.date, effectiveResolution)))
             if (!last || !inChunk) {
               if (endLine) {
                 plotted.removePriceLine(endLine)
@@ -506,9 +513,6 @@ export function TradingChart({
             if (endLine) plotted.removePriceLine(endLine)
           })
         }
-        const validTimes = new Set(
-          data.filter((point) => 'value' in point).map((point) => String(point.time)),
-        )
         const anchors = (item.markers ?? (index === 0 ? markers : EMPTY_MARKERS))
           .filter((marker) => validTimes.has(String(chartTime(marker.date, effectiveResolution))))
           .sort((left, right) => toEpochSec(left.date) - toEpochSec(right.date))
