@@ -1,6 +1,6 @@
 """保存数据流水线定义、单次执行与独立调度心跳，工件与原始失败证据保持只读。
 
-写入使用 SQLite 事务与预写日志；新成功只归档同数据集更早的失败索引，
+写入使用 SQLite 事务与预写日志；成功只归档同源同范围的失败索引，
 不修改历史行情、冻结请求或已有审计文件。只读查询不初始化数据库。
 """
 
@@ -200,8 +200,39 @@ class DataOpsStore:
                 ),
             )
 
+    def unresolved(self, pipeline_id=None, source_id=None):
+        """独立于最近运行列表，逐目标日读取同一来源未解除的维护失败。"""
+        if not self.path.is_file():
+            return []
+        with self.connect(readonly=True) as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    """
+                SELECT * FROM (
+                    SELECT pipeline_id,source_id,dataset_key,target_date,
+                        run_id,error_code,error_summary,
+                        finished_at, next_retry_at,
+                        COUNT(*) OVER scope attempts,
+                        MIN(started_at) OVER scope first_at,
+                        ROW_NUMBER() OVER (scope ORDER BY started_at DESC,run_id DESC) n
+                    FROM data_runs WHERE pipeline_id IS NOT NULL AND state='failed'
+                        AND (? IS NULL OR pipeline_id=?) AND (? IS NULL OR source_id=?)
+                    WINDOW scope AS (PARTITION BY pipeline_id,source_id,
+                        dataset_key,target_date)
+                ) WHERE n=1 ORDER BY target_date
+            """,
+                    (pipeline_id, pipeline_id, source_id, source_id),
+                )
+            ]
+
     def record_run_success(
-        self, run_id: str, revision: str, *, finished_at: str | None = None
+        self,
+        run_id: str,
+        revision: str,
+        *,
+        finished_at: str | None = None,
+        covered_dates: set[str] | None = None,
     ) -> None:
         """同一事务提交成功并归档同数据集更早失败，保留其原始错误与取证。"""
         with self.connect() as connection:
@@ -223,22 +254,46 @@ class DataOpsStore:
             """,
                 (revision, finished_at or timestamp(), run_id),
             )
-            connection.execute(
-                """
-                UPDATE data_runs SET state='superseded',next_retry_at=NULL
-                WHERE dataset_key=? AND started_at<=? AND state='failed'
-                    AND run_id<>?
-                    AND (target_date IS NULL OR
-                        (? IS NOT NULL AND target_date<=?))
-            """,
-                (
-                    current["dataset_key"],
-                    current["started_at"],
-                    run_id,
-                    current["target_date"],
-                    current["target_date"],
-                ),
-            )
+            if current["pipeline_id"] is not None:
+                dates = (
+                    covered_dates
+                    if covered_dates is not None
+                    else {current["target_date"]}
+                )
+                connection.executemany(
+                    """
+                    UPDATE data_runs SET state='superseded',next_retry_at=NULL
+                    WHERE dataset_key=? AND started_at<=? AND state='failed'
+                    AND pipeline_id=? AND source_id=? AND target_date=?
+                """,
+                    [
+                        (
+                            current["dataset_key"],
+                            current["started_at"],
+                            current["pipeline_id"],
+                            current["source_id"],
+                            day,
+                        )
+                        for day in dates
+                    ],
+                )
+            else:
+                scope = json.loads(current["metadata_json"]).get("scope")
+                if scope:
+                    connection.execute(
+                        """
+                        UPDATE data_runs SET state='superseded',next_retry_at=NULL
+                        WHERE dataset_key=? AND started_at<=? AND state='failed'
+                        AND pipeline_id IS NULL AND source_id=? AND
+                        json_extract(metadata_json,'$.scope')=json(?)
+                    """,
+                        (
+                            current["dataset_key"],
+                            current["started_at"],
+                            current["source_id"],
+                            json.dumps(scope),
+                        ),
+                    )
 
     def record_run_failure(
         self,

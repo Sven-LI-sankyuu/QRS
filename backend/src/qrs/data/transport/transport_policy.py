@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -20,6 +22,19 @@ from qrs.config import Settings
 from qrs.io import read_json, read_yaml, write_json
 
 from .provider_transport import exclusive_lock
+
+_evidence = ContextVar("transport_evidence", default=None)
+_budget = ContextVar("request_budget", default=None)
+
+
+@contextmanager
+def record_requests(path):
+    """每次实际调用只写来源、阶段、次数、状态和耗时，不记录 URL 或请求头。"""
+    token = _evidence.set(path)
+    try:
+        yield
+    finally:
+        _evidence.reset(token)
 
 
 class ProviderTransportPolicy(BaseModel):
@@ -164,12 +179,22 @@ class ProviderSession(requests.Session):
             url = proxy.proxy_url.get_secret_value()
             self.proxies = {"http": url, "https": url}
 
-    def request(self, method, url, **kwargs):
+    def request(self, method, url, *, max_attempts=None, **kwargs):
         """未显式传参时应用分离的连接与读取超时。"""
         kwargs.setdefault(
             "timeout", (self.policy.connect_timeout_s, self.policy.read_timeout_s)
         )
-        return super().request(method, url, **kwargs)
+        if max_attempts is None or method.upper() not in {"GET", "HEAD"}:
+            return super().request(method, url, **kwargs)
+        if max_attempts < 1:
+            raise ValueError("请求预算必须为正数")
+        token = _budget.set(
+            dict(remaining=min(self.policy.max_attempts, max_attempts), attempts=0)
+        )
+        try:
+            return super().request(method, url, **kwargs)
+        finally:
+            _budget.reset(token)
 
     def _take_token(self):
         """容量为一的共享令牌桶，跨进程禁止突发突破供应商额度。"""
@@ -195,23 +220,65 @@ class ProviderSession(requests.Session):
         kwargs.setdefault(
             "timeout", (self.policy.connect_timeout_s, self.policy.read_timeout_s)
         )
-        attempts = self.policy.max_attempts if request.method in {"GET", "HEAD"} else 1
-        for attempt in range(attempts):
+        budget = _budget.get()
+        if budget is not None:
+            return self._send(request, kwargs, budget)
+        limit = self.policy.max_attempts if request.method in {"GET", "HEAD"} else 1
+        budget = {"remaining": limit, "attempts": 0}
+        token = _budget.set(budget)
+        try:
+            return self._send(request, kwargs, budget)
+        finally:
+            _budget.reset(token)
+
+    def _send(self, request, kwargs, budget):
+        """重定向共用本次请求预算，每次实际调用均重新限速。"""
+        import json
+
+        while budget["remaining"]:
             self._take_token()
+            budget["remaining"] -= 1
+            budget["attempts"] += 1
+            attempt = budget["attempts"]
+            start = time.monotonic()
+            status = None
+            stage = "request"
+            delay = 0
             try:
                 response = super().send(request, **kwargs)
-            except (requests.ConnectionError, requests.Timeout):
-                if attempt + 1 == attempts:
-                    raise
-            else:
-                if (
-                    response.status_code not in {429, 500, 502, 503, 504}
-                    or attempt + 1 == attempts
-                ):
+                status = response.status_code
+                stage = "response"
+                if status not in {429, 500, 502, 503, 504} or not budget["remaining"]:
                     return response
+                retry = response.headers.get("Retry-After", "")
+                if retry.isdecimal():
+                    delay = min(60, int(retry))
                 response.close()
-            time.sleep(min(60, self.policy.backoff_seconds * 2**attempt))
-        raise RuntimeError("供应商请求未完成")
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                stage = "timeout" if isinstance(exc, requests.Timeout) else "disconnect"
+                if not budget["remaining"] or isinstance(
+                    exc, requests.exceptions.SSLError
+                ):
+                    raise
+            finally:
+                if path := _evidence.get():
+                    with path.open("a", encoding="utf-8") as stream:
+                        print(
+                            json.dumps(
+                                dict(
+                                    provider=self.provider_id,
+                                    attempt=attempt,
+                                    stage=stage,
+                                    status=status,
+                                    elapsed_ms=round((time.monotonic() - start) * 1000),
+                                )
+                            ),
+                            file=stream,
+                        )
+            time.sleep(
+                max(delay, min(60, self.policy.backoff_seconds * 2 ** (attempt - 1)))
+            )
+        raise requests.TooManyRedirects("请求已用完传输预算")
 
 
 def build_http_session(

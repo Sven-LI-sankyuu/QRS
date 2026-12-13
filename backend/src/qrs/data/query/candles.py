@@ -7,8 +7,10 @@
 import math
 import re
 from bisect import bisect_right
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
@@ -49,7 +51,19 @@ def session_segments(contract, first, last):
             )
             for day in days
         ]
-    calendar = research_calendar(contract.calendar, first, last)
+    return list(_exchange_segments(contract.calendar, first, last))
+
+
+@lru_cache(maxsize=8)
+def _year_calendar(name, first, last):
+    """相邻页面复用同一年度的交易日历。"""
+    return research_calendar(name, first + "-01-01", last + "-12-31")
+
+
+@lru_cache(maxsize=32)
+def _exchange_segments(name, first, last):
+    """同一市场和日期范围的多个标的共享不可变会话分段，不缓存行情或校验结果。"""
+    calendar = _year_calendar(name, str(first)[:4], str(last)[:4])
     rows = []
     for day in calendar.sessions_in_range(first, last):
         opened, closed = calendar.session_open(day), calendar.session_close(day)
@@ -63,7 +77,7 @@ def session_segments(contract, first, last):
             else [(opened, closed)]
         )
         rows.extend((day.date().isoformat(), left, right) for left, right in parts)
-    return rows
+    return tuple(rows)
 
 
 def aggregate_candles(
@@ -98,6 +112,8 @@ def aggregate_candles(
     buckets = {}
     origins = {}
     seen = set()
+    native_delta = timedelta(seconds=native)
+    target_delta = timedelta(seconds=target)
     for raw in data.itertuples():
         values = [raw.open, raw.high, raw.low, raw.close, raw.volume]
         if (
@@ -124,13 +140,14 @@ def aggregate_candles(
             point = (
                 raw.timestamp
                 if contract.time_basis == "bar_start"
-                else raw.timestamp - pd.Timedelta(seconds=native)
+                else raw.timestamp - native_delta
             )
             index = bisect_right(segment_opens, point) - 1
             if index < 0 or point >= segments[index][2]:
                 raise ValueError("原生 K 线超出冻结交易会话，须声明对应时段合同")
             day, left, right = segments[index]
-            if (point - left).total_seconds() % native:
+            elapsed = (point - left).total_seconds()
+            if elapsed % native:
                 raise ValueError("原生 K 线未对齐冻结会话网格")
             if interval == "1d":
                 parts = by_day[day]
@@ -139,10 +156,8 @@ def aggregate_candles(
                     math.ceil((b - a).total_seconds() / native) for a, b in parts
                 )
             else:
-                opened = left + pd.Timedelta(
-                    seconds=int((point - left).total_seconds() // target) * target
-                )
-                closed = min(opened + pd.Timedelta(seconds=target), right)
+                opened = left + timedelta(seconds=int(elapsed // target) * target)
+                closed = min(opened + target_delta, right)
                 expected = math.ceil((closed - opened).total_seconds() / native)
             bucket = (day, opened, closed, expected)
         if evidence is not None:
@@ -153,11 +168,7 @@ def aggregate_candles(
                 or (actual and point in actual and tuple(values) != actual[point])
             ):
                 continue
-            close = (
-                closed
-                if native == 86400
-                else min(point + pd.Timedelta(seconds=native), right)
-            )
+            close = closed if native == 86400 else min(point + native_delta, right)
             if (
                 close != claim[2]
                 or pd.isna(raw.available_at)
@@ -208,13 +219,186 @@ def aggregate_candles(
     return bars, incomplete
 
 
+def _minute_buckets(frame, contract, interval):
+    """按冻结会话向量化定位分钟桶，元信息与实际柱共用完整性判定。"""
+    duration = interval_seconds(interval)
+    if interval not in allowed_intervals("1m"):
+        raise ValueError("不支持的分钟聚合周期")
+    if frame.empty:
+        return pd.DataFrame(), 0
+    frame = frame.sort_values("timestamp")
+    times = frame.timestamp
+    if times.dt.tz is None or times.isna().any() or times.duplicated().any():
+        raise ValueError("原生分钟时间缺失、无时区或重复")
+    first = times.iloc[0].tz_convert(contract.timezone).date() - timedelta(days=2)
+    last = times.iloc[-1].tz_convert(contract.timezone).date() + timedelta(days=2)
+    segments = session_segments(contract, first, last)
+    if not segments:
+        raise ValueError("分钟行情不在交易会话中")
+    days, opens, ends = zip(*segments, strict=True)
+    stamps = pd.DatetimeIndex(times).as_unit("ns").asi8
+    starts = pd.DatetimeIndex(opens).as_unit("ns").asi8
+    stops = pd.DatetimeIndex(ends).as_unit("ns").asi8
+    idx = starts.searchsorted(stamps, side="right") - 1
+    left, right = starts[idx], stops[idx]
+    minute = 60_000_000_000
+    if (idx < 0).any() or (stamps >= right).any() or ((stamps - left) % minute).any():
+        raise ValueError("原生 K 线未对齐冻结会话网格")
+    span = duration * 1_000_000_000
+    opened = left + (stamps - left) // span * span
+    closed = np.minimum(opened + span, right)
+    expected = (closed - opened + minute - 1) // minute
+    sessions = np.asarray(days)
+    final = np.r_[sessions[1:] != sessions[:-1], True]
+    if interval == "1d":
+        firsts = np.flatnonzero(np.r_[True, final[:-1]])
+        groups = np.cumsum(np.r_[True, final[:-1]]) - 1
+        opened = starts[firsts][groups[idx]]
+        closed = stops[final][groups[idx]]
+        expected = np.add.reduceat((stops - starts + minute - 1) // minute, firsts)[
+            groups[idx]
+        ]
+    rows = np.flatnonzero(np.r_[True, opened[1:] != opened[:-1]])
+    counts = np.diff(np.r_[rows, len(opened)])
+    full = counts == expected[rows]
+    begin = rows[full]
+    end = begin + counts[full] - 1
+    result = pd.DataFrame(
+        dict(
+            opened=opened[begin],
+            closed=closed[begin],
+            session=sessions[idx[begin]],
+            final=final[idx[end]]
+            & (closed[end] == right[end])
+            & (contract.calendar != "24/7"),
+        )
+    )
+    if "open" in frame:
+        op, hi, lo, cl, vol = (
+            frame[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float).T
+        )
+        if not (
+            np.isfinite([op, hi, lo, cl, vol]).all()
+            and (lo > 0).all()
+            and (vol >= 0).all()
+            and (lo <= np.minimum(op, cl)).all()
+            and (hi >= np.maximum(op, cl)).all()
+        ):
+            raise ValueError("同源行情的开高低收或成交量无效")
+        result["open"] = op[begin]
+        result["high"] = np.maximum.reduceat(hi, rows)[full]
+        result["low"] = np.minimum.reduceat(lo, rows)[full]
+        result["close"] = cl[end]
+        result["volume"] = np.add.reduceat(vol, rows)[full]
+    return result, int((~full).sum())
+
+
+def _minute_candles(frame, contract, interval):
+    """跨频冻结表以分钟开盘标时，完整桶结束时可知。"""
+    result, missing = _minute_buckets(frame, contract, interval)
+    bars = []
+    for r in result.itertuples(index=False):
+        close_at = datetime.fromtimestamp(r.closed // 1_000_000_000, UTC).isoformat()
+        bars.append(
+            dict(
+                open_at=datetime.fromtimestamp(
+                    r.opened // 1_000_000_000, UTC
+                ).isoformat(),
+                close_at=close_at,
+                session_date=r.session,
+                open=r.open,
+                high=r.high,
+                low=r.low,
+                close=r.close,
+                volume=r.volume,
+                session_close=r.final,
+                available_at=close_at,
+            )
+        )
+    return bars, missing
+
+
+def minute_observations(source, symbols, interval, start, end):
+    """一次读取所选标的的分钟时间列。只把会话内齐全的桶计入共同基点。"""
+    from types import SimpleNamespace
+
+    scope = source["minute_scope"]
+    lower, upper = pd.Timestamp(source["start"]), pd.Timestamp(source["end"])
+    left = max(lower, pd.Timestamp(start)) if start else lower
+    right = min(upper, pd.Timestamp(end)) if end else upper
+    if left >= right:
+        raise ValueError("统计窗口不在行情区间内")
+    # 长区间按标的拆分读取，避免多年的分钟时间列同时驻留在内存中。
+    batch = max(1, min(5, 600 // max(1, (right - left).days)))
+    if len(symbols) > batch:
+        for offset in range(0, len(symbols), batch):
+            yield from minute_observations(
+                source, symbols[offset : offset + batch], interval, start, end
+            )
+        return
+    contract = SimpleNamespace(calendar=source["calendar"], timezone=source["timezone"])
+    with open_verified_dataset_file(
+        scope["root"], "one_minute_bars.parquet", scope["sha256"], reuse_digest=True
+    ) as handle:
+        frame = pq.read_table(
+            handle,
+            columns=["source_symbol", "bar_start", "session_open", "session_close"],
+            filters=[
+                ("source_symbol", "in", symbols),
+                ("bar_start", ">=", left.tz_convert("UTC") - timedelta(days=2)),
+                ("bar_start", "<", right.tz_convert("UTC") + timedelta(days=2)),
+            ],
+            use_threads=False,
+        ).to_pandas()
+    active = frame.loc[
+        (frame.bar_start >= frame.session_open)
+        & (frame.bar_start < frame.session_close)
+    ]
+    parts = active.groupby("source_symbol", observed=True)
+    for symbol in symbols:
+        if symbol not in parts.indices:
+            continue
+        part = parts.get_group(symbol)
+        data = part.loc[part.bar_start >= scope["starts"][symbol]].rename(
+            columns={"bar_start": "timestamp"}
+        )
+        if data.empty:
+            continue
+        try:
+            buckets, _ = _minute_buckets(data, contract, interval)
+        except ValueError as error:
+            # 分区摘要已整体核对。单个标的的异常网格只阻止它自己参与比较。
+            yield symbol, None, 0, str(error)
+            continue
+        keep = buckets.loc[
+            (buckets.opened >= left.value) & (buckets.opened < right.value)
+        ]
+        if keep.empty:
+            continue
+        # 缺口同样占用画布。按实际首末桶之间的会话网格预算，午休与休市不计。
+        first, last = keep.opened.iloc[0], keep.opened.iloc[-1]
+        span = interval_seconds(interval) * 1_000_000_000
+        size = 0
+        sessions = set()
+        for day, lo, hi in session_segments(
+            contract, keep.session.iloc[0], keep.session.iloc[-1]
+        ):
+            if interval == "1d" and day in sessions:
+                continue
+            sessions.add(day)
+            begin = max(0, (first - lo.value + span - 1) // span)
+            finish = (min(last, hi.value - 1) - lo.value) // span
+            size += max(0, finish - begin + 1)
+        yield symbol, keep.closed.to_numpy() // 1_000_000_000, size, None
+
+
 def _scope_minutes(scope, symbol, scan_first, scan_last):
     """动态范围只读取正式分钟表中该标的已进入回放的常规时段，不合成稀疏分钟。"""
     start = max(scan_first, scope["starts"][symbol])
     if start >= scan_last:
         return pd.DataFrame()
     with open_verified_dataset_file(
-        scope["root"], "one_minute_bars.parquet", scope["sha256"]
+        scope["root"], "one_minute_bars.parquet", scope["sha256"], reuse_digest=True
     ) as handle:
         frame = pq.read_table(
             handle,
@@ -253,6 +437,7 @@ def feed_candles(
     end=None,
     limit=1000,
     direction="backward",
+    _minute_cache=None,
 ):
     """读取有界视窗及同一聚合桶所需原生柱，返回可继续向两侧读取的边界。"""
     if not 1 <= limit <= 2000:
@@ -337,9 +522,24 @@ def feed_candles(
                 settings, version, require_research=False
             )
         if scope is not None:
-            frame = _scope_minutes(
-                scope, source["instrument_id"], scan_first, scan_last
-            )
+            # 同一次走势请求的后续页可能完全落在上一页已校验的扫描区间。
+            # 只暂存当前请求、当前标的的一批原始分钟，不跨请求缓存价格。
+            if (
+                _minute_cache
+                and _minute_cache["start"] <= scan_first
+                and scan_last <= _minute_cache["end"]
+            ):
+                frame = _minute_cache["frame"]
+                if not frame.empty:
+                    frame = frame.loc[
+                        (frame.timestamp >= scan_first) & (frame.timestamp < scan_last)
+                    ]
+            else:
+                frame = _scope_minutes(
+                    scope, source["instrument_id"], scan_first, scan_last
+                )
+                if _minute_cache is not None:
+                    _minute_cache.update(start=scan_first, end=scan_last, frame=frame)
         else:
             tables = []
             for entry in manifest["partitions"]:
@@ -353,6 +553,7 @@ def feed_candles(
                     feed_root(settings, version.split("@")[0]),
                     entry["file"],
                     entry["sha256"],
+                    reuse_digest=True,
                 ) as handle:
                     columns = [
                         "symbol",
@@ -385,9 +586,17 @@ def feed_candles(
             frame = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame()
         if not frame.empty and source.get("availability_policy") == "session_close":
             frame = frame.drop(columns=["available_at"])
-        batch, missing = aggregate_candles(
-            frame, contract, interval, evidence=evidence, version=version, actual=actual
-        )
+        if scope is not None:
+            batch, missing = _minute_candles(frame, contract, interval)
+        else:
+            batch, missing = aggregate_candles(
+                frame,
+                contract,
+                interval,
+                evidence=evidence,
+                version=version,
+                actual=actual,
+            )
         bars.extend(batch)
         incomplete += missing
     bars.sort(key=lambda bar: pd.Timestamp(bar["open_at"]))

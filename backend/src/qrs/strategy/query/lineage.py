@@ -84,6 +84,8 @@ def lineage_rows(registry, settings, kind, identity):
             dict(
                 source_run=source,
                 source_experiment=runs[source]["experiment_id"] if source else None,
+                source_name=runs[source].get("experiment_name") if source else None,
+                experiment_name=data.get("experiment_name"),
                 version=version,
                 strategy=data.get("strategy_id"),
                 experiment=data.get("experiment_id"),

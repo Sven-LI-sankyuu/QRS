@@ -122,14 +122,26 @@ def request_json(
     """请求 JSON，只对网络错误、限流和服务器错误做有界重试。"""
     if not urls:
         raise ValueError("Yahoo URL 列表为空")
+    from qrs.data.transport.transport_policy import ProviderSession
+
+    limits = {}
+    if isinstance(session, ProviderSession):
+        # 平台会话已在每次发送时执行重试，不在适配器再次循环。
+        limits["max_attempts"] = max_attempts
+        max_attempts = 1
     last_error: Exception | None = None
     for attempt in range(1, max_attempts + 1):
         response: requests.Response | None = None
         try:
             response = session.get(
-                urls[(attempt - 1) % len(urls)], params=params, timeout=timeout
+                urls[(attempt - 1) % len(urls)],
+                params=params,
+                timeout=timeout,
+                **limits,
             )
         except requests.RequestException as exc:
+            if isinstance(session, ProviderSession):
+                raise
             last_error = exc
         else:
             if response.status_code == 200:

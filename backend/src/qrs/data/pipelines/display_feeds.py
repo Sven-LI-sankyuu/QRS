@@ -223,6 +223,16 @@ def refresh_display_feed(
         start=parent["start"],
         end_exclusive=parent["end_exclusive"],
     )
+    write_json(
+        root / "scope.json",
+        dict(
+            provider=definition.provider,
+            feed_id=feed_id,
+            start=start.isoformat(),
+            end_exclusive=end.isoformat(),
+            symbols=[item.benchmark_id for item in catalog.benchmarks],
+        ),
+    )
     client = build_http_session(definition.provider, settings)
     with client:
         client.headers.update(
@@ -529,3 +539,24 @@ def publish_display_batch(
         "historical_changes": len(changes),
         "reused_bytes": result.get("reused_bytes", 0),
     }
+
+
+def covered_sessions(frames, symbols, provider):
+    """核对目录成员、真实来源及必需字段，返回共同具备完整日线的日期。"""
+    if not symbols or set(frames) != set(symbols):
+        raise ValueError("已发布分区与看盘目录成员不一致")
+    dates = []
+    for frame in frames.values():
+        required = ["open", "high", "low", "close", "volume"]
+        if not set(required + ["date"]) <= set(frame.columns):
+            raise ValueError("看盘日线缺少必要字段")
+        if frame.date.duplicated().any():
+            raise ValueError("看盘日线含重复日期")
+        required += [
+            key for key in ("available_at", "timestamp", "adjclose") if key in frame
+        ]
+        complete = frame[required].notna().all(axis=1)
+        if "provider_used" in frame:
+            complete &= frame["provider_used"].eq(provider)
+        dates.append(set(frame.loc[complete, "date"]))
+    return set.intersection(*dates)

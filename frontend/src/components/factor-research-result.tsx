@@ -1,5 +1,6 @@
 /** 编排因子成绩单、切片、核心表现、预测图、按需诊断和冻结定义。 */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Lineage } from '@/components/lineage'
 import { ViewTabs } from '@/components/view-tabs'
 import { FactorRelationsDiagnostic } from '@/components/factor-relations-diagnostic'
 import { DataTable } from '@/components/data-table'
@@ -17,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import {
   declaredFactorReportSchema,
+  predictionOptions,
   factorName,
   factorOptions,
   type FactorSelection,
@@ -26,6 +28,7 @@ import {
 } from '@/lib/factor-report'
 
 export type FactorResearchResultProps = {
+  audit: ReactNode
   experimentId: string
   variant: string
   variants: string[]
@@ -50,22 +53,28 @@ export function FactorResearchResult(props: FactorResearchResultProps) {
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   })
+  const legacy = (node: ReactNode) => (
+    <>
+      {node}
+      {props.audit}
+    </>
+  )
   if (!query.data?.summary)
-    return (
+    return legacy(
       <>
         <QueryError error={query.error as Error | null} />
         {query.isPending && <LoadingState>正在读取因子统计…</LoadingState>}
-      </>
+      </>,
     )
   if (query.data.schema_version === '2.0' && query.data.summary.deep_research)
-    return <FactorDeepResearch report={query.data.summary.deep_research} />
+    return legacy(<FactorDeepResearch report={query.data.summary.deep_research} />)
   if (query.data.schema_version === '2.0')
-    return <LegacyFactorResult {...props} summary={query.data.summary} />
+    return legacy(<LegacyFactorResult {...props} summary={query.data.summary} />)
   const parsed = declaredFactorReportSchema.safeParse(query.data.summary)
   if (!parsed.success)
-    return <QueryError error={new Error('冻结因子报告格式无效，请检查报告版本与必需字段。')} />
+    return legacy(<QueryError error={new Error('冻结因子报告格式无效，请检查报告版本与必需字段。')} />)
   const defaults = query.data.default_selection
-  if (!defaults) return <EmptyState>冻结报告没有可供浏览的评价切片。</EmptyState>
+  if (!defaults) return legacy(<EmptyState>冻结报告没有可供浏览的评价切片。</EmptyState>)
   const candidates = query.data.scoreboard.filter(
     (row) =>
       row.output_key === (props.outputKey ?? defaults.output_key) &&
@@ -124,6 +133,7 @@ function DeclaredFactorResult(
   },
 ) {
   const { selection, report, rows } = props
+  const [selectedTab, setTab] = useState<string>()
   const [view, setView] = useState('ranking')
   const hasRelations = report.evaluation.analyses.some(
     (a) =>
@@ -172,6 +182,9 @@ function DeclaredFactorResult(
     staleTime: Number.POSITIVE_INFINITY,
   })
   const diagnostic = plots.data?.plots?.screening
+  const hasTests = diagnostic || plots.data?.plots?.persistence?.length
+  const tab =
+    selectedTab ?? (props.selectedDate || props.selectedAsset || !hasTests ? 'distribution' : 'tests')
   const comparison = diagnostic?.ablation ?? []
   const activeView =
     (view === 'matrix' && !hasRelations) || (view === 'extra' && !comparison.length) ? 'ranking' : view
@@ -194,7 +207,7 @@ function DeclaredFactorResult(
   const available = rows.filter((row) => row.output_key === selection.output_key)
   const labels = [...new Set(available.flatMap((row) => (row.label_key ? [row.label_key] : [])))]
   return (
-    <div className="min-w-0 space-y-6">
+    <div className="factor-research min-w-0 space-y-3">
       <FactorContextBar
         selection={selection}
         outputs={report.output_keys.map((value) => ({ value, label: factorName(report, value) }))}
@@ -234,6 +247,9 @@ function DeclaredFactorResult(
       {score && activeView === 'extra' && (
         <DataTable
           data={comparison}
+          showSearch={comparison.length > 10}
+          showViewOptions={comparison.length > 10}
+          showPagination={comparison.length > 10}
           getRowId={(row) => row.name}
           onRowClick={(row) => change({ output_key: row.name })}
           columns={[
@@ -274,6 +290,7 @@ function DeclaredFactorResult(
       )}
       <div hidden={!score || activeView !== 'ranking'}>
         <FactorScoreboard
+          key={[selection.method, selection.stage, selection.label_key, selection.segment].join(':')}
           report={report}
           rows={rows}
           selection={selection}
@@ -282,7 +299,8 @@ function DeclaredFactorResult(
       </div>
       {!score && (
         <EmptyState>
-          当前阶段未评估所选期限（{selection.label_key ?? '未声明'}）
+          当前阶段未评估所选期限（
+          {predictionOptions(labels).find((o) => o.value === selection.label_key)?.label ?? '未声明'}）
           <Button variant="outline" size="sm" className="ml-3" onClick={() => change({ stage: 'raw' })}>
             返回原值
           </Button>
@@ -327,71 +345,109 @@ function DeclaredFactorResult(
             error={selection.method === 'event_path' ? events.error : plots.error}
             method={selection.method}
           />
-          {!!plots.data?.plots?.persistence?.length && (
-            <details className="text-sm">
-              <summary>因子自身相关性</summary>
-              <DataTable
-                data={plots.data.plots.persistence}
-                showSearch={false}
-                showViewOptions={false}
-                columns={[
-                  { accessorKey: 'lag', header: '滞后期' },
-                  {
-                    accessorKey: 'mean',
-                    header: '截面相关均值',
-                    cell: ({ row }) => formatNumber(row.original.mean, 4),
-                  },
-                  { accessorKey: 'overlap_count', header: '共同标的累计数' },
-                  { accessorKey: 'valid_periods', header: '有效期数' },
-                  { accessorKey: 'period_total', header: '网格期数' },
-                ]}
-              />
-            </details>
-          )}
-          {diagnostic && (
-            <details className="text-sm">
-              <summary>持有期衰减与多重检验</summary>
-              <p className="py-3">
-                完整候选 {diagnostic.candidates} · 检验 {diagnostic.tests} · 稳健 p 值{' '}
-                {formatNumber(diagnostic.pvalue, 4)} · 校正后 {formatNumber(diagnostic.qvalue, 4)}
-              </p>
-              <DataTable
-                data={diagnostic.decay}
-                showSearch={false}
-                showViewOptions={false}
-                columns={[
-                  { accessorKey: 'horizon', header: '持有期' },
-                  {
-                    accessorKey: 'mean_ic',
-                    header: 'IC',
-                    cell: ({ row }) => formatNumber(row.original.mean_ic, 4),
-                  },
-                  {
-                    accessorKey: 'mean_rank_ic',
-                    header: 'Rank IC',
-                    cell: ({ row }) => formatNumber(row.original.mean_rank_ic, 4),
-                  },
-                  {
-                    id: 'half',
-                    header: 'IC 半衰期',
-                    cell: ({ row }) =>
-                      formatNumber(row.original.ic_half_life_days ?? row.original.ic_half_life_bars),
-                  },
-                ]}
-              />
-            </details>
-          )}
-          <FactorDiagnostics
-            context={context}
-            report={report}
-            date={props.selectedDate}
-            asset={props.selectedAsset}
-            onDateChange={props.onDateChange}
-            onAssetChange={props.onAssetChange}
-          />
-          <FactorDefinitionsTable summary={report} activeOutput={selection.output_key} />
         </>
       )}
+      <section className="factor-advanced rounded-lg border p-3">
+        <h3 className="mb-2 text-sm font-semibold">进阶诊断与明细</h3>
+        <ViewTabs
+          value={tab}
+          label="进阶诊断"
+          onChange={setTab}
+          options={[
+            { value: 'tests', label: '衰减与检验' },
+            { value: 'distribution', label: '分布与明细' },
+            { value: 'audit', label: '定义与血缘审计' },
+          ]}
+        />
+        <div className="mt-3 min-w-0 space-y-4">
+          {tab === 'tests' && (
+            <>
+              {plots.isPending && score?.method === 'cross_sectional' ? (
+                <LoadingState>读取检验结果…</LoadingState>
+              ) : (
+                !plots.error &&
+                !diagnostic &&
+                !plots.data?.plots?.persistence?.length && (
+                  <EmptyState>当前切片未提供衰减与检验结果。</EmptyState>
+                )
+              )}
+              {!!plots.data?.plots?.persistence?.length && (
+                <section className="space-y-2 text-sm">
+                  <h4 className="font-medium">因子自身相关性</h4>
+                  <DataTable
+                    data={plots.data.plots.persistence}
+                    showSearch={false}
+                    showPagination={plots.data.plots.persistence.length > 10}
+                    showViewOptions={false}
+                    columns={[
+                      { accessorKey: 'lag', header: '滞后期' },
+                      {
+                        accessorKey: 'mean',
+                        header: '截面相关均值',
+                        cell: ({ row }) => formatNumber(row.original.mean, 4),
+                      },
+                      { accessorKey: 'overlap_count', header: '共同标的累计数' },
+                      { accessorKey: 'valid_periods', header: '有效期数' },
+                      { accessorKey: 'period_total', header: '网格期数' },
+                    ]}
+                  />
+                </section>
+              )}
+              {diagnostic && (
+                <section className="space-y-2 text-sm">
+                  <h4 className="font-medium">持有期衰减与多重检验</h4>
+                  <p className="text-xs text-muted-foreground">
+                    完整候选 {diagnostic.candidates} · 检验 {diagnostic.tests} · 稳健 p 值{' '}
+                    {formatNumber(diagnostic.pvalue, 4)} · 校正后 {formatNumber(diagnostic.qvalue, 4)}
+                  </p>
+                  <DataTable
+                    data={diagnostic.decay}
+                    showSearch={false}
+                    showPagination={diagnostic.decay.length > 10}
+                    showViewOptions={false}
+                    columns={[
+                      { accessorKey: 'horizon', header: '持有期' },
+                      {
+                        accessorKey: 'mean_ic',
+                        header: 'IC',
+                        cell: ({ row }) => formatNumber(row.original.mean_ic, 4),
+                      },
+                      {
+                        accessorKey: 'mean_rank_ic',
+                        header: 'Rank IC',
+                        cell: ({ row }) => formatNumber(row.original.mean_rank_ic, 4),
+                      },
+                      {
+                        id: 'half',
+                        header: 'IC 半衰期',
+                        cell: ({ row }) =>
+                          formatNumber(row.original.ic_half_life_days ?? row.original.ic_half_life_bars),
+                      },
+                    ]}
+                  />
+                </section>
+              )}
+            </>
+          )}
+          {tab === 'distribution' && (
+            <FactorDiagnostics
+              context={context}
+              report={report}
+              date={props.selectedDate}
+              asset={props.selectedAsset}
+              onDateChange={props.onDateChange}
+              onAssetChange={props.onAssetChange}
+            />
+          )}
+          {tab === 'audit' && (
+            <>
+              <FactorDefinitionsTable summary={report} activeOutput={selection.output_key} />
+              <Lineage kind="run" identity={props.runId} inline />
+              {props.audit}
+            </>
+          )}
+        </div>
+      </section>
     </div>
   )
 }

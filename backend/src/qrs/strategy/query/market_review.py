@@ -248,22 +248,23 @@ def observed_equity(
                     (int(part[values[part].argmin()]), int(part[values[part].argmax()]))
                 )
     points = []
-    for index in sorted(indices):
-        row = data.iloc[index]
+    # 批量选行，避免每个观测都构造混合类型的 Series。
+    ordered = sorted(indices)
+    for index, row in zip(ordered, data.iloc[ordered].itertuples(), strict=True):
         points.append(
             ReviewEquityPoint(
-                at=pd.Timestamp(row["at"]).isoformat(),
-                session_date=row.get("session_date"),
+                at=pd.Timestamp(row.at).isoformat(),
+                session_date=getattr(row, "session_date", None),
                 equity=float(row.equity),
                 pnl=float(row.equity - (values[index - 1] if index else base_equity))
                 if index or not start
                 else None,
-                cash=float(row.cash) if pd.notna(row.get("cash")) else None,
+                cash=float(row.cash) if pd.notna(getattr(row, "cash", None)) else None,
                 market_value=float(row.market_value)
-                if pd.notna(row.get("market_value"))
+                if pd.notna(getattr(row, "market_value", None))
                 else None,
                 net_position=float(row.net_position)
-                if pd.notna(row.get("net_position"))
+                if pd.notna(getattr(row, "net_position", None))
                 else None,
                 return_pct=(float(row.equity) / capital - 1) * 100,
                 drawdown_pct=float(drawdowns[index]),
@@ -337,6 +338,7 @@ def review_prices(
     end=None,
     *,
     read_activity=None,
+    base=None,
 ):
     """只对明确选择的标的读取同一版本价格，按原生会话分页，空桶保留断点。"""
     from qrs.data.query.candles import feed_candles, interval_seconds
@@ -349,11 +351,11 @@ def review_prices(
     if "read_closes" in source:
         if interval != "1d":
             raise ValueError("本次运行只有日终收盘价")
-        return _price_trades(
-            source["read_closes"](instrument_id, start, end), source, read_activity
-        )
+        path = source["read_closes"](instrument_id, start, end)
+        return _price_trades(_check_base(path, base), source, read_activity)
     values = {}
     bars, quotes = [], []
+    minute_cache = {}
     while True:
         page = feed_candles(
             settings,
@@ -363,6 +365,7 @@ def review_prices(
             end=end,
             direction="forward",
             limit=2000,
+            _minute_cache=minute_cache,
         )
         for b in page["bars"]:
             at = b["close_at"]
@@ -394,4 +397,118 @@ def review_prices(
         currency=source["price_currency"] or "计价币未知",
         prices=sorted(values.values(), key=lambda p: p["at"]),
     )
-    return _price_trades(path, source, read_activity, bars, quotes)
+    return _price_trades(_check_base(path, base), source, read_activity, bars, quotes)
+
+
+def _check_base(path, base):
+    """参考时刻按原精度回查。临时加入的晚上市标的使用自己的首个观测。"""
+    if base is not None:
+        at = pd.Timestamp(base)
+        path["base_close"] = next(
+            (
+                p["close"]
+                for p in path["prices"]
+                if (pd.Timestamp(p["date"]) == at or pd.Timestamp(p["at"]) == at)
+                and p["close"] is not None
+            ),
+            None,
+        )
+    return path
+
+
+def comparison_capabilities(settings, caps, source, instruments, interval, start, end):
+    """只对显式选择的集合核对可知时刻。取有效交集，不能用最晚的首价代替。"""
+    import json
+    from datetime import UTC, datetime
+
+    from qrs.data.query.candles import minute_observations
+
+    if not instruments:
+        return caps
+    symbols = json.loads(instruments)
+    if (
+        not isinstance(symbols, list)
+        or not symbols
+        or not all(isinstance(s, str) and s in caps.symbols for s in symbols)
+        or len(set(symbols)) != len(symbols)
+        or not source
+        or interval not in caps.intervals
+    ):
+        raise ValueError("比较标的或周期不在冻结范围内")
+    if any(t and pd.Timestamp(t).tzinfo is None for t in (start, end)):
+        raise ValueError("比较区间须带时区")
+    daily = caps.native_interval == "1d" and "evidence" not in source
+    first = dict.fromkeys(symbols)
+    errors = {}
+    timeline = set()
+    shared = None
+    remaining = 60000
+
+    def register(symbol, times, size):
+        """同一时刻只进入一次时间轴，保留自身起点和公共起点。"""
+        nonlocal shared, remaining
+        if size > 20000:
+            errors[symbol] = "单条走势超过两万个观测，请缩短统计区间或增大周期"
+            return
+        if size > remaining:
+            errors[symbol] = "所选走势超过六万个观测，请减少标的、缩短区间或增大周期"
+            return
+        remaining -= size
+        if times:
+            first[symbol] = min(times)
+        shared = times if shared is None else shared & times
+        timeline.update(times)
+
+    if "minute_scope" in source:
+        for symbol, times, size, error in minute_observations(
+            source, symbols, interval, start, end
+        ):
+            if error:
+                errors[symbol] = error
+                continue
+            register(
+                symbol,
+                set(times.tolist()) if size <= min(remaining, 20000) else set(),
+                size,
+            )
+    else:
+        for symbol in symbols:
+            try:
+                path = review_prices(settings, source, symbol, interval, start, end)
+            except (ValueError, OSError) as error:
+                errors[symbol] = str(error)
+                continue
+            register(
+                symbol,
+                {
+                    int(pd.Timestamp(p["date" if daily else "at"]).timestamp())
+                    for p in path["prices"]
+                    if p["close"] is not None
+                },
+                len(path["prices"]),
+            )
+
+    def label(stamp):
+        """日线按照交易日对齐，其他频率严格使用可知时刻。"""
+        if stamp is None:
+            return None
+        value = datetime.fromtimestamp(stamp, UTC)
+        return (
+            value.date().isoformat()
+            if daily and stamp % 86400 == 0
+            else value.isoformat()
+        )
+
+    common = (
+        min(shared)
+        if shared and all(v is not None for k, v in first.items() if k not in errors)
+        else None
+    )
+    return caps.model_copy(
+        update=dict(
+            first_observations={k: label(v) for k, v in first.items()},
+            common_observation=label(common),
+            comparison_errors=errors,
+            comparison_timeline=sorted(timeline),
+        )
+    )

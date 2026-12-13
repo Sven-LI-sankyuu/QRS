@@ -3,12 +3,12 @@ import { useState } from 'react'
 import { Input } from '@/components/ui/input'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
+import { ChartChoice } from '@/components/chart-choice'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   factorName,
   segmentLabels,
-  stageLabels,
   type DeclaredFactorReport,
   type FactorScore,
   type FactorSelection,
@@ -41,6 +41,7 @@ export function FactorScoreboard({
   selection: FactorSelection
   onSelect: (output: string) => void
 }) {
+  const [strength, setStrength] = useState(true)
   const [minimum, setMinimum] = useState('')
   const [coverage, setCoverage] = useState('')
   const relevant = rows.filter(
@@ -57,7 +58,7 @@ export function FactorScoreboard({
       ['mean_ic', '线性信息系数（IC）'],
       ['icir', '信息系数比率（ICIR）'],
       ['rank_ic_win_rate', 'Rank IC 方向一致率', true],
-      ['top_minus_bottom_return', '顶底组收益差', true],
+      ['top_minus_bottom_return', '高低组收益差', true],
       ['value_coverage', '有效覆盖率', true],
       ['period_count', '有效期数'],
     ]
@@ -125,12 +126,13 @@ export function FactorScoreboard({
         ]
       : []
   })
+  const tools = data.length > 10
   type Row = (typeof data)[number]
   const metricColumn = (key: keyof FactorScore, title: string, percent = false): ColumnDef<Row> => ({
     id: key,
     accessorFn: (row) => row[key] ?? undefined,
     sortUndefined: 'last',
-    header: ({ column }) => <DataTableColumnHeader column={column} title={title} />,
+    header: ({ column }) => <DataTableColumnHeader className="justify-end" column={column} title={title} />,
     cell: ({ row }) => (
       <div className="text-right font-mono tabular-nums">{scoreCell(row.original, key, percent)}</div>
     ),
@@ -140,31 +142,53 @@ export function FactorScoreboard({
       accessorKey: 'name',
       header: '因子',
       cell: ({ row }) => (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" title={row.original.name}>
           <span
             className={
-              row.original.output_key === selection.output_key ? 'font-semibold text-primary' : undefined
+              'block truncate ' +
+              (row.original.output_key === selection.output_key ? 'font-semibold text-primary' : '')
             }
           >
-            {row.original.name}
+            {row.original.name.endsWith(' · ' + row.original.output_key) ? (
+              <>
+                <span className="hidden sm:inline">
+                  {row.original.name.slice(0, -row.original.output_key.length)}
+                </span>
+                {row.original.output_key}
+              </>
+            ) : (
+              row.original.name
+            )}
           </span>
           {row.original.output_key === selection.output_key && <Badge variant="secondary">当前</Badge>}
         </div>
       ),
     },
     {
-      accessorKey: 'strength',
-      sortUndefined: 'last',
+      ...metricColumn('mean_rank_ic', 'Rank IC'),
+      id: 'mean_rank_ic',
+      accessorFn: (row) => (strength ? row.strength : (row.mean_rank_ic ?? undefined)),
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={`${segmentLabels[segment]} |Rank IC| 强度`} />
-      ),
-      cell: ({ row }) => (
-        <div className="text-right font-mono tabular-nums">{formatNumber(row.original.strength, 4)}</div>
+        <div className="flex items-center justify-end gap-1">
+          <DataTableColumnHeader column={column} title="Rank IC" />
+          <ChartChoice
+            className="h-5 border px-1 text-[11px]"
+            aria-label={
+              strength ? '按强度 |Rank IC|，切换为按带符号值排序' : '按带符号值，切换为按强度 |Rank IC| 排序'
+            }
+            title={strength ? '按绝对值排序，点击改用带符号值' : '按带符号值排序，点击改用绝对值'}
+            onClick={() => {
+              setStrength(!strength)
+              column.toggleSorting(true)
+            }}
+          >
+            {strength ? '强度' : '带符号'}
+          </ChartChoice>
+        </div>
       ),
     },
-    metricColumn('mean_rank_ic', `${segmentLabels[segment]} Rank IC（带符号）`),
     metricColumn('rank_icir', 'Rank ICIR'),
-    metricColumn('top_minus_bottom_return', '顶底组收益差', true),
+    metricColumn('top_minus_bottom_return', '高低组收益差', true),
     metricColumn('rank_ic_win_rate', '方向一致率', true),
     {
       id: 'training',
@@ -177,12 +201,11 @@ export function FactorScoreboard({
     },
     metricColumn('value_coverage', '有效覆盖率', true),
   ]
-  if (new Set(data.map((row) => row.stage)).size > 1) {
-    columns.splice(1, 0, {
-      accessorKey: 'stage',
-      header: '处理阶段',
-      cell: ({ row }) => stageLabels[row.original.stage],
-    })
+  if (segment === 'training' || !data.some((row) => row.training?.mean_rank_ic != null)) {
+    columns.splice(
+      columns.findIndex((column) => column.id === 'training'),
+      1,
+    )
   }
   if (selection.method === 'event_path') {
     columns.splice(
@@ -197,38 +220,50 @@ export function FactorScoreboard({
   }
   return (
     <div aria-label="因子横向成绩单">
-      <div className="[&_tbody_tr[data-state=selected]]:bg-primary/10 [&_tbody_tr[data-state=selected]]:font-medium">
+      <div className="factor-ranking" data-paginated={tools}>
         <DataTable
-          data={data.filter(
-            (row) =>
-              (!minimum || (row.strength != null && row.strength >= Number(minimum))) &&
-              (!coverage || (row.value_coverage != null && row.value_coverage * 100 >= Number(coverage))),
-          )}
+          showSearch={tools}
+          showViewOptions={tools}
+          showPagination={tools}
+          data={
+            !tools
+              ? data
+              : data.filter(
+                  (row) =>
+                    (selection.method !== 'cross_sectional' ||
+                      !minimum ||
+                      (row.strength != null && row.strength >= Number(minimum))) &&
+                    (!coverage ||
+                      (row.value_coverage != null && row.value_coverage * 100 >= Number(coverage))),
+                )
+          }
           toolbarFilters={
-            <>
-              {selection.method === 'cross_sectional' && (
+            tools && (
+              <>
+                {selection.method === 'cross_sectional' && (
+                  <Input
+                    className="h-8 w-36"
+                    type="number"
+                    min={0}
+                    max={1}
+                    step="any"
+                    placeholder="最低 |Rank IC|"
+                    value={minimum}
+                    onChange={(e) => setMinimum(e.target.value)}
+                  />
+                )}
                 <Input
                   className="h-8 w-36"
                   type="number"
                   min={0}
-                  max={1}
+                  max={100}
                   step="any"
-                  placeholder="最低 |Rank IC|"
-                  value={minimum}
-                  onChange={(e) => setMinimum(e.target.value)}
+                  placeholder="最低覆盖率 %"
+                  value={coverage}
+                  onChange={(e) => setCoverage(e.target.value)}
                 />
-              )}
-              <Input
-                className="h-8 w-36"
-                type="number"
-                min={0}
-                max={100}
-                step="any"
-                placeholder="最低覆盖率 %"
-                value={coverage}
-                onChange={(e) => setCoverage(e.target.value)}
-              />
-            </>
+              </>
+            )
           }
           onResetToolbarFilters={
             minimum || coverage
@@ -240,8 +275,8 @@ export function FactorScoreboard({
           }
           columns={columns}
           getRowId={(row) => row.output_key}
-          initialPageSize={25}
-          initialSorting={selection.method === 'event_path' ? [] : [{ id: 'strength', desc: true }]}
+          initialPageSize={10}
+          initialSorting={selection.method === 'event_path' ? [] : [{ id: 'mean_rank_ic', desc: true }]}
           onRowClick={(row) => onSelect(row.output_key)}
           rowSelection={{ [selection.output_key]: true }}
           canSelectRow={() => false}

@@ -385,6 +385,22 @@
             "title": "Account Fill Count",
             "type": "integer"
           },
+          "account_marker": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "sell",
+                  "neutral"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Marker"
+          },
           "buy_count": {
             "title": "Buy Count",
             "type": "integer"
@@ -815,6 +831,22 @@
           "account_fill_count": {
             "title": "Account Fill Count",
             "type": "integer"
+          },
+          "account_marker": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "sell",
+                  "neutral"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Marker"
           },
           "buy_count": {
             "title": "Buy Count",
@@ -4505,6 +4537,25 @@
             "title": "Detail",
             "type": "string"
           },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "string"
+          },
+          "related_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Path"
+          },
           "severity": {
             "enum": [
               "error",
@@ -4531,7 +4582,9 @@
           "source",
           "title",
           "detail",
-          "target_path"
+          "target_path",
+          "issue_id",
+          "occurrence"
         ],
         "title": "OverviewAlert",
         "type": "object"
@@ -4541,44 +4594,114 @@
         "description": "使用数据库聚合与登记定义统计全局资产。",
         "properties": {
           "audited_datasets": {
-            "title": "Audited Datasets",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audited Datasets"
           },
           "backtest_experiments": {
-            "title": "Backtest Experiments",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backtest Experiments"
           },
           "dataset_versions": {
-            "title": "Dataset Versions",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Versions"
           },
           "datasets": {
-            "title": "Datasets",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets"
           },
           "deployment_issues": {
-            "title": "Deployment Issues",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Issues"
           },
           "factor_experiments": {
-            "title": "Factor Experiments",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Experiments"
           },
           "factors": {
-            "title": "Factors",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factors"
           },
           "live_deployments": {
-            "title": "Live Deployments",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Deployments"
           },
           "paper_deployments": {
-            "title": "Paper Deployments",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Deployments"
           },
           "strategies": {
-            "title": "Strategies",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategies"
           }
         },
         "required": [
@@ -4929,7 +5052,14 @@
         "description": "三市场发布摘要与有界作业统计。",
         "properties": {
           "data_jobs": {
-            "$ref": "#/components/schemas/OverviewJobs"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewJobs"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "markets": {
             "items": {
@@ -5035,8 +5165,15 @@
             "$ref": "#/components/schemas/OverviewCounts"
           },
           "dataset_count": {
-            "title": "Dataset Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Count"
           },
           "deployments": {
             "items": {
@@ -5045,9 +5182,24 @@
             "title": "Deployments",
             "type": "array"
           },
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Errors",
+            "type": "object"
+          },
           "experiment_count": {
-            "title": "Experiment Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Count"
           },
           "generated_at": {
             "title": "Generated At",
@@ -5092,8 +5244,15 @@
             "type": "array"
           },
           "strategy_count": {
-            "title": "Strategy Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Count"
           }
         },
         "required": [
@@ -5307,16 +5466,30 @@
             "type": "array"
           },
           "deployment_count": {
-            "title": "Deployment Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Count"
           },
           "description": {
             "title": "Description",
             "type": "string"
           },
           "experiment_count": {
-            "title": "Experiment Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Count"
           },
           "last_experiment_at": {
             "anyOf": [
@@ -5760,6 +5933,31 @@
             ],
             "title": "Calendar"
           },
+          "common_observation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Observation"
+          },
+          "comparison_errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Comparison Errors",
+            "type": "object"
+          },
+          "comparison_timeline": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Comparison Timeline",
+            "type": "array"
+          },
           "currency": {
             "anyOf": [
               {
@@ -5814,6 +6012,20 @@
               }
             ],
             "title": "Feed Revision"
+          },
+          "first_observations": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "First Observations",
+            "type": "object"
           },
           "has_intraday_equity": {
             "default": false,
@@ -6867,6 +7079,16 @@
             "schema": {
               "default": false,
               "title": "Manual Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_failures",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Group Failures",
               "type": "boolean"
             }
           },
@@ -7948,7 +8170,7 @@
     },
     "/api/deployments/{deployment_id}/market-review": {
       "get": {
-        "description": "读取固定观察代的单资产复盘能力。",
+        "description": "读取固定来源能力。仅在显式选择走势时核对这些标的的共同基点。",
         "operationId": "deployment_market_review_api_deployments__deployment_id__market_review_get",
         "parameters": [
           {
@@ -7975,6 +8197,70 @@
                 }
               ],
               "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "instruments",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Instruments"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Interval"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
             }
           }
         ],
@@ -8676,6 +8962,22 @@
               "default": false,
               "title": "Trades",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
             }
           }
         ],
@@ -9916,7 +10218,7 @@
     },
     "/api/experiments/{experiment_id}/market-review": {
       "get": {
-        "description": "按已选成功运行核对原始行情和权益能力。",
+        "description": "读取固定来源能力。仅在显式选择走势时核对这些标的的共同基点。",
         "operationId": "experiment_market_review_api_experiments__experiment_id__market_review_get",
         "parameters": [
           {
@@ -9942,6 +10244,70 @@
                 }
               ],
               "title": "Variant"
+            }
+          },
+          {
+            "in": "query",
+            "name": "instruments",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Instruments"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Interval"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
             }
           }
         ],
@@ -10474,6 +10840,22 @@
               "title": "Trades",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
+            }
           }
         ],
         "responses": {
@@ -10776,7 +11158,7 @@
     },
     "/api/lineage/{kind}/{identity}": {
       "get": {
-        "description": "只在本机工作区展示实际运行与登记关系。",
+        "description": "仅工作区和获准登录只读者可查看实际运行与登记关系。",
         "operationId": "lineage_api_lineage__kind___identity__get",
         "parameters": [
           {

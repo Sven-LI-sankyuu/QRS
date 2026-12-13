@@ -1,7 +1,6 @@
 /** 将异常放入顶栏下方的零高度宿主，抽屉和收起动作均不改变正文尺寸。 */
 import { useContext, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from '@tanstack/react-router'
 import { AlertCircle, ArrowUpRight, X } from 'lucide-react'
 import { AlertRibbonPortalContext } from '@/components/page-header-context'
 import { Button } from '@/components/ui/button'
@@ -41,7 +40,7 @@ export function AlertRibbon({
           {errors < alerts.length && `${alerts.length - errors} 警告`}
         </span>
         <span className="min-w-0 flex-1 truncate">
-          {alerts[0].title} · {alerts[0].detail}
+          <span className="hidden sm:inline">{alerts[0].title} · </span>{alerts[0].detail}
         </span>
         <Button variant="ghost" size="sm" className="h-7 shrink-0" onClick={() => setOpen(true)}>
           查看全部 ({alerts.length})
@@ -56,8 +55,8 @@ export function AlertRibbon({
             <SheetTitle>活跃异常 ({alerts.length})</SheetTitle>
           </SheetHeader>
           <div className="divide-y px-4 pb-4">
-            {alerts.map((item, index) => (
-              <div key={`${item.source}-${index}`} className="space-y-2 py-4">
+            {alerts.map((item) => (
+              <div key={item.issue_id} className="space-y-2 py-4">
                 <div className="flex items-start justify-between gap-3">
                   <span className="font-medium">{item.title}</span>
                   <span
@@ -69,13 +68,18 @@ export function AlertRibbon({
                 <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
                   {item.detail}
                 </p>
-                <Link
-                  to={item.target_path}
+                <a
+                  href={item.target_path}
                   onClick={() => setOpen(false)}
                   className="inline-flex items-center gap-1 text-xs hover:underline"
                 >
-                  查看详情 <ArrowUpRight className="size-3" />
-                </Link>
+                  {item.related_path ? '查看作业' : '查看详情'} <ArrowUpRight className="size-3" />
+                </a>
+                {item.related_path && (
+                  <a href={item.related_path} className="ml-4 inline-flex items-center gap-1 text-xs hover:underline">
+                    查看行情 <ArrowUpRight className="size-3" />
+                  </a>
+                )}
               </div>
             ))}
           </div>

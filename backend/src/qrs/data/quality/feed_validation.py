@@ -83,8 +83,7 @@ def validate_batch(
     elif definition.data_kind == "mark_price_bars":
         _validate_prices(result.assign(volume=0.0))
     elif definition.data_kind == "funding_rate":
-        if "funding_rate" not in result or not np.isfinite(result.funding_rate).all():
-            raise ValueError("FEED_INVALID_FUNDING：结算费率缺失或无效")
+        _validate_funding(result)
     elif definition.data_kind == "benchmark_series":
         if "adjclose" not in result:
             raise ValueError("FEED_INVALID_PRICE：核心基准缺少复权收盘价")
@@ -93,6 +92,26 @@ def validate_batch(
             raise ValueError("FEED_INVALID_PRICE：核心基准复权收盘价无效")
     _validate_calendar(definition, result, preserve_daily_gaps=preserve_daily_gaps)
     return result.sort_values(list(definition.key_columns)).reset_index(drop=True)
+
+
+def _validate_funding(frame: pd.DataFrame) -> None:
+    """费率允许负值和零。仅无结算价格的历史记录可留空标记价。"""
+    if "funding_rate" not in frame:
+        raise ValueError("FEED_INVALID_FUNDING：结算费率缺失")
+    for field in ("funding_rate", "mark_price"):
+        if field not in frame:
+            continue
+        raw = frame[field]
+        supplied = raw.dropna() if field == "mark_price" else raw
+        values = pd.to_numeric(supplied, errors="raise")
+        if (
+            supplied.map(lambda v: isinstance(v, (bool, np.bool_))).any()
+            or values.isna().any()
+            or not np.isfinite(values).all()
+            or (field == "mark_price" and values.le(0).any())
+        ):
+            raise ValueError(f"FEED_INVALID_FUNDING：{field} 无效")
+        frame[field] = pd.to_numeric(raw, errors="raise")
 
 
 def _validate_crypto_trades(frame: pd.DataFrame) -> None:
@@ -130,11 +149,40 @@ def _validate_prices(frame: pd.DataFrame) -> None:
         | values.low.gt(values[["open", "close", "high"]].min(axis=1))
     )
     if bad.any():
-        first = frame.loc[bad, ["symbol", "timestamp"]].iloc[0]
-        raise ValueError(
-            f"FEED_INVALID_PRICE：{first.symbol} {first.timestamp.date()} "
-            "开高低收关系或数值无效"
+        invalid = values.loc[bad].copy()
+        invalid["symbol"] = frame.loc[bad, "symbol"]
+        invalid["date"] = frame.loc[bad, "timestamp"].dt.strftime("%Y-%m-%d")
+        invalid["deviation"] = (
+            pd.concat(
+                [
+                    invalid[["open", "close", "low"]].max(axis=1) - invalid.high,
+                    invalid.low - invalid[["open", "close", "high"]].min(axis=1),
+                ],
+                axis=1,
+            )
+            .max(axis=1)
+            .clip(lower=0)
+            .replace(np.inf, np.nan)
         )
+        dates = sorted(invalid.date.unique().tolist())
+        worst = invalid.deviation.max()
+        report = dict(
+            count=len(invalid),
+            dates=dates,
+            max_deviation=float(worst) if pd.notna(worst) else None,
+            samples=json.loads(
+                invalid.sort_values("deviation", ascending=False)
+                .head(5)
+                .to_json(orient="records")
+            ),
+        )
+        first = invalid.iloc[0]
+        error = ValueError(
+            f"FEED_INVALID_PRICE：{first.symbol} {first.date} "
+            f"开高低收关系或数值无效，共 {len(invalid)} 条"
+        )
+        error.source_evidence = report
+        raise error
 
 
 def _validate_calendar(

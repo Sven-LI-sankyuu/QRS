@@ -453,7 +453,7 @@ export interface paths {
         };
         /**
          * Deployment Market Review
-         * @description 读取固定观察代的单资产复盘能力。
+         * @description 读取固定来源能力。仅在显式选择走势时核对这些标的的共同基点。
          */
         get: operations["deployment_market_review_api_deployments__deployment_id__market_review_get"];
         put?: never;
@@ -873,7 +873,7 @@ export interface paths {
         };
         /**
          * Experiment Market Review
-         * @description 按已选成功运行核对原始行情和权益能力。
+         * @description 读取固定来源能力。仅在显式选择走势时核对这些标的的共同基点。
          */
         get: operations["experiment_market_review_api_experiments__experiment_id__market_review_get"];
         put?: never;
@@ -1053,7 +1053,7 @@ export interface paths {
         };
         /**
          * Lineage
-         * @description 只在本机工作区展示实际运行与登记关系。
+         * @description 仅工作区和获准登录只读者可查看实际运行与登记关系。
          */
         get: operations["lineage_api_lineage__kind___identity__get"];
         put?: never;
@@ -1714,6 +1714,8 @@ export interface components {
         ActivityDay: {
             /** Account Fill Count */
             account_fill_count: number;
+            /** Account Marker */
+            account_marker?: ("buy" | "sell" | "neutral") | null;
             /** Buy Count */
             buy_count: number;
             /** Closed Trade Count */
@@ -1821,6 +1823,8 @@ export interface components {
         ActivityPoint: {
             /** Account Fill Count */
             account_fill_count: number;
+            /** Account Marker */
+            account_marker?: ("buy" | "sell" | "neutral") | null;
             /** Buy Count */
             buy_count: number;
             /** Closed Trade Count */
@@ -3099,6 +3103,12 @@ export interface components {
         OverviewAlert: {
             /** Detail */
             detail: string;
+            /** Issue Id */
+            issue_id: string;
+            /** Occurrence */
+            occurrence: string;
+            /** Related Path */
+            related_path?: string | null;
             /**
              * Severity
              * @enum {string}
@@ -3117,25 +3127,25 @@ export interface components {
          */
         OverviewCounts: {
             /** Audited Datasets */
-            audited_datasets: number;
+            audited_datasets: number | null;
             /** Backtest Experiments */
-            backtest_experiments: number;
+            backtest_experiments: number | null;
             /** Dataset Versions */
-            dataset_versions: number;
+            dataset_versions: number | null;
             /** Datasets */
-            datasets: number;
+            datasets: number | null;
             /** Deployment Issues */
-            deployment_issues: number;
+            deployment_issues: number | null;
             /** Factor Experiments */
-            factor_experiments: number;
+            factor_experiments: number | null;
             /** Factors */
-            factors: number;
+            factors: number | null;
             /** Live Deployments */
-            live_deployments: number;
+            live_deployments: number | null;
             /** Paper Deployments */
-            paper_deployments: number;
+            paper_deployments: number | null;
             /** Strategies */
-            strategies: number;
+            strategies: number | null;
         };
         /**
          * OverviewDeployment
@@ -3248,7 +3258,7 @@ export interface components {
          * @description 三市场发布摘要与有界作业统计。
          */
         OverviewInfrastructure: {
-            data_jobs: components["schemas"]["OverviewJobs"];
+            data_jobs: components["schemas"]["OverviewJobs"] | null;
             /** Markets */
             markets: components["schemas"]["OverviewMarket"][];
         };
@@ -3290,11 +3300,18 @@ export interface components {
             alerts: components["schemas"]["OverviewAlert"][];
             counts: components["schemas"]["OverviewCounts"];
             /** Dataset Count */
-            dataset_count: number;
+            dataset_count: number | null;
             /** Deployments */
             deployments: components["schemas"]["OverviewDeployment"][];
+            /**
+             * Errors
+             * @default {}
+             */
+            errors: {
+                [key: string]: string;
+            };
             /** Experiment Count */
-            experiment_count: number;
+            experiment_count: number | null;
             /** Generated At */
             generated_at: string;
             infrastructure: components["schemas"]["OverviewInfrastructure"];
@@ -3309,7 +3326,7 @@ export interface components {
             /** Recent Strategies */
             recent_strategies: components["schemas"]["RecentStrategySummary"][];
             /** Strategy Count */
-            strategy_count: number;
+            strategy_count: number | null;
         };
         /**
          * ParameterVariantSummary
@@ -3384,11 +3401,11 @@ export interface components {
             /** Backtest Engines */
             backtest_engines: string[];
             /** Deployment Count */
-            deployment_count: number;
+            deployment_count: number | null;
             /** Description */
             description: string;
             /** Experiment Count */
-            experiment_count: number;
+            experiment_count: number | null;
             /** Last Experiment At */
             last_experiment_at?: string | null;
             /** Name */
@@ -3571,6 +3588,14 @@ export interface components {
             available: boolean;
             /** Calendar */
             calendar?: string | null;
+            /** Common Observation */
+            common_observation?: string | null;
+            /** Comparison Errors */
+            comparison_errors?: {
+                [key: string]: string;
+            };
+            /** Comparison Timeline */
+            comparison_timeline?: number[];
             /** Currency */
             currency?: string | null;
             /** Default Interval */
@@ -3581,6 +3606,10 @@ export interface components {
             feed_id?: string | null;
             /** Feed Revision */
             feed_revision?: string | null;
+            /** First Observations */
+            first_observations?: {
+                [key: string]: string | null;
+            };
             /**
              * Has Intraday Equity
              * @default false
@@ -4055,6 +4084,7 @@ export interface operations {
                 pipeline_id?: string | null;
                 state?: string | null;
                 manual_only?: boolean;
+                group_failures?: boolean;
                 recent_days?: number | null;
                 q?: string | null;
                 sort_by?: string;
@@ -4539,6 +4569,10 @@ export interface operations {
         parameters: {
             query?: {
                 revision?: number | null;
+                instruments?: string | null;
+                interval?: string | null;
+                start?: string | null;
+                end?: string | null;
             };
             header?: never;
             path: {
@@ -4823,6 +4857,7 @@ export interface operations {
                 start?: string | null;
                 end?: string | null;
                 trades?: boolean;
+                base?: string | null;
             };
             header?: never;
             path: {
@@ -5279,6 +5314,10 @@ export interface operations {
         parameters: {
             query?: {
                 variant?: string | null;
+                instruments?: string | null;
+                interval?: string | null;
+                start?: string | null;
+                end?: string | null;
             };
             header?: never;
             path: {
@@ -5465,6 +5504,7 @@ export interface operations {
                 start?: string | null;
                 end?: string | null;
                 trades?: boolean;
+                base?: string | null;
             };
             header?: never;
             path: {

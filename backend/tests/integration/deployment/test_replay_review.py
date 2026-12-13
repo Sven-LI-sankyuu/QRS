@@ -162,20 +162,197 @@ def test_review_turnover_and_conflict(monkeypatch):
 
 def test_login_projection():
     """保留账户事实和登录路由，嵌套账号、凭据及说明文字中的复述均不输出。"""
+    paper_account = "DU" + "0" * 7
     raw = dict(
         login_path="/login",
         account=dict(
             account_id="12345678", equity=1234.56, positions=[dict(quantity=15)]
         ),
         auth=dict(api_key="ABCdef123", password="private"),
-        notes="12345678 ABCdef123 DU1234567",
+        notes=f"12345678 ABCdef123 {paper_account}",
     )
     out = mask_workspace(raw)
     assert all(
-        k not in str(out) for k in ("12345678", "ABCdef123", "private", "DU1234567")
+        k not in str(out) for k in ("12345678", "ABCdef123", "private", paper_account)
     )
     assert (
         out["account"]["equity"] == 1234.56
         and out["account"]["positions"][0]["quantity"] == 15
     )
     assert out["login_path"] == "/login"
+
+
+def test_account_activity_directions():
+    """按账户全范围合并真实成交，策略计数保持隔离。"""
+    from qrs.strategy.query.activity import activity_response
+
+    def event(key, kind="fill", side=None, scope="strategy"):
+        """构造同一交易日的不同来源事件。"""
+        return dict(
+            event_id=key,
+            kind=kind,
+            side=side,
+            scope=scope,
+            session_date="2024-01-10",
+            at="2024-01-10T17:00:00Z",
+        )
+
+    buy = event("b", side="buy")
+    sell = event("s", side="sell", scope="account")
+    order = event("o", kind="order", side="sell")
+    for rows, marker in (
+        ([buy, buy, order], "buy"),
+        ([sell], "sell"),
+        ([buy, sell], "neutral"),
+        ([event("d", kind="decision")], "neutral"),
+        ([order], "neutral"),
+        ([event("u"), buy], "neutral"),
+        ([event("c", kind="closed_trade")], None),
+    ):
+        data = activity_response(
+            "sample",
+            "frozen",
+            "portfolio",
+            {},
+            rows,
+            observations=[dict(date=buy["at"], value=100)],
+        )
+        day = data.days[0]
+        assert day.account_marker == data.points[0].account_marker == marker
+        assert day.buy_count == int(buy in rows)
+        assert day.sell_count == 0
+        assert day.account_fill_count == int(sell in rows)
+
+
+def test_exact_review_base_and_gaps():
+    """最晚首值遇到其他证券缺价时，须求完整交集。"""
+    from qrs.strategy.query.market_review import comparison_capabilities, review_prices
+    from qrs.strategy.query.review_models import ReviewCapabilities
+
+    samples = {"A": [1, None, 3], "B": [None, 2, 4], "C": [None, 5, None]}
+
+    def read(symbol, start, end):
+        """读取三天的公开日终样本。"""
+        prices = [
+            dict(date=f"2024-01-{i}", at=f"2024-01-{i}T21:00:00Z", close=v)
+            for i, v in enumerate(samples[symbol], 10)
+        ]
+        return dict(symbol=symbol, currency="USD", prices=prices)
+
+    caps = ReviewCapabilities(
+        source_id="s",
+        revision="r",
+        available=True,
+        symbols=list(samples),
+        native_interval="1d",
+        intervals=["1d"],
+    )
+    source = dict(symbols=list(samples), read_closes=read, price_adjustment="none")
+    info = comparison_capabilities(None, caps, source, '["A","B"]', "1d", None, None)
+    assert info.first_observations == {"A": "2024-01-10", "B": "2024-01-11"}
+    assert info.common_observation == "2024-01-12"
+    assert len(info.comparison_timeline) == 3
+    for symbol, expected in (("A", 3), ("B", 4), ("C", None)):
+        path = review_prices(None, source, symbol, "1d", base=info.common_observation)
+        assert path["base_close"] == expected
+    disjoint = comparison_capabilities(
+        None, caps, source, '["A","C"]', "1d", None, None
+    )
+    assert disjoint.common_observation is None
+    with pytest.raises(ValueError, match="冻结范围"):
+        comparison_capabilities(None, caps, source, '["Z"]', "1d", None, None)
+
+
+def test_review_partition_validation(tmp_path, monkeypatch):
+    """并发校验只计算一次。原址等长替换、清单摘要变化、读取中改写均拒绝。"""
+    import hashlib
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    from qrs.data.assets.paths import open_verified_dataset_file
+
+    path = tmp_path / "prices"
+    path.write_bytes(b"sample")
+    stat = path.stat()
+    digest = hashlib.sha256(b"sample").hexdigest()
+    calls = []
+    original = hashlib.file_digest
+
+    def count(handle, algorithm):
+        """记录实际摘要计算。"""
+        calls.append(handle.name)
+        return original(handle, algorithm)
+
+    def read(expected=digest):
+        """每个读者有独立的文件句柄。"""
+        with open_verified_dataset_file(
+            tmp_path, path.name, expected, reuse_digest=True
+        ) as file:
+            return file.read()
+
+    monkeypatch.setattr(hashlib, "file_digest", count)
+    with ThreadPoolExecutor(5) as pool:
+        assert list(pool.map(read, [digest] * 5)) == [b"sample"] * 5
+    assert len(calls) == 1
+    with pytest.raises(ValueError, match="不匹配"):
+        read("0" * 64)
+    with pytest.raises(ValueError, match="变化"):
+        with open_verified_dataset_file(tmp_path, path.name, digest, reuse_digest=True):
+            other = tmp_path / "new"
+            other.write_bytes(b"edited")
+            os.utime(other, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            other.replace(path)
+    with pytest.raises(ValueError, match="不匹配"):
+        read()
+
+
+def test_minute_session_buckets_and_limits(monkeypatch):
+    """缺一分钟的桶不得参与归零，跨午休的日柱和会话截尾都遵守原聚合规则。"""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    from qrs.data.query import candles
+    from qrs.strategy.query.market_review import comparison_capabilities
+    from qrs.strategy.query.review_models import ReviewCapabilities
+
+    contract = Object(
+        frequency="1m",
+        time_basis="bar_start",
+        timezone="Asia/Hong_Kong",
+        calendar="XHKG",
+        data_kind="cross_frequency_bars",
+    )
+    times = pd.date_range("2024-01-10T01:30Z", periods=150, freq="min").append(
+        pd.date_range("2024-01-10T05:00Z", periods=180, freq="min")
+    )
+    sample = pd.DataFrame(
+        dict(timestamp=times, open=4, high=5, low=2, close=3, volume=10)
+    )
+    for interval in ("1m", "5m", "1h", "4h", "1d"):
+        for data in (sample, sample.drop(1)):
+            assert candles._minute_candles(
+                data, contract, interval
+            ) == candles.aggregate_candles(data, contract, interval)
+
+    def observed(*args):
+        """使用准确的网格计数，包含缺口。"""
+        for symbol, count in zip("ABCDE", [20000, 20000, 20000, 1, 20001], strict=True):
+            yield symbol, np.array([1704880800]), count, None
+
+    monkeypatch.setattr(candles, "minute_observations", observed)
+    caps = ReviewCapabilities(
+        source_id="s",
+        revision="r",
+        available=True,
+        symbols=list("ABCDE"),
+        intervals=["1m"],
+        native_interval="1m",
+    )
+    info = comparison_capabilities(
+        None, caps, {"minute_scope": {}}, json.dumps(caps.symbols), "1m", None, None
+    )
+    assert list(info.comparison_errors) == ["D", "E"]
+    assert "六万" in info.comparison_errors["D"]
+    assert "两万" in info.comparison_errors["E"]

@@ -1,5 +1,6 @@
 """复用账户级停单存储，为观察页读取账户限制与历史记录。"""
 
+import hashlib
 import sqlite3
 from contextlib import closing
 
@@ -119,82 +120,188 @@ def read_account_state(settings, deployment) -> KillSwitchState:
     return state
 
 
-def outstanding_issues(settings, deployment, registry):
-    """从当前账户账本与发送者绑定读取尚待核对的事实，避免扫描旧发布。"""
+READ_ERRORS = (OSError, sqlite3.DatabaseError, ValueError)
+ORDER_TABLES = (
+    ("broker_submissions", "client_id", "submission_unknown", "提交"),
+    ("broker_cancellations", "order_id", "cancellation_unknown", "撤单"),
+)
+
+
+def _verified_result(db, code, identity, result):
+    """对照原请求确认提交回执，未知撤单必须取得原票权威终态。"""
+    from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+
+    status = BrokerOrderStatus.model_validate_json(result)
+    if code == "submission_unknown":
+        original = db.execute(
+            "SELECT request FROM broker_submissions WHERE client_id=?", (identity,)
+        ).fetchone()
+        return bool(
+            status.order_id
+            and original
+            and status.request.client_order_id == identity
+            and status.request == BrokerOrderRequest.model_validate_json(original[0])
+        )
+    return (
+        status.order_id == identity
+        and status.state in {"filled", "canceled"}
+        and status.filled_quantity <= status.request.quantity
+        and (
+            status.state != "filled"
+            or status.filled_quantity == status.request.quantity
+        )
+    )
+
+
+def account_evidence(settings, deployment, registry, previous):
+    """独立读取各表与活动日志。仅成功读取的事实可以解除对应事故。"""
+    path = account_database(settings, deployment)
+    issues, checked, errors = [], set(), {}
+    control = None
+    expected = deployment.metadata.get(
+        "observation_source"
+    ) == "broker" or deployment.metadata.get("broker_manifest")
+    if not path.is_file():
+        if expected:
+            errors["ledger"] = "账户账本缺失"
+        return control, issues, checked, errors
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            tables = {
+                name
+                for (name,) in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            for table, key, code, label in ORDER_TABLES:
+                if table not in tables and not expected:
+                    continue
+                try:
+                    refs = sorted(
+                        hashlib.sha256((code + ":" + identity).encode()).hexdigest()
+                        for (identity,) in db.execute(
+                            f"SELECT {key} FROM {table} WHERE result IS NULL"
+                        )
+                    )
+                    prior = previous.get(f"account:{code}:L0", {})
+                    old = {
+                        ref
+                        for row in prior.get("issues", [])
+                        for ref in row.get("references", [])
+                    }
+                    missing = (
+                        old.difference(refs)
+                        if prior.get("state") != "healthy"
+                        else set()
+                    )
+                    if missing:
+                        # 只在未知项减少时回查原件，缺行或损坏的结果不能证明解除。
+                        for identity, result in db.execute(
+                            f"SELECT {key},result FROM {table} WHERE result IS NOT NULL"
+                        ):
+                            ref = hashlib.sha256(
+                                (code + ":" + identity).encode()
+                            ).hexdigest()
+                            if ref in missing and _verified_result(
+                                db, code, identity, result
+                            ):
+                                missing.remove(ref)
+                        if missing:
+                            errors[code] = "原请求缺少核对结果"
+                            refs = sorted([*refs, *missing])
+                    if refs:
+                        issues.append(
+                            dict(
+                                source="account",
+                                severity="error",
+                                code=code,
+                                message=f"{len(refs)} 笔{label}待核对",
+                                scope="account",
+                                references=refs,
+                            )
+                        )
+                    if not missing:
+                        checked.add(code)
+                except READ_ERRORS as exc:
+                    errors[code] = "订单账本不可读（" + type(exc).__name__ + "）"
+            try:
+                if expected or "deployment_kill_switches" in tables:
+                    row = db.execute(
+                        "SELECT body FROM deployment_kill_switches "
+                        "WHERE scope='account'"
+                    ).fetchone()
+                    if row:
+                        control = KillSwitchState.model_validate_json(row[0])
+                        checked.add("risk_halt")
+                    elif previous.get("risk:risk_halt:L0", {}).get("state") in {
+                        "open",
+                        "flapping",
+                        "recovering",
+                    }:
+                        errors["risk_halt"] = "停单记录缺失"
+            except READ_ERRORS as exc:
+                errors["risk_halt"] = "停单记录不可读（" + type(exc).__name__ + "）"
+            sender = (
+                db.execute(
+                    "SELECT journal FROM active_sender WHERE id=1 AND deployment=?",
+                    (deployment.deployment_id,),
+                ).fetchone()
+                if "active_sender" in tables
+                else None
+            )
+    except READ_ERRORS as exc:
+        errors["ledger"] = "账户账本不可读（" + type(exc).__name__ + "）"
+        return control, issues, checked, errors
+    if sender and sender[0]:
+        try:
+            event = _shutdown_event(registry, deployment, sender[0])
+            if event:
+                shutdown = event.payload
+                if shutdown.get("state") == "verified":
+                    checked.update(
+                        {"shutdown_pending", "protection_gap", "protection_missing"}
+                    )
+                elif shutdown.get("state") == "pending":
+                    issues.append(
+                        dict(
+                            source="runtime",
+                            severity="error",
+                            code="shutdown_pending",
+                            message="停机核对未完成："
+                            + (
+                                shutdown.get("unresolved")
+                                or "挂单、成交与减仓保护仍待确认"
+                            ),
+                            scope="deployment",
+                            observed_at=event.recorded_at.isoformat(),
+                            evidence=shutdown,
+                        )
+                    )
+        except (*READ_ERRORS, RuntimeError) as exc:
+            errors["journal"] = "停机日志不可读（" + type(exc).__name__ + "）"
+    return control, issues, checked, errors
+
+
+def _shutdown_event(registry, deployment, journal):
+    """核对已绑定的原生日志身份及末次停机事件摘要。"""
     from qrs.deployment.definition.deployments import JournalIdentity
     from qrs.storage.event_journal import EventJournal
 
-    path = account_database(settings, deployment)
-    issues = []
-    if not path.is_file():
-        return issues
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        tables = {
-            name
-            for (name,) in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            )
-        }
-        for table, code, label in (
-            ("broker_submissions", "submission_unknown", "订单提交"),
-            ("broker_cancellations", "cancellation_unknown", "撤单"),
-        ):
-            if table in tables:
-                count = db.execute(
-                    f"SELECT COUNT(*) FROM {table} WHERE result IS NULL"
-                ).fetchone()[0]
-                if count:
-                    issues.append(
-                        dict(
-                            source="account",
-                            severity="error",
-                            code=code,
-                            message=f"{count} 笔{label}结果待核对",
-                            scope="account",
-                        )
-                    )
-        sender = (
-            db.execute(
-                "SELECT journal FROM active_sender WHERE id=1 AND deployment=?",
-                (deployment.deployment_id,),
-            ).fetchone()
-            if "active_sender" in tables
-            else None
-        )
-    if sender and sender[0]:
-        directory = (
-            registry.directory(deployment.deployment_id) / "journals" / sender[0]
-        )
-        if directory.name != sender[0] or directory.name in {".", ".."}:
-            raise ValueError("活动日志身份无效")
-        if (directory / "run.json").exists():
-            identity = JournalIdentity.model_validate_json(
-                (directory / "run.json").read_bytes()
-            )
-            if (identity.deployment_id, identity.release_id, identity.strategy_id) != (
-                deployment.deployment_id,
-                sender[0],
-                deployment.strategy_id,
-            ):
-                raise ValueError("活动日志与部署身份不一致")
-            shutdown = (
-                EventJournal(identity, directory, readonly=True).latest_payload(
-                    "vnpy_shutdown"
-                )
-                or {}
-            )
-            if shutdown.get("state") == "pending":
-                issues.append(
-                    dict(
-                        source="runtime",
-                        severity="error",
-                        code="shutdown_pending",
-                        message="停机核对未完成："
-                        + (
-                            shutdown.get("unresolved") or "挂单、成交与减仓保护仍待确认"
-                        ),
-                        scope="deployment",
-                        evidence=shutdown,
-                    )
-                )
-    return issues
+    directory = registry.directory(deployment.deployment_id) / "journals" / journal
+    if directory.name != journal or journal in {".", ".."}:
+        raise ValueError("活动日志身份无效")
+    if not directory.exists():
+        return None
+    identity = JournalIdentity.model_validate_json(
+        (directory / "run.json").read_bytes()
+    )
+    if (identity.deployment_id, identity.release_id, identity.strategy_id) != (
+        deployment.deployment_id,
+        journal,
+        deployment.strategy_id,
+    ):
+        raise ValueError("活动日志与部署身份不一致")
+    return EventJournal(identity, directory, readonly=True).latest_event(
+        "vnpy_shutdown"
+    )

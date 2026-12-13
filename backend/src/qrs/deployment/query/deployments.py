@@ -7,13 +7,11 @@ from datetime import datetime
 from typing import Any
 
 from qrs.config import Settings
-from qrs.deployment.definition.deployment_registry import Deployment
+from qrs.deployment.controls.controls import READ_ERRORS
 from qrs.deployment.definition.summary import DeploymentSummary
 from qrs.deployment.observation.account_summary import ACCOUNT_SUMMARY_SCHEMA
-from qrs.strategy.definition.registry import strategy_read_descriptor
 
 from .deployment_history import DeploymentHistoryQuery
-from .trading_status import account_status
 
 
 class DeploymentQuery:
@@ -29,79 +27,93 @@ class DeploymentQuery:
         environment: str | None = None,
         strategy_id: str | None = None,
         allowed: set[str] | None = None,
+        *,
+        errors: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """按环境与策略过滤，多账户独立部署保留各自事实版本。"""
         if environment not in {None, "paper", "live"}:
             raise ValueError("部署环境必须为 paper 或 live")
         result = []
-        for row in self.history.list_deployments(allowed):
-            if environment and row["environment"] != environment:
-                continue
-            if strategy_id and row["strategy_id"] != strategy_id:
-                continue
-            instance = Deployment.model_validate(
-                {
-                    key: value
-                    for key, value in row.items()
-                    if key in Deployment.model_fields
-                }
-            )
-            definition = DeploymentSummary.from_deployment(instance)
-            if row["published"]:
-                state = self.history.status(instance.deployment_id)
-                published = self.history.published(
-                    instance.deployment_id, state["revision"]
+        registry = self.history.registry
+        for identity in registry.identities() if allowed is None else sorted(allowed):
+            try:
+                instance = registry.get(identity)
+                if environment and instance.environment != environment:
+                    continue
+                if strategy_id and instance.strategy_id != strategy_id:
+                    continue
+                definition = DeploymentSummary.from_deployment(instance)
+                state = self.status(instance.deployment_id)
+            except READ_ERRORS as exc:
+                if errors is None:
+                    raise
+                errors["部署/" + identity] = (
+                    "登记或控制状态不可读（" + type(exc).__name__ + "）"
                 )
-                performance = published.get("account_summary")
-                if (
-                    performance is None
-                    or performance.get("schema_version") != ACCOUNT_SUMMARY_SCHEMA
-                ):
-                    raise ValueError("账户摘要尚未由观察写者发布，请核查观察服务")
-                bounded = self.history.registry.bounded(instance.deployment_id)
-                if (
-                    bounded.end_exclusive
-                    and datetime.fromisoformat(performance["as_of"])
-                    >= bounded.end_exclusive
-                ):
-                    raise ValueError("账户摘要超过部署结束边界，请核查观察发布")
-                account = {
-                    "latest_equity": performance["equity"],
-                    "initial_equity": performance["initial_equity"],
-                    "latest_fact_at": performance["as_of"],
-                }
-                returns = self.history.returns_summary(bounded, published)
-                account.update(
-                    {
-                        key: returns[key]
-                        for key in (
-                            "change_percent",
-                            "return_verified",
-                            "return_as_of",
-                            "return_session_date",
-                            "return_status",
-                        )
-                    }
-                )
-            else:
-                state = self._unpublished(instance, row["lifecycle"])
-                account = {
-                    "latest_equity": None,
-                    "initial_equity": None,
-                    "change_percent": None,
-                    "return_verified": False,
-                    "return_as_of": None,
-                    "return_session_date": None,
-                    "return_status": "unavailable",
-                    "latest_fact_at": None,
-                }
+                continue
+            account = {
+                "latest_equity": None,
+                "initial_equity": None,
+                "change_percent": None,
+                "return_verified": False,
+                "return_as_of": None,
+                "return_session_date": None,
+                "return_status": "unavailable",
+                "latest_fact_at": None,
+            }
+            if state["revision"]:
+                try:
+                    published = self.history.published(
+                        instance.deployment_id, state["revision"]
+                    )
+                    performance = published.get("account_summary")
+                    if (
+                        not isinstance(performance, dict)
+                        or not {"equity", "initial_equity", "as_of"}
+                        <= performance.keys()
+                        or not isinstance(performance["as_of"], str)
+                        or performance.get("schema_version") != ACCOUNT_SUMMARY_SCHEMA
+                    ):
+                        raise ValueError("账户摘要尚未由观察写者发布，请核查观察服务")
+                    bounded = self.history.registry.bounded(instance.deployment_id)
+                    if (
+                        bounded.end_exclusive
+                        and datetime.fromisoformat(performance["as_of"])
+                        >= bounded.end_exclusive
+                    ):
+                        raise ValueError("账户摘要超过部署结束边界，请核查观察发布")
+                    account.update(
+                        {
+                            "latest_equity": performance["equity"],
+                            "initial_equity": performance["initial_equity"],
+                            "latest_fact_at": performance["as_of"],
+                        }
+                    )
+                    returns = self.history.returns_summary(bounded, published)
+                    account.update(
+                        {
+                            key: returns[key]
+                            for key in (
+                                "change_percent",
+                                "return_verified",
+                                "return_as_of",
+                                "return_session_date",
+                                "return_status",
+                            )
+                        }
+                    )
+                except READ_ERRORS as exc:
+                    state["health"]["warnings"].append(
+                        "账户摘要不可用（" + type(exc).__name__ + "）"
+                    )
+                    state["summary_error"] = state["health"]["warnings"][-1]
             result.append(
                 definition.model_dump(mode="json")
                 | account
                 | {
                     "deployment_id": instance.deployment_id,
                     "strategy_name": state["strategy_name"],
-                    "published": row["published"],
+                    "published": bool(state["revision"]),
                     "lifecycle": state["lifecycle"],
                     "status": state,
                     "started_at": instance.started_at.isoformat(),
@@ -116,55 +128,4 @@ class DeploymentQuery:
 
     def status(self, deployment_id: str) -> dict[str, Any]:
         """无观察的新部署返回明确待发布状态，已有观察继续严格核验。"""
-        instance = self.history.registry.get(deployment_id)
-        if (self.history.root / deployment_id / "latest.json").is_file():
-            return self.history.status(deployment_id)
-        return self._unpublished(
-            instance, self.history.registry.control(deployment_id)["state"]
-        )
-
-    def _unpublished(self, instance: Deployment, lifecycle: str) -> dict[str, Any]:
-        """新登记明确显示缺观察事实，资金和收益保持空值。"""
-        control = self.history.registry.control(instance.deployment_id)
-        state = {
-            "deployment_id": instance.deployment_id,
-            "strategy_name": strategy_read_descriptor(
-                self.settings, instance.strategy_id
-            )[0].name
-            if instance.strategy_id
-            else "账户观察",
-            "name": instance.name,
-            "strategy_id": instance.strategy_id,
-            "environment": instance.environment,
-            "observation_source": instance.metadata.get(
-                "observation_source", "execution"
-            ),
-            "lifecycle": lifecycle,
-            "execution_gate": {
-                "state": "blocked" if lifecycle == "active" else "disarmed",
-                "block_reasons": [
-                    {"code": "unpublished", "message": "尚无已核验观察事实"}
-                ],
-            },
-            "health": {
-                "status": "offline",
-                "active_issues": [
-                    {
-                        "source": "observer",
-                        "code": "unpublished",
-                        "message": "观察尚未发布",
-                    }
-                ],
-                "observer_updated_at": None,
-                "warnings": [],
-            },
-            "revision": 0,
-            "data_revision": "unpublished:" + str(control["revision"]),
-            "view_revision": "0",
-            "as_of": None,
-            "generated_at": control["updated_at"],
-            "extensions": [],
-            "notification": {"status": "unknown", "as_of": None},
-            "capabilities": {"candidates": False},
-        }
-        return account_status(self.settings, self.history.registry, state, instance)
+        return self.history.status(deployment_id)

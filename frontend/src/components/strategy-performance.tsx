@@ -1,3 +1,4 @@
+import { MetricStrip } from '@/components/domain'
 /** 回测与持续交易共用策略表现工作台：6 列核心指标与 3 行横纵对齐矩阵（市场、账户、实仓与对应分析表）。 */
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -13,7 +14,6 @@ import { type ChartSeries, type ChartTimeRange } from '@/components/trading-char
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
 import { formatMetric, formatNumber, formatPercent, metricDefinitions, type MetricKey } from '@/lib/format'
 import type { MetricSummary } from '@/lib/schemas'
-import { cn } from '@/lib/utils'
 import { marketChangeClass, marketMetricClass } from '@/lib/market-colors'
 import { TimeRangeBar, type ChartScaleMode } from '@/components/time-range-bar'
 import {
@@ -643,37 +643,7 @@ export function StrategyPerformance({
           </Button>
         )}
       </div>
-      {kpis.length > 0 && (
-        <div
-          className="grid grid-cols-2 border-y border-border sm:grid-cols-3 xl:grid-cols-6"
-          aria-label="核心绩效摘要"
-        >
-          {kpis.map((item, index) => (
-            <div
-              key={item.label}
-              className={cn(
-                'px-3 py-2',
-                index > 0 && 'border-t border-border sm:border-t-0',
-                index % 2 === 1 && 'border-l border-border',
-                index % 3 !== 0 && 'sm:border-l sm:border-border',
-                index >= 3 && 'sm:border-t sm:border-border xl:border-t-0',
-                index > 0 && 'xl:border-l xl:border-border',
-              )}
-            >
-              <div className="truncate text-xs text-muted-foreground">{item.label}</div>
-              <div
-                className={cn(
-                  'mt-0.5 font-mono text-lg font-semibold tracking-tight tabular-nums',
-                  item.tone === 'positive' && 'text-market-up',
-                  item.tone === 'negative' && 'text-market-down',
-                )}
-              >
-                {item.value}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      {kpis.length > 0 && <MetricStrip compact items={kpis} />}
 
       {notes && <div className="space-y-1 text-xs leading-5 text-muted-foreground">{notes}</div>}
       {activity && detailsOpen && (

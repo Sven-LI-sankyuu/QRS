@@ -363,15 +363,6 @@ def broker_status(settings, published):
     instance = registry.get(published["deployment_id"])
     control = registry.control(instance.deployment_id)
     runtime = published["execution_view"]["health"]
-    with closing(
-        sqlite3.connect(
-            f"file:{account_database(settings, instance)}?mode=ro", uri=True
-        )
-    ) as db:
-        row = db.execute(
-            "SELECT body FROM deployment_kill_switches WHERE scope='account'"
-        ).fetchone()
-    halted = row is not None and json.loads(row[0])["state"] == "halted"
     age = (
         datetime.now(UTC) - datetime.fromisoformat(runtime["updated_at"])
     ).total_seconds()
@@ -383,7 +374,6 @@ def broker_status(settings, published):
     )
     reasons = []
     for blocked, code, message in (
-        (halted, "kill_switch_halted", "账户已停单"),
         (not healthy, "broker_or_observer_unavailable", "券商或账户观察已失联"),
         (not runtime["armed"], "session_disarmed", "当前会话未启用下单"),
         (control["state"] != "active", "deployment_inactive", "部署未运行"),
@@ -418,7 +408,7 @@ def broker_status(settings, published):
             observer_updated_at=runtime["updated_at"],
         ),
         revision=published["revision"],
-        data_revision=f"{published['history_revision']}:{control['revision']}:{halted}:{healthy}",
+        data_revision=f"{published['history_revision']}:{control['revision']}:{healthy}",
         view_revision=str(published["revision"]),
         as_of=published["execution_view"]["as_of"],
         generated_at=published["generated_at"],

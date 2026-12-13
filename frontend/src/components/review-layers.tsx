@@ -30,6 +30,7 @@ export function useReviewLayers(
   bars: CandleBar[],
   active: CandleBar | undefined,
   zone: string,
+  ready = true,
 ) {
   const [added, setAdded] = useState<string[]>([])
   const [hidden, setHidden] = useState<string[]>([])
@@ -53,7 +54,7 @@ export function useReviewLayers(
       return {
         queryKey: ['review-indicators', source?.key, filter],
         queryFn: ({ signal }: { signal: AbortSignal }) => source!.indicators(filter, signal),
-        enabled: !!source && !!instrument && !!start && !!end,
+        enabled: ready && !!source && !!instrument && !!start && !!end,
         staleTime: Infinity,
         retry: false,
       }

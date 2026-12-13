@@ -29,6 +29,8 @@ export const dataPipelineSchema = z.object({
   published_revision: z.string().nullable(),
   scheduler_status: z.enum(['running', 'stopped']),
   last_run: attemptSchema.nullable(),
+  next_run_at: z.string().nullable(),
+  unresolved: z.array(z.object({target_date: z.string().nullable(), attempts: z.number(), error_summary: z.string().nullable()})),
 })
 export const dataPipelinesSchema = z.object({
   scheduler: z.object({
@@ -40,6 +42,7 @@ export const dataPipelinesSchema = z.object({
 })
 export const dataRunSchema = attemptSchema.extend({
   pipeline_id: z.string().nullable(),
+  members: z.array(z.object({run_id: z.string(), started_at: z.string(), evidence_path: z.string().nullable()})).optional(),
   dataset_key: z.string(),
   trigger: z.enum(['scheduled', 'manual']),
   evidence_path: z.string().nullable(),

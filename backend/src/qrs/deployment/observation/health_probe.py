@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from qrs.config import Settings
+from qrs.deployment.controls.controls import READ_ERRORS
 from qrs.deployment.definition.deployment_registry import Deployments
 from qrs.deployment.query.trading_status import TradingStatusQuery
 from qrs.io import read_json
@@ -30,8 +31,6 @@ SAFETY_CODES = {
 
 def account_responsibility(issue, now):
     """正常收尾留宽限；明确未知、保护不足及超过宽限的停机要求介入。"""
-    if issue["code"] == "process_exit":
-        return True
     if issue["code"] in SAFETY_CODES:
         return True
     if issue["code"] == "shutdown_pending":
@@ -80,21 +79,38 @@ class HealthProbe:
                 subscription=subscription,
             )
         previous["pending"] = []
-        if not config.enabled or not subscription.enabled:
-            value = {**previous, "state": "disabled", "updated_at": now.isoformat()}
-            atomic_json(path, value)
-            return value
+        enabled = config.enabled and subscription.enabled
+        checked = None
+        readable = False
         try:
             status = self.query.status(deployment_id, include_probe=False)
-            issues = list(status["health"]["active_issues"])
+            health = status["health"]
+            issues = list(health["active_issues"])
+            readable = health.get("observation_readable", True)
+            checked = health.get("checked_codes")
             gate = status["execution_gate"]["state"]
-        except FileNotFoundError:
+        except READ_ERRORS as exc:
             issues = [
-                dict(source="observer", code="missing", message="部署尚无已发布观察")
+                dict(
+                    source="observer",
+                    code="missing",
+                    message=f"核验中断（{type(exc).__name__}）",
+                )
             ]
             gate = "unknown"
-        issues.extend(self._service_issues(deployment_id))
-        if control["state"] == "active":
+        try:
+            issues.extend(self._service_issues(deployment_id))
+            ops_known = True
+        except READ_ERRORS as exc:
+            ops_known = False
+            issues.append(
+                dict(
+                    source="verification",
+                    code="ops_unavailable",
+                    message=f"进程状态不可读（{type(exc).__name__}）",
+                )
+            )
+        if enabled and control["state"] == "active":
             target = self.root / f"producer-{deployment_id}.json"
             snapshot = read_json(target) if target.exists() else None
             age = (
@@ -122,8 +138,11 @@ class HealthProbe:
                 waiting = previous.get("shutdown_pending_since") or now.isoformat()
                 previous["shutdown_pending_since"] = waiting
                 issue.setdefault("observed_at", waiting)
-        if not any(row["code"] == "shutdown_pending" for row in issues):
+        if (
+            checked is None and readable or checked and "shutdown_pending" in checked
+        ) and not any(row["code"] == "shutdown_pending" for row in issues):
             previous.pop("shutdown_pending_since", None)
+        interrupted = any(row["source"] == "verification" for row in issues)
         issues = [
             row
             for row in issues
@@ -140,18 +159,43 @@ class HealthProbe:
             )
             family = f"{issue['source']}:{issue['code']}:{tier}"
             grouped.setdefault(family, []).append(issue)
+        retained = []
         pending = []
         for family in sorted(set(families) | set(grouped)):
             affected = grouped.get(family, [])
             old = families.get(family, {})
-            value, edge = advance_incident(
-                old, bool(affected), now, immediate=family.endswith(":L0")
+            source, code, tier = family.split(":")
+            known = (
+                code in checked
+                if tier == "L0" and checked is not None
+                else readable
+                or source
+                in {"ops", "notification_producer", "observer", "verification"}
             )
+            if source == "ops":
+                known = ops_known
+            failing = True if affected else False if known else None
+            value, edge = advance_incident(old, failing, now, immediate=tier == "L0")
+            if failing is None and value["state"] != "healthy":
+                retained.extend(
+                    {**i, "verification_interrupted": True}
+                    for i in old.get("issues", [])
+                )
+            if affected and tier == "L0" and not edge and old.get("issues"):
+                before = {r for i in old["issues"] for r in i.get("references", [])}
+                added = {r for i in affected for r in i.get("references", [])} - before
+                if before and added:
+                    value["incident_seq"] += 1
+                    edge = "open"
             if affected:
                 value["issues"] = affected
                 value["root_cause"] = "；".join(row["message"] for row in affected)
             families[family] = value
-            if not edge:
+            if (
+                not enabled
+                or not edge
+                or (control["state"] != "active" and tier != "L0")
+            ):
                 continue
             key = f"health:{deployment_id}:{family}:{value['incident_seq']}:{edge}"
             safety = family.endswith(":L0")
@@ -205,9 +249,13 @@ class HealthProbe:
                 else {}
             ),
             schema_version=2,
-            state="degraded" if issues else "healthy",
+            state="degraded"
+            if issues or retained
+            else "unknown"
+            if not readable or interrupted
+            else "healthy",
             families=families,
-            issues=issues,
+            issues=[*issues, *retained],
             pending=pending,
             updated_at=now.isoformat(),
         )
@@ -273,17 +321,19 @@ class HealthProbe:
     def tick_all(self) -> dict[str, Any]:
         """逐部署隔离巡检错误并公开失败，不让一处故障遮住其他部署。"""
         failed = []
-        self._ops_snapshot = self._read_services()
-        for instance in self.registry.all():
+        try:
+            self._ops_snapshot = self._read_services()
+        except READ_ERRORS:
+            self._ops_snapshot = None
+            logging.getLogger(__name__).exception("进程状态不可读，逐部署独立巡检")
+        for identity in self.registry.identities():
             try:
-                self.tick(instance.deployment_id)
+                self.tick(identity)
             except Exception as exc:
-                logging.getLogger(__name__).exception(
-                    "健康巡检失败：%s", instance.deployment_id
-                )
+                logging.getLogger(__name__).exception("健康巡检失败：%s", identity)
                 failed.append(
                     {
-                        "deployment_id": instance.deployment_id,
+                        "deployment_id": identity,
                         "error_type": type(exc).__name__,
                     }
                 )

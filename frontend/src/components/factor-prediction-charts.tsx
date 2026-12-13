@@ -1,7 +1,7 @@
 /** 因子工作台将完整样本曲线、时点事实与分组明细按行对齐。 */
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { TimeRangeBar } from '@/components/time-range-bar'
+import { TimeRangeBar, ScaleModeControl, type ChartScaleMode } from '@/components/time-range-bar'
 import {
   inferResolution,
   inChartWindow,
@@ -15,8 +15,8 @@ import type { ChartTimeRange } from '@/lib/chart-sync'
 import { api, ApiError } from '@/lib/api'
 import { DescriptionTable, EmptyState, LoadingState, MetricStrip, QueryError } from '@/components/domain'
 import { TradingChart } from '@/components/trading-chart'
-import { useAppearance } from '@/components/themes/theme-provider'
-import { marketChangeClass, readMarketPalette } from '@/lib/market-colors'
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
+import { marketChangeClass } from '@/lib/market-colors'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -48,9 +48,11 @@ export function FactorCoreMetrics({
     return (
       <div data-testid="factor-core-metrics">
         <h3 className="mb-2 text-sm font-medium">
-          {segmentLabels[score.segment]}全段 · {formatNumber(score.event_count, 0)} 次 · 按触发日归组，仅含最终到期事件
+          {segmentLabels[score.segment]}全段 · {formatNumber(score.event_count, 0)} 次 ·
+          按触发日归组，仅含最终到期事件
         </h3>
         <MetricStrip
+          compact
           items={[
             { label: '已到期事件数', value: formatNumber(score.event_count, 0) },
             {
@@ -60,7 +62,7 @@ export function FactorCoreMetrics({
             },
             { label: '事件收益中位数', value: percent(score.median_forward_return) },
             {
-              label: '相对无条件均值',
+              label: '相对基准超额',
               value: percent(score.mean_excess_return),
               tone: tone(score.mean_excess_return),
             },
@@ -77,18 +79,14 @@ export function FactorCoreMetrics({
   const base = training?.mean_rank_ic
   const current = score.mean_rank_ic
   const comparable = base != null && current != null && score.segment !== 'training'
-  const retention =
-    comparable && Math.abs(base) > 1e-6 && base * current >= 0
-      ? formatPercent((100 * current) / base)
-      : comparable
-        ? `${formatNumber(base, 4)} → ${formatNumber(current, 4)}`
-        : '无对照段'
+  const delta = comparable ? current - base : null
   return (
     <div data-testid="factor-core-metrics">
       <MetricStrip
+        compact
         items={[
           {
-            label: 'Rank IC 均值',
+            label: 'Rank IC',
             value: formatNumber(score.mean_rank_ic, 4),
             title: score.reasons.mean_rank_ic,
             tone: tone(score.mean_rank_ic),
@@ -99,7 +97,7 @@ export function FactorCoreMetrics({
             title: score.reasons.rank_icir,
           },
           {
-            label: '顶底组收益差',
+            label: '高低组收益差',
             value: formatPercent(
               score.top_minus_bottom_return == null ? null : score.top_minus_bottom_return * 100,
             ),
@@ -107,22 +105,29 @@ export function FactorCoreMetrics({
             tone: tone(score.top_minus_bottom_return),
           },
           {
-            label: '多空双边换手率',
+            label: '多空双边换手',
             value:
-              plots?.portfolio?.mean_turnover == null
-                ? '无完整记录'
-                : formatPercent(100 * plots.portfolio.mean_turnover),
+              plots === undefined
+                ? '—'
+                : plots?.portfolio?.mean_turnover == null
+                  ? '无完整记录'
+                  : formatPercent(100 * plots.portfolio.mean_turnover),
           },
           {
-            label: 'Rank IC 相对训练段',
-            value: retention,
-            title: comparable
-              ? `训练 ${formatNumber(base, 4)}，当前 ${formatNumber(current, 4)}，差 ${formatNumber(current - base, 4)}`
-              : undefined,
-          },
-          {
-            label: 'Rank IC 方向一致率',
-            value: formatPercent(score.rank_ic_win_rate == null ? null : score.rank_ic_win_rate * 100),
+            label:
+              delta == null
+                ? '样本外对照'
+                : '样本外对照 · 差 ' + (delta > 0 ? '+' : '') + formatNumber(delta, 4),
+            value: (
+              <span className="block whitespace-nowrap text-[13px] leading-7">
+                {comparable
+                  ? formatNumber(base, 4) + ' → ' + formatNumber(current, 4)
+                  : score.segment === 'training'
+                    ? '当前为训练段'
+                    : '无分段对照'}
+              </span>
+            ),
+            title: comparable ? '训练 → ' + segmentLabels[score.segment] : undefined,
           },
           {
             label: '有效覆盖率',
@@ -138,11 +143,11 @@ export function FactorCoreMetrics({
 function MatrixRow({ chart, analysis, label }: { chart: ReactNode; analysis: ReactNode; label: string }) {
   return (
     <div className="grid xl:grid-cols-12 xl:divide-x" data-factor-matrix-row={label}>
-      <div className="flex min-w-0 flex-col p-4 xl:col-span-8" data-matrix-side="chart">
+      <div className="flex min-w-0 flex-col xl:col-span-8" data-matrix-side="chart">
         {chart}
       </div>
       <div
-        className="min-w-0 border-t p-4 xl:col-span-4 xl:border-t-0 [&_td:last-child]:font-mono [&_td:last-child]:tabular-nums"
+        className="min-w-0 border-t xl:col-span-4 xl:border-t-0 [&_td:last-child]:font-mono [&_td:last-child]:tabular-nums"
         data-matrix-side="analysis"
       >
         {analysis}
@@ -170,11 +175,15 @@ export function FactorEventChart({
           fillHeight={fillHeight}
           minHeight={260}
           option={{
-            grid: { left: 70, right: 24, top: 24, bottom: 48 },
-            tooltip: { trigger: 'axis', valueFormatter: (value: number) => formatPercent(value) },
-            xAxis: { type: 'value', name: '相对交易期', minInterval: 1 },
+            grid: { left: 52, right: 18, top: 42, bottom: 40 },
+            tooltip: {
+              trigger: 'axis',
+              valueFormatter: (value: number | number[]) =>
+                formatPercent(Array.isArray(value) ? value[1] : value),
+            },
+            xAxis: { type: 'value', name: '相对交易期', nameLocation: 'middle', nameGap: 24, minInterval: 1 },
             yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
-            legend: { show: summary.benchmark_path.length > 0 },
+            legend: { show: summary.benchmark_path.length > 0, top: 4, bottom: 'auto' },
             series: [
               ...(summary.benchmark_path.length
                 ? [
@@ -235,6 +244,119 @@ function EventStatistics({ summary }: { summary: EventSummary }) {
   )
 }
 
+/** 分组按收益正负从零轴向两边延伸，年度色块可打开完整季度和状态明细。 */
+function GroupSummary({ plots }: { plots: Plot }) {
+  const groups = plots.groups
+  const maximum = Math.max(...groups.map((item) => Math.abs(item.mean_return)), 0)
+  const spread = groups.length > 1 ? groups.at(-1)!.mean_return - groups[0].mean_return : null
+  const years = plots.calendar?.filter((row) => /^\d{4}$/.test(row.period)) ?? []
+  return (
+    <>
+      <h3 className="cockpit-pane-header text-sm font-medium">分组平均未来收益</h3>
+      <div className="space-y-2 px-3 py-2 text-xs">
+        <div className="grid grid-cols-[2rem_1fr_4rem_4rem] items-center gap-y-2 text-right tabular-nums">
+          <span className="text-left text-muted-foreground">组别</span>
+          <span />
+          <span className="text-muted-foreground">均收益</span>
+          <span className="text-muted-foreground">有效格数</span>
+          {groups.map((group) => (
+            <div key={group.quantile} className="contents font-mono">
+              <span className="text-left">Q{group.quantile}</span>
+              <div className="relative h-3 bg-muted/50">
+                <span className="absolute inset-y-0 left-1/2 border-l border-foreground/30" />
+                <span
+                  className="absolute inset-y-0 rounded-sm"
+                  style={{
+                    width: (maximum ? (Math.abs(group.mean_return) * 50) / maximum : 0) + '%',
+                    ...(group.mean_return < 0
+                      ? { right: '50%', background: 'var(--market-down)' }
+                      : { left: '50%', background: 'var(--market-up)' }),
+                  }}
+                />
+              </div>
+              <span className={marketChangeClass(group.mean_return)}>
+                {formatPercent(group.mean_return * 100)}
+              </span>
+              <span>{formatNumber(group.sample_count, 0)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="flex justify-between gap-2 border-t pt-2">
+          <span>
+            多空差（高−低） <b className="font-mono">{formatPercent(spread == null ? null : spread * 100)}</b>
+          </span>
+          <span>
+            分组单调性 <b className="font-mono">{formatNumber(plots.monotonicity, 4)}</b>
+          </span>
+        </div>
+        {plots.long_group_mean != null && plots.short_group_mean != null && (
+          <div className="flex justify-between text-muted-foreground">
+            <span>预设多头 {formatPercent(plots.long_group_mean * 100)}</span>
+            <span>预设空头 {formatPercent(plots.short_group_mean * 100)}</span>
+          </div>
+        )}
+        {!!plots.calendar?.length && (
+          <Popover>
+            <PopoverTrigger className="block w-full border-t pt-2 text-left">
+              <span className="flex justify-between font-medium">
+                <span>年度 Rank IC · 有效期数</span>
+                <span className="text-primary">季度与市场状态 ›</span>
+              </span>
+              <span className="mt-2 flex flex-wrap gap-1.5">
+                {years.map((row) => (
+                  <span
+                    key={row.period}
+                    title={row.partial ? '仅覆盖部分年度' : row.period}
+                    className={
+                      'flex items-center gap-2 rounded-sm bg-current/10 px-2 py-1 font-mono ' +
+                      marketChangeClass(row.rank_ic)
+                    }
+                  >
+                    <span>
+                      {row.period}
+                      {row.partial && '*'}
+                    </span>
+                    <b>{formatNumber(row.rank_ic, 4)}</b>
+                    <span className="text-muted-foreground">
+                      {row.count}/{row.total}
+                    </span>
+                  </span>
+                ))}
+              </span>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="max-h-[60dvh] w-[min(42rem,92vw)] overflow-auto">
+              <h4 className="text-sm font-medium">年度、季度与市场状态</h4>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {['期间', '样本数', 'IC', 'Rank IC', '方向一致率', '高低组收益差'].map((k) => (
+                      <TableHead key={k}>{k}</TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {plots.calendar.map((row) => (
+                    <TableRow key={row.period}>
+                      <TableCell>{row.period}</TableCell>
+                      <TableCell>
+                        {row.count}/{row.total}
+                      </TableCell>
+                      <TableCell>{formatNumber(row.ic, 4)}</TableCell>
+                      <TableCell>{formatNumber(row.rank_ic, 4)}</TableCell>
+                      <TableCell>{formatPercent(row.win_rate == null ? null : row.win_rate * 100)}</TableCell>
+                      <TableCell>{formatPercent(row.spread == null ? null : row.spread * 100)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
+    </>
+  )
+}
+
 /** 累计曲线悬停只改变时点读数，整段统计始终使用完整冻结样本。 */
 export function FactorPredictionCharts({
   plots,
@@ -255,13 +377,11 @@ export function FactorPredictionCharts({
   context: FactorContext
   dates: string[]
 }) {
-  const [overlays, setOverlays] = useState<string[]>(['rolling_20_rank_ic'])
-  useAppearance()
-  const palette = readMarketPalette()
+  const [overlays, setOverlays] = useState<string[]>([])
+  const [scale, setScale] = useState<ChartScaleMode>('linear')
   const [hoveredDate, setHoveredDate] = useState<string | null>(null)
   const choices = [
     { key: 'rank_ic', label: '逐期 Rank IC', color: '#9333ea' },
-    { key: 'rolling_20_rank_ic', label: '20 期滚动均值', color: '#0f9f75' },
     { key: 'ic', label: 'Pearson IC', color: '#f59e0b' },
   ] as const
   const [selectedWindow, setSelectedWindow] = useState<ChartWindow | null>(null)
@@ -279,7 +399,7 @@ export function FactorPredictionCharts({
   )
   const event = method === 'event_path'
   const partial = window !== null && window.preset !== 'all'
-  const windowDates = dates.filter((date) => inChartWindow(date, window))
+  const windowDates = useMemo(() => dates.filter((date) => inChartWindow(date, window)), [dates, window])
   const options = {
     ...factorOptions(context),
     ...(event ? { limit: 1 } : { method: 'prediction' }),
@@ -330,7 +450,8 @@ export function FactorPredictionCharts({
     }))
   const current = hoveredDate
     ? series.find((row) => toEpochSec(row.date) === toEpochSec(hoveredDate))
-    : series.at(-1)
+    : [...series].reverse().find((row) => row.rank_ic != null || row.ic != null)
+  const hasRolling = series.some((row) => row.rolling_20_rank_ic != null)
   const scopedLoading = partial ? windowDates.length > 0 && scoped.isPending : loading
   const eventError = partial ? scoped.error : error
   const displayedEvent = partial ? scoped.data?.event_summary : eventSummary
@@ -362,443 +483,348 @@ export function FactorPredictionCharts({
   const [afterFees, setAfterFees] = useState(false)
   const groupName = (n: number) =>
     n === 1 ? '最低组（Q1）' : n === groups.length ? `最高组（Q${n}）` : `Q${n}`
-  const lines = Array.from(new Set(portfolio?.paths.map((p) => p.group))).map((id, i) => ({
+  const lines = Array.from(new Set(portfolio?.paths.map((p) => p.group))).map((id) => ({
     name: id === 'spread' ? '高减低（各半）' : groupName(Number(id)),
-    color: id === 'spread' ? '#7c3aed' : ['#dc2626', '#ea580c', '#64748b', '#0891b2', '#16a34a'][i % 5],
+    color:
+      id === 'spread'
+        ? '#9460cc'
+        : `hsl(${Math.round(24 + (192 * (Number(id) - 1)) / Math.max(groups.length - 1, 1))}, 70%, 45%)`,
+    dashed: id === 'spread',
+    lastValueVisible: false,
+    priceLineVisible: false,
     data: (portfolio?.paths ?? [])
       .filter((p) => p.group === id)
       .map((p) => ({ date: p.date, value: afterFees && portfolio?.mean_turnover != null ? p.net : p.gross })),
   }))
+  const canLog =
+    lines.length > 0 && lines.every((line) => line.data.every((p) => p.value != null && p.value > 0))
+  const sync = {
+    resolution,
+    window,
+    visibleTimeRange,
+    fitTrigger,
+    hoveredDate,
+    syncTimeline: windowDates,
+    rightPriceScaleWidth: 62,
+    onVisibleTimeRangeChange: setVisibleTimeRange,
+    onHoverDate: setHoveredDate,
+    fixLeftEdge: true,
+  }
+  const rangeBar = (
+    <TimeRangeBar
+      bounds={seriesBounds(dates)}
+      window={window}
+      context="research"
+      mode="data_anchored"
+      resolution={resolution}
+      zoomed={visibleTimeRange !== null}
+      onResetView={() => {
+        setVisibleTimeRange(null)
+        setFitTrigger((value) => value + 1)
+      }}
+      onChange={(value) => {
+        setSelectedWindow(value)
+        setHoveredDate(null)
+        setVisibleTimeRange(null)
+        setFitTrigger((count) => count + 1)
+      }}
+    />
+  )
+  const rangeTitle = partial
+    ? `按触发日 · 所选年份 / 区间 · ${windowDates[0]?.slice(0, 10) ?? '—'} 至 ${windowDates.at(-1)?.slice(0, 10) ?? '—'} · ${formatNumber(displayedEvent?.event_count, 0)} 次（最终到期）`
+    : `${segmentLabels[score.segment]}全段 · ${formatNumber(score.event_count, 0)} 次`
   return (
-    <div className="divide-y border" data-testid="factor-workbench">
-      <div className="px-4 py-2">
-        <TimeRangeBar
-          bounds={seriesBounds(dates)}
-          window={window}
-          context="research"
-          mode="data_anchored"
-          resolution={resolution}
-          zoomed={visibleTimeRange !== null}
-          onResetView={() => {
-            setVisibleTimeRange(null)
-            setFitTrigger((value) => value + 1)
-          }}
-          onChange={(value) => {
-            setSelectedWindow(value)
-            setHoveredDate(null)
-            setVisibleTimeRange(null)
-            setFitTrigger((count) => count + 1)
-          }}
-        />
-        {!event && <QueryError error={scoped.error} />}
-      </div>
-      {!event && portfolio && lines.length > 0 && (
-        <div className="space-y-3 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <h3>分层累计净值 · 统计分组估算 · 每 {portfolio.stride} 期再平衡</h3>
-            {portfolio.mean_turnover != null ? (
-              <label className="flex items-center gap-2 text-xs">
-                <Checkbox checked={afterFees} onCheckedChange={(v) => setAfterFees(v === true)} />
-                扣手续费 {portfolio.commission_bps} 和滑点 {portfolio.slippage_bps} 基点
-              </label>
-            ) : (
-              <span className="text-xs">缺少换手或费率记录，仅展示毛净值</span>
-            )}
-          </div>
-          <TradingChart series={lines} height={260} showScaleControl />
-          {!!portfolio.missing_dates.length && (
-            <details className="text-xs text-muted-foreground">
-              <summary>内部缺口处停止复利 · 缺失持有期数 {portfolio.missing_dates.length}</summary>
-              {portfolio.missing_dates.join('、')}
-            </details>
-          )}
-        </div>
-      )}
-      {event && eventError && (
-        <div className="min-w-0 p-4 [overflow-wrap:anywhere]">
-          <QueryError
-            error={eventError}
-            label={eventError instanceof ApiError
-              ? (partial ? '所选区间事件图读取失败' : '全段事件图读取失败')
-              : undefined}
-          />
-        </div>
-      )}
-      {event && !eventError && (
-        <MatrixRow
-          label="event-frequency"
-          chart={
-            <>
-              <h3 className="mb-3 text-sm font-medium">按触发日累计 · 最终到期事件</h3>
-              {scopedLoading ? (
-                chartLoading('获取事件分布中…')
-              ) : displayedEvent?.timeline.length ? (
-                <TradingChart
-                  fillHeight
-                  minHeight={270}
-                  resolution="day"
-                  showScaleControl={false}
-                  zeroLine
-                  series={[
-                    {
-                      name: '累计触发数',
-                      color: '#2563eb',
-                      precision: 0,
-                      data: eventTimeline,
-                    },
-                  ]}
-                />
-              ) : (
-                <EmptyState>
-                  {!windowDates.length
-                    ? '所选区间没有观测日期。'
-                    : displayedEvent?.event_count === 0
-                      ? '当前范围内没有已到期事件。'
-                      : '缺少事件触发日期记录。'}
-                </EmptyState>
-              )}
-            </>
-          }
-          analysis={
-            <>
-              <h3 className="mb-3 text-sm font-medium">
-                {partial
-                  ? `按触发日 · 所选年份 / 区间 · ${windowDates[0]?.slice(0, 10) ?? '—'} 至 ${windowDates.at(-1)?.slice(0, 10) ?? '—'} · ${formatNumber(displayedEvent?.event_count, 0)} 次（最终到期）`
-                  : `${segmentLabels[score.segment]}全段 · ${formatNumber(score.event_count, 0)} 次`}
-              </h3>
-              {partial ? (
-                displayedEvent ? (
-                  displayedEvent.event_count > 0 ? <EventStatistics summary={displayedEvent} /> : null
-                ) : scopedLoading ? (
-                  <LoadingState>读取区间统计中…</LoadingState>
-                ) : (
-                  <EmptyState>缺少区间统计。</EmptyState>
-                )
-              ) : (
-                <DescriptionTable
-                  rows={[
-                    ['触发次数', formatNumber(score.trigger_count, 0)],
-                    ['已到期事件数', formatNumber(score.event_count, 0)],
-                    [
-                      '平均事件收益',
-                      formatPercent(
-                        score.mean_forward_return == null ? null : score.mean_forward_return * 100,
-                      ),
-                    ],
-                    [
-                      '无条件平均收益',
-                      formatPercent(
-                        score.baseline_mean_return == null ? null : score.baseline_mean_return * 100,
-                      ),
-                    ],
-                    ['当前样本段', segmentLabels[score.segment] ?? score.segment],
-                  ]}
-                />
-              )}
-            </>
-          }
-        />
-      )}
-      {!event && (
-        <MatrixRow
-          label="correlation"
-          chart={
-            <>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-sm font-medium">累计 Rank IC</h3>
-                <span className="font-mono text-xs text-muted-foreground">{current?.date ?? '—'}</span>
-              </div>
-              <div className="mb-3 flex flex-wrap gap-3">
-                {choices.map((choice) => (
-                  <label key={choice.key} className="flex items-center gap-2 text-xs">
-                    <Checkbox
-                      checked={overlays.includes(choice.key)}
-                      onCheckedChange={(checked) =>
-                        setOverlays((previous) =>
-                          checked ? [...previous, choice.key] : previous.filter((key) => key !== choice.key),
-                        )
-                      }
-                    />
-                    {choice.label}
-                  </label>
-                ))}
-              </div>
-              {loading ? (
-                chartLoading('获取预测曲线中…', 270)
-              ) : plots ? (
-                <TradingChart
-                  fillHeight
-                  minHeight={270}
-                  zeroLine
-                  resolution={resolution}
-                  window={window}
-                  scaleMode="linear"
-                  showScaleControl={false}
-                  visibleTimeRange={visibleTimeRange}
-                  onVisibleTimeRangeChange={setVisibleTimeRange}
-                  fitTrigger={fitTrigger}
-                  showLegend={false}
-                  scaleMargins={{ top: 0.15, bottom: 0.15 }}
-                  onHoverDate={setHoveredDate}
-                  series={[
-                    {
-                      name: '累计 Rank IC',
-                      color: '#2563eb',
-                      precision: 2,
-                      lastValueVisible: false,
-                      priceLineVisible: false,
-                      data: series.map((row) => ({
-                        date: row.date,
-                        value: row.cumulative_rank_ic ?? null,
-                      })),
-                    },
-                    ...choices
-                      .filter((choice) => overlays.includes(choice.key))
-                      .map((choice) => ({
-                        name: choice.label,
-                        color: choice.color,
-                        priceScaleId: 'left',
-                        lastValueVisible: false,
-                        priceLineVisible: false,
-                        data: series.map((row) => ({
-                          date: row.date,
-                          value: row[choice.key] ?? null,
-                        })),
-                      })),
-                  ]}
-                />
-              ) : (
-                <EmptyState>当前冻结切片未声明横截面预测评价。</EmptyState>
-              )}
-              <QueryError error={error} />
-            </>
-          }
-          analysis={
-            <>
-              <h3 className="mb-2 text-sm font-medium">时点快照</h3>
-              <div data-testid="factor-point-snapshot">
-                <DescriptionTable
-                  rows={[
-                    ['日期', current?.date ?? '—'],
-                    [
-                      '累计 Rank IC',
-                      <span className={marketChangeClass(current?.cumulative_rank_ic)}>
-                        {formatNumber(current?.cumulative_rank_ic, 4)}
-                      </span>,
-                    ],
-                    [
-                      '当期 Rank IC',
-                      <span className={marketChangeClass(current?.rank_ic)}>
-                        {formatNumber(current?.rank_ic, 4)}
-                      </span>,
-                    ],
-                    [
-                      '当期 Pearson IC',
-                      <span className={marketChangeClass(current?.ic)}>{formatNumber(current?.ic, 4)}</span>,
-                    ],
-                  ]}
-                />
-              </div>
-              <h3 className="mb-2 mt-4 text-sm font-medium">冻结分段 · 相关性与样本覆盖</h3>
-              <DescriptionTable
-                rows={[
-                  [
-                    'IC 均值',
-                    <span className={marketChangeClass(score.mean_ic)}>
-                      {formatNumber(score.mean_ic, 4)}
-                    </span>,
-                  ],
-                  ['ICIR', formatNumber(score.icir, 4)],
-                  [
-                    'IC 方向一致率',
-                    formatPercent(score.ic_win_rate == null ? null : score.ic_win_rate * 100),
-                  ],
-                  [
-                    '有效期数／总期数',
-                    `${formatNumber(score.period_count, 0)} / ${formatNumber(score.period_total, 0)}`,
-                  ],
-                  [
-                    '无效格占比',
-                    formatPercent(score.value_coverage == null ? null : (1 - score.value_coverage) * 100),
-                  ],
-                  ['当前样本段', segmentLabels[score.segment] ?? score.segment],
-                ]}
-              />
-            </>
-          }
-        />
-      )}
-      {!event && displayedPlots?.calendar && (
-        <div className="p-4">
-          <h3 className="mb-2 text-sm">年度 Rank IC · 有效期数 / 总期数</h3>
-          <div className="flex flex-wrap gap-3">
-            {displayedPlots.calendar
-              .filter((row) => /^\d{4}$/.test(row.period))
-              .map((row) => (
-                <div className="min-w-36 text-xs" key={row.period}>
-                  {row.period} {row.partial && '仅覆盖部分年度'} · {row.count}/{row.total}
-                  <div className={marketChangeClass(row.rank_ic)}>
-                    {formatNumber(row.rank_ic, 4)}
-                    <div
-                      className="mt-1 h-1 bg-current"
-                      style={{ width: `${Math.min(100, Math.abs(row.rank_ic ?? 0) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-          </div>
-          <details className="mt-3 text-xs">
-            <summary>年度、季度与市场状态</summary>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {['期间', '样本数', 'IC', 'Rank IC', '方向一致率', '高低组收益差'].map((k) => (
-                    <TableHead key={k}>{k}</TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {displayedPlots.calendar.map((row) => (
-                  <TableRow key={row.period}>
-                    <TableCell>{row.period}</TableCell>
-                    <TableCell>
-                      {row.count}/{row.total}
-                    </TableCell>
-                    <TableCell>{formatNumber(row.ic, 4)}</TableCell>
-                    <TableCell>{formatNumber(row.rank_ic, 4)}</TableCell>
-                    <TableCell>{formatPercent(row.win_rate == null ? null : row.win_rate * 100)}</TableCell>
-                    <TableCell>{formatPercent(row.spread == null ? null : row.spread * 100)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </details>
-        </div>
-      )}
-      {(!event || (!eventError && !!displayedEvent?.event_count)) && (
-        <MatrixRow
-          label={event ? 'event' : 'groups'}
-          chart={
-            <>
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <h3 className="text-sm font-medium">{event ? '最终到期事件平均收益路径 · 按触发日归组' : '分组平均未来收益'}</h3>
-                {!event && (
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {loading ? '—' : `${groups.length} 组`}
-                  </span>
-                )}
-              </div>
-              {scopedLoading ? (
-                chartLoading(event ? '获取事件路径中…' : '获取分组收益中…')
-              ) : event && displayedEvent ? (
-                <FactorEventChart summary={displayedEvent} showSummary={false} fillHeight />
-              ) : groups.length > 0 ? (
-                <Suspense fallback={chartLoading('获取分组收益中…')}>
-                  <FactorEChart
-                    label="分组平均未来收益"
-                    fillHeight
-                    minHeight={260}
-                    option={{
-                      grid: { left: 68, right: 18, top: 20, bottom: 36 },
-                      tooltip: { trigger: 'axis' },
-                      xAxis: { type: 'category', data: groups.map((row) => groupName(row.quantile)) },
-                      yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
-                      series: [
-                        {
-                          type: 'bar',
-                          name: '平均未来收益（%）',
-                          data: groups.map((row) => ({
-                            value: row.mean_return * 100,
-                            name: `${row.period_count} 期 / ${row.sample_count} 标的格`,
-                            itemStyle: {
-                              color:
-                                row.mean_return < 0
-                                  ? palette.down
-                                  : row.mean_return > 0
-                                    ? palette.up
-                                    : undefined,
-                            },
-                          })),
-                        },
-                      ],
-                    }}
-                  />
-                </Suspense>
-              ) : (
-                <EmptyState>当前切片没有有效分组或事件样本。</EmptyState>
-              )}
-            </>
-          }
-          analysis={
-            event ? (
-              displayedEvent ? (
-                <EventStatistics summary={displayedEvent} />
-              ) : (
-                <EmptyState>尚无事件统计。</EmptyState>
-              )
-            ) : (
+    <div className="cockpit-matrix factor-matrix divide-y border" data-testid="factor-workbench">
+      {event ? (
+        <>
+          <MatrixRow
+            label="event"
+            chart={
               <>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>分组</TableHead>
-                      <TableHead className="text-right">平均未来收益</TableHead>
-                      <TableHead className="text-right">有效样本格数</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {groups.map((group) => (
-                      <TableRow key={group.quantile}>
-                        <TableCell>{groupName(group.quantile)}</TableCell>
-                        <TableCell
-                          className={`text-right font-mono tabular-nums ${
-                            group.mean_return < 0
-                              ? 'text-market-down'
-                              : group.mean_return > 0
-                                ? 'text-market-up'
-                                : ''
-                          }`}
-                        >
-                          {formatPercent(group.mean_return * 100)}
-                        </TableCell>
-                        <TableCell className="text-right font-mono tabular-nums">
-                          {formatNumber(group.sample_count, 0)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                <div className="mt-3 border-t pt-2">
+                <div className="cockpit-pane-header">
+                  <h3 className="text-sm font-medium">
+                    最终到期事件平均收益路径
+                    {!!displayedEvent?.path.length && !displayedEvent.benchmark_path.length && (
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">未记录基准路径</span>
+                    )}
+                  </h3>
+                  {rangeBar}
+                </div>
+                {eventError ? (
+                  <QueryError
+                    error={eventError}
+                    label={
+                      eventError instanceof ApiError
+                        ? partial
+                          ? '所选区间事件图读取失败'
+                          : '全段事件图读取失败'
+                        : undefined
+                    }
+                  />
+                ) : scopedLoading ? (
+                  chartLoading('获取事件路径中…')
+                ) : displayedEvent?.path.length ? (
+                  <FactorEventChart summary={displayedEvent} showSummary={false} fillHeight />
+                ) : (
+                  <EmptyState>
+                    {!windowDates.length
+                      ? '所选区间没有观测日期。'
+                      : displayedEvent?.event_count === 0
+                        ? '当前范围内没有已到期事件。'
+                        : '缺少事件路径记录。'}
+                  </EmptyState>
+                )}
+              </>
+            }
+            analysis={
+              <>
+                <h3 className="cockpit-pane-header text-xs font-medium">{rangeTitle}</h3>
+                {displayedEvent && !eventError && <EventStatistics summary={displayedEvent} />}
+              </>
+            }
+          />
+          {!eventError && !!displayedEvent?.event_count && (
+            <MatrixRow
+              label="event-frequency"
+              chart={
+                <>
+                  <h3 className="cockpit-pane-header text-sm font-medium">按触发日累计 · 最终到期事件</h3>
+                  {displayedEvent.timeline.length ? (
+                    <TradingChart
+                      fillHeight
+                      minHeight={235}
+                      resolution="day"
+                      showScaleControl={false}
+                      zeroLine
+                      fixLeftEdge
+                      showLegend={false}
+                      series={[{ name: '累计触发数', color: '#2563eb', precision: 0, data: eventTimeline }]}
+                    />
+                  ) : (
+                    <EmptyState>缺少事件触发日期记录。</EmptyState>
+                  )}
+                </>
+              }
+              analysis={
+                <>
+                  <h3 className="cockpit-pane-header text-sm font-medium">事件与基准</h3>
                   <DescriptionTable
                     rows={[
+                      ['当前样本段', segmentLabels[score.segment] ?? score.segment],
+                      ['全段触发次数', formatNumber(score.trigger_count, 0)],
                       [
-                        '预设多头组均值',
-                        <span className={marketChangeClass(displayedPlots?.long_group_mean)}>
-                          {formatPercent(
-                            displayedPlots?.long_group_mean == null
-                              ? null
-                              : displayedPlots.long_group_mean * 100,
-                          )}
-                        </span>,
+                        '全段无条件平均收益',
+                        formatPercent(
+                          score.baseline_mean_return == null ? null : score.baseline_mean_return * 100,
+                        ),
                       ],
                       [
-                        '预设空头组均值',
-                        <span className={marketChangeClass(displayedPlots?.short_group_mean)}>
-                          {formatPercent(
-                            displayedPlots?.short_group_mean == null
-                              ? null
-                              : displayedPlots.short_group_mean * 100,
-                          )}
-                        </span>,
+                        '全段相对基准超额',
+                        formatPercent(
+                          score.mean_excess_return == null ? null : score.mean_excess_return * 100,
+                        ),
                       ],
-                      ['分组单调性', formatNumber(displayedPlots?.monotonicity, 4)],
                     ]}
                   />
+                </>
+              }
+            />
+          )}
+        </>
+      ) : (
+        <>
+          <MatrixRow
+            label="groups"
+            chart={
+              <>
+                <div className="cockpit-pane-header">
+                  <h3 className="shrink-0 text-sm font-medium">分层累计净值</h3>
+                  {rangeBar}
+                  {portfolio && portfolio.mean_turnover != null && (
+                    <label
+                      className="flex shrink-0 items-center gap-1.5 text-xs"
+                      title={`手续费 ${portfolio.commission_bps} 和滑点 ${portfolio.slippage_bps} 基点`}
+                    >
+                      <Checkbox checked={afterFees} onCheckedChange={(v) => setAfterFees(v === true)} />
+                      扣费估算
+                    </label>
+                  )}
+                  {canLog && <ScaleModeControl value={scale} onChange={setScale} />}
                 </div>
+                {eventError ? (
+                  <QueryError error={eventError} />
+                ) : scopedLoading ? (
+                  chartLoading('获取分层净值中…')
+                ) : portfolio && lines.length ? (
+                  <div className="flex min-h-0 flex-1 flex-col px-2 py-1">
+                    <TradingChart
+                      {...sync}
+                      series={lines}
+                      fillHeight
+                      minHeight={235}
+                      scaleMode={canLog ? scale : 'linear'}
+                    />
+                    <div className="flex flex-wrap justify-between gap-1 px-1 text-xs text-muted-foreground">
+                      <span>
+                        每 {portfolio.stride} 期再平衡 ·{' '}
+                        {portfolio.mean_turnover == null
+                          ? '缺少换手或费率记录，仅展示毛净值'
+                          : afterFees
+                            ? `手续费 ${portfolio.commission_bps} + 滑点 ${portfolio.slippage_bps} 基点`
+                            : '扣费前'}
+                      </span>
+                      {!!portfolio.missing_dates.length && (
+                        <Popover>
+                          <PopoverTrigger>缺失 {portfolio.missing_dates.length} 期 ›</PopoverTrigger>
+                          <PopoverContent className="max-h-60 overflow-auto text-xs">
+                            内部缺口处停止复利 · {portfolio.missing_dates.join('、')}
+                          </PopoverContent>
+                        </Popover>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <EmptyState>当前切片没有完整分层净值。</EmptyState>
+                )}
               </>
-            )
-          }
-        />
+            }
+            analysis={
+              displayedPlots && groups.length ? (
+                <GroupSummary plots={displayedPlots} />
+              ) : scopedLoading ? (
+                chartLoading('获取分组收益中…')
+              ) : (
+                !eventError && <EmptyState>没有有效分组。</EmptyState>
+              )
+            }
+          />
+          <MatrixRow
+            label="correlation"
+            chart={
+              <>
+                <div className="cockpit-pane-header">
+                  <h3 className="text-sm font-medium">累计 Rank IC</h3>
+                  <span className="text-xs text-teal-600 dark:text-teal-400">
+                    {hasRolling ? '下图 · 20 期滚动均值' : scopedLoading ? null : '20 期滚动均值暂无有效值'}
+                  </span>
+                  <div className="flex gap-2">
+                    {choices.map((choice) => (
+                      <label key={choice.key} className="flex items-center gap-1 text-xs">
+                        <Checkbox
+                          checked={overlays.includes(choice.key)}
+                          onCheckedChange={(checked) =>
+                            setOverlays((previous) =>
+                              checked
+                                ? [...previous, choice.key]
+                                : previous.filter((key) => key !== choice.key),
+                            )
+                          }
+                        />
+                        {choice.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                {scopedLoading ? (
+                  chartLoading('获取预测曲线中…')
+                ) : series.length ? (
+                  <div className="flex min-h-0 flex-1 flex-col px-2 py-1">
+                    <TradingChart
+                      {...sync}
+                      fillHeight
+                      minHeight={300}
+                      zeroLine
+                      showLegend={false}
+                      scaleMargins={{ top: 0.09, bottom: 0.09 }}
+                      series={[
+                        {
+                          name: '累计 Rank IC',
+                          color: '#2563eb',
+                          precision: 3,
+                          lastValueVisible: false,
+                          priceLineVisible: false,
+                          data: series.map((row) => ({
+                            date: row.date,
+                            value: row.cumulative_rank_ic ?? null,
+                          })),
+                        },
+                        ...(hasRolling
+                          ? [
+                              {
+                                name: '20 期滚动均值',
+                                color: '#0f9f75',
+                                lowerPane: true,
+                                lastValueVisible: false,
+                                priceLineVisible: false,
+                                data: series.map((row) => ({
+                                  date: row.date,
+                                  value: row.rolling_20_rank_ic ?? null,
+                                })),
+                              },
+                            ]
+                          : []),
+                        ...choices
+                          .filter((choice) => overlays.includes(choice.key))
+                          .map((choice) => ({
+                            id: choice.key,
+                            name: choice.label,
+                            color: choice.color,
+                            lowerPane: true,
+                            lastValueVisible: false,
+                            priceLineVisible: false,
+                            data: series.map((row) => ({ date: row.date, value: row[choice.key] ?? null })),
+                          })),
+                      ]}
+                    />
+                  </div>
+                ) : (
+                  !eventError && <EmptyState>当前切片没有有效预测曲线。</EmptyState>
+                )}
+              </>
+            }
+            analysis={
+              <>
+                <h3 className="cockpit-pane-header text-sm font-medium">时点快照</h3>
+                <div data-testid="factor-point-snapshot">
+                  {scopedLoading ? (
+                    chartLoading('获取时点数据中…', 130)
+                  ) : (
+                    <DescriptionTable
+                      rows={[
+                        ['日期', current?.date ?? '—'],
+                        ['累计 Rank IC', formatNumber(current?.cumulative_rank_ic, 4)],
+                        ['当期 Rank IC', formatNumber(current?.rank_ic, 4)],
+                        ['20 期滚动均值', formatNumber(current?.rolling_20_rank_ic, 4)],
+                        ['当期 Pearson IC', formatNumber(current?.ic, 4)],
+                      ]}
+                    />
+                  )}
+                </div>
+                <h3 className="cockpit-pane-header border-t text-sm font-medium">
+                  冻结分段统计 · {segmentLabels[score.segment]}
+                </h3>
+                <DescriptionTable
+                  rows={[
+                    ['IC 均值', formatNumber(score.mean_ic, 4)],
+                    ['ICIR', formatNumber(score.icir, 4)],
+                    [
+                      'IC 方向一致率',
+                      formatPercent(score.ic_win_rate == null ? null : score.ic_win_rate * 100),
+                    ],
+                    [
+                      '有效期数／总期数',
+                      formatNumber(score.period_count, 0) + ' / ' + formatNumber(score.period_total, 0),
+                    ],
+                    [
+                      '无效格占比',
+                      formatPercent(score.value_coverage == null ? null : (1 - score.value_coverage) * 100),
+                    ],
+                  ]}
+                />
+              </>
+            }
+          />
+        </>
       )}
     </div>
   )

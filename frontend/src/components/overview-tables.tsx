@@ -110,7 +110,7 @@ export function OverviewDeployments({ items }: { items: Overview['deployments'] 
             <div className="flex max-w-56 flex-wrap gap-1">
               <Badge variant="secondary">{lifecycleLabels[item.lifecycle]}</Badge>
               <Badge variant="outline">{gateLabels[item.execution_gate]}</Badge>
-              <Badge variant={item.health === 'ok' ? 'secondary' : 'destructive'}>
+              <Badge variant={item.first_issue ? 'destructive' : 'secondary'}>
                 {healthLabels[item.health]}
               </Badge>
             </div>
@@ -296,7 +296,7 @@ export function OverviewResearch({ overview, factors }: { overview: Overview; fa
             {'research_count' in item ? item.research_count : item.experiment_count}
           </TableCell>
           {'deployment_count' in item && (
-            <TableCell className={numeric}>{item.deployment_count}</TableCell>
+            <TableCell className={numeric}>{item.deployment_count ?? '—'}</TableCell>
           )}
           <TableCell className="font-mono text-xs tabular-nums">
             {formatDate(

@@ -140,6 +140,13 @@ def merge_feed(
             "accept_historical_revision": accept_historical_revision,
             "preserve_daily_gaps": preserve_daily_gaps,
             "source_refs": source_refs or [],
+            "scope": {
+                "symbols": sorted(set(batch["symbol"].astype(str))),
+                "start": str(batch["timestamp"].min()),
+                "end": str(batch["timestamp"].max()),
+            }
+            if {"symbol", "timestamp"} <= set(batch.columns) and not batch.empty
+            else None,
         },
     )
     try:
@@ -176,6 +183,9 @@ def merge_feed(
         failure = classify_data_error(error)
         witness = evidence / "failure.json"
         write_json(witness, {"error_type": type(error).__name__, "message": str(error)})
+        if hasattr(error, "source_evidence"):
+            witness = evidence / "quality_report.json"
+            write_json(witness, {"status": "failed", **error.source_evidence})
         path = getattr(error, "evidence_path", witness)
         store.record_run_failure(
             run_id,

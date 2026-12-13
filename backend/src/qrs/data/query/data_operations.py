@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -30,6 +31,28 @@ def data_run_display_state(run: dict) -> str:
         if run["state"] == "failed" and run["error_code"] == "ACQUISITION_INCOMPLETE"
         else run["state"]
     )
+
+
+def _manual_group(run_id, dataset, source, code, metadata):
+    """精确范围相同才归组。早期分片使用带内容摘要的标的和期间原件名。"""
+    from pathlib import Path
+
+    value = json.loads(metadata)
+    scope = value.get("scope")
+    if not scope:
+        keys = []
+        for ref in value.get("source_refs", []):
+            digest = ref.get("sha256", "")
+            stem = Path(ref.get("raw_path", "")).stem
+            if len(digest) != 64 or not stem.endswith("-" + digest):
+                return run_id
+            keys.append(stem[:-65])
+        if not keys or not all(keys):
+            return run_id
+        scope = sorted(keys)
+    return hashlib.sha256(
+        json.dumps([dataset, source, code, scope], sort_keys=True).encode()
+    ).hexdigest()
 
 
 class DataOperationsQuery:
@@ -97,11 +120,19 @@ class DataOperationsQuery:
             "WHERE n=1 AND audit_state='passed'"
         )
         feed_versions = {row["feed_id"]: row for row in feed_rows}
+        unresolved = self.store.unresolved(pipeline_id)
         result = []
         for definition in definitions:
             pipeline_id = definition["pipeline_id"]
             feed_id = pipeline_feed_id(pipeline_id, definition["source_id"])
             version = feed_versions.get(feed_id)
+            failures = [
+                row
+                for row in unresolved
+                if (row["pipeline_id"], row["source_id"], row["dataset_key"])
+                == (pipeline_id, definition["source_id"], definition["dataset_key"])
+            ]
+            current = None
             if definition["kind"] == "feed" or pipeline_id == "benchmark":
                 target = pipeline_target(self.settings, pipeline_id)
                 published = (
@@ -120,32 +151,44 @@ class DataOperationsQuery:
                 from .market_watch import MarketWatchQuery
 
                 current = (
-                    sessions[pipeline_id]
+                    sessions.get(pipeline_id)
                     if sessions is not None
                     else MarketWatchQuery(
                         self.settings, WatchMarket(pipeline_id), registry=self.registry
                     ).sessions(include_pipeline=False)
                 )
-                target, published = (
-                    current["target_session"],
-                    current["last_published_session"],
-                )
-                lag = None if published is None else 0
-                if published and published < target:
-                    calendar = WatchCalendar(
-                        WatchMarket(pipeline_id),
-                        self.settings,
-                        first=(pd.Timestamp(published) - pd.Timedelta(days=1))
-                        .date()
-                        .isoformat(),
+                if current is None:
+                    target = published = lag = None
+                else:
+                    target, published = (
+                        current["target_session"],
+                        current["last_published_session"],
                     )
-                    lag = sum(
-                        day.date().isoformat() not in calendar.excluded
-                        for day in calendar.calendar.sessions_in_range(
-                            pd.Timestamp(published) + pd.Timedelta(days=1),
-                            pd.Timestamp(target),
+                    lag = None if published is None else 0
+                    if published and published < target:
+                        calendar = WatchCalendar(
+                            WatchMarket(pipeline_id),
+                            self.settings,
+                            first=(pd.Timestamp(published) - pd.Timedelta(days=1))
+                            .date()
+                            .isoformat(),
                         )
-                    )
+                        lag = sum(
+                            day.date().isoformat() not in calendar.excluded
+                            for day in calendar.calendar.sessions_in_range(
+                                pd.Timestamp(published) + pd.Timedelta(days=1),
+                                pd.Timestamp(target),
+                            )
+                        )
+                    if (
+                        current.get("source_id") == definition["source_id"]
+                        and current.get("dataset_id")
+                        == definition["dataset_key"].split(":", 1)[1]
+                    ):
+                        covered = set(current.get("covered_dates", ()))
+                        failures = [
+                            row for row in failures if row["target_date"] not in covered
+                        ]
             feed_definition = get_feed(feed_id, self.settings)
             window = schedule_window(
                 definition["schedule_rule"], feed_definition.scheduling_timezone, now
@@ -203,6 +246,7 @@ class DataOperationsQuery:
                     "published_revision": version["revision"] if version else None,
                     "scheduler_status": scheduler["status"],
                     "last_run": attempt,
+                    "unresolved": failures,
                     "dependency_state": dependency_waits.get(pipeline_id),
                 }
             )
@@ -218,6 +262,7 @@ class DataOperationsQuery:
         state: str | None = None,
         manual_only: bool = False,
         recent_days: int | None = None,
+        group_failures: bool = False,
         q: str | None = None,
         sort_by: str = "started_at",
         sort_desc: bool = True,
@@ -286,6 +331,7 @@ class DataOperationsQuery:
             )
             args.append(q)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        group = group_failures and manual_only and active_only
         with self.store.connect(readonly=True) as connection:
             facet_states = [
                 row[0]
@@ -297,20 +343,48 @@ class DataOperationsQuery:
                     base_args,
                 )
             ]
+            source = "data_runs" + where
+            if group:
+                connection.create_function(
+                    "failure_group", 5, _manual_group, deterministic=True
+                )
+                source = (
+                    """(SELECT *,ROW_NUMBER() OVER (
+                        PARTITION BY grp ORDER BY started_at DESC,run_id DESC
+                    ) AS seq,
+                    json_group_array(json_object(
+                        'run_id',run_id,'evidence_path',evidence_path,
+                        'started_at',started_at))
+                    OVER (PARTITION BY grp) AS members
+                    FROM (SELECT *,CASE WHEN state='failed'
+                        AND error_code IS NOT NULL THEN
+                    failure_group(run_id,dataset_key,source_id,error_code,metadata_json)
+                    ELSE run_id END grp FROM """
+                    + source
+                    + ")) WHERE seq=1"
+                )
             total = connection.execute(
-                "SELECT COUNT(*) FROM data_runs" + where, args
+                "SELECT COUNT(*) FROM " + source, args
             ).fetchone()[0]
             rows = connection.execute(
-                "SELECT * FROM data_runs"
-                + where
+                "SELECT * FROM "
+                + source
                 + f" ORDER BY {sort_by} {'DESC' if sort_desc else 'ASC'},"
-                + "run_id DESC LIMIT ? OFFSET ?",
+                "run_id DESC LIMIT ? OFFSET ?",
                 (*args, limit, offset),
             ).fetchall()
         items = []
         for row in rows:
             item = dict(row)
             item.pop("metadata_json")
+            if group:
+                item.pop("grp")
+                item.pop("seq")
+                item["members"] = json.loads(item["members"])
+                if any(
+                    (r["evidence_path"] or "").startswith("/") for r in item["members"]
+                ):
+                    raise ValueError("数据运行证据引用不能暴露宿主路径")
             item["display_state"] = data_run_display_state(item)
             # 证据必须为存储根下的相对引用，网页不返回宿主绝对路径。
             if item["evidence_path"] and item["evidence_path"].startswith("/"):
@@ -334,22 +408,30 @@ class DataOperationsQuery:
                 "running"
                 if run and run["state"] == "running"
                 else "failed"
-                if run and run["state"] == "failed"
+                if run and run["state"] == "failed" and pipeline["unresolved"]
                 else "idle"
                 if pipeline["freshness"] == "fresh"
                 else "waiting"
             )
             source, dataset = pipeline["dataset_key"].split(":", 1)
+            failures = pipeline["unresolved"]
+            dependency = pipeline["dependency_state"]
             jobs.append(
                 {
                     "job_id": "maintenance:" + pipeline["pipeline_id"],
                     "kind": "maintenance",
+                    "pipeline_id": pipeline["pipeline_id"],
+                    "provider": pipeline["source_id"],
+                    "enabled": pipeline["enabled"],
+                    "failures": failures,
+                    "dependency": dependency,
+                    "next_run_at": pipeline["next_run_at"],
                     "label": pipeline["label"],
                     "source_id": source,
                     "dataset_id": dataset,
                     "revision": pipeline["published_revision"],
                     "dataset_key": {"source_id": source, "dataset_id": dataset},
-                    "phase": phase,
+                    "phase": "failed" if failures else phase,
                     "target_date": pipeline["expected_session"],
                     "last_published_date": pipeline["data_end_date"],
                     "progress": None,

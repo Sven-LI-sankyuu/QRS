@@ -1,12 +1,12 @@
 """从冻结运行合同定位同源行情和真实日内权益，查询不执行策略或恢复工件。"""
 
-from functools import partial
+from functools import lru_cache, partial
 
 import pandas as pd
 import pyarrow.parquet as pq
 
-from qrs.data.query.candles import allowed_intervals, feed_candles
-from qrs.data.research.input import frozen_feed_contract, research_calendar
+from qrs.data.query.candles import allowed_intervals, feed_candles, session_segments
+from qrs.data.research.input import frozen_feed_contract
 from qrs.io import read_json, read_yaml, sha256_file
 from qrs.strategy.query.market_review import (
     candle_activity,
@@ -110,7 +110,14 @@ def _mixed_minute_source(query, run_id, data, capabilities, capital):
     }
 
 
-def run_review_source(query, run_id):
+@lru_cache(maxsize=128)
+def _intraday_capability(path, identity, calendar, timezone):
+    """仅复用已校验过原件的布尔结果。每次查询仍先核对清单及摘要。"""
+    times = pq.read_table(path, columns=["at"]).column(0).to_pylist()
+    return has_intraday_observations(times, calendar, timezone)
+
+
+def run_review_source(query, run_id, *, check_equity=True):
     """由冻结声明决定单资产身份；纯收盘价或未知来源不生成 OHLC。"""
     capabilities = ReviewCapabilities(
         source_id=run_id, revision=run_id, available=False
@@ -141,13 +148,23 @@ def run_review_source(query, run_id):
         capabilities.end = pd.Timestamp(
             data["end_exclusive"], tz=capabilities.timezone
         ).isoformat()
+    if check_equity and capabilities.calendar and capabilities.timezone:
         capabilities.intraday_equity_reason = "本次运行没有真实日内权益观测"
         try:
             intraday = verified_run_file(query, run_id, "intraday_equity.parquet")
             if intraday:
-                times = pq.read_table(intraday, columns=["at"]).column(0).to_pylist()
-                capabilities.has_intraday_equity = has_intraday_observations(
-                    times, capabilities.calendar, capabilities.timezone
+                stat = intraday.stat()
+                capabilities.has_intraday_equity = _intraday_capability(
+                    intraday,
+                    (
+                        stat.st_dev,
+                        stat.st_ino,
+                        stat.st_size,
+                        stat.st_mtime_ns,
+                        stat.st_ctime_ns,
+                    ),
+                    capabilities.calendar,
+                    capabilities.timezone,
                 )
                 if capabilities.has_intraday_equity:
                     capabilities.intraday_equity_reason = None
@@ -273,7 +290,7 @@ def _reference_closes(query, run_id, caps, instrument_id, start, end):
 
 def run_review_candles(query, run_id, **filters):
     """用标准池真实 OHLC 绘图，活动按同一真实区间投影。"""
-    capabilities, source = run_review_source(query, run_id)
+    capabilities, source = run_review_source(query, run_id, check_equity=False)
     if source is None or "read_closes" in source:
         raise ValueError(capabilities.reason)
     source = select_instrument(source, filters.pop("instrument_id", None))
@@ -293,7 +310,7 @@ def run_review_candles(query, run_id, **filters):
 
 def run_intraday_equity(query, run_id, resolution="intraday", **filters):
     """校验实际观测与日终端点，取样只保留原观测，不创建中间净值。"""
-    capabilities, source = run_review_source(query, run_id)
+    capabilities, source = run_review_source(query, run_id, check_equity=False)
     if not capabilities.calendar or not capabilities.timezone:
         raise ValueError("运行缺少账户交易日历或时区")
     if source is None:
@@ -330,13 +347,16 @@ def _session_closes(capabilities, facts):
                 )
             )
     else:
-        calendar = research_calendar(
-            capabilities.calendar, capabilities.start[:10], capabilities.end[:10]
-        )
+        closes = {
+            day: end
+            for day, _, end in session_segments(
+                capabilities, capabilities.start[:10], capabilities.end[:10]
+            )
+        }
         for row in facts["equity"]:
             daily.append(
                 dict(
-                    at=calendar.session_close(str(row["date"])[:10]).isoformat(),
+                    at=closes[str(row["date"])[:10]].isoformat(),
                     equity=row["balance"],
                     session_date=str(row["date"])[:10],
                 )
@@ -404,7 +424,7 @@ def run_review_positions(query, run_id, **filters):
     """逐日核对全部证券、市值和分母，仅给有时效依据的目标标注当前状态。"""
     from qrs.strategy.query.review_positions import project_positions
 
-    caps, _ = run_review_source(query, run_id)
+    caps, _ = run_review_source(query, run_id, check_equity=False)
     facts = query._backtest_facts(run_id)
     native = verified_run_file(query, run_id, "positions.parquet")
     if not native or not caps.calendar:
@@ -618,7 +638,7 @@ def run_review_indicators(query, run_id, **filters):
     """各层单独查询，旧实验没有声明时返回空清单。"""
     from qrs.strategy.query.review_indicators import review_indicators
 
-    caps, source = run_review_source(query, run_id)
+    caps, source = run_review_source(query, run_id, check_equity=False)
     if source and "read_closes" in source:
         raise ValueError(caps.reason)
 

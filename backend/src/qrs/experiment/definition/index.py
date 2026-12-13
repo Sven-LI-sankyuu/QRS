@@ -1017,20 +1017,22 @@ class Registry(FactorIndex, DataIndex):
     def lineage_runs(self) -> list[dict[str, Any]]:
         """只读已完成运行的冻结引用，不把完整参数和账户信息传给网页。"""
         return self._rows("""
-            SELECT experiment_id,run_id,strategy_id,
+            SELECT runs.experiment_id, runs.run_id, runs.strategy_id,
+              experiments.name AS experiment_name,
               json_extract(
-                record_json,
+                runs.record_json,
                 '$.resolved_config.strategy_parameters.frequency') AS frequency,
               json_extract(
-                record_json,
+                runs.record_json,
                 '$.resolved_config.mode') AS mode,
               json_extract(
-                record_json,
+                runs.record_json,
                 '$.resolved_config.strategy_parameters.factor_values_refs') AS refs,
               json_extract(
-                record_json,
+                runs.record_json,
                 '$.resolved_config.research_specification.factors') AS factors
-            FROM runs WHERE status='completed' ORDER BY created_at DESC
+            FROM runs JOIN experiments ON experiments.experiment_id = runs.experiment_id
+            WHERE runs.status='completed' ORDER BY runs.created_at DESC
         """)
 
     def list_runs(

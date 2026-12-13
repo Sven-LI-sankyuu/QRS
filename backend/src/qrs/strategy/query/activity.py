@@ -144,6 +144,20 @@ def activity_response(
             row.event_id,
         )
     )
+
+    def account_marker(items):
+        """只用真实成交判定全账户方向。无方向证据的成交、双向或仅有动作均保持中性。"""
+        sides = {row.side for row in items if row.kind == "fill"}
+        if sides == {"buy"}:
+            return "buy"
+        if sides == {"sell"}:
+            return "sell"
+        if sides or any(
+            row.kind in {"decision", "order", "order_update"} for row in items
+        ):
+            return "neutral"
+        return None
+
     grouped = defaultdict(list)
     for row in selected:
         grouped[row.session_date].append(row)
@@ -166,6 +180,7 @@ def activity_response(
         days.append(
             ActivityDay(
                 session_date=session,
+                account_marker=account_marker(items),
                 decision_count=count_or_unknown(
                     sum(row.kind == "decision" for row in strategy), "decisions"
                 ),
@@ -235,6 +250,7 @@ def activity_response(
             points.append(
                 ActivityPoint(
                     date=timeline[index]["date"],
+                    account_marker=account_marker(items),
                     session_date=items[-1].session_date,
                     preview=[item for day in value.days for item in day.preview][:3],
                     **counts,

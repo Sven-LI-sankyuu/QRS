@@ -2,7 +2,7 @@
  * 提供本机生产构建浏览入口；静态文件、压缩和代理复用 Node 中间件。
  * 配置与依赖归前端管理，仓库启动脚本只负责依赖准备和进程监督。
  */
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { Agent, createServer } from 'node:http'
 import { isAbsolute } from 'node:path'
@@ -37,7 +37,11 @@ const distUrl = preparedDist
   ? pathToFileURL(`${preparedDist}/`)
   : new URL('../dist/', import.meta.url)
 const dist = fileURLToPath(distUrl)
-accessSync(new URL('index.html', distUrl), constants.R_OK)
+const indexUrl = new URL('index.html', distUrl)
+accessSync(indexUrl, constants.R_OK)
+const version = createHash('sha256').update(readFileSync(indexUrl)).update(readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 12)
+const timeout = Number(process.env.QRS_PROXY_TIMEOUT_MS ?? 120000)
+if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error('代理超时必须为正整数')
 
 /** 公网模式缺少私有认证摘要时直接拒绝启动。 */
 function loadPublicAuth() {
@@ -274,12 +278,13 @@ const proxy = createProxyMiddleware({
   agent: new Agent({ keepAlive: false }),
   target: `http://${apiHost}:${apiPort}`,
   changeOrigin: true,
-  proxyTimeout: 120_000,
-  timeout: 120_000,
-  logger: console,
+  proxyTimeout: timeout,
   on: {
     /** 入口固定访问身份；浏览器自报的控制秘密永不转发。 */
-    proxyReq(proxyRequest) {
+    proxyReq(proxyRequest, _request, response) {
+      response.once('close', () => {
+        if (!response.writableFinished) proxyRequest.destroy()
+      })
       proxyRequest.removeHeader('x-quant-reader')
       if (publicTradingOnly) proxyRequest.setHeader('x-quant-reader', 'public')
     },
@@ -288,7 +293,8 @@ const proxy = createProxyMiddleware({
     },
     /** 上游不可达时返回真实网关错误，保留诊断日志。 */
     error(error, _request, response) {
-      console.error('[frontend] 后端代理失败', error.message)
+      if (response.destroyed || response.writableEnded) return
+      if (response.headersSent) return response.destroy(error)
       if (!response.headersSent) response.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' })
       response.end('Backend proxy failed')
     },
@@ -332,9 +338,25 @@ function loginDestination(value) {
 }
 
 const server = createServer((request, response) => {
+  const start = performance.now()
+  let route = 'other'
+  response.once('close', () => {
+    console.log(JSON.stringify({
+      at: new Date().toISOString(), version, route,
+      status: response.writableFinished ? response.statusCode : 499,
+      elapsed_ms: Math.round(performance.now() - start),
+    }))
+  })
   let url
   try {
     url = originTarget(request.url)
+    // 仅记录固定路由名，资源标识、查询参数和身份信息不进入日志。
+    const match = /^\/api\/(overview|runtime-config|deployments|experiments|strategies|factors|data-jobs|data-runs|data-pipelines|market-watch|auth)(?:\/|$)/.exec(url.pathname)
+    if (match) {
+      const suffix = /\/(status|history|market-review|candles|account-snapshot|performance|events)$/.exec(url.pathname)
+      route = '/api/' + match[1] + (suffix ? '/:id/' + suffix[1] : '')
+    } else if (url.pathname === '/' || url.pathname === '/health') route = url.pathname
+    else if (url.pathname.startsWith('/assets/')) route = '/assets/:file'
   } catch {
     response.writeHead(400, { 'Cache-Control': 'no-store' })
     response.end('Invalid request target')
@@ -486,6 +508,7 @@ const server = createServer((request, response) => {
     response.end('Static resource not found')
   }))
 })
+server.setTimeout(timeout)
 server.listen(webPort, host, () => {
   console.log(`[frontend] 构建浏览服务：http://${host}:${webPort}`)
 })
@@ -494,7 +517,7 @@ return server
 
 const mode = process.env.QRS_SERVE_MODE ?? (existsSync(authPath) ? 'both' : 'workspace')
 if (!['workspace', 'public_readonly', 'both'].includes(mode)) throw new Error('前端服务模式无效')
-const servers = []
+export const servers = []
 if (mode !== 'public_readonly') servers.push(startServer(false, port('QRS_FRONTEND_PORT', '16888')))
 if (mode !== 'workspace') servers.push(startServer(true, port('QRS_PUBLIC_FRONTEND_PORT', '16889')))
 /** 停止时关闭两个监听器，由 ops 统一管理实际进程。 */

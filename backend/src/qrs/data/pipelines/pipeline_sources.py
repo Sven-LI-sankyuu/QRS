@@ -6,7 +6,6 @@ Yahoo 沿用既有适配器；A 股替代源整段重建，不拼接旧来源价
 
 from __future__ import annotations
 
-import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -45,28 +44,9 @@ def eastmoney_frame(
             "fields1": "f1,f2,f3,f4,f5,f6",
             "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
         }
-        for attempt in range(3):
-            try:
-                response = session.get(
-                    "https://push2his.eastmoney.com/api/qt/stock/kline/get",
-                    params=params,
-                    timeout=20,
-                )
-            except (requests.ConnectionError, requests.Timeout):
-                if attempt == 2:
-                    raise
-            else:
-                if (
-                    response.status_code not in {403, 429}
-                    and response.status_code < 500
-                ):
-                    break
-                name = f"{definition.benchmark_id}-{adjustment}"
-                witness = evidence / f"{name}-attempt-{attempt + 1}.response"
-                witness.write_bytes(response.content)
-                if attempt == 2:
-                    raise SourceResponseError(f"东方财富 HTTP {response.status_code}")
-            time.sleep(0.2 * 2**attempt)
+        response = session.get(
+            "https://push2his.eastmoney.com/api/qt/stock/kline/get", params=params
+        )
         (evidence / f"{definition.benchmark_id}-{adjustment}.response").write_bytes(
             response.content
         )

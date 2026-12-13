@@ -54,6 +54,7 @@ export type ChartSeries = {
   name: string
   color: string
   dashed?: boolean
+  lowerPane?: boolean
   priceScaleId?: string
   unit?: '%' | 'R'
   lastValueVisible?: boolean
@@ -82,6 +83,7 @@ export function TradingChart({
   scaleMargins,
   showCrosshairValues = false,
   hideTimeScale = false,
+  fixLeftEdge = false,
   rightPriceScaleWidth,
   syncLeftPriceScaleWidth = 0,
   syncTimeline,
@@ -116,6 +118,7 @@ export function TradingChart({
   scaleMargins?: { top: number; bottom: number }
   showCrosshairValues?: boolean
   hideTimeScale?: boolean
+  fixLeftEdge?: boolean
   rightPriceScaleWidth?: number
   syncLeftPriceScaleWidth?: number
   syncTimeline?: readonly string[]
@@ -244,6 +247,7 @@ export function TradingChart({
       },
       timeScale: {
         visible: !hideTimeScale,
+        fixLeftEdge,
         borderColor: dark ? '#3f3f46' : '#e4e4e7',
         timeVisible: effectiveResolution !== 'day',
         secondsVisible: effectiveResolution === 'second',
@@ -274,6 +278,7 @@ export function TradingChart({
     marginTop,
     marginBottom,
     hideTimeScale,
+    fixLeftEdge,
     rightPriceScaleWidth,
     fillHeight,
     syncLeftPriceScaleWidth,
@@ -317,10 +322,11 @@ export function TradingChart({
     }
     const seriesIndices = new Map<ReturnType<typeof chart.addSeries>, number>()
     const markerCleanups: Array<() => void> = []
-    let zeroLineAdded = false
+    const zeroPanes = new Set<number>()
 
     series.forEach((item, index) => {
       if (hidden.includes(index)) return
+      const pane = item.lowerPane ? 1 : 0
       const color =
         item.color === 'var(--market-down)'
           ? palette.down
@@ -384,13 +390,24 @@ export function TradingChart({
           pointMarkersRadius: dotsOnly ? 1.5 : undefined,
           pointMarkersVisible:
             dotsOnly || pointSelection || data.filter((point) => 'value' in point).length === 1,
-          autoscaleInfoProvider:
-            correlation && item.priceScaleId !== 'left'
+          autoscaleInfoProvider: item.lowerPane
+            ? (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+                const range = original()?.priceRange
+                return range
+                  ? {
+                      priceRange: {
+                        minValue: Math.min(0, range.minValue),
+                        maxValue: Math.max(0, range.maxValue),
+                      },
+                    }
+                  : null
+              }
+            : correlation && item.priceScaleId !== 'left'
               ? () => ({ priceRange: { minValue: -1, maxValue: 1 } })
               : underwaterFill && index === 0
                 ? (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
                     const res = original()
-                    if (!res) return res
+                    if (!res?.priceRange) return null
                     return {
                       ...res,
                       priceRange: {
@@ -414,7 +431,7 @@ export function TradingChart({
                 },
         }
 
-        const key = `${item.id ?? index}:${chunkIndex}`
+        const key = `${pane}:${item.id ?? index}:${chunkIndex}`
         const kind = underwaterFill && index === 0 ? 'area' : 'line'
         let previous = plottedRef.current.get(key)
         if (previous && previous.kind !== kind) {
@@ -437,13 +454,17 @@ export function TradingChart({
                 bottomFillColor2: palette.downAreaBottom,
                 lineWidth: 2,
               })
-            : chart.addSeries(LineSeries, {
-                ...commonOptions,
-                color,
-                lineWidth: 2,
-                lineStyle: item.dashed ? LineStyle.Dashed : LineStyle.Solid,
-                lineType: item.steps ? LineType.WithSteps : LineType.Simple,
-              }))
+            : chart.addSeries(
+                LineSeries,
+                {
+                  ...commonOptions,
+                  color,
+                  lineWidth: 2,
+                  lineStyle: item.dashed ? LineStyle.Dashed : LineStyle.Solid,
+                  lineType: item.steps ? LineType.WithSteps : LineType.Simple,
+                },
+                pane,
+              ))
         seriesIndices.set(plotted, index)
         plotted.applyOptions({
           ...commonOptions,
@@ -559,8 +580,8 @@ export function TradingChart({
           delete entry.zero
         }
 
-        if (zeroLine && !zeroLineAdded && chunkIndex === lastPricedChunk) {
-          zeroLineAdded = true
+        if (zeroLine && !zeroPanes.has(pane) && chunkIndex === lastPricedChunk) {
+          zeroPanes.add(pane)
           if (!entry.zero)
             entry.zero = plotted.createPriceLine({
               price: 0,
@@ -579,6 +600,11 @@ export function TradingChart({
         chart.removeSeries(entry.line)
         plottedRef.current.delete(key)
       }
+    }
+
+    if (chart.panes().length === 2) {
+      chart.panes()[0].setStretchFactor(65)
+      chart.panes()[1].setStretchFactor(35)
     }
 
     const disconnectSync = connectSync(
@@ -660,6 +686,7 @@ export function TradingChart({
     marginBottom,
     showCrosshairValues,
     hideTimeScale,
+    fixLeftEdge,
     rightPriceScaleWidth,
     syncLeftPriceScaleWidth,
     syncTimeline,

@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 import traceback
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,7 @@ from qrs.data.transport.provider_transport import (
     redact_provider_text,
     safe_error,
 )
+from qrs.data.transport.transport_policy import record_requests
 from qrs.io import read_json, write_json
 from qrs.notifications import NotificationEvent, emit_notification
 from qrs.notifications.contracts import NotificationPayload
@@ -40,19 +42,23 @@ def execute_pipeline(settings: Settings, run_id: str) -> int:
     target = run["target_date"]
     root = settings.storage_root / "data_ops" / "runs" / run_id
     root.mkdir(parents=True, exist_ok=True)
-    with store.connect(readonly=True) as connection:
-        prior = connection.execute(
-            "SELECT state FROM data_runs WHERE pipeline_id=? AND run_id<>? "
-            "ORDER BY started_at DESC LIMIT 1",
-            (run["pipeline_id"], run_id),
-        ).fetchone()
+    started = time.monotonic()
+    prior = [
+        item
+        for item in store.unresolved(run["pipeline_id"], run["source_id"])
+        if item["dataset_key"] == run["dataset_key"]
+    ]
+    transport = root / "requests.jsonl"
     try:
         if authorization := os.environ.get("QRS_DATA_APPROVED_PROXY_AUTH"):
             allowed = read_json(Path(authorization)).get("allowed_pipelines")
             if allowed is not None and run["pipeline_id"] not in allowed:
                 raise PermissionError("下载授权未包含此流水线")
-        with exclusive_lock(
-            settings.storage_root / "data_ops" / f"{run['pipeline_id']}.lock"
+        with (
+            record_requests(transport),
+            exclusive_lock(
+                settings.storage_root / "data_ops" / f"{run['pipeline_id']}.lock"
+            ),
         ):
             feed = None
             if pipeline["kind"] == "feed":
@@ -89,7 +95,28 @@ def execute_pipeline(settings: Settings, run_id: str) -> int:
                         run_id,
                     ),
                 )
-        store.record_run_success(run_id, revision)
+        covered = {target}
+        if prior and pipeline["kind"] == "market_watch":
+            from .display_feeds import covered_sessions, display_frames, display_source
+
+            source = display_source(
+                settings, run["dataset_key"].split(":", 1)[1], revision
+            )
+            if source is None or source[1]["upstream_source_id"] != run["source_id"]:
+                raise ValueError("看盘发布来源与请求不一致")
+            directory, manifest = source
+            covered = covered_sessions(
+                display_frames(directory, manifest),
+                manifest["symbols"],
+                run["source_id"],
+            )
+        if target not in covered:
+            raise ValueError(f"FEED_MISSING_SESSIONS：{target} 未通过同源完整覆盖核验")
+        store.record_run_success(
+            run_id,
+            revision,
+            covered_dates=covered.intersection(item["target_date"] for item in prior),
+        )
     except Exception as error:
         message = safe_error(error, credentials(settings))
         failure = classify_data_error(error)
@@ -104,6 +131,17 @@ def execute_pipeline(settings: Settings, run_id: str) -> int:
             {
                 "run_id": run_id,
                 "error_type": type(error).__name__,
+                "source_id": run["source_id"],
+                "target_date": target,
+                "elapsed_ms": round((time.monotonic() - started) * 1000),
+                "attempts": len(transport.read_text().splitlines())
+                if transport.exists()
+                else 0,
+                "stage": "quality"
+                if failure.code.startswith("AUDIT_")
+                else "transport"
+                if failure.code.startswith("UPSTREAM_")
+                else "processing",
                 "message": message,
                 "error_code": failure.code,
                 "error_summary": failure.summary,
@@ -131,14 +169,10 @@ def execute_pipeline(settings: Settings, run_id: str) -> int:
             evidence_path=str(evidence.relative_to(settings.storage_root)),
             next_retry_at=_next_retry(pipeline, count) if failure.retryable else None,
         )
-        if count == 3 or failure.code in {
-            "HISTORICAL_REVISION_CONFLICT",
-            "AUDIT_MISSING_SESSIONS",
-            "DOWNLOAD_AUTHORIZATION_INVALID",
-        }:
+        if not failure.retryable or count == 3:
             emit_transition(
                 settings,
-                run,
+                {**run, "error_code": failure.code},
                 pipeline["label"],
                 failure.summary,
                 recovered=False,
@@ -147,7 +181,11 @@ def execute_pipeline(settings: Settings, run_id: str) -> int:
                 ),
             )
         return 1
-    if prior and prior["state"] == "failed":
+    if (
+        prior
+        and target in covered
+        and all(item["target_date"] in covered for item in prior)
+    ):
         emit_transition(
             settings, run, pipeline["label"], "数据已发布至 " + target, recovered=True
         )
@@ -178,13 +216,21 @@ def emit_transition(
     traceback_text: str | None = None,
     now: datetime | None = None,
 ) -> None:
-    """只在第三次故障或成功恢复边沿发射事实，发送由现有通知内核独立完成。"""
+    """按来源、目标及错误类型冷却，恢复按本次核验去重，发送由现有通知内核独立完成。"""
     kind = "recovered" if recovered else "failed"
     now = now or datetime.now(UTC)
     raw_summary = summary
     lines = [line.strip() for line in summary.splitlines() if line.strip()]
     summary = (lines[-1] if lines else "数据任务未保存具体原因")[:180]
-    signature = hashlib.sha256(summary.encode()).hexdigest()[:16]
+    identity = [
+        run["pipeline_id"],
+        run.get("source_id"),
+        run.get("target_date"),
+        run.get("error_code") or kind,
+    ]
+    if recovered:
+        identity.append(run["run_id"])
+    signature = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16]
     bucket = int(now.timestamp()) // (12 * 3600)
     key = f"data:{run['pipeline_id']}:{bucket}:{kind}:{signature}"
     database = settings.storage_root / "notifications.db"
@@ -218,7 +264,7 @@ def emit_transition(
             environment="platform",
             category="health_alert",
             severity="info" if recovered else "error",
-            title=label + ("已恢复" if recovered else "连续失败"),
+            title=label + ("已恢复" if recovered else "维护失败"),
             dedupe_key=key,
             created_at=now,
             details_url=notification_config.link("data"),

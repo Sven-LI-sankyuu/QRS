@@ -109,11 +109,13 @@ stateDiagram-v2
     recovering --> flapping : "120 秒内再次复发（静默保持熔断）"
 ```
 
-关键实现约束：
+每轮按问题分别确认仍存在、已解除或无法核验。账本、账户停单、原生停机日志和观察各自提供证据。观察不可读时仍核对账本。未知提交须核对原请求与唯一回执，未知撤单须核对原票终态。缺行、读失败或证据不足时保留已知风险，标注核验中断。首次即不可读时显示未知。中断和重启都打断连续确认及恢复计时，重新取得解除证据后再计算 120 秒。关闭订阅只影响投递，投递结果和用户确认不改变风险、停单或发送权。
+
+关键实现约束
 
 - **持久投影与纯转换**：`notifications/incidents.py` 只推进状态，不读取业务来源或发送渠道；部署生产者保存到 `storage/health_probes/`，平台生产者保存到 `.runtime/notification-incidents/`，每轮服务清单与运行表按批次读取后共享。
-- **稳定事故去重键**：同一次未关闭事故固定使用 `incident_id`（如 `health:{deployment_id}:{incident_seq}:open` / `:flapping` / `:recovered`），状态机未完整走回 `healthy` 前绝不生成新一轮故障卡。
-- **数据流水线冷却**：`data/pipelines/pipeline_worker.py` 对同一 `pipeline_id` 在同一交易目标日及同类错误签名下，12 小时内只发射 1 次连续失败告警；时间桶去重之外还检查滚动 12 小时记录，跨桶重试继续受冷却约束；异常摘要提取单行结构化结论，将多行 Python traceback 移入 `metadata.traceback`（仅在折叠区可见）。
+- **稳定事故去重键**：同一次未关闭事故固定使用 `incident_id`（如 `health:{deployment_id}:{incident_seq}:open` / `:flapping` / `:recovered`），同一批未决单重复输入不再发卡。同类新增未决单立即开启新批次，解决其中一笔只减少未决范围。
+- **数据流水线冷却**：`data/pipelines/pipeline_worker.py` 在不可重试的阻断发生当轮或临时故障连续第三次时报告。按流水线、来源、目标日与错误码去重，12 小时内只发射 1 次连续失败告警；时间桶去重之外还检查滚动 12 小时记录，跨桶重试继续受冷却约束。发布核实同一来源的全部未结目标后只报告一次恢复。异常摘要提取单行结构化结论，将多行 Python traceback 移入 `metadata.traceback`（仅在折叠区可见）。
 - **执行确认宽限合并**：原有的 30 秒 `execution_unconfirmed` 特判直接统一收敛到上述 60 秒 `suspecting` 通用确认期，减少状态分支。
 
 ### 4. 时效口径与可靠性不变量

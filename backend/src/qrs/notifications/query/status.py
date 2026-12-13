@@ -12,7 +12,6 @@ def pipeline_status(
     settings, deployment_id: str | None = None, overrides: dict | None = None
 ) -> dict:
     """缺少首次心跳明确失败；历史未知单独保留，不冒充当前来源故障。"""
-    now = datetime.now(UTC)
     try:
         config = load_settings(settings.config_root / "notifications")
         subscription = config.subscription(overrides, deployment_id=deployment_id)
@@ -53,6 +52,8 @@ def pipeline_status(
                 last_error=failure["message"],
             )
     sender = read_json(sender_path) if sender_path.is_file() else None
+    # 先读完两份心跳，再取核对时刻，避免并发更新被误判为未来时间。
+    now = datetime.now(UTC)
     for value in (source, sender):
         if value:
             at = value.get("updated_at")

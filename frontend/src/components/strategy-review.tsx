@@ -1,7 +1,9 @@
 /** 回测和部署共用市场、账户和实仓。只在首图切换对比或单标的 K 线。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { Skeleton } from './ui/skeleton'
+import { Tooltip, TooltipTrigger, TooltipContent } from './ui/tooltip'
+import { LoaderCircle, Info, Plus, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Checkbox } from './ui/checkbox'
@@ -23,7 +25,7 @@ import { formatNumber, formatPercent } from '@/lib/format'
 import type { MetricSummary } from '@/lib/schemas'
 import type { ChartScaleMode } from '@/components/time-range-bar'
 import type { AllocationPaneConfig, ChartSyncContext } from './strategy-performance'
-import { type PricePath, comparePrices, quantity, reviewTime, shortSymbol } from '@/lib/review-comparison'
+import { comparePrices, quantity, reviewTime, shortSymbol } from '@/lib/review-comparison'
 import { marketChangeClass } from '@/lib/market-colors'
 import { useReviewLayers } from './review-layers'
 import { useReviewLayout } from './review-layout'
@@ -35,6 +37,76 @@ function useChartInputs(timeKey: string, markerKey: string) {
   const timeline = useMemo(() => (timeKey ? timeKey.split('|') : []), [timeKey])
   const markers = useMemo(() => JSON.parse(markerKey) as ReturnType<typeof activityMarkers>, [markerKey])
   return { timeline, markers }
+}
+
+/** 同一复盘最多两条走势并行，保留选择顺序，切换时丢弃已取消的排队请求。 */
+function priceQueue() {
+  const waiting: Array<() => void> = []
+  let running = 0
+  return async function load<T>(signal: AbortSignal, read: () => Promise<T>) {
+    if (running >= 2) await new Promise<void>((resolve) => waiting.push(resolve))
+    running++
+    try {
+      signal.throwIfAborted()
+      return await read()
+    } finally {
+      running--
+      waiting.shift()?.()
+    }
+  }
+}
+
+const PAGE_SIZE = 600
+const MAX_CANDLES = 20_000
+
+/** 用图表已有空间表达进度，悬停或聚焦时才展开详细信息。 */
+function MarketProgress({ message, busy }: { message: string; busy: boolean }) {
+  const icon = useRef<HTMLButtonElement>(null)
+  const [hover, setHover] = useState(false)
+  const [focus, setFocus] = useState(false)
+  useEffect(() => {
+    const node = icon.current
+    const chart = node?.parentElement
+    if (!chart || !node) return
+    // 图标自身不参与命中测试，左轴缩放与图表拖动仍交给原生画布。
+    const move = (event: PointerEvent) => {
+      const rect = node.getBoundingClientRect()
+      setHover(
+        event.clientX >= rect.left &&
+          event.clientX <= rect.right &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom,
+      )
+    }
+    const leave = () => setHover(false)
+    chart.addEventListener('pointermove', move, true)
+    chart.addEventListener('pointerleave', leave)
+    return () => {
+      chart.removeEventListener('pointermove', move, true)
+      chart.removeEventListener('pointerleave', leave)
+    }
+  }, [])
+  return (
+    <Tooltip open={hover || focus}>
+      <TooltipTrigger
+        ref={icon}
+        onFocus={() => setFocus(true)}
+        onBlur={() => setFocus(false)}
+        aria-label={message}
+        className="pointer-events-none absolute left-1.5 top-1.5 z-10 rounded-sm text-muted-foreground/70 focus-visible:ring-1"
+      >
+        {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Info className="size-3.5" />}
+      </TooltipTrigger>
+      <TooltipContent className="pointer-events-none" side="right">
+        {message}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function pageSize(pages: { bars: unknown[]; gaps?: string[] }[]) {
+  const room = MAX_CANDLES - pages.reduce((n, p) => n + p.bars.length + (p.gaps?.length ?? 0), 0)
+  return room > 0 ? Math.min(room, PAGE_SIZE) : PAGE_SIZE
 }
 
 const PERIODS = ['1m', '5m', '10m', '15m', '1h', '4h', '1d']
@@ -276,14 +348,18 @@ export function StrategyReview({
   const [period, setInterval] = useState('')
   const interval = period || capabilities.default_interval || '1d'
   const [focus, setFocus] = useState<string | null>(null)
-  const closeOnly = capabilities.available && !capabilities.feed_id && !capabilities.input_versions?.length && capabilities.native_interval === '1d'
+  const closeOnly =
+    capabilities.available &&
+    !capabilities.feed_id &&
+    !capabilities.input_versions?.length &&
+    capabilities.native_interval === '1d'
   const instrument = closeOnly ? null : single ? capabilities.instrument_id : focus
   const compare = !instrument
   const [highlight, setHighlight] = useState<string | null>(null)
   const [basis, setBasis] = useState(deployment ? 'latest' : 'average')
   const [picked, setPicked] = useState<string[] | null>(null)
   const [hidden, setHidden] = useState<string[]>([])
-  const [anchor, setAnchor] = useState<{ scope: string; value?: string }>()
+  const [anchor, setAnchor] = useState<{ scope: string; value?: string | null }>()
   const [mode, setMode] = useState('auto')
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [requested, setRequested] = useState<'day' | 'intraday'>()
@@ -320,7 +396,7 @@ export function StrategyReview({
   const positions = useQuery({
     queryKey: ['review-positions', source?.key, positionFilter],
     queryFn: ({ signal }) => source!.positions(positionFilter, signal),
-    enabled: !!source && (deployment || !!capabilities.calendar),
+    enabled: !!source && (deployment || loading || !!capabilities.calendar),
     staleTime: Infinity,
   })
   const defaults =
@@ -334,51 +410,93 @@ export function StrategyReview({
           )?.filter((s) => symbols.includes(s)) ?? [])
   const selected = picked ?? defaults
   const [opened, setOpened] = useState<string[]>([])
-  const [showTrades, setShowTrades] = useState(false)
-  const cache = useQueryClient()
+  // 同一条走势只读取一次。买卖笔数随价格一起返回，开关仅控制图层与快照。
+  const [showTrades, setShowTrades] = useState(true)
+  const basisScope = JSON.stringify([source?.key, capabilities.revision, interval, start, end])
+  const fixed = anchor?.scope === basisScope ? anchor.value : undefined
+  const setBase = (value?: string | null) => setAnchor({ scope: basisScope, value })
+  const selection = JSON.stringify(selected)
+  const canCompare = !!source && compare && capabilities.available && selected.length > 0
+  const basisQuery = useQuery({
+    queryKey: ['review-basis', basisScope, selection],
+    enabled: canCompare,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const result = await source!.capabilities(signal, { instruments: selection, interval, start, end })
+      if (result.revision !== capabilities.revision) throw new Error('行情观察版本已变化，请刷新页面')
+      return result
+    },
+  })
+  const basisInfo = basisQuery.data
+  const base = fixed === undefined ? (basisInfo?.common_observation ?? null) : fixed
+  const queue = useMemo(() => priceQueue(), [])
   const { paths, errors, pending } = useQueries({
-    queries: (compare ? selected : []).map((symbol) => ({
-      queryKey: ['review-prices', source?.key, symbol, interval, start, end, showTrades],
+    queries: (canCompare ? selected : []).map((symbol) => ({
+      // 原价和成交与归零方式无关，重新对齐只在本机计算。
+      queryKey: ['review-prices', basisScope, symbol],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        source!.prices({ instrument_id: symbol, interval, start, end, trades: showTrades }, signal),
-      placeholderData: () =>
-        cache.getQueryData<PricePath>([
-          'review-prices',
-          source?.key,
-          symbol,
-          interval,
-          start,
-          end,
-          !showTrades,
-        ]),
-      enabled: !!source && capabilities.available,
+        queue(signal, async () => {
+          const data = await source!.prices(
+            { instrument_id: symbol, interval, start, end, trades: true, base: base ?? undefined },
+            signal,
+          )
+          if (data.symbol !== symbol) throw new Error('行情标的与请求不符')
+          if (base) {
+            const at = toEpochSec(base)
+            const price = data.prices.find((q) => toEpochSec(daily ? q.date : q.at) === at)?.close ?? null
+            if (price !== data.base_close) throw new Error('共同基点与行情不一致')
+          }
+          return data
+        }),
+      enabled: !!basisInfo && !basisInfo.comparison_errors?.[symbol],
+      retry: false,
       staleTime: Infinity,
     })),
     combine: (results) => ({
       paths: results.flatMap((q) => (q.data ? [q.data] : [])),
-      pending: results.some((q) => q.isPending),
-      errors: results.map((q) => q.error?.message),
+      pending: results.some((q) => q.isFetching),
+      errors: results.map((q) => q.error),
     }),
   })
-  const basisScope = [interval, start, end].join('|')
-  const base = anchor?.scope === basisScope ? anchor.value : undefined
-  const setBase = (value?: string) => setAnchor({ scope: basisScope, value })
+  const drawablePaths = useMemo(
+    () => paths.filter((p) => !basisInfo?.comparison_errors?.[p.symbol]),
+    [paths, basisInfo],
+  )
   const comparison = useMemo(
     () =>
       comparePrices(
-        paths.map((p) => ({ ...p, prices: p.prices.map((v) => ({ ...v, date: daily ? v.date : v.at })) })),
-        paths.map((p) => p.symbol),
+        drawablePaths.map((p) => ({
+          ...p,
+          prices: p.prices.map((v) => ({ ...v, date: daily ? v.date : v.at })),
+        })),
+        drawablePaths.map((p) => p.symbol),
         base,
       ),
-    [paths, daily, base],
+    [drawablePaths, daily, base],
   )
-  const saved = useRef<{ range: ChartTimeRange | null; date: string | null; period: string } | null>(null)
+  const marketTimeline = useMemo(
+    () =>
+      (compare ? (basisInfo?.comparison_timeline ?? []) : []).map((t) =>
+        daily && t % 86400 === 0
+          ? new Date(t * 1000).toISOString().slice(0, 10)
+          : new Date(t * 1000).toISOString(),
+      ),
+    [basisInfo, daily, compare],
+  )
+  const saved = useRef<{
+    range: ChartTimeRange | null
+    date: string | null
+    period: string
+    highlight: string | null
+  } | null>(null)
   const [jumpAt, setJumpAt] = useState<string>()
   const [quoteAt, setQuoteAt] = useState<string>()
   const windowAt = quoteAt ?? jumpAt
   function enter(symbol: string, date?: string) {
     if (closeOnly || !symbols.includes(symbol)) return
-    if (compare) saved.current = { range: visibleTimeRange, date: locked ? hoveredDate : null, period }
+    if (compare)
+      saved.current = { range: visibleTimeRange, date: locked ? hoveredDate : null, period, highlight }
     if (!single)
       setOpened((prev) => [
         ...new Set([...(prev.length ? prev : selected.filter((s) => !hidden.includes(s))), symbol]),
@@ -401,6 +519,7 @@ export function StrategyReview({
     setJumpAt(undefined)
     if (saved.current) {
       setInterval(saved.current.period)
+      setHighlight(saved.current.highlight)
       onVisibleTimeRangeChange(saved.current.range)
       lockDate(saved.current.date)
       onHoverDate(null)
@@ -412,35 +531,89 @@ export function StrategyReview({
     handled.current = focusRequest
     enter(shortSymbol(focusRequest.symbol, symbols), focusRequest.date)
   })
-  const pageKey = [source?.key, instrument, interval, start, end, windowAt].join(':')
+  const pageKey = JSON.stringify([basisScope, instrument])
+  const jumpKey = JSON.stringify([pageKey, windowAt])
+  const currentJump = useRef(jumpKey)
+  useEffect(() => {
+    currentJump.current = jumpKey
+  }, [jumpKey])
+  const pageEnd =
+    end && capabilities.end && Date.parse(end) > Date.parse(capabilities.end)
+      ? capabilities.end
+      : (end ?? capabilities.end ?? undefined)
+  const requestedEnd = windowAt
+    ? new Date(
+        Math.min(
+          Date.parse(windowAt) + (windowAt.length === 10 ? 86400000 : quoteAt ? 0 : 1),
+          pageEnd ? Date.parse(pageEnd) : Infinity,
+        ),
+      ).toISOString()
+    : pageEnd
+  const enabled = !!source && !!instrument && capabilities.available
   const candles = useInfiniteQuery({
     queryKey: ['review-candles', pageKey],
-    enabled: !!source && !!instrument && capabilities.available,
-    initialPageParam: {
-      end: windowAt
-        ? new Date(Math.min(Date.parse(windowAt) + 86400000, end ? Date.parse(end) : Infinity)).toISOString()
-        : end,
-      direction: 'backward',
-    } as Omit<CandleRequest, 'interval'>,
+    enabled,
+    initialPageParam: { end: requestedEnd, direction: 'backward' } as Omit<CandleRequest, 'interval'>,
     queryFn: async ({ pageParam, signal }) => {
       const result = await source!.candles(
-        { ...pageParam, instrument_id: instrument!, interval, limit: 600, start: pageParam.start ?? start },
+        {
+          ...pageParam,
+          instrument_id: instrument!,
+          interval,
+          limit: pageParam.limit ?? PAGE_SIZE,
+          start: pageParam.start ?? start,
+        },
         signal,
       )
-      if (result.revision !== capabilities.revision) throw new Error('行情观察版本已变化，请刷新页面')
+      if (result.revision !== capabilities.revision || result.interval !== interval)
+        throw new Error('行情观察版本或周期已变化，请刷新页面')
       return result
     },
-    getNextPageParam: (page): Omit<CandleRequest, 'interval'> | undefined =>
-      page.has_more_before
-        ? { end: page.bars[0]?.open_at ?? page.window_start, direction: 'backward' }
-        : undefined,
-    getPreviousPageParam: (page): Omit<CandleRequest, 'interval'> | undefined =>
-      page.has_more_after
-        ? { start: page.bars.at(-1)?.close_at ?? page.window_end, end, direction: 'forward' }
-        : undefined,
+    getNextPageParam: (page, pages, param): Omit<CandleRequest, 'interval'> | undefined => {
+      const first = start ?? capabilities.start
+      const split =
+        param.direction === 'forward' && param.start && first && Date.parse(param.start) > Date.parse(first)
+      const before = page.bars[0]?.open_at ?? page.window_start
+      return (page.has_more_before || split) && (!first || Date.parse(before) > Date.parse(first))
+        ? { end: before, direction: 'backward', limit: pageSize(pages) }
+        : undefined
+    },
+    getPreviousPageParam: (page, pages, param): Omit<CandleRequest, 'interval'> | undefined => {
+      // 从指定成交向前查出的首批，仍须从该批之后补到固定观察截止。
+      const split =
+        param.direction === 'backward' && param.end && pageEnd && Date.parse(param.end) < Date.parse(pageEnd)
+      const next = page.bars.at(-1)?.close_at ?? page.window_end
+      return (page.has_more_after || split) && (!pageEnd || Date.parse(next) < Date.parse(pageEnd))
+        ? { start: next, end: pageEnd, direction: 'forward', limit: pageSize(pages) }
+        : undefined
+    },
     staleTime: Infinity,
-    maxPages: 8,
+    retry: false,
+    maxPages: Math.ceil(MAX_CANDLES / PAGE_SIZE),
   })
+  const pages = candles.data?.pages ?? []
+  const pageCount = pages.length
+  const loadedCount = pages.reduce((n, p) => n + p.bars.length + (p.gaps?.length ?? 0), 0)
+  const more = candles.hasNextPage || candles.hasPreviousPage
+  const onDemand = more && (loadedCount >= MAX_CANDLES || pageCount >= Math.ceil(MAX_CANDLES / PAGE_SIZE))
+  const auto = enabled && !!pageCount && more && !onDemand && !jumping && !candles.isError
+  useEffect(() => {
+    if (!auto || candles.isFetching) return
+    const load =
+      candles.hasNextPage && (!candles.hasPreviousPage || pageCount % 2 === 1)
+        ? candles.fetchNextPage
+        : candles.fetchPreviousPage
+    const frame = requestAnimationFrame(() => void load({ cancelRefetch: false }))
+    return () => cancelAnimationFrame(frame)
+  }, [
+    auto,
+    candles.isFetching,
+    candles.hasNextPage,
+    candles.hasPreviousPage,
+    candles.fetchNextPage,
+    candles.fetchPreviousPage,
+    pageCount,
+  ])
   const bars = useMemo(
     () =>
       [
@@ -452,6 +625,13 @@ export function StrategyReview({
   const active = hoveredDate
     ? bars.find((b) => toEpochSec(keyForBar(b)) === toEpochSec(hoveredDate))
     : bars.at(-1)
+  const waitingForBar =
+    !active &&
+    hoveredDate &&
+    (!bars.length
+      ? candles.isFetching
+      : (candles.hasNextPage && toEpochSec(hoveredDate) < toEpochSec(keyForBar(bars[0]))) ||
+        (candles.hasPreviousPage && toEpochSec(hoveredDate) > toEpochSec(keyForBar(bars.at(-1)!))))
   const equity = useQuery({
     queryKey: ['review-equity', source?.key, equityResolution, start, end],
     queryFn: ({ signal }) => source!.equity({ resolution: equityResolution, start, end }, signal),
@@ -480,7 +660,7 @@ export function StrategyReview({
   const day = active?.session_date ?? selectedEquity?.session_date ?? selectedDate?.slice(0, 10) ?? null
   const activity = useMemo(() => {
     const pages = candles.data?.pages ?? []
-    const head = pages[0]?.activity
+    const head = pages.find((p) => p.activity)?.activity
     if (!head) return undefined
     return {
       ...head,
@@ -515,7 +695,7 @@ export function StrategyReview({
     : undefined
   /** 跳到真实成交柱；到达已加载边界时继续按页读取，保持当前放大比例。 */
   async function jumpTrade(direction: 'previous' | 'next') {
-    if (!active || jumping) return
+    if (!active || jumping || candles.isFetching) return
     setJumping(true)
     try {
       let target = direction === 'previous' ? prior : next
@@ -523,7 +703,7 @@ export function StrategyReview({
       while (!target && hasMore && mounted.current) {
         const result =
           direction === 'previous' ? await candles.fetchNextPage() : await candles.fetchPreviousPage()
-        if (!mounted.current || result.isError) return
+        if (!mounted.current || currentJump.current !== jumpKey || result.isError) return
         const pages = result.data?.pages ?? []
         const fillTimes = new Set(
           pages
@@ -568,7 +748,7 @@ export function StrategyReview({
   /** 平移仅改变视口；接近已加载两侧时才读取另一页。 */
   function changeRange(range: ChartTimeRange | null) {
     onVisibleTimeRangeChange(range)
-    if (compare || !range || !bars.length || candles.isFetching) return
+    if (!onDemand || compare || !range || !bars.length || candles.isFetching || candles.isError) return
     const first = toEpochSec(keyForBar(bars[0]))
     const last = toEpochSec(keyForBar(bars.at(-1)!))
     const from =
@@ -594,7 +774,7 @@ export function StrategyReview({
 
   const jumpDone = useRef('')
   useEffect(() => {
-    if (!jumpAt || !bars.length || jumpDone.current === pageKey) return
+    if (!jumpAt || !bars.length || jumpDone.current === jumpKey) return
     const target = bars.find((b) =>
       daily
         ? b.session_date === jumpAt.slice(0, 10)
@@ -603,7 +783,7 @@ export function StrategyReview({
             (b.session_close && Date.parse(jumpAt) === Date.parse(b.close_at))),
     )
     if (target) {
-      jumpDone.current = pageKey
+      jumpDone.current = jumpKey
       lockDate(keyForBar(target))
     }
   })
@@ -660,6 +840,7 @@ export function StrategyReview({
     ? points.map((p) => ({ date: indexDate(p), value: p.net_position ?? null }))
     : positionRows.map((r) => ({ date: r.date, value: r.complete ? (r.weights[0]?.quantity ?? 0) : null }))
   const dates = [
+    ...marketTimeline,
     ...bars.map(keyForBar),
     ...comparison.lines.flatMap((l) => l.data.map((p) => p.date)),
     ...curve.flatMap((l) => l.data.map((p) => p.date)),
@@ -676,19 +857,25 @@ export function StrategyReview({
 
   const dayAnchors = new Map<string, string>()
   for (const p of points)
-    if (p.session_date && p.return_pct != null) dayAnchors.set(p.session_date, indexDate(p))
+    if (p.session_date) {
+      if (p.return_pct != null) dayAnchors.set(p.session_date, indexDate(p))
+      else dayAnchors.delete(p.session_date)
+    }
   // 活动汇总只在完整日的最后一次账户观测处显示，不把稍后的委托带到早盘。
   const dayEnd = day && dayAnchors.get(day)
   const eventDay =
     daily || (dayEnd && matches(dayEnd)) ? activeDays.find((d) => d.session_date === day) : undefined
-  const neutral = useMemo(
-    () => (showActivity && !single ? activityMarkers(activitySummary, returns[0], 'day') : []),
-    [showActivity, single, activitySummary, returns],
-  )
+  const accountDates = new Set(curve[0]?.data.flatMap((p) => (p.value == null ? [] : [toEpochSec(p.date)])))
   const markerKey = JSON.stringify(
-    neutral.flatMap((m) =>
-      daily ? [m] : dayAnchors.has(m.date) ? [{ ...m, date: dayAnchors.get(m.date)! }] : [],
-    ),
+    showActivity
+      ? activeDays.flatMap((event) => {
+          const date = daily ? event.session_date : dayAnchors.get(event.session_date)
+          if (!event.account_marker || !date || !accountDates.has(toEpochSec(date))) return []
+          return [
+            { date, text: '', kind: event.account_marker === 'neutral' ? 'portfolio' : event.account_marker },
+          ]
+        })
+      : [],
   )
   const { timeline, markers } = useChartInputs(timeKey, markerKey)
   const shared = {
@@ -723,7 +910,10 @@ export function StrategyReview({
     </div>
   )
   const commonCurrency =
-    paths.length && paths.every((p) => p.currency === paths[0].currency) ? paths[0].currency : null
+    capabilities.price_currency ??
+    (paths.length === selected.length && paths.length && paths.every((p) => p.currency === paths[0].currency)
+      ? paths[0].currency
+      : null)
   const lineColors = new Map(selected.map((s, i) => [s, colors[i % colors.length]]))
   const marketLines = comparison.lines
     .filter((l) => !hidden.includes(l.symbol))
@@ -778,7 +968,6 @@ export function StrategyReview({
       onValueChange={(value) => {
         if (value) {
           setInterval(value)
-          setBase(undefined)
         }
       }}
     >
@@ -802,7 +991,6 @@ export function StrategyReview({
           disabled={!capabilities.intervals?.includes(v)}
           onClick={() => {
             setInterval(v)
-            setBase(undefined)
           }}
         >
           {v}
@@ -812,7 +1000,7 @@ export function StrategyReview({
   )
   const [search, setSearch] = useState('')
   function togglePick(s: string) {
-    setBase(comparison.base)
+    if (basisInfo && selected.length) setBase(comparison.base)
     setPicked(selected.includes(s) ? selected.filter((v) => v !== s) : [...selected, s])
     setHidden(hidden.filter((v) => v !== s))
   }
@@ -824,7 +1012,7 @@ export function StrategyReview({
         : capabilities.price_adjustment === 'split'
           ? '拆股复权'
           : capabilities.price_adjustment
-  const layers = useReviewLayers(source, instrument, interval, bars, active, zone)
+  const layers = useReviewLayers(source, instrument, interval, bars, active, zone, !auto)
   const marketControls = (
     <>
       {!single && (
@@ -901,26 +1089,32 @@ export function StrategyReview({
             </PopoverContent>
           </Popover>
           <div className="flex min-w-28 flex-1 items-center overflow-x-auto [scrollbar-width:none]">
-            {comparison.lines.map((l) => (
-              <ChartChoice
-                key={l.symbol}
-                selected={!hidden.includes(l.symbol)}
-                onClick={() =>
-                  setHidden(
-                    hidden.includes(l.symbol) ? hidden.filter((s) => s !== l.symbol) : [...hidden, l.symbol],
-                  )
-                }
-              >
-                <i className="size-2 rounded-full" style={{ background: lineColors.get(l.symbol)! }} />
-                {l.symbol}
-                {!commonCurrency && ' · ' + l.currency}
-                {l.own && ' 自 ' + reviewTime(l.base, zone) + ' 起归零'}
-              </ChartChoice>
-            ))}
+            {selected.map((symbol) => {
+              const l = comparison.lines.find((line) => line.symbol === symbol)
+              return (
+                <ChartChoice
+                  key={symbol}
+                  selected={!hidden.includes(symbol)}
+                  onClick={() =>
+                    setHidden(
+                      hidden.includes(symbol) ? hidden.filter((s) => s !== symbol) : [...hidden, symbol],
+                    )
+                  }
+                >
+                  <i className="size-2 rounded-full" style={{ background: lineColors.get(symbol)! }} />
+                  {symbol}
+                  {!commonCurrency && l && ' · ' + l.currency}
+                  {l?.own && ' 自 ' + reviewTime(l.base, zone) + ' 起归零'}
+                </ChartChoice>
+              )
+            })}
           </div>
           {commonCurrency && <span className="text-muted-foreground">{commonCurrency}</span>}
           {comparison.lines.some((l) => l.own) && (
-            <ChartChoice disabled={!comparison.shared} onClick={() => setBase(comparison.shared)}>
+            <ChartChoice
+              disabled={!comparison.shared || paths.length !== selected.length}
+              onClick={() => setBase(comparison.shared)}
+            >
               对齐共同起点
             </ChartChoice>
           )}
@@ -991,7 +1185,11 @@ export function StrategyReview({
                   ? '观测平均绝对权重'
                   : '日终平均绝对权重'}{' '}
         · 截至 {reviewTime(positions.data?.latest_at, zone)} · {label} ·{' '}
-        {comparison.base ? reviewTime(comparison.base, zone) + ' 归零' : '无共同基点'}
+        {comparison.base
+          ? reviewTime(comparison.base, zone) + ' 归零'
+          : basisQuery.isFetching
+            ? '核对基点…'
+            : '无共同基点'}
       </div>
       <div className="review-table">
         <span>标的</span>
@@ -1023,13 +1221,18 @@ export function StrategyReview({
         )
       })}
       {new Set(paths.map((p) => p.currency)).size > 1 && <div>各自计价币涨跌，不含汇兑</div>}
-      {errors.map(
-        (message, i) =>
-          message && (
-            <div key={selected[i]}>
-              {selected[i]} · {message}
-            </div>
-          ),
+      {basisQuery.error && <QueryError error={basisQuery.error} label="共同基点核验失败" />}
+      {selected.map((symbol, i) =>
+        errors[i] ? (
+          <QueryError key={symbol} error={errors[i]} label={symbol + ' · ' + errors[i]?.message} />
+        ) : basisInfo?.comparison_errors?.[symbol] ? (
+          <div key={symbol}>
+            {symbol} · {basisInfo.comparison_errors[symbol]}
+            <ChartChoice disabled={basisQuery.isFetching} onClick={() => void basisQuery.refetch()}>
+              重新核验
+            </ChartChoice>
+          </div>
+        ) : null,
       )}
       {showTrades &&
         paths.map(
@@ -1049,6 +1252,28 @@ export function StrategyReview({
     </>
   ) : (
     <>
+      {candles.error && (
+        <div role="alert">
+          {instrument} ·{' '}
+          {candles.isFetchNextPageError
+            ? '较早时段'
+            : candles.isFetchPreviousPageError
+              ? '较晚时段'
+              : '首批行情'}{' '}
+          · {candles.error.message}
+          <ChartChoice
+            onClick={() =>
+              void (candles.isFetchNextPageError
+                ? candles.fetchNextPage()
+                : candles.isFetchPreviousPageError
+                  ? candles.fetchPreviousPage()
+                  : candles.refetch())
+            }
+          >
+            重试
+          </ChartChoice>
+        </div>
+      )}
       {active && (
         <>
           <div className="flex items-center gap-4 font-mono text-sm font-semibold">
@@ -1070,24 +1295,32 @@ export function StrategyReview({
         </>
       )}
       {layers.details}
-      <ActivitySnapshot
-        data={activity}
-        day={active?.open_at ?? null}
-        error={candles.error}
-        loading={candles.isPending}
-        locked={locked}
-        open={openDetails}
-        symbols={symbols}
-      />
+      {waitingForBar && !candles.error && (
+        <div className="text-muted-foreground">{onDemand ? '该时段尚未读取' : '该时段待加载'}</div>
+      )}
+      {!waitingForBar && (!candles.error || bars.length > 0) && (
+        <ActivitySnapshot
+          data={activity}
+          day={active?.open_at ?? null}
+          error={null}
+          loading={candles.isFetching && !bars.length}
+          locked={locked}
+          open={openDetails}
+          symbols={symbols}
+        />
+      )}
       {active && (
         <details>
           <summary>时间与技术口径</summary>
           {active.open_at} 至 {active.close_at} · 成交量 {quantity(active.volume)} · {label} ·{' '}
-          {active.input_version ? [active.release_id, active.input_version].join(" · ") : capabilities.feed_id
-            ? capabilities.feed_id + '@' + capabilities.feed_revision
-            : capabilities.source_id}
+          {active.input_version
+            ? [active.release_id, active.input_version].join(' · ')
+            : capabilities.feed_id
+              ? capabilities.feed_id + '@' + capabilities.feed_revision
+              : capabilities.source_id}
         </details>
       )}
+      {onDemand && <div className="text-muted-foreground">拖动到边界按需继续读取</div>}
       {candles.data?.pages.some((p) => p.incomplete_buckets > 0) && <div>行情缺口保留为空白</div>}
     </>
   )
@@ -1116,6 +1349,15 @@ export function StrategyReview({
     detailsOpen,
     capabilities.account_only,
   )
+  const rendered = compare ? marketLines.some((l) => l.data.length) : bars.length > 0
+  const busy = compare
+    ? pending ||
+      basisQuery.isFetching ||
+      (positions.isFetching && picked === null && symbols.length > 5 && !selected.length)
+    : enabled && (candles.isFetching || auto)
+  const message = compare
+    ? `已读取 ${paths.length}/${selected.length} 条走势`
+    : `已读取 ${bars.length} 根 K 线${onDemand ? '，拖动到边界按需继续读取' : ''}`
   return (
     <div
       className={layout.full ? 'review-focus fixed inset-0 z-40 flex flex-col bg-background' : ''}
@@ -1130,87 +1372,99 @@ export function StrategyReview({
         data-testid="cockpit-matrix"
         data-cockpit={single ? 'single-asset' : 'portfolio'}
       >
-        {!capabilities.account_only && section(
-          <>
-            {source && capabilities.available ? marketControls : '市场'}
-            {layout.buttons}
-          </>,
-          !source || !capabilities.available ? (
-            <EmptyState>
-              {loading
-                ? '读取行情…'
-                : source
-                  ? (capabilities.reason ?? '行情不可用')
-                  : '当前权限未开放行情复盘'}
-            </EmptyState>
-          ) : compare ? (
-            marketLines.some((l) => l.data.length) ? (
-              <TradingChart
-                {...shared}
-                series={marketLines}
-                onSeriesSelect={(s, d) => {
-                  // 走势点代表收盘时刻。读取覆盖该时刻的页面，保留原时刻，避免跳到下一根开盘。
-                  enter(s)
-                  setQuoteAt(d)
-                  lockDate(d)
-                }}
-                percentage
-                showVisibleEndLabel
-              />
-            ) : (
-              <EmptyState>{pending ? '读取收盘价…' : '请选择可用的交易标的'}</EmptyState>
-            )
-          ) : candles.error ? (
-            <QueryError error={candles.error} />
-          ) : bars.length ? (
-            <CandleChart
-              layers={layers.visible}
-              bars={bars}
-              markers={markerPoints}
-              daily={daily}
-              timeline={timeline}
-              visibleTimeRange={visibleTimeRange}
-              onVisibleTimeRangeChange={changeRange}
-              hoveredDate={hoveredDate}
-              onHoverDate={locked ? undefined : onHoverDate}
-              onDateSelect={onDateSelect}
-              fitTrigger={fitTrigger}
-              timezone={zone}
-              scaleMode={scaleMode}
-            />
-          ) : (
-            <EmptyState>{candles.isPending ? '读取同源行情…' : '该窗口没有完整 K 线'}</EmptyState>
-          ),
-          <>
-            <span>
-              {compare
-                ? '市场对比'
-                : (locked ? '锁定 K 线' : 'K 线快照') +
-                  (!single && capabilities.price_currency ? ' · ' + capabilities.price_currency : '')}
-            </span>
-            {stamp(selectedDate)}
-            {source && <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>}
-          </>,
-          <>
-            {capabilities.reason && <div>{capabilities.reason}</div>}
-            {source && snapshot}
-          </>,
-        )}
+        {!capabilities.account_only &&
+          section(
+            <>
+              {source && capabilities.available ? marketControls : '市场'}
+              {layout.buttons}
+            </>,
+            <div
+              className={
+                'relative flex min-w-0 flex-1 flex-col xl:min-h-0 ' +
+                (compare ? 'min-h-[320px]' : 'min-h-[190px]')
+              }
+              data-market-chart=""
+            >
+              {loading || (!rendered && busy) ? (
+                <Skeleton aria-label="正在读取行情" className="absolute inset-0 rounded-none bg-muted/30" />
+              ) : !source || !capabilities.available ? (
+                <EmptyState>
+                  {source ? (capabilities.reason ?? '行情不可用') : '当前权限未开放行情复盘'}
+                </EmptyState>
+              ) : compare ? (
+                rendered ? (
+                  <TradingChart
+                    {...shared}
+                    series={marketLines}
+                    onSeriesSelect={(s, d) => {
+                      // 走势点代表收盘时刻。读取覆盖该时刻的页面，保留原时刻，避免跳到下一根开盘。
+                      enter(s)
+                      setQuoteAt(d)
+                      lockDate(d)
+                    }}
+                    percentage
+                    showVisibleEndLabel
+                  />
+                ) : (
+                  <EmptyState>
+                    {errors.some(Boolean) || basisQuery.error ? '行情读取失败' : '请选择可用的交易标的'}
+                  </EmptyState>
+                )
+              ) : bars.length ? (
+                <CandleChart
+                  layers={layers.visible}
+                  bars={bars}
+                  markers={markerPoints}
+                  daily={daily}
+                  timeline={timeline}
+                  visibleTimeRange={visibleTimeRange}
+                  onVisibleTimeRangeChange={changeRange}
+                  hoveredDate={hoveredDate}
+                  onHoverDate={locked ? undefined : onHoverDate}
+                  onDateSelect={onDateSelect}
+                  fitTrigger={fitTrigger}
+                  timezone={zone}
+                  scaleMode={scaleMode}
+                />
+              ) : (
+                <EmptyState>{candles.error ? '行情读取失败' : '该窗口没有完整 K 线'}</EmptyState>
+              )}
+              {rendered && (busy || (!compare && onDemand)) && (
+                <MarketProgress message={message} busy={busy} />
+              )}
+            </div>,
+            <>
+              <span>
+                {compare
+                  ? '市场对比'
+                  : (locked ? '锁定 K 线' : 'K 线快照') +
+                    (!single && capabilities.price_currency ? ' · ' + capabilities.price_currency : '')}
+              </span>
+              {stamp(selectedDate)}
+              {source && <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>}
+            </>,
+            <>
+              {capabilities.reason && <div>{capabilities.reason}</div>}
+              {source && snapshot}
+            </>,
+          )}
         {section(
           <>
             <span>账户收益</span>
-            {capabilities.account_only && <>
-              <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>
-              {layout.buttons}
-            </>}
+            {capabilities.account_only && (
+              <>
+                <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>
+                {layout.buttons}
+              </>
+            )}
             <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
               {controls}
-              {!single && source && (
+              {source && (
                 <>
                   <ChartChoice
                     selected={showActivity}
                     onClick={() => setShowActivity(!showActivity)}
-                    title="标出有决策、委托或成交的交易日"
+                    title="蓝色上箭头仅买，琥珀色下箭头仅卖，圆点表示双向成交或仅有决策、委托"
                   >
                     交易活动
                   </ChartChoice>
@@ -1415,7 +1669,7 @@ export function StrategyReview({
                   )}
                 </>
               )}
-              {source && (
+              {source && positions.data && (
                 <ReviewHoldings
                   source={source}
                   data={positions.data}

@@ -5,6 +5,9 @@
 
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
+
+PROCESS_ID = uuid4().hex
 
 CONFIRMATION_SECONDS = 60
 RECOVERY_SECONDS = 120
@@ -13,7 +16,7 @@ FLAPPING_SECONDS = 1800
 
 def advance_incident(
     previous: dict[str, Any],
-    failing: bool,
+    failing: bool | None,
     now: datetime,
     *,
     immediate: bool = False,
@@ -26,13 +29,35 @@ def advance_incident(
     state = value.get("state", "healthy")
     if state not in {"healthy", "suspecting", "open", "flapping", "recovering"}:
         raise ValueError("通知事故状态无效，须显式转换")
-    value.update(state=state, updated_at=now.isoformat(), pending=[])
+    if value.get("process_id") != PROCESS_ID and state in {"recovering", "suspecting"}:
+        if state == "recovering":
+            state = "flapping" if value.get("flapping") else "open"
+            value.update(recovered_at=None, failure_started_at=now.isoformat())
+        else:
+            value["started_at"] = now.isoformat()
+    value.update(
+        state=state, updated_at=now.isoformat(), pending=[], process_id=PROCESS_ID
+    )
     recent = [
         at
         for at in value.get("recent_failures", [])
         if 0 <= (now - datetime.fromisoformat(at)).total_seconds() <= FLAPPING_SECONDS
     ]
     value["recent_failures"] = recent
+    if failing is None:
+        # 中断不生成恢复或震荡边沿，已确认的故障继续保持打开。
+        if state == "recovering":
+            value.update(
+                state="flapping" if value.get("flapping") else "open",
+                recovered_at=None,
+                failure_started_at=now.isoformat(),
+            )
+        elif state == "suspecting":
+            value["started_at"] = now.isoformat()
+        value["verification_interrupted"] = True
+        return value, None
+    if value.pop("verification_interrupted", False) and state == "suspecting":
+        value["started_at"] = now.isoformat()
     if failing:
         if state == "healthy":
             value.update(

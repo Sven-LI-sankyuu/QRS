@@ -14,10 +14,10 @@ class RecentStrategySummary(QueryModel):
     name: str
     description: str
     strategy_functional_kind: str
-    experiment_count: int
+    experiment_count: int | None
     last_experiment_at: str | None = None
     backtest_engines: list[str]
-    deployment_count: int
+    deployment_count: int | None
 
 
 class RecentExperimentSummary(QueryModel):
@@ -53,6 +53,9 @@ class OverviewAlert(QueryModel):
     title: str
     detail: str
     target_path: str
+    issue_id: str
+    occurrence: str
+    related_path: str | None = None
 
 
 class OverviewDeployment(QueryModel):
@@ -90,16 +93,16 @@ class OverviewFactor(QueryModel):
 class OverviewCounts(QueryModel):
     """使用数据库聚合与登记定义统计全局资产。"""
 
-    strategies: int
-    factors: int
-    backtest_experiments: int
-    factor_experiments: int
-    paper_deployments: int
-    live_deployments: int
-    deployment_issues: int
-    datasets: int
-    dataset_versions: int
-    audited_datasets: int
+    strategies: int | None
+    factors: int | None
+    backtest_experiments: int | None
+    factor_experiments: int | None
+    paper_deployments: int | None
+    live_deployments: int | None
+    deployment_issues: int | None
+    datasets: int | None
+    dataset_versions: int | None
+    audited_datasets: int | None
 
 
 class OverviewMarket(QueryModel):
@@ -123,17 +126,18 @@ class OverviewInfrastructure(QueryModel):
     """三市场发布摘要与有界作业统计。"""
 
     markets: list[OverviewMarket]
-    data_jobs: OverviewJobs
+    data_jobs: OverviewJobs | None
 
 
 class OverviewSummary(QueryModel):
     """保存首页所需计数、状态和有界的近期研究。"""
 
-    strategy_count: int
-    experiment_count: int
-    dataset_count: int
+    strategy_count: int | None
+    experiment_count: int | None
+    dataset_count: int | None
     generated_at: str
     counts: OverviewCounts
+    errors: dict[str, str] = {}
     alerts: list[OverviewAlert]
     deployments: list[OverviewDeployment]
     recent_strategies: list[RecentStrategySummary]

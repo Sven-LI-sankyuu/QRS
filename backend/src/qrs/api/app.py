@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 from threading import Lock, Thread
 from typing import Annotated, Any, Literal
 
@@ -65,7 +67,13 @@ from qrs.strategy.query.review_models import (
     ReviewEquity,
 )
 
-from .access import full_workspace_reader, public_readonly, readonly_guard
+from .access import (
+    full_workspace_reader,
+    public_readonly,
+    readonly_guard,
+    redact_access,
+    track_access,
+)
 from .deployment_schemas import (
     AccountControl,
     DeploymentDirectoryEntry,
@@ -83,6 +91,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     notification_query: NotificationQuery
     startup_lock = Lock()
     full_reader = full_workspace_reader()
+    version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    logging.getLogger("uvicorn.access").addFilter(redact_access)
 
     def bind_workspace() -> None:
         """服务首次启动或直接接收请求时绑定工作区；并发入口共用一次初始化。"""
@@ -147,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.middleware("http")
     async def published_scope(request: Request, call_next):
         """公网始终禁止写入与缓存，按服务配置选择已发布资料或工作区查询。"""
+        track_access(request, version)
         if not hasattr(application.state, "settings"):
             bind_workspace()
         request.state.deployments = None
@@ -470,6 +481,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         start: str | None = None,
         end: str | None = None,
         trades: bool = False,
+        base: str | None = None,
     ):
         """按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。"""
         from qrs.deployment.query.market_review import deployment_review_source
@@ -497,6 +509,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 start,
                 end,
                 read_activity=activity,
+                base=base,
             )
 
         return observe_read(read)
@@ -536,10 +549,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response_model=ReviewCapabilities,
     )
     def deployment_market_review(
-        deployment_id: str, revision: int | None = Query(None, ge=1)
+        deployment_id: str,
+        revision: int | None = Query(None, ge=1),
+        instruments: str | None = None,
+        interval: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
     ):
-        """读取固定观察代的单资产复盘能力。"""
-        return observe_read(lambda: deployment_queries.review(deployment_id, revision))
+        """读取固定来源能力。仅在显式选择走势时核对这些标的的共同基点。"""
+        from qrs.deployment.query.market_review import deployment_review_source
+        from qrs.strategy.query.market_review import comparison_capabilities
+
+        def read():
+            """基点和可选范围共用同一版原件。"""
+            caps, source, _ = deployment_review_source(
+                deployment_queries, deployment_id, revision
+            )
+            return comparison_capabilities(
+                active_settings, caps, source, instruments, interval, start, end
+            )
+
+        return observe_read(read)
 
     @application.get(
         "/api/deployments/{deployment_id}/candles", response_model=ReviewCandles
@@ -692,9 +722,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return ops_status(active_settings)
 
     @application.get("/api/overview", response_model=OverviewSummary)
-    def overview() -> dict[str, object]:
+    def overview(request: Request) -> dict[str, object]:
         """一次读取首页研究摘要、部署状态及基础设施异常。"""
-        return observe_read(query_service.overview)
+        result = observe_read(query_service.overview)
+        if public_readonly(request):
+            result = {
+                **result,
+                "errors": {},
+                "alerts": [],
+                "deployments": [],
+                "counts": {**result["counts"], "deployment_issues": None},
+            }
+        return result
 
     @application.get("/api/strategies", response_model=list[StrategySummary])
     def strategies() -> list[dict[str, object]]:
@@ -826,6 +865,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pipeline_id: str | None = None,
         state: str | None = None,
         manual_only: bool = False,
+        group_failures: bool = False,
         recent_days: int | None = Query(None, ge=1, le=3650),
         q: str | None = None,
         sort_by: str = "started_at",
@@ -842,6 +882,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 pipeline_id=pipeline_id,
                 state=state,
                 manual_only=manual_only,
+                group_failures=group_failures,
                 recent_days=recent_days,
                 q=q,
                 sort_by=sort_by,
@@ -1198,6 +1239,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         start: str | None = None,
         end: str | None = None,
         trades: bool = False,
+        base: str | None = None,
     ):
         """按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。"""
         from qrs.experiment.query.market_review import run_review_source
@@ -1206,7 +1248,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         def read():
             """解析一次变体，行情与成交共用同一运行。"""
             run_id = experiment_run(experiment_id, variant)
-            _, source = run_review_source(query_service, run_id)
+            _, source = run_review_source(query_service, run_id, check_equity=False)
             activity = partial(query_service.run_activity, run_id) if trades else None
             return review_prices(
                 active_settings,
@@ -1216,9 +1258,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 start,
                 end,
                 read_activity=activity,
+                base=base,
             )
 
-        return observe_read(read)
+        return JSONResponse(observe_read(read))
 
     @application.get("/api/experiments/{experiment_id}/review-positions")
     def experiment_review_positions(
@@ -1234,16 +1277,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """在传输前按统计窗口限制色带规模，完整明细仅按指定时刻读取。"""
         from qrs.experiment.query.market_review import run_review_positions
 
-        return observe_read(
-            lambda: run_review_positions(
-                query_service,
-                experiment_run(experiment_id, variant),
-                mode=mode,
-                start=start,
-                end=end,
-                at=at,
-                search=search,
-                focus=focus,
+        return JSONResponse(
+            observe_read(
+                lambda: run_review_positions(
+                    query_service,
+                    experiment_run(experiment_id, variant),
+                    mode=mode,
+                    start=start,
+                    end=end,
+                    at=at,
+                    search=search,
+                    focus=focus,
+                )
             )
         )
 
@@ -1251,11 +1296,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/experiments/{experiment_id}/market-review",
         response_model=ReviewCapabilities,
     )
-    def experiment_market_review(experiment_id: str, variant: str | None = None):
-        """按已选成功运行核对原始行情和权益能力。"""
-        return observe_read(
-            lambda: query_service.run_review(experiment_run(experiment_id, variant))
-        )
+    def experiment_market_review(
+        experiment_id: str,
+        variant: str | None = None,
+        instruments: str | None = None,
+        interval: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ):
+        """读取固定来源能力。仅在显式选择走势时核对这些标的的共同基点。"""
+        from qrs.experiment.query.market_review import run_review_source
+        from qrs.strategy.query.market_review import comparison_capabilities
+
+        def read():
+            """基点和可选范围共用同一版原件。"""
+            caps, source = run_review_source(
+                query_service, experiment_run(experiment_id, variant)
+            )
+            return comparison_capabilities(
+                active_settings, caps, source, instruments, interval, start, end
+            )
+
+        return observe_read(read)
 
     @application.get(
         "/api/experiments/{experiment_id}/candles", response_model=ReviewCandles

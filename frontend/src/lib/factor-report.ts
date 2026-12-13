@@ -93,3 +93,19 @@ export const stageLabels: Record<string, string> = {
 export function nextFactorDate(date: string): string {
   return new Date(new Date(date).getTime() + 86400000).toISOString().slice(0, 10)
 }
+
+/** 只翻译标准预测标签。同一持有期有多种入场定义时保留差异，路由始终使用原键。 */
+export function predictionOptions(keys: string[]) {
+  const parsed = keys.map((value) => {
+    const match = /^(forward|next_open)_(\d+)$/.exec(value)
+    return { value, horizon: match ? Number(match[2]) : null, entry: match?.[1] }
+  })
+  return parsed
+    .sort((a, b) => (a.horizon ?? Infinity) - (b.horizon ?? Infinity))
+    .map(({ value, horizon, entry }) => {
+      if (horizon == null) return { value, label: value }
+      const multiple = parsed.filter((item) => item.horizon === horizon).length > 1
+      const prefix = multiple ? (entry === 'next_open' ? '次开盘 · ' : '远期 · ') : ''
+      return { value, label: prefix + horizon + '日' }
+    })
+}

@@ -13,6 +13,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ViewTabs } from '@/components/view-tabs'
+import { formatBeijingTime } from '@/lib/format'
 import { api } from '@/lib/api'
 
 const marketLabels = { cn: 'A 股', us: '美股', commodities: '大宗商品' }
@@ -32,17 +33,24 @@ function OverviewSkeleton() {
 }
 
 export function OverviewPage() {
-  const [collapsed, setCollapsed] = useState(false)
+  const [dismissed, setDismissed] = useState<string[]>([])
   const [experimentMode, setExperimentMode] = useState('backtest')
   const [researchMode, setResearchMode] = useState('strategies')
   const query = useQuery({
     queryKey: ['overview'],
-    queryFn: ({ signal }) => api.overview(signal),
+    queryFn: ({ signal }) => api.overview(AbortSignal.any([signal, AbortSignal.timeout(30_000)])),
     staleTime: 30_000,
     refetchInterval: 30_000,
   })
   const overview = query.data
+  const keys = overview?.alerts.map((item) => item.occurrence + '/' + item.severity) ?? []
+  const collapsed = keys.length > 0 && keys.every((key) => dismissed.includes(key))
+  // 成功刷新后剔除已解除的对象，同一问题再次出现时重新展开。
+  if (overview && dismissed.some((key) => !keys.includes(key))) {
+    setDismissed(dismissed.filter((key) => keys.includes(key)))
+  }
   const counts = overview?.counts
+  const jobs = overview?.infrastructure.data_jobs
   const markets = overview?.infrastructure.markets ?? []
   const lagging = markets.filter((item) => item.lagging).length
   const published = markets
@@ -62,7 +70,7 @@ export function OverviewPage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setCollapsed(false)}
+                onClick={() => setDismissed([])}
                 className="text-destructive"
               >
                 <AlertCircle />
@@ -85,24 +93,37 @@ export function OverviewPage() {
         <AlertRibbon
           alerts={overview.alerts}
           collapsed={collapsed}
-          onCollapse={() => setCollapsed(true)}
+          onCollapse={() => setDismissed(keys)}
         />
       )}
+      <div className="pt-6 lg:pt-2">
+        {query.isError && overview && (
+          <p role="alert" className="text-sm text-destructive">
+            刷新失败，上次成功 {formatBeijingTime(overview.generated_at)}
+          </p>
+        )}
+        <QueryError error={query.error as Error | null} />
+        {Object.entries(overview?.errors ?? {}).map(([area, reason]) => (
+          <p key={area} role="alert" className="text-sm text-destructive">
+            {area} · {reason}
+          </p>
+        ))}
+      </div>
       {query.isPending ? (
         <OverviewSkeleton />
       ) : (
         overview &&
         counts && (
           <>
-            <div className="pt-6 lg:pt-2" data-testid="overview-assets">
+            <div data-testid="overview-assets">
               <DescriptionTable
                 columns={2}
                 rows={[
                   [
                     '策略部署',
                     <Link to="/deployments" search={{ env: 'paper' }} className="hover:underline">
-                      模拟 {counts.paper_deployments} / 实盘 {counts.live_deployments}
-                      {counts.deployment_issues > 0 && (
+                      模拟 {counts.paper_deployments ?? '—'} / 实盘 {counts.live_deployments ?? '—'}
+                      {counts.deployment_issues != null && counts.deployment_issues > 0 && (
                         <span className="ml-2 text-destructive">
                           {counts.deployment_issues} 异常
                         </span>
@@ -116,31 +137,31 @@ export function OverviewPage() {
                       search={{ mode: 'backtest' }}
                       className="hover:underline"
                     >
-                      回测 {counts.backtest_experiments} / 因子统计 {counts.factor_experiments}
+                      回测 {counts.backtest_experiments ?? '—'} / 因子统计 {counts.factor_experiments ?? '—'}
                     </Link>,
                   ],
                   [
                     '策略库',
                     <Link to="/strategies" className="hover:underline">
-                      {counts.strategies} 个已登记策略
+                      {counts.strategies ?? '—'} 个已登记策略
                     </Link>,
                   ],
                   [
                     '因子库',
                     <Link to="/factors" className="hover:underline">
-                      {counts.factors} 个已登记因子
+                      {counts.factors ?? '—'} 个已登记因子
                     </Link>,
                   ],
                   [
                     '数据资产',
                     <Link to="/data" className="hover:underline">
-                      {counts.datasets} 个数据集 / {counts.dataset_versions} 个版本
+                      {counts.datasets ?? '—'} 个数据集 / {counts.dataset_versions ?? '—'} 个版本
                     </Link>,
                   ],
                   [
                     '看盘状态',
                     <Link to="/market-watch" className="hover:underline">
-                      {lagging ? `${lagging} 个市场滞后` : '三市场正常'} · {published ?? '暂无发布'}
+                      {lagging ? `${lagging} 个市场滞后` : markets.length === 3 && markets.every((m) => m.target_session) ? '三市场正常' : '覆盖未核实'} · {published ?? '暂无发布'}
                     </Link>,
                   ],
                 ]}
@@ -151,6 +172,7 @@ export function OverviewPage() {
                 <OverviewDeployments items={overview.deployments} />
               </Section>
             )}
+            {!overview.errors["研究索引"] && <>
             <Section title="近期实验结论">
               <ViewTabs
                 value={experimentMode}
@@ -197,6 +219,7 @@ export function OverviewPage() {
                 <ArrowRight className="size-4" />
               </Link>
             </Section>
+            </>}
             <Section title="基础设施快览">
               <DescriptionTable
                 rows={[
@@ -230,10 +253,10 @@ export function OverviewPage() {
                   [
                     '数据与作业',
                     <Link to="/data" className="hover:underline">
-                      最近 {overview.infrastructure.data_jobs.total} 项作业：成功{' '}
-                      {overview.infrastructure.data_jobs.succeeded} / 失败{' '}
-                      {overview.infrastructure.data_jobs.failed} · 已审计 {counts.audited_datasets}{' '}
-                      个数据集
+                      {jobs ? <>最近 {jobs.total} 项作业：成功{' '}
+                      {jobs.succeeded} / 失败{' '}
+                      {jobs.failed} · 已审计 {counts.audited_datasets ?? '—'}{' '}
+                      个数据集</> : '作业不可用'}
                     </Link>,
                   ],
                 ]}
@@ -242,7 +265,6 @@ export function OverviewPage() {
           </>
         )
       )}
-      <QueryError error={query.error as Error | null} />
     </>
   )
 }

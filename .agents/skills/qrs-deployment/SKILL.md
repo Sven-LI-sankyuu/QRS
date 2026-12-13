@@ -36,7 +36,7 @@ MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生�
 
 停止和恢复按金融事实验收：停止时核对普通挂单、晚到成交与剩余仓位保护，跨日恢复时核对券商查询覆盖区间和本地已保存事实。线程退出、停单标记和空订单列表各自只说明一部分状态；未完成核对继续记录缺口，不能通过把历史查询起点推进到今天来丢弃尚未核对的成交或费用。真实模拟账户的自然交易及恢复单独验收，离线案例通过不扩大现有交易授权。
 
-原生部署退出后核对 `vnpy_shutdown`，正式停机应为 `verified` 且账户保持 `halted`。若为 `pending`，先核对原票以及归属成交，再用原发布的 `run-release --confirm` 恢复收尾，账户全程保持停单。IBKR 跨日交接还要检查账户交易日时区、同账户 Flex 报表时区与逐笔覆盖区间，具体配置见 [BrokerDeployment.md](../../../docs/design/BrokerDeployment.md)。
+原生部署退出后核对 `vnpy_shutdown`，正式停机应为 `verified` 且账户保持 `halted`。若为 `pending`，先核对原票以及归属成交，按原发布的停机合同完成收尾，账户全程保持停单。启动策略不能当作只读核对。IBKR 跨日交接还要检查账户交易日时区、同账户 Flex 报表时区与逐笔覆盖区间，具体配置见 [BrokerDeployment.md](../../../docs/design/BrokerDeployment.md)。
 
 ## 二、最简进程拓扑与运维操作（`qrs ops`）
 
@@ -48,7 +48,7 @@ MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生�
 ## 三、权威对账、数据刷新与告警排查
 
 1. **账户事实按来源核对**：外部账户以对应券商回报与官方流水为准，例如 IBKR Flex、MT5 成交历史、Alpaca 账户活动；本地模拟以明确的撮合、费用和账务模型产出事实。禁止篡改原始快照、事件账本或已导入原件，禁止常驻手工估算替代权威流水。未知提交、部分成交、迟到费用和重复回报按正式账户合同处理，不能通过重发或补零消除未知。
-2. **通知分级与未知投递核对**：飞书提醒遵循 `docs/design/Notifications.md` 的四级体系（`L0` 资金紧急、`L1` 交易事实、`L2` 运行与数据退化、`L3` 静默入库）与降噪状态机（普通问题 60 秒确认、资金紧急立即入箱、120 秒恢复稳定、30 分钟震荡合并）。排查告警时先查 `qrs notifications status` 与 `qrs notifications list`；遇到单向 Webhook 超时产生的 `unknown` 投递，必须先在飞书群内核对原消息，再决定 `qrs notifications ack` 或 `retry`，严禁盲目重发。
+2. **通知分级与未知投递核对。** 分级、确认窗口和降噪规则见[通知设计](../../../docs/design/Notifications.md)。资金紧急事件不等待普通故障确认窗口。先查 `qrs notifications status` 与 `qrs notifications list`。单向推送超时导致投递结果为 `unknown` 时，先在飞书群核对原消息，再决定 `qrs notifications ack` 或 `retry`，严禁盲目重发。
 3. **数据刷新边界核查**：查看 `/deployments/$deploymentId` 顶部身份条即可区分 `实时观察` 与 `官方日终报表（含下次同步时刻）`。排查数据滞后时按 `docs/design/DataFeed.md` 区分研究用 `DataFeed`（严格防历史篡改拦截）与只读展示/基准源（上游微调留痕自动重建）。
 4. **交付附带直达链接**：从实际访问站点或当前受管服务配置取得前端地址，给出 `/deployments/<deployment_id>` 的完整链接并核对页面中的状态、账户和 Release；不猜测默认端口或恢复旧配置别名。
 
@@ -66,15 +66,17 @@ qrs ops restart SERVICE_ID
 qrs ops up SERVICE_ID
 qrs ops down SERVICE_ID
 
-# 3. 券商只读诊断按当前正式帮助选择，不沿用已退场命令
+# 3. 冻结发布与账户观察
 qrs deployment prepare-release MANIFEST DESTINATION
 qrs deployment observe-release DESTINATION SHA256 --once
+
+# 启动策略可能下单，仅限已获授权的执行任务，禁止用于只读排障
 qrs deployment run-release DESTINATION SHA256 --confirm < EVENTS.ndjson
 
 # 4. 通知发件箱状态、历史核对与人工确认
 qrs notifications status
 qrs notifications list
-qrs notifications ack DELIVERY_ID
+qrs notifications ack DELIVERY_ID --by REVIEWER
 ```
 
 详细架构与运行合同见 `docs/Principle.md`、`docs/design/RuntimeOps.md`、`docs/design/BrokerDeployment.md`、`docs/design/AccountStatements.md` 与 `docs/design/Notifications.md`。

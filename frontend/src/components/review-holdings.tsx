@@ -11,6 +11,7 @@ function validTargets(targets: Target[], at: string) {
   const current = new Map<string, Target>(),
     pending = new Map<string, Target>()
   const time = Date.parse(at)
+  if (!Number.isFinite(time)) return { current: [], pending: [] }
   for (const t of targets) {
     if (Date.parse(t.known) > time || Date.parse(t.expires) <= time) continue
     const group = Date.parse(t.effective) > time ? pending : current
@@ -33,7 +34,7 @@ export function ReviewHoldings({
   enter,
 }: {
   source: MarketReviewSource
-  data?: PositionResult
+  data: PositionResult
   row?: PositionRow
   date?: string
   zone: string
@@ -51,12 +52,13 @@ export function ReviewHoldings({
     enabled: !!readAt,
     staleTime: Infinity,
   })
-  const exact = readAt && readAt === row?.at ? details.data : undefined
+  const readingCurrent = !!readAt && readAt === row?.at
+  const exact = readingCurrent ? details.data : undefined
   const list = exact?.detail ?? row?.weights ?? []
   const visible = list.filter((w) => w.symbol.toLowerCase().includes(search.toLowerCase()))
-  const { current, pending } = validTargets(exact?.targets ?? data?.targets ?? [], date ?? '')
-  const prior = data?.rows.filter((r) => date && Date.parse(r.at) <= Date.parse(date) && r.complete).at(-1)
-  const lastTrade = data?.rows
+  const { current, pending } = validTargets(exact?.targets ?? data.targets ?? [], date ?? '')
+  const prior = data.rows.filter((r) => date && Date.parse(r.at) <= Date.parse(date) && r.complete).at(-1)
+  const lastTrade = data.rows
     .filter((r) => date && Date.parse(r.at) <= Date.parse(date) && r.turnover_ratio_percent)
     .at(-1)
   return (
@@ -67,8 +69,8 @@ export function ReviewHoldings({
           {prior && ' · 最近快照 ' + reviewTime(prior.at, zone)}
         </div>
       )}
-      {data?.blocked && <div>完整绘制超过预算，可检索标的或缩短区间</div>}
-      {data?.grouped && <div>区间平均绝对权重前 15 名 · 其余按多空汇总</div>}
+      {data.blocked && <div>完整绘制超过预算，可检索标的或缩短区间</div>}
+      {data.grouped && <div>区间平均绝对权重前 15 名 · 其余按多空汇总</div>}
       {!single && row?.complete && (
         <>
           <div className="flex flex-wrap justify-between gap-1">
@@ -86,16 +88,16 @@ export function ReviewHoldings({
             </span>
             <span>持仓 {row.count}</span>
           </div>
-          {(data?.grouped || data?.targets_on_demand) && !exact && (
+          {(data.grouped || data.targets_on_demand) && !exact && (
             <ChartChoice onClick={() => setReadAt(row.at)}>读取完整持仓与目标</ChartChoice>
           )}
-          {details.error && <QueryError error={details.error} />}
+          {readingCurrent && details.error && <QueryError error={details.error} />}
           <div className="review-table">
             <input
               className="w-full border-b"
               value={search}
               onFocus={() => {
-                if (data?.grouped) setReadAt(row.at)
+                if (data.grouped) setReadAt(row.at)
               }}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="搜索实际持仓"
@@ -144,7 +146,7 @@ export function ReviewHoldings({
             </div>
           )
         })}
-        {!current.length && <div>未记录有效目标</div>}
+        {date && !current.length && (!data.targets_on_demand || exact) && <div>未记录有效目标</div>}
       </details>
     </>
   )

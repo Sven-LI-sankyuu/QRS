@@ -45,7 +45,7 @@ flowchart TD
 
 ## 领域对象与身份
 
-四个一级对象为 Factor、Strategy、Experiment、Deployment。Run 保存一次实验执行，Release 标识一个部署的冻结版本。部署登记独立记录环境、账户与策略。部署网页在本机和公开入口均只读。CLI 操作账户停单与恢复，已保存的报告和账户审计通过只读查询访问。执行权限由冻结的 ExecutionPolicy 授予，账户停单与单写者约束在每次发送前生效。
+四个一级对象为 Factor、Strategy、Experiment、Deployment。系统不增设独立指标领域实体，也不引入 Pine Script 运行时；策略复盘 K 线指标图层复用策略冻结绘图序列、受控内置纯计算参考与工作区已有 Factor 只读结果。Run 保存一次实验执行，Release 标识一个部署的冻结版本。部署登记独立记录环境、账户与策略。部署网页在本机和公开入口均只读。CLI 操作账户停单与恢复，已保存的报告和账户审计通过只读查询访问。执行权限由冻结的 ExecutionPolicy 授予，账户停单与单写者约束在每次发送前生效。
 
 复盘的三类查询共用运行或部署的冻结身份。走势只读取所选标的，实仓按快照核对分母，图层读取冻结决策、内置纯计算或已发布原值。查询过程不执行工作区代码。
 
@@ -139,7 +139,7 @@ Run 的参数属于 `resolved_config.strategy.parameters`。新注册实验只�
 
 策略目录与参数说明由注册源码生成 `strategy/definition/catalog.json`，目录保存来源摘要；查询核验摘要后读取描述，执行仍由原工厂显式加载可选依赖。更新注册源码后运行 `python scripts/contracts/export_strategy_catalog.py` 同步派生目录。该文件不增加另一份人工维护的策略定义。
 
-工作区在 `qrs-workspace.json` 的 `entries.strategy`、`entries.factor`、`entries.hook` 下以业务身份声明 `source`，可选 `factory` 和 `files`。单文件和常规包都可登记，本地代码之间使用相对导入，额外模块和资源列入 `files`。显式登记在所属领域的 `registrations/身份/` 发布版本描述并切换当前指针。查询读取记录，可信执行从内容快照载入工厂。编辑后再登记会生成版本，已有实验和部署保留原快照。
+工作区在 `qrs-workspace.json` 的 `entries.strategy`、`entries.factor`、`entries.hook` 下以业务身份声明 `source`，可选 `factory` 和 `files`。单文件和常规包都可登记，本地代码之间使用相对导入，额外模块和资源列入 `files`。显式登记在所属领域的 `registrations/身份/` 发布版本描述并切换当前指针。查询读取记录，可信执行从内容快照载入工厂。查询进程与只读网页始终不导入工作区用户模块、不调用工作区工厂，也不因勾选复盘指标图层启动研究任务；工作区自定义因子只在正式执行环境产出匹配结果后由查询只读读取。编辑后再登记会生成版本，已有实验和部署保留原快照。
 
 本地引擎、协议或运行定制约定放在工作区 `extensions/<用途>/`，原生策略源码归 `strategies/`，部署安排归 `deployments/`。仓库内工作区沿用 `/workspace/` 忽略规则和独立 Git；目录不新增平台一级对象。当前登记类型尚未覆盖通用引擎或券商扩展，按实际需求补最小显式装配合同，复用内容冻结机制，不以扫描整个目录或修改固定券商表作为用户接入流程。归档原件保持独立且不参与插件加载。
 
@@ -262,7 +262,7 @@ FastAPI 提供概览、数据源、资产池、策略、因子详情及研究视
 
 `GET /api/runs/{run_id}/diagnostics?view=account` 只读取 `equity.parquet` 与 `metrics.json`，现场返回初始本金锚定的净／毛账户路径、回撤、主要回撤事件、月度损益和历史日期切片；`trade-performance`、`risk` 与 `trades` 分别在用户展开时读取所需交易生命周期或持仓工件。派生表和分箱不写入 Registry、数据库、Run 目录或 manifest。旧 `/equity` 查询继续兼容现有调用。`GET /api/runs/{run_id}/weights` 支持 `limit/offset` 稳定分页；普通组合策略只在完整权重状态变化时写快照，稀疏日内策略只写发生变化的证券，前端统一按账户日重建并延续状态。历史空工件保持为空，查询不会用实际持仓推测策略权重。
 
-Experiment 结果页是交易诊断的唯一主页面，回测按紧凑实验身份及折叠合同、六项核心指标、收益／回撤／仓位三行工作台、收益路径、交易表现、风险与执行、交易复盘、折叠冻结策略参数和执行审计排列。回测与部署共用 `StrategyPerformance`，账户路径与可用仓位独立并行读取，三图由同一前端联动逻辑同步区间与悬停日期；右栏按行呈现收益风险、换手成本和选定日持仓，缺失事实保持空值，温态重明细保留显式恢复入口。因子统计实验维持独立评价布局。审计区按需复用 Run 日志、解析配置及工件接口，Run 页面继续展示执行身份与时间、日志、解析配置和 manifest，不重复绩效与净值图。累计收益使用冻结初始本金；扣费前路径作为现有收益和回撤图的可选线。分布和交易序列图使用按需加载的模块化 ECharts，金融时间轴继续使用 TradingView，普通聚合固定使用现有表格组件。
+Experiment 结果页承载回测诊断。回测按紧凑实验身份及折叠合同、六项核心指标、统一策略复盘、收益路径、交易表现、风险与执行、交易复盘、折叠冻结策略参数和执行审计排列。回测和部署各自确定运行身份、权限与观察时点，复用 `StrategyPerformance`。领域查询分别核验标的行情、账户权益、持仓和决策流水。前端并行读取可用事实，联动时间范围与所选时点，独立展示各区缺项，温态重明细保留显式恢复入口。因子来源通过已有决策及输入引用追溯。因子统计实验维持独立评价布局。审计区按需复用 Run 日志、解析配置及工件接口，Run 页面继续展示执行身份与时间、日志、解析配置和 manifest，不重复绩效与净值图。累计收益使用冻结初始本金；扣费前路径作为现有收益和回撤图的可选线。分布和交易序列图使用按需加载的模块化 ECharts，金融时间轴继续使用 TradingView，普通聚合固定使用现有表格组件。
 
 数据目录由 `data/query/data_catalog.py` 读取可重建 Dataset 列表投影，`audit_state=pending|passed|failed` 与 `eligibility=none|exploration|research` 分开保存，data_kind 仅表达规范数据形态。历史策略私有类型在读取边界转换，商品看盘显示为 `commodity_bars`。`/api/datasets` 默认返回各数据键最新版本的简表，`all_versions=true` 可查全部版本；精确详情和主体清单仅在抽屉打开时读取。`asset_layer=derived|legacy_slices` 将派生输入与旧来源快照分开，`/api/data-catalog` 继续提供供应商能力和资产池元数据。
 
@@ -297,6 +297,8 @@ Experiment 结果页是交易诊断的唯一主页面，回测按紧凑实验身
 `experiment/research/forecasting.py` 管理三段清洗、训练和标准预测输出，`model_artifacts.py` 管理所属 Run 的内容摘要引用与真实可用时刻；组合构建及矩阵估计分别位于 `strategy/composition/cross_sectional.py` 和 `experiment/backtest/screening/cross_sectional.py`。业务、字段与当前能力边界集中见 `design/StrategyCoreParity.md`，不新增一级模型实体。
 
 历史阶段的多因子回放及合成资产会计用例保存在测试夹具中。生产实验从显式登记的引擎读取结果，已冻结的运行和因子工件仍按原身份查询。
+
+多因子代表通过 `strategy/implementations/multi_factor_rank.py` 声明配方、`strategy/composition/factor_rank.py` 计算决策、`strategy/adapters/vnpy/factor_rank.py` 复用原生双端模板；实际原值在历史撮合前装配。结清代表在原 Run 发布前生成 `canonical/` 并独立验账，持续端保存实际上下文、分数、目标与输入身份。公开入口见 `examples/factor_to_deployment/`，全天行情协议与质量合同见 `DataFeed.md`。
 
 ## 账户控制与运行安全
 

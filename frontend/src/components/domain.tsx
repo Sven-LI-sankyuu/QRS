@@ -41,22 +41,53 @@ export type PageBreadcrumb = { label: string; href?: string }
 /** 通栏指标沿用细线网格，数值单位和缺失原因由调用方提供。 */
 export function MetricStrip({
   items,
+  compact = false,
 }: {
+  compact?: boolean
   items: Array<{
     label: string
     value: ReactNode
     title?: string
-    tone?: 'positive' | 'negative'
+    tone?: 'positive' | 'negative' | 'neutral'
   }>
 }) {
+  if (compact)
+    return (
+      <div
+        className="grid grid-cols-2 border-y border-border sm:grid-cols-3 xl:grid-cols-6"
+        aria-label="核心绩效摘要"
+      >
+        {items.map((item, index) => (
+          <div
+            key={item.label}
+            title={item.title}
+            className={cn(
+              'min-w-0 px-3 py-2',
+              index > 0 && 'border-t border-border sm:border-t-0',
+              index % 2 === 1 && 'border-l border-border',
+              index % 3 !== 0 && 'sm:border-l sm:border-border',
+              index >= 3 && 'sm:border-t sm:border-border xl:border-t-0',
+              index > 0 && 'xl:border-l xl:border-border',
+            )}
+          >
+            <div className="truncate text-xs text-muted-foreground">{item.label}</div>
+            <div
+              className={cn(
+                'mt-0.5 font-mono text-lg font-semibold tracking-tight tabular-nums',
+                item.tone === 'positive' && 'text-market-up',
+                item.tone === 'negative' && 'text-market-down',
+              )}
+            >
+              {item.value}
+            </div>
+          </div>
+        ))}
+      </div>
+    )
   return (
     <div className="grid grid-cols-2 border-y sm:grid-cols-3 xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none">
       {items.map((item) => (
-        <div
-          key={item.label}
-          className="min-w-0 border-r px-4 py-3 last:border-r-0"
-          title={item.title}
-        >
+        <div key={item.label} className="min-w-0 border-r px-4 py-3 last:border-r-0" title={item.title}>
           <div className="text-xs text-muted-foreground">{item.label}</div>
           <div
             className={cn(

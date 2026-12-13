@@ -46,12 +46,13 @@ def emit_service_edge(
     for pending in previous.get("pending", []):
         emit_notification(NotificationEvent.model_validate(pending), settings=settings)
     failing = row.actual_state in {"backing_off", "circuit_open", "crashed_locked"}
-    if row.actual_state == "starting" and previous.get("state") in {
-        "suspecting",
-        "open",
-        "flapping",
+    if row.actual_state not in {
+        "running",
+        "backing_off",
+        "circuit_open",
+        "crashed_locked",
     }:
-        failing = True
+        failing = None
     value, edge = advance_incident(
         previous, failing, at, immediate=row.actual_state == "circuit_open"
     )

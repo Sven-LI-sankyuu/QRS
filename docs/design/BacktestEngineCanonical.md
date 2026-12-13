@@ -39,7 +39,7 @@ flowchart LR
 
 所有引擎产物在打包或落盘时冻结原件字节，并在文件清单中登记字节数、SHA-256（安全散列算法 256 位）摘要、证据角色（`role`）与范围（`scope`：`core` 核心成交报告或 `observations` 日终补充观测）。原件清单严禁包含登录凭据、私密密钥或个人机器绝对路径。
 
-### 第二层：统一规范事实层（Canonical Backtest Bundle v1.1）
+### 第二层：统一规范事实层（Canonical Backtest Bundle v1.1 与现货余仓扩展 v1.2）
 
 在既有单品种标准包 v1（`bundle-contract.md`）的基础上做向下兼容的 v1.1 扩展，使其成为 VN.py、MT5 及全部未来引擎的统一事实载体：
 
@@ -49,10 +49,13 @@ flowchart LR
 | `trades.parquet` | 必填 | 闭仓分片或逐笔成交流水，列集合固定；显式区分 `gross_pnl`、`commission`、`fees`、`financing`、`slippage`、`other_cash_adjustment`、`net_pnl` 与 `unknown_cost_reasons`，未知成本项保持空值并记录原因 |
 | `daily_equity.parquet` | 完整日终层必填 | 交易日级 `session_date`、`as_of`、`cash`、`equity`、`unrealized_pnl`，统一以 `initial_capital` 为起点锚定，按冻结日历 `expected_sessions` 严格升序覆盖 |
 | `daily_positions.parquet` | 可选扩展 | 日末在仓逐仓明细（含 MT5 对冲账户多仓位场景与多品种组合），汇总 `marked_pnl` 须等于当日 `unrealized_pnl` |
-| `weights.parquet` | 可选扩展（v1.1 新增） | 多资产组合逐日目标/实际权重表（覆盖 VN.py 等组合回测引擎的仓位堆积图与换手率计算） |
+| `weights.parquet` | 可选扩展（v1.1 新增） | 按原始证据区分目标权重与实际权重，分别标明生效或观测时点。目标只用于对照，实际仓位和实际换手须有独立依据 |
 | `orders.parquet` | 可选扩展（v1.1 新增） | 盘中委托与状态流转记录，用于执行诊断与拒单/滑点复盘 |
 | `cash_events.parquet` | 可选扩展 | 跨日结算、隔夜融资或分段入账的现金流事件表 |
 | `reference_prices.parquet` | 可选扩展 | 同源收盘价对照表，与 `daily_equity` 逐日对齐 |
+| `open_lots.parquet` | v1.2 必填 | USDT 现货多头分片的余量、入场价、时间、交易日及入场现金变动 |
+
+现货期末持仓使用 1.2，闭仓成交数单独统计。必须同时提供逐日权益、持仓、原生参考价格和现金事件。独立重建数量、入场费、每日浮盈与利润余额，校验至报价精度。UTC 零点的收盘估值归前一天，同一边界的新成交归新一天。原生现金和持仓市值另保存在盘中权益表。此扩展未授权永续资金费入账。
 
 ### 能力声明矩阵与解耦展示（消除缺费用拆分的 409 阻塞）
 
@@ -62,7 +65,7 @@ flowchart LR
 |---|---|---|
 | `has_daily_equity` | `daily_equity.parquet` | `true` 时收益与回撤双图必须正常渲染；`false`（`trades_only`）时隐藏日终净值图与日终风险指标并展示证据等级说明 |
 | `has_daily_cost_breakdown` | 逐日毛盈亏/佣金/滑点列 | `false` 时扣费前收益叠加与逐日成本拆解区置灰或留空并说明原因，**严禁阻断主收益图与回撤图（消除旧接口 409 缺图）** |
-| `has_portfolio_weights` | `weights.parquet` 或多品种 `daily_positions.parquet` | 决定仓位模块呈现多股票堆积图、单品种期货净手数图，或提示无持仓明细 |
+| `has_portfolio_weights` | `weights.parquet` 或多品种 `daily_positions.parquet` | 声明可读的仓位资料。按证据分别展示目标、实际权重或净数量，独立判断明细是否齐备，不决定整页布局 |
 | `has_intraday_orders` | `orders.parquet` | 控制诊断区“风险与执行”中的委托统计是否展开 |
 | `has_tick_drawdown` | `native_metrics` | 与 QRS 统一日终回撤并列展示，分别注明取样频率（逐 tick 与日终收盘） |
 
@@ -129,3 +132,9 @@ flowchart LR
 已归档的 `qrs_parity` 实验保留原生分片、逐笔配对、日终、持仓损益和权重。相同数据的回放器留在测试夹具中，用于核对事件时钟和账户会计。新组合实验使用登记的 VN.py 或工作区引擎。
 
 写入器按原生平均成本分配闭仓来源，并将盯市、融资、分红和退市清算按真实时刻归入相应分片的 `cash_events.parquet`；拆股保留可逆的统一单位换算及原件。独立校验仅对 `exit_reason=delisting` 允许零价清算，普通平仓继续拒绝零价。外部入出金等无持仓归属事件继续拒绝。矩阵路径始终标为 `research_estimate`，完整事实与边界见 `StrategyCoreParity.md`。
+
+## 原生多因子结清样例的发布门禁
+
+`exit_date` 明确安排退出且实际结清的多因子回测，在同一 Run 的 `canonical/` 保存标准包，`canonical-verification.json` 保存验账摘要。发布前从冻结交易日历确定期望日期，独立保留研究输入中的未复权参考价格；以逐笔先进先出分片重建每日数量、利润现金、已发生费用和浮盈，再核对原生权益。`daily_equity.cash` 为标准包的利润余额口径，原生股票账户现金与持仓本金继续保存在 `raw/`。
+
+融资和借券支出保持发生日期，通过 `cash_events` 关联闭仓分片；每日持仓和参考价进入标准包，成本仅从同次原生结果归因一次。股票结清样例仍要求期末结清，现货余仓采用上文的 1.2 扩展；空仓、费用篡改、缺日和错误参考价分别验收。

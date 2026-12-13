@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from qrs.config import Settings
 from qrs.data.assets.index import DataIndex
 from qrs.data.assets.market_watch import MARKETS, MarketWatchSnapshot, WatchMarket
 from qrs.data.pipelines.market_watch import (
+    WatchCalendar,
     build_market_watch,
     previous_session,
 )
@@ -19,13 +21,30 @@ from qrs.io import FileIdentity, file_identity, read_json
 
 
 @lru_cache(maxsize=24)
-def _source_sessions(root: Path, identity: tuple[FileIdentity, ...]) -> tuple[str, ...]:
+def _source_sessions(
+    root: Path,
+    identity: tuple[FileIdentity, ...],
+    provider: str,
+    settings: Settings,
+    market: WatchMarket,
+) -> tuple[str, ...]:
     """每个不可变版本核验一次内容，真实共同日期决定可展示范围。"""
-    from qrs.data.pipelines.display_feeds import display_frames
+    from qrs.data.pipelines.display_feeds import covered_sessions, display_frames
 
-    frames = display_frames(root, read_json(root / "manifest.json"))
-    dates = [set(frame.date) for frame in frames.values()]
-    return tuple(sorted(set.intersection(*dates))[1:])
+    manifest = read_json(root / "manifest.json")
+    frames = display_frames(root, manifest)
+    dates = covered_sessions(frames, manifest["symbols"], provider)
+    if not dates:
+        return ()
+    calendar = WatchCalendar(market, settings, first=min(dates))
+    expected = [
+        day.date().isoformat()
+        for day in calendar.calendar.sessions_in_range(min(dates), max(dates))
+        if day.date().isoformat() not in calendar.excluded
+    ]
+    return tuple(
+        day for prior, day in pairwise(expected) if prior in dates and day in dates
+    )
 
 
 @lru_cache(maxsize=96)
@@ -84,6 +103,13 @@ class MarketWatchQuery:
             return root, manifest, identity
         return None
 
+    def _available(self, source) -> tuple[str, ...]:
+        """列表与详情使用同一版本及前收核验。"""
+        root, manifest, identity = source
+        return _source_sessions(
+            root, identity, manifest["upstream_source_id"], self.settings, self.market
+        )
+
     def sessions(self, *, include_pipeline: bool = True) -> dict[str, Any]:
         """目标未发布时默认选择最近真实日期，明确提供滞后事实。"""
         catalog = (
@@ -99,9 +125,7 @@ class MarketWatchQuery:
         )
         available: set[str] = set()
         if source and target is not None:
-            available.update(
-                day for day in _source_sessions(source[0], source[2]) if day <= target
-            )
+            available.update(day for day in self._available(source) if day <= target)
         values = sorted(available, reverse=True)
         last = values[0] if values else None
         result = {
@@ -113,6 +137,11 @@ class MarketWatchQuery:
             "service": None,
             "pipeline": None,
         }
+        if source:
+            manifest = source[1]
+            result["source_id"] = manifest["upstream_source_id"]
+            result["dataset_id"] = manifest["dataset_id"]
+            result["covered_dates"] = values
         if include_pipeline:
             from .data_operations import DataOperationsQuery, service_summary
 
@@ -127,6 +156,8 @@ class MarketWatchQuery:
                 result["service"] = service_summary(
                     result["pipeline"], operations["scheduler"]
                 )
+            for field in ("source_id", "dataset_id", "covered_dates"):
+                result.pop(field, None)
         return result
 
     def snapshot(self, session: str | None = None) -> MarketWatchSnapshot:
@@ -137,7 +168,7 @@ class MarketWatchQuery:
         if date.fromisoformat(session).isoformat() != session:
             raise ValueError("收盘日期格式无效")
         source = self._source()
-        if source is None or session not in _source_sessions(source[0], source[2]):
+        if source is None or session not in self._available(source):
             raise FileNotFoundError(f"该市场没有已发布的行情日期 {session}")
         value = _dataset_snapshot(
             self.settings, self.market, session, source[1]["revision"], source[2]

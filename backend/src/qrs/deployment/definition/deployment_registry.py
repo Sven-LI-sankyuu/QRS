@@ -98,9 +98,11 @@ class Deployments:
 
     def all(self) -> list[Deployment]:
         """只列出明确登记过的实例。"""
-        return [
-            self.get(p.parent.name) for p in sorted(self.root.glob("*/deployment.json"))
-        ]
+        return [self.get(identity) for identity in self.identities()]
+
+    def identities(self) -> list[str]:
+        """先枚举登记身份，批量只读和巡检可逐项隔离损坏记录。"""
+        return [p.parent.name for p in sorted(self.root.glob("*/deployment.json"))]
 
     def create(self, instance: Deployment) -> Deployment:
         """原子创建独立实例，初始暂停，历史关联不授予交易权限。"""

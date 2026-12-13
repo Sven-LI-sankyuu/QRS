@@ -1,3 +1,5 @@
+import { predictionOptions } from '@/lib/factor-report'
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Lineage } from '@/components/lineage'
 import { experimentBreadcrumbs } from '@/lib/breadcrumbs'
 /** 实验详情复用公共绩效工作台，按冻结引擎的账户与仓位事实展示研究结果。 */
@@ -364,6 +366,7 @@ function ResultOverview({
 
 export function ExperimentDetailPage() {
   const { experimentId } = useParams({ from: '/experiments/$experimentId' })
+  const [showHypothesis, setShowHypothesis] = useState(false)
   const [showContract, setShowContract] = useState(false)
   const query = useQuery({
     queryKey: ['experiment', experimentId],
@@ -416,6 +419,22 @@ export function ExperimentDetailPage() {
     return <QueryError error={new Error(`无效输出：${search.output}`)} />
 
   const isBacktest = experiment?.mode === 'backtest'
+  const predictionLabels =
+    experiment && !isBacktest
+      ? predictionOptions(experiment.research_targets)
+          .map((o) => o.label)
+          .join(' / ')
+      : ''
+  const factorLinks = experiment?.factors.map((factor) => (
+    <Link
+      key={factor.factor_id}
+      className="font-medium hover:underline"
+      to="/factors/$factorId"
+      params={{ factorId: factor.factor_id }}
+    >
+      {factor.name}
+    </Link>
+  ))
   const contractRows: Array<[string, ReactNode]> = experiment
     ? [
         ...(experiment.description
@@ -483,7 +502,7 @@ export function ExperimentDetailPage() {
               ],
             ] as Array<[string, string]>)
           : ([
-              ['声明目标', experiment.research_targets.join('、') || '无标签或旧评价合同'],
+              ['声明目标', predictionLabels || '无标签或旧评价合同'],
               [
                 '样本切分（结束日不含）',
                 experiment.evaluation
@@ -518,6 +537,22 @@ export function ExperimentDetailPage() {
       ]
     : []
 
+  const audit = selected && (
+    <CollapsibleSection title="执行审计">
+      {selectedExecutions.length ? (
+        selectedExecutions.map((execution) => (
+          <ExecutionAudit
+            key={execution.run_id}
+            execution={execution}
+            experimentId={experimentId}
+            variant={selected.variant_key}
+          />
+        ))
+      ) : (
+        <EmptyState>该方案没有执行记录。</EmptyState>
+      )}
+    </CollapsibleSection>
+  )
   return (
     <>
       <PageHeader
@@ -535,9 +570,9 @@ export function ExperimentDetailPage() {
       {experiment && (
         <>
           {
-            <div className="space-y-3" data-testid="experiment-identity-strip">
+            <div className="space-y-2" data-testid="experiment-identity-strip">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
                   {experiment.strategy_id && experiment.strategy_detail_available ? (
                     <Link
                       className="font-medium hover:underline"
@@ -551,16 +586,21 @@ export function ExperimentDetailPage() {
                       策略库
                     </Link>
                   ) : experiment.factors.length ? (
-                    experiment.factors.map((factor) => (
-                      <Link
-                        key={factor.factor_id}
-                        className="font-medium hover:underline"
-                        to="/factors/$factorId"
-                        params={{ factorId: factor.factor_id }}
-                      >
-                        {factor.name}
-                      </Link>
-                    ))
+                    experiment.factors.length > 3 ? (
+                      <Popover>
+                        <PopoverTrigger
+                          className="font-medium hover:underline"
+                          title={experiment.factors.map((factor) => factor.name).join('、')}
+                        >
+                          {experiment.factors.length} 项因子
+                        </PopoverTrigger>
+                        <PopoverContent align="start" className="grid max-h-80 gap-2 overflow-auto text-sm">
+                          {factorLinks}
+                        </PopoverContent>
+                      </Popover>
+                    ) : (
+                      factorLinks
+                    )
                   ) : (
                     <Link className="font-medium hover:underline" to="/factors">
                       因子库
@@ -576,34 +616,47 @@ export function ExperimentDetailPage() {
                   </span>
                   <span className="text-muted-foreground">·</span>
                   <span className="text-xs text-muted-foreground">
-                    {isBacktest ? experiment.engine.name : experiment.research_targets.join('、')}
+                    {isBacktest ? experiment.engine.name : predictionLabels}
                     {experiment.strategy_id === 'binance_spot_rank' &&
                       selected?.parameters.frequency === '4h' &&
                       ' · 4h（1h 聚合）'}
                   </span>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-expanded={showContract}
-                  className="h-7 gap-1 px-2.5 text-xs"
-                  onClick={() => setShowContract((open) => !open)}
-                >
-                  {showContract ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                  {isBacktest
-                    ? showContract
-                      ? '收起合同与研究思路'
-                      : '合同与研究思路'
-                    : showContract
-                      ? '收起实验设置与样本区间'
-                      : '实验设置与样本区间'}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selected?.result_run_id && <Lineage kind="run" identity={selected.result_run_id} />}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-expanded={showContract}
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    onClick={() => setShowContract((open) => !open)}
+                  >
+                    {showContract ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                    {isBacktest
+                      ? showContract
+                        ? '收起合同与研究思路'
+                        : '合同与研究思路'
+                      : showContract
+                        ? '收起实验设置与样本区间'
+                        : '实验设置与样本区间'}
+                  </Button>
+                </div>
               </div>
               {(showContract || !isBacktest) && experiment.hypothesis && (
-                <p className="text-sm leading-6 text-muted-foreground">{experiment.hypothesis}</p>
+                <button
+                  type="button"
+                  className={
+                    'text-left text-sm leading-5 text-muted-foreground ' +
+                    (showHypothesis ? 'block' : 'line-clamp-2')
+                  }
+                  aria-expanded={showHypothesis}
+                  onClick={() => setShowHypothesis((value) => !value)}
+                >
+                  {experiment.hypothesis}
+                </button>
               )}
-              {!isBacktest && (
+              {!isBacktest && showContract && (
                 <div
                   className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-xs text-muted-foreground"
                   data-testid="research-splits"
@@ -637,7 +690,6 @@ export function ExperimentDetailPage() {
               {warning}
             </p>
           ))}
-          {selected?.result_run_id && <Lineage kind="run" identity={selected.result_run_id} />}
           {experiment.variant_count > 1 && selected?.selection_reason && (
             <p className="text-sm text-muted-foreground">历史浏览说明：{selected.selection_reason}</p>
           )}
@@ -671,6 +723,7 @@ export function ExperimentDetailPage() {
               {selected ? (
                 selected.result_run_id ? (
                   <FactorResearchResult
+                    audit={audit}
                     runId={selected.result_run_id}
                     experimentId={experimentId}
                     variant={selected.variant_key}
@@ -722,22 +775,7 @@ export function ExperimentDetailPage() {
               <RecordTable value={selected.parameters} />
             </CollapsibleSection>
           )}
-          {selected && (
-            <CollapsibleSection title="执行审计">
-              {selectedExecutions.length ? (
-                selectedExecutions.map((execution) => (
-                  <ExecutionAudit
-                    key={execution.run_id}
-                    execution={execution}
-                    experimentId={experimentId}
-                    variant={selected.variant_key}
-                  />
-                ))
-              ) : (
-                <EmptyState>该方案没有执行记录。</EmptyState>
-              )}
-            </CollapsibleSection>
-          )}
+          {(isBacktest || !selected?.result_run_id) && audit}
         </>
       )}
       <QueryError error={query.error as Error | null} />

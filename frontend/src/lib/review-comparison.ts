@@ -8,8 +8,14 @@ export type Quote = {
   buy_count?: number
   sell_count?: number
 }
-export type PricePath = { symbol: string; currency: string; prices: Quote[]; trade_reason?: string }
-export function comparePrices(paths: PricePath[], anchorSymbols: string[], fixedBase?: string) {
+export type PricePath = {
+  symbol: string
+  currency: string
+  prices: Quote[]
+  base_close?: number | null
+  trade_reason?: string
+}
+export function comparePrices(paths: PricePath[], anchorSymbols: string[], fixedBase?: string | null) {
   const sets = paths.map(
     (p) => new Set(p.prices.filter((v) => v.close != null).map((v) => toEpochSec(v.date))),
   )
@@ -19,16 +25,14 @@ export function comparePrices(paths: PricePath[], anchorSymbols: string[], fixed
     return paths[selected[0]].prices.find((q) => selected.every((i) => sets[i].has(toEpochSec(q.date))))?.date
   }
   const shared = common(paths.map((p) => p.symbol))
-  const base = fixedBase ?? common(anchorSymbols)
+  const base = fixedBase === undefined ? common(anchorSymbols) : fixedBase
   const lines = paths.map((p) => {
     const anchor = base && p.prices.find((q) => toEpochSec(q.date) === toEpochSec(base) && q.close != null)
     const first = anchor || p.prices.find((q) => q.close != null)
     const reason = !first ? '无有效价格' : first.close! <= 0 ? '基价非正' : null
     const data = reason
       ? []
-      : p.prices
-          .filter((q) => toEpochSec(q.date) >= toEpochSec(first!.date))
-          .map((q) => ({ ...q, value: q.close == null ? null : (q.close / first!.close! - 1) * 100 }))
+      : p.prices.map((q) => ({ ...q, value: q.close == null ? null : (q.close / first!.close! - 1) * 100 }))
     return { ...p, base: first?.date, own: !anchor, reason, data }
   })
   return { base, lines, shared }

@@ -1,12 +1,7 @@
 /** 以一行选择器切换冻结切片，单选项使用静态标签。 */
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { stageLabels, segmentLabels, type FactorSelection } from '@/lib/factor-report'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ChartChoice } from '@/components/chart-choice'
+import { predictionOptions, stageLabels, segmentLabels, type FactorSelection } from '@/lib/factor-report'
 
 type Option = { value: string; label: string }
 
@@ -38,7 +33,7 @@ export function FactorSelect({
           if (next != null) onChange(String(next))
         }}
       >
-        <SelectTrigger className="h-7 w-auto min-w-28 max-w-64 text-xs" aria-label={title}>
+        <SelectTrigger className="h-7 w-auto min-w-28 max-w-56 text-xs" aria-label={title}>
           <SelectValue>{options.find((item) => item.value === value)?.label}</SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -50,6 +45,39 @@ export function FactorSelect({
         </SelectContent>
       </Select>
     </label>
+  )
+}
+
+function orderedOptions(values: string[], names: Record<string, string>) {
+  const known = Object.keys(names).filter((key) => values.includes(key))
+  return [...known, ...values.filter((key) => !(key in names))].map((value) => ({
+    value,
+    label: names[value] ?? value,
+  }))
+}
+
+function SliceChoices({
+  title,
+  value,
+  options,
+  onChange,
+}: {
+  title: string
+  value: string
+  options: Option[]
+  onChange: (value: string) => void
+}) {
+  if (options.length < 2 || options.length > 5)
+    return <FactorSelect {...{ title, value, options, onChange }} />
+  return (
+    <div role="group" aria-label={title} className="flex flex-wrap items-center gap-0.5 text-xs">
+      <span className="mr-1 text-muted-foreground">{title}</span>
+      {options.map((item) => (
+        <ChartChoice key={item.value} selected={item.value === value} onClick={() => onChange(item.value)}>
+          {item.label}
+        </ChartChoice>
+      ))}
+    </div>
   )
 }
 
@@ -75,17 +103,9 @@ export function FactorContextBar({
   onChange: (patch: Partial<FactorSelection>) => void
 }) {
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y py-2"
-      aria-label="分析切片"
-    >
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y py-1.5" aria-label="分析切片">
       {variants && variants.length > 1 && onVariantChange && (
-        <FactorSelect
-          title="方案"
-          value={variant ?? ''}
-          options={variants}
-          onChange={onVariantChange}
-        />
+        <FactorSelect title="方案" value={variant ?? ''} options={variants} onChange={onVariantChange} />
       )}
       <FactorSelect
         title="聚焦因子"
@@ -93,22 +113,22 @@ export function FactorContextBar({
         options={outputs}
         onChange={(output_key) => onChange({ output_key })}
       />
-      <FactorSelect
-        title="预测标签"
+      <SliceChoices
+        title="预测期"
         value={selection.label_key ?? ''}
-        options={labels.map((value) => ({ value, label: value }))}
+        options={predictionOptions(labels)}
         onChange={(label_key) => onChange({ label_key })}
       />
-      <FactorSelect
+      <SliceChoices
         title="样本段"
         value={selection.segment}
-        options={segments.map((value) => ({ value, label: segmentLabels[value] ?? value }))}
+        options={orderedOptions(segments, segmentLabels)}
         onChange={(segment) => onChange({ segment })}
       />
-      <FactorSelect
-        title="处理阶段"
+      <SliceChoices
+        title="阶段"
         value={selection.stage}
-        options={stages.map((value) => ({ value, label: stageLabels[value] ?? value }))}
+        options={orderedOptions(stages, stageLabels)}
         onChange={(stage) => onChange({ stage })}
       />
     </div>

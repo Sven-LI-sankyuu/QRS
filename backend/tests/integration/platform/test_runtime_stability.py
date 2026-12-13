@@ -1,0 +1,643 @@
+"""使用隔离账户、模拟时间与断开的传输重放告警，禁止外部发送。"""
+
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import requests
+
+from qrs.data.pipelines.pipeline_sources import eastmoney_frame
+from qrs.data.transport.transport_policy import (
+    DEFAULTS,
+    ProviderSession,
+    ProviderTransportPolicy,
+)
+from qrs.deployment.observation import health_probe as hp
+
+
+def test_disconnect_budget(tmp_path, monkeypatch):
+    """每轮真实调用次数受唯一预算限制。"""
+    send = Mock(side_effect=requests.ConnectionError("offline"))
+    monkeypatch.setattr(requests.Session, "send", send)
+    monkeypatch.setattr(ProviderSession, "_take_token", lambda self: None)
+    policy = ProviderTransportPolicy(**DEFAULTS["eastmoney"], backoff_seconds=0)
+    item = SimpleNamespace(
+        upstream_symbol="000300.SS", relationship="index", benchmark_id="demo"
+    )
+    with ProviderSession(
+        "eastmoney", SimpleNamespace(runtime_root=tmp_path), policy
+    ) as session:
+        for n in (1, 2):
+            with pytest.raises(requests.ConnectionError):
+                eastmoney_frame(
+                    session, item, date(2026, 12, 11), date(2026, 12, 12), tmp_path
+                )
+            assert send.call_count == 3 * n
+
+
+@pytest.fixture
+def sample(tmp_path, monkeypatch):
+    """捕获发件箱入口，保留实际事故文件。"""
+    instance = SimpleNamespace(
+        deployment_id="demo", environment="paper", name="test", metadata={}
+    )
+    config = SimpleNamespace(
+        enabled=True,
+        display_timezone="Asia/Shanghai",
+        subscription=Mock(return_value=SimpleNamespace(enabled=True)),
+        link=lambda path: "https://example.org/" + path,
+    )
+    send = Mock()
+    monkeypatch.setattr(hp, "load_settings", Mock(return_value=config))
+    monkeypatch.setattr(hp, "emit_notification", send)
+    probe = hp.HealthProbe(
+        SimpleNamespace(config_root=tmp_path, storage_root=tmp_path), query=Mock()
+    )
+    probe.registry = SimpleNamespace(
+        get=lambda _: instance, control=lambda _: {"state": "paused"}
+    )
+    probe._service_issues = lambda _: []
+
+    def tick(elapsed, issue):
+        """按调用者提供的事实推进。"""
+        probe.query.status.side_effect = issue if isinstance(issue, Exception) else None
+        probe.query.status.return_value = {
+            "health": {
+                "active_issues": [
+                    dict(
+                        code="submission_unknown",
+                        source="account",
+                        severity="error",
+                        message="未知提交",
+                        references=issue,
+                    )
+                ]
+                if issue
+                else []
+            },
+            "execution_gate": {"state": "blocked"},
+        }
+        return probe.tick(
+            "demo", datetime(2026, 12, 13, tzinfo=UTC) + timedelta(seconds=elapsed)
+        )
+
+    return tick, send, config
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError(), ValueError("损坏")])
+def test_unknown_not_recovered(sample, failure):
+    """缺证据期间保留未决，恢复需要完整连续窗口。"""
+    tick, send, _ = sample
+    tick(0, ["a"])
+    for second in (10, 131):
+        result = tick(second, failure)
+        assert result["families"]["account:submission_unknown:L0"]["state"] == "open"
+        assert any(i["code"] == "submission_unknown" for i in result["issues"])
+    tick(132, [])
+    tick(250, failure)
+    tick(252, [])
+    tick(371, [])
+    assert send.call_count == 1
+    tick(372, [])
+    tick(500, [])
+    assert [c.args[0].title for c in send.call_args_list] == ["账户风险", "运行恢复"]
+    assert all(
+        c.args[0].payload.metadata["execution_gate"] == "blocked"
+        for c in send.call_args_list
+    )
+
+
+def test_confirmed_resolution(sample):
+    """单笔解决不清除第二笔，重复输入不重复开单。"""
+    tick, send, _ = sample
+    for second, ids in [
+        (0, ["a", "b"]),
+        (1, ["b"]),
+        (2, ["b"]),
+        (10, []),
+        (131, []),
+        (132, []),
+    ]:
+        tick(second, ids)
+    assert [c.args[0].title for c in send.call_args_list] == ["账户风险", "运行恢复"]
+
+
+def test_restart_new_order_and_disabled(sample, monkeypatch):
+    """新增未决应立即报告，重启打断计时，关闭订阅仍保留风险。"""
+    from qrs.notifications import incidents
+
+    tick, send, config = sample
+    tick(0, ["a"])
+    tick(1, ["a", "b"])
+    tick(2, ["a", "b"])
+    tick(10, [])
+    monkeypatch.setattr(incidents, "PROCESS_ID", "next")
+    tick(131, [])
+    assert send.call_count == 2
+    tick(251, [])
+    assert send.call_count == 3
+    config.enabled = False
+    assert tick(300, ["c"])["state"] == "degraded"
+    assert send.call_count == 3
+
+
+def test_ledger_independent_of_observation(tmp_path, monkeypatch):
+    """损坏观察不影响账本。只有原单回执能清除，人工停单一直生效。"""
+    import sqlite3
+
+    from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+    from qrs.brokers.risk.stop import KillSwitchStore
+    from qrs.config import Settings
+    from qrs.deployment.definition.deployment_registry import Deployment, Deployments
+    from qrs.deployment.observation.broker_observation import account_database
+    from qrs.deployment.query.trading_status import TradingStatusQuery
+    from qrs.io import write_json
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    now = datetime.now(UTC)
+    item = Deployment(
+        deployment_id="demo",
+        name="demo",
+        environment="paper",
+        account_digest="1" * 20,
+        currency="USD",
+        started_at=now,
+        baseline_at=now,
+        metadata={"observation_source": "broker"},
+    )
+    registry = Deployments(settings)
+    registry.create(item)
+    path = account_database(settings, item)
+    KillSwitchStore(path).halt("停单")
+    order = BrokerOrderRequest(
+        client_order_id="original",
+        symbol="DEMO",
+        quantity=1,
+        side="buy",
+        order_type="market",
+    )
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE broker_submissions(client_id TEXT,request TEXT,result TEXT)"
+        )
+        db.execute("CREATE TABLE broker_cancellations(order_id TEXT,result TEXT)")
+        db.execute(
+            "INSERT INTO broker_submissions VALUES('original',?,NULL)",
+            (order.model_dump_json(),),
+        )
+        db.execute("INSERT INTO broker_cancellations VALUES('other',NULL)")
+    write_json(settings.storage_root / "deployment_views/demo/latest.json", {})
+    query = TradingStatusQuery(settings)
+    result = query.status("demo", include_probe=False)
+    issues = result["health"]["active_issues"]
+    assert {i["code"] for i in issues} == {
+        "submission_unknown",
+        "cancellation_unknown",
+        "missing",
+    }
+    original = next(i for i in issues if i["code"] == "submission_unknown")
+    assert original["halted_at"] and original["checked_at"]
+    write_json(
+        settings.storage_root / "health_probes/demo.json",
+        {
+            "families": {
+                "account:submission_unknown:L0": {"state": "open", "issues": [original]}
+            }
+        },
+    )
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE broker_submissions SET result='{}'")
+    assert "submission_unknown" in {
+        i["code"] for i in query.status("demo")["health"]["active_issues"]
+    }
+    receipt = BrokerOrderStatus(request=order, order_id="ticket", state="canceled")
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE broker_submissions SET result=?", (receipt.model_dump_json(),)
+        )
+    result = query.status("demo")
+    assert {i["code"] for i in result["health"]["active_issues"]} == {
+        "cancellation_unknown",
+        "missing",
+    }
+    assert result["execution_gate"]["state"] == "blocked"
+    assert KillSwitchStore(path).status().state == "halted"
+
+
+def test_data_recovery_and_terminal_failure(tmp_path, monkeypatch):
+    """终止错误当轮报告，后续发布缺一标的或来源错配都不能归档原故障。"""
+    import pandas as pd
+
+    from qrs.config import Settings
+    from qrs.data.pipelines import display_feeds as display
+    from qrs.data.pipelines import pipeline_worker as worker
+    from qrs.data.pipelines.ops_store import DataOpsStore
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    store = DataOpsStore(settings)
+    pipeline = dict(
+        kind="market_watch",
+        label="demo",
+        pipeline_id="cn",
+        source_id="eastmoney",
+        dataset_key="feed:demo",
+    )
+    send = Mock()
+    monkeypatch.setattr(worker, "emit_notification", send)
+    refresh = Mock(side_effect=ValueError("FEED_INVALID_PRICE：bad"))
+    monkeypatch.setattr(display, "refresh_display_feed", refresh)
+
+    def run(identity, target):
+        """执行实际运行边界，用受控版本替代外部下载。"""
+        store.record_run_start(
+            identity,
+            "feed:demo",
+            pipeline_id="cn",
+            source_id="eastmoney",
+            trigger="scheduled",
+            target_date=target,
+            metadata={"pipeline": pipeline},
+        )
+        return worker.execute_pipeline(settings, identity)
+
+    old, new = "2026-12-11", "2026-12-14"
+    assert run("first", old) == 1 and send.call_count == 1
+    assert store.run("first")["next_retry_at"] is None
+    refresh.side_effect = None
+    refresh.return_value = {"feed_id": "demo", "feed_revision": "v"}
+    frames = {}
+    monkeypatch.setattr(
+        display,
+        "display_source",
+        Mock(
+            return_value=(
+                tmp_path,
+                dict(symbols=["a", "b"], upstream_source_id="eastmoney"),
+            )
+        ),
+    )
+    monkeypatch.setattr(display, "display_frames", Mock(return_value=frames))
+    for symbol in ("a", "b"):
+        frames[symbol] = pd.DataFrame(
+            dict(
+                date=[old, new],
+                open=1,
+                high=2,
+                low=1,
+                close=2,
+                volume=3,
+                provider_used="eastmoney",
+            )
+        )
+    frames["b"].loc[0, "provider_used"] = "other"
+    assert run("second", new) == 0
+    assert send.call_count == 1 and store.run("first")["state"] == "failed"
+    frames["b"].loc[0, "provider_used"] = "eastmoney"
+    assert run("third", new) == run("fourth", new) == 0
+    assert store.run("first")["state"] == "superseded"
+    assert [c.args[0].payload.metadata["subtype"] for c in send.call_args_list] == [
+        "fault",
+        "recovery",
+    ]
+
+
+def test_price_evidence():
+    """微小矛盾和严重错误同样拒绝，保留整个批次的证据。"""
+    import pandas as pd
+
+    from qrs.data.quality.feed_validation import _validate_prices
+
+    frame = pd.DataFrame(
+        dict(
+            symbol="A",
+            timestamp=pd.to_datetime(["2010-01-04", "2015-03-27"]),
+            open=[3536, 3957.542],
+            high=[3537, 3993.032],
+            low=[3535.230, 3993.032],
+            close=[3535.229, 3993.032],
+            volume=1,
+        )
+    )
+    for batch in (frame.iloc[:1], frame.iloc[1:], frame):
+        with pytest.raises(ValueError, match="FEED_INVALID_PRICE") as exc:
+            _validate_prices(batch)
+        assert exc.value.source_evidence["count"] == len(batch)
+    report = exc.value.source_evidence
+    assert report["max_deviation"] == pytest.approx(35.490)
+    assert len(report["dates"]) == len(report["samples"]) == 2
+
+
+def test_overview_fault_isolation_and_scope(tmp_path, monkeypatch):
+    """二十项成功不遮盖旧故障，索引和单市场故障不能影响独立账户风险。"""
+    from qrs.api.queries import overview_query as overview
+    from qrs.config import Settings
+    from qrs.data.pipelines.ops_store import DataOpsStore
+    from qrs.data.query.market_watch import WatchMarket
+    from qrs.experiment.definition.index import Registry
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    query = overview.OverviewQuery()
+    query.settings = settings
+    settings.ensure_directories()
+    query.registry = Registry(settings)
+    query.deployment_query = Mock()
+    query._overview_index = Mock(side_effect=ValueError("private"))
+    state = dict(
+        health=dict(
+            status="stale",
+            active_issues=[
+                dict(
+                    source="account",
+                    code="submission_unknown",
+                    message="未知",
+                    severity="error",
+                )
+            ],
+        ),
+        execution_gate=dict(state="blocked"),
+        notification=dict(status="inactive"),
+    )
+    item = dict(
+        deployment_id="demo",
+        name="demo",
+        strategy_id=None,
+        strategy_name="demo",
+        lifecycle="paused",
+        environment="paper",
+        currency="USD",
+        latest_equity=None,
+        latest_fact_at=None,
+        return_verified=False,
+        change_percent=None,
+        return_session_date=None,
+        status=state,
+    )
+    query.deployment_query.summaries.return_value = [
+        item,
+        {
+            **item,
+            "deployment_id": "paused",
+            "status": {**state, "health": dict(status="stale", active_issues=[])},
+        },
+    ]
+    store = DataOpsStore(settings)
+    store.configure(
+        dict(
+            label="看盘",
+            pipeline_id="cn",
+            source_id="eastmoney",
+            kind="market_watch",
+            calendar="XSHG",
+            schedule_rule="daily_post_close:XSHG:30",
+            dataset_key="feed:demo",
+            enabled=True,
+        )
+    )
+    store.record_run_start(
+        "failed",
+        "feed:demo",
+        pipeline_id="cn",
+        source_id="eastmoney",
+        trigger="scheduled",
+        target_date="2026-12-11",
+    )
+    store.record_run_failure(
+        "failed", "TEST", "disconnect", evidence_path="evidence", next_retry_at=None
+    )
+    for idx in range(20):
+        store.record_run_start(
+            str(idx),
+            "feed:other",
+            pipeline_id=None,
+            source_id="other",
+            trigger="manual",
+            target_date=None,
+        )
+        store.record_run_success(str(idx), "v")
+
+    def sessions(self, **kwargs):
+        """明确声明一个同源缺口和一个独立读取故障。"""
+        if self.market == WatchMarket.US:
+            raise FileNotFoundError("secret path")
+        return dict(
+            source_id="eastmoney",
+            dataset_id="demo",
+            lagging=self.market == WatchMarket.CN,
+            target_session="2026-12-11",
+            last_published_session="2026-12-10",
+            covered_dates=["2026-12-10"],
+        )
+
+    monkeypatch.setattr(overview.MarketWatchQuery, "sessions", sessions)
+    out = query.overview()
+    assert set(out["errors"]) == {"研究索引", "看盘/us"}
+    assert (
+        out["counts"]["strategies"] is None and out["counts"]["deployment_issues"] == 1
+    )
+    assert out["infrastructure"]["data_jobs"] == dict(total=20, succeeded=20, failed=0)
+    first, second = out["alerts"]
+    assert first["severity"] == "error" and first["target_path"] == "/deployments/demo"
+    assert second["related_path"] == "/market-watch?market=cn"
+    state["health"]["status"] = "offline"
+    state["health"]["active_issues"][0]["message"] = "文案变化"
+    assert query.overview()["alerts"][0]["occurrence"] == first["occurrence"]
+    query._overview_index.side_effect = AssertionError("unexpected")
+    with pytest.raises(AssertionError, match="unexpected"):
+        query.overview()
+
+
+def test_manual_failures_share_scope(tmp_path):
+    """同源同范围两次失败归组，另一来源成功不能覆盖。"""
+    from qrs.config import Settings
+    from qrs.data.pipelines.ops_store import DataOpsStore
+    from qrs.data.query.data_operations import DataOperationsQuery
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    store = DataOpsStore(settings)
+    for index, source in enumerate(["same", "same", "other"]):
+        identity = str(index)
+        store.record_run_start(
+            identity,
+            "feed:demo",
+            pipeline_id=None,
+            source_id=source,
+            trigger="manual",
+            target_date=None,
+            metadata={
+                "scope": {
+                    "symbols": ["AAA"],
+                    "start": "2026-01-01",
+                    "end": "2026-01-02",
+                }
+            },
+        )
+        if source == "same":
+            store.record_run_failure(
+                identity,
+                "TEST",
+                "price",
+                evidence_path="quality/" + identity,
+                next_retry_at=None,
+            )
+        else:
+            store.record_run_success(identity, "revision")
+    ops = DataOperationsQuery(settings, None)
+    assert ops.runs(active_only=False)["total"] == 3
+    result = ops.runs(manual_only=True, group_failures=True, state="failed")
+    assert result["total"] == 1
+    assert {i["evidence_path"] for i in result["items"][0]["members"]} == {
+        "quality/0",
+        "quality/1",
+    }
+
+
+def test_expiry_and_late_execution(sample):
+    """暂停期间晚到成交保留同一身份，过期交易授权仍拒绝。"""
+    from qrs.deployment.observation.notification_events import DeploymentEventProducer
+    from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+    from qrs.notifications.policy import lifecycle_suppressed
+
+    now = datetime.now(UTC)
+    item = SimpleNamespace(
+        deployment_id="demo",
+        account_digest="synthetic",
+        environment="paper",
+        name="demo",
+        metadata={},
+    )
+    producer = object.__new__(DeploymentEventProducer)
+    fact = dict(
+        kind="fill",
+        quantity="1",
+        price="9",
+        price_currency="USD",
+        currency="USD",
+        symbol="TEST",
+        occurred_at=(now - timedelta(hours=1)).isoformat(),
+        entry_id="synthetic",
+    )
+    args = (item, dict(state="paused"), fact, now.isoformat(), now, sample[2])
+    event = producer._event(*args)
+    assert not lifecycle_suppressed(event)
+    assert event.dedupe_key == producer._event(*args).dedupe_key
+    assert event.payload.metadata["sync_delay_minutes"] == 60
+    session = SimpleNamespace(
+        armed=True,
+        registry=Mock(),
+        manifest=SimpleNamespace(
+            deployment_id="demo",
+            execution_policy=SimpleNamespace(authorization_expires_at=now),
+        ),
+    )
+    with pytest.raises(PermissionError, match="execution_authorization_expired"):
+        BrokerDeploymentSession._authorize_order(
+            session, SimpleNamespace(reduce_only=False), now
+        )
+
+
+def test_request_limit_and_error_classification(tmp_path, monkeypatch):
+    """适配器可收紧请求上限，网址中的日期不能冒充状态码。"""
+    from qrs.data.quality.error_classifier import classify_data_error
+    from qrs.data.sources.yahoo.daily import request_json
+
+    failure = requests.ConnectionError("20240429")
+    send = Mock(side_effect=failure)
+    monkeypatch.setattr(requests.Session, "send", send)
+    monkeypatch.setattr(ProviderSession, "_take_token", lambda self: None)
+    policy = ProviderTransportPolicy(**DEFAULTS["yahoo_finance"], backoff_seconds=0)
+    with ProviderSession(
+        "yahoo_finance", SimpleNamespace(runtime_root=tmp_path), policy
+    ) as session:
+        with pytest.raises(requests.ConnectionError):
+            request_json(
+                session,
+                ["https://query1.finance.yahoo.com/chart"],
+                {},
+                max_attempts=2,
+                timeout=1,
+            )
+    assert send.call_count == 2
+    assert classify_data_error(failure).code == "UPSTREAM_DISCONNECTED"
+    assert classify_data_error(requests.Timeout("202401")).code == "UPSTREAM_TIMEOUT"
+    for status, code in ((403, "HTTP_403"), (429, "RATE_LIMIT"), (503, "HTTP_5XX")):
+        response = requests.Response()
+        response.status_code = status
+        assert (
+            classify_data_error(requests.HTTPError(response=response)).code
+            == "UPSTREAM_" + code
+        )
+
+
+def test_concurrent_heartbeat(tmp_path, monkeypatch):
+    """查询期间写者刚发布的心跳不能被判为未来时间。"""
+    from qrs.config import Settings
+    from qrs.io import write_json
+    from qrs.notifications.query import status
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    clock = Mock(wraps=datetime)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    clock.now.return_value = start
+    monkeypatch.setattr(status, "datetime", clock)
+    config = SimpleNamespace(
+        enabled=True, subscription=Mock(return_value=SimpleNamespace(enabled=True))
+    )
+    monkeypatch.setattr(status, "load_settings", Mock(return_value=config))
+    source = settings.storage_root / "health_probes/producers.json"
+    sender = settings.runtime_root / "services/notification-worker.json"
+    write_json(source, dict(state="healthy", updated_at=start.isoformat()))
+    later = start + timedelta(seconds=1)
+    write_json(sender, dict(state="healthy", updated_at=later.isoformat()))
+    read = status.read_json
+
+    def concurrent_read(path):
+        """模拟请求读取期间时钟向前推进一秒。"""
+        if path == sender:
+            clock.now.return_value = later
+        return read(path)
+
+    monkeypatch.setattr(status, "read_json", concurrent_read)
+    assert status.pipeline_status(settings)["status"] == "healthy"
+    write_json(
+        sender,
+        dict(state="healthy", updated_at=(later + timedelta(seconds=1)).isoformat()),
+    )
+    assert status.pipeline_status(settings)["sender"]["state"] == "stale"
+
+
+def test_watch_requires_previous_session(tmp_path, monkeypatch):
+    """跨周末存在缺日时，详情只能展示具备真实前收的日期。"""
+    import pandas as pd
+
+    from qrs.config import Settings
+    from qrs.data.pipelines import display_feeds
+    from qrs.data.query.market_watch import MarketWatchQuery, WatchMarket
+    from qrs.io import write_json
+
+    query = MarketWatchQuery(Settings(tmp_path, tmp_path / "storage"), WatchMarket.US)
+    dates = ["2026-12-09", "2026-12-10", "2026-12-14", "2026-12-15"]
+    frame = pd.DataFrame(dict(date=dates, open=2, high=2, low=1, close=1, volume=1))
+    manifest = dict(symbols=["demo"], upstream_source_id="demo")
+    write_json(tmp_path / "manifest.json", manifest)
+    monkeypatch.setattr(
+        display_feeds, "display_frames", Mock(return_value={"demo": frame})
+    )
+    source = (tmp_path, manifest, ())
+    monkeypatch.setattr(query, "_source", Mock(return_value=source))
+    assert query._available(source) == ("2026-12-10", "2026-12-15")
+    with pytest.raises(FileNotFoundError):
+        query.snapshot("2026-12-14")
+
+
+def test_shutdown_grace_and_protection():
+    """正常收尾保留一分钟，明确失败和保护缺口立即承担账户责任。"""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    issue = dict(code="shutdown_pending", observed_at=start.isoformat())
+    assert not hp.account_responsibility(issue, start + timedelta(seconds=59))
+    assert hp.account_responsibility(issue, start + timedelta(seconds=60))
+    for evidence in (dict(error="TimeoutError"), dict(requires_intervention=True)):
+        assert hp.account_responsibility({**issue, "evidence": evidence}, start)
+    for code in ("protection_gap", "protection_missing", "risk_halt"):
+        assert hp.account_responsibility(dict(code=code), start)
+    assert not hp.account_responsibility(dict(code="process_exit"), start)

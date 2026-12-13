@@ -506,6 +506,8 @@ export const api = {
             comparison:z.object({ difference_keys:z.array(z.string()),declared_differences:z.record(z.string(),z.string()) }).nullish()
           })).optional(),
           frequency: z.string().nullable().optional(),
+          source_name: z.string().nullish(),
+          experiment_name: z.string().nullish(),
           source_run: z.string().nullable(),
           source_experiment: z.string().nullable(),
           version: z.string().nullable(),
@@ -704,8 +706,8 @@ export function marketReviewResults(base: string, identity: Record<string, strin
       ),
     })
   return {
-    capabilities: (signal: AbortSignal) =>
-      request(path('market-review'), z.custom<ReviewCapabilities>(), signal),
+    capabilities: (signal: AbortSignal, selection?: object) =>
+      request(path('market-review', selection), z.custom<ReviewCapabilities>(), signal),
     indicators: (filters: import('./market-review').IndicatorRequest, signal: AbortSignal) =>
       request(
         path('review-indicators', filters),

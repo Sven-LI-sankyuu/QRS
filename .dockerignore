@@ -412,6 +412,7 @@
 !backend/src/qrs/ops/safety.py
 !backend/src/qrs/ops/store.py
 !backend/src/qrs/ops/supervisor.py
+!backend/src/qrs/ops/web_check.py
 !backend/src/qrs/optional_dependencies.py
 !backend/src/qrs/plugins.py
 !backend/src/qrs/preferences.py
@@ -523,6 +524,7 @@
 !frontend/server/auth-path.mjs
 !frontend/server/check-build-inputs.mjs
 !frontend/server/serve.mjs
+!frontend/server/serve.test.mjs
 !frontend/src/about-page.tsx
 !frontend/src/bootstrap.tsx
 !frontend/src/components/activity-review.tsx

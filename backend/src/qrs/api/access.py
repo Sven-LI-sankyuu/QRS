@@ -1,6 +1,9 @@
 """按入口约束公开读者的访问权限。"""
 
+import logging
 import os
+from contextvars import ContextVar
+from time import monotonic
 
 from fastapi import HTTPException, Request
 
@@ -31,3 +34,27 @@ def readonly_guard(request: Request) -> None:
     """在路由执行之前拒绝公开入口的全部业务写入。"""
     if request.method not in {"GET", "HEAD", "OPTIONS"} and public_readonly(request):
         raise HTTPException(403, "公开只读入口禁止业务写入")
+
+
+_request_info = ContextVar("request_info", default=None)
+
+
+def redact_access(record: logging.LogRecord) -> bool:
+    """保留 Uvicorn 的五个格式参数，仅记录路由模板，不记录来访地址和原始网址。"""
+    if not isinstance(record.args, tuple) or len(record.args) != 5:
+        return True
+    _, method, _, protocol, status = record.args
+    info = _request_info.get()
+    route, origin = "other", "api"
+    if info:
+        scope, start, version = info
+        route = getattr(scope.get("route"), "path", "other")
+        elapsed = round((monotonic() - start) * 1000)
+        origin = f"at={record.created:.3f} version={version} elapsed_ms={elapsed}"
+    record.args = (origin, method, route, protocol, status)
+    return True
+
+
+def track_access(request: Request, version: str) -> None:
+    """请求任务独立计时，响应开始时框架已将匹配的路由模板写入请求范围。"""
+    _request_info.set((request.scope, monotonic(), version))

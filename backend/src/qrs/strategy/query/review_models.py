@@ -32,6 +32,10 @@ class ReviewCapabilities(BaseModel):
     account_only: bool = False
     has_intraday_equity: bool = False
     intraday_equity_reason: str | None = None
+    first_observations: dict[str, str | None] = Field(default_factory=dict)
+    common_observation: str | None = None
+    comparison_timeline: list[int] = Field(default_factory=list)
+    comparison_errors: dict[str, str] = Field(default_factory=dict)
 
 
 class CandleBar(BaseModel):

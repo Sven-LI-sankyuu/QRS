@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -74,19 +75,28 @@ def parse_klines(
 
 
 def parse_funding(rows: list[dict[str, Any]], symbol: str) -> pd.DataFrame:
-    """实际结算时刻和费率独立保存，缺标记价保持缺失。"""
+    """归档可缺标记价。供应商明确给出的价格必须有效，不能混入缺失样本。"""
     records = []
     for row in rows:
         if row["symbol"] != symbol:
             raise ValueError("Binance 费率返回了其他合约")
+        raw_mark = row.get("markPrice")
+        if isinstance(raw_mark, bool) or isinstance(row["fundingRate"], bool):
+            raise ValueError("Binance 结算标记价和费率不能为布尔值")
+        mark = float(raw_mark) if raw_mark is not None else None
+        rate = float(row["fundingRate"])
+        if not math.isfinite(rate) or (
+            mark is not None and (not math.isfinite(mark) or mark <= 0)
+        ):
+            raise ValueError("Binance 结算标记价或费率无效")
         at = pd.Timestamp(row["fundingTime"], unit="ms", tz="UTC")
         records.append(
             dict(
                 symbol=symbol,
                 timestamp=at,
                 available_at=at,
-                funding_rate=float(row["fundingRate"]),
-                mark_price=float(row["markPrice"]) if row.get("markPrice") else None,
+                funding_rate=rate,
+                mark_price=mark,
                 source_values_json=json.dumps(row),
             )
         )

@@ -202,22 +202,23 @@ const overviewExperimentSchema = z.object({
 })
 
 export const overviewSchema = z.object({
-  strategy_count: z.number(),
-  experiment_count: z.number(),
-  dataset_count: z.number(),
+  strategy_count: z.number().nullable(),
+  experiment_count: z.number().nullable(),
+  dataset_count: z.number().nullable(),
   generated_at: z.string(),
   counts: z.object({
-    strategies: z.number(),
-    factors: z.number(),
-    backtest_experiments: z.number(),
-    factor_experiments: z.number(),
-    paper_deployments: z.number(),
-    live_deployments: z.number(),
-    deployment_issues: z.number(),
-    datasets: z.number(),
-    dataset_versions: z.number(),
-    audited_datasets: z.number(),
+    strategies: z.number().nullable(),
+    factors: z.number().nullable(),
+    backtest_experiments: z.number().nullable(),
+    factor_experiments: z.number().nullable(),
+    paper_deployments: z.number().nullable(),
+    live_deployments: z.number().nullable(),
+    deployment_issues: z.number().nullable(),
+    datasets: z.number().nullable(),
+    dataset_versions: z.number().nullable(),
+    audited_datasets: z.number().nullable(),
   }),
+  errors: z.record(z.string(), z.string()),
   alerts: z.array(
     z.object({
       severity: z.enum(['error', 'warning']),
@@ -225,6 +226,9 @@ export const overviewSchema = z.object({
       title: z.string(),
       detail: z.string(),
       target_path: z.string(),
+      issue_id: z.string(),
+      occurrence: z.string(),
+      related_path: z.string().nullable(),
     }),
   ),
   deployments: z.array(
@@ -254,7 +258,7 @@ export const overviewSchema = z.object({
       strategy_functional_kind: z.string(),
       backtest_engines: z.array(z.string()),
       experiment_count: z.number(),
-      deployment_count: z.number(),
+      deployment_count: z.number().nullable(),
       last_experiment_at: z.string().nullable(),
     }),
   ),
@@ -280,7 +284,7 @@ export const overviewSchema = z.object({
         lagging: z.boolean(),
       }),
     ),
-    data_jobs: z.object({ total: z.number(), succeeded: z.number(), failed: z.number() }),
+    data_jobs: z.object({ total: z.number(), succeeded: z.number(), failed: z.number() }).nullable(),
   }),
 })
 

@@ -48,7 +48,19 @@ def classify_data_error(error: Exception | str) -> DataFailure:
             True,
         )
 
-    if "401" in lower or any(
+    if "FEED_INVALID_PRICE" in text or "收盘数据无消费资格" in text:
+        return DataFailure(
+            "AUDIT_INVALID_QUOTES",
+            "收盘行情校验未通过：" + text.removeprefix("FEED_INVALID_PRICE："),
+            False,
+        )
+    if isinstance(error, (requests.Timeout, TimeoutError)):
+        return DataFailure("UPSTREAM_TIMEOUT", "上游数据服务响应超时", True)
+    if isinstance(error, requests.ConnectionError):
+        return DataFailure("UPSTREAM_DISCONNECTED", "上游连接中断", True)
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        lower = f"http {error.response.status_code}"
+    if re.search(r"\b401\b", lower) or any(
         word in lower for word in ("unauthorized", "credential", "api key")
     ):
         return DataFailure("AUTH_ERROR", "数据源认证失败，请核对授权配置", False)
@@ -56,21 +68,13 @@ def classify_data_error(error: Exception | str) -> DataFailure:
         return DataFailure(
             "UPSTREAM_QUOTES_NOT_READY", "上游收盘报价尚未就绪：" + text, True
         )
-    if "FEED_INVALID_PRICE" in text or "收盘数据无消费资格" in text:
-        return DataFailure(
-            "AUDIT_INVALID_QUOTES",
-            "收盘行情校验未通过：" + text.removeprefix("FEED_INVALID_PRICE："),
-            False,
-        )
     if re.search(r"(?:http\s*|status(?:_code)?[=: ]+|code[=: ]+)(?:403)\b", lower):
         provider = "Yahoo Finance" if "yahoo" in lower else "上游数据服务"
-        return DataFailure("UPSTREAM_HTTP_403", f"{provider} 返回 403 拒绝访问", True)
-    if "429" in lower or "rate limit" in lower or "限流" in text:
+        return DataFailure("UPSTREAM_HTTP_403", f"{provider} 返回 403 拒绝访问", False)
+    if re.search(r"\b429\b", lower) or "rate limit" in lower or "限流" in text:
         return DataFailure("UPSTREAM_RATE_LIMIT", "上游数据服务限制请求频率", True)
-    if isinstance(error, (requests.Timeout, TimeoutError)) or "timed out" in lower:
+    if "timed out" in lower:
         return DataFailure("UPSTREAM_TIMEOUT", "上游数据服务响应超时", True)
-    if isinstance(error, requests.ConnectionError):
-        return DataFailure("UPSTREAM_TIMEOUT", "无法连接上游数据服务", True)
     if any(
         word in text for word in ("修订", "摘要不一致", "审计", "重叠", "历史数据改变")
     ):
@@ -80,7 +84,7 @@ def classify_data_error(error: Exception | str) -> DataFailure:
     if isinstance(error, (ValueError, KeyError, TypeError)) or "json" in lower:
         code, prefix = "PARSE_ERROR", "数据格式或配置校验失败"
     elif re.search(r"http\s*5\d\d", lower):
-        return DataFailure("UPSTREAM_TIMEOUT", "上游数据服务暂时不可用", True)
+        return DataFailure("UPSTREAM_HTTP_5XX", "上游数据服务暂时不可用", True)
     else:
         code, prefix = "INTERNAL_ERROR", "数据任务执行失败"
     clean = re.split(r"<!doctype|<html", text, maxsplit=1, flags=re.I)[0]

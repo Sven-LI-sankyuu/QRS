@@ -2,9 +2,11 @@
 
 import hashlib
 import os
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 from typing import BinaryIO
 
 from qrs.config import Settings
@@ -64,9 +66,38 @@ def verified_dataset_file(root: Path, name: str, digest: str) -> Path:
     return path
 
 
+# 仅在只读行情查询中复用已核对的不可变文件。相同文件的并发请求只校验一次。
+_verified: OrderedDict[tuple, None] = OrderedDict()
+_locks = tuple(Lock() for _ in range(32))
+_cache_lock = Lock()
+
+
+def _identity(stat):
+    """即使等长替换或回拨修改时间，也必须重新核验。"""
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _verify_partition(handle, identity, digest):
+    """锁内只共享校验结论，读取仍使用调用方自己的文件描述符。"""
+    key = (handle.name, identity, digest)
+    with _locks[hash(key) % len(_locks)]:
+        with _cache_lock:
+            if key in _verified:
+                _verified.move_to_end(key)
+                return
+        if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
+            raise ValueError(f"Dataset 工件 SHA-256 不匹配: {Path(handle.name).name}")
+        if _identity(os.fstat(handle.fileno())) != identity:
+            raise ValueError("Dataset 工件在校验时变化")
+        with _cache_lock:
+            _verified[key] = None
+            if len(_verified) > 512:
+                _verified.popitem(last=False)
+
+
 @contextmanager
 def open_verified_dataset_file(
-    root: Path, name: str, digest: str
+    root: Path, name: str, digest: str, *, reuse_digest: bool = False
 ) -> Iterator[BinaryIO]:
     """用同一个打开的文件校验摘要和读取，拒绝读取时改写。"""
     try:
@@ -74,15 +105,14 @@ def open_verified_dataset_file(
     except FileNotFoundError as exc:
         raise ValueError(f"Dataset 工件缺失: {name}") from exc
     with handle:
-        before = os.fstat(handle.fileno())
-        if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
+        before = _identity(os.fstat(handle.fileno()))
+        if reuse_digest:
+            _verify_partition(handle, before, digest)
+        elif hashlib.file_digest(handle, "sha256").hexdigest() != digest:
             raise ValueError(f"Dataset 工件 SHA-256 不匹配: {name}")
         handle.seek(0)
         yield handle
-        after = os.fstat(handle.fileno())
-        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
-            after.st_size,
-            after.st_mtime_ns,
-            after.st_ctime_ns,
+        if before != _identity(os.fstat(handle.fileno())) or before != _identity(
+            os.stat(handle.name)
         ):
             raise ValueError(f"Dataset 工件在读取时变化: {name}")

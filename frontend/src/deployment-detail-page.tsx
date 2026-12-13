@@ -299,13 +299,13 @@ export function DeploymentDetailPage() {
       {state && !published && view && (
         <div className="space-y-6" key={id}>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <Lineage kind="deployment" identity={id} />
             <span>观察 {view.source_sequence} · {formatBeijingTime(view.generated_at)}</span>
             <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
               {state.revision > view.source_sequence ? '查看新观察' : '刷新观察'}
             </Button>
           </div>
           <DeploymentResult key={view.source_sequence} view={view} />
-          <Lineage kind="deployment" identity={id} />
           <CollapsibleSection
             title={
               state.observation_source !== 'statement' && view.strategy_id
@@ -330,9 +330,37 @@ export function DeploymentDetailPage() {
       )}
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
         <CollapsibleSection id="deployment-issues" title="当前异常记录">
-          {state.health.active_issues.map((issue) => (
-            <RecordTable key={issue.source + issue.code} value={issue} />
-          ))}
+          {state.health.active_issues.map((issue) => {
+            const visible = Object.fromEntries(
+              Object.entries(issue)
+                .filter(([key, value]) => value != null && !['pending_ids', 'episode'].includes(key))
+                .map(([key, value]) => [
+                  key,
+                  typeof value === 'string' && ['halted_at', 'checked_at', 'observed_at'].includes(key)
+                    ? formatBeijingTime(value)
+                    : value,
+                ]),
+            )
+            return (
+              <RecordTable
+                key={issue.source + issue.code}
+                value={visible}
+                labels={{
+                  halted_at: '停单时间（北京）',
+                  checked_at: '最近账本核对（北京）',
+                  evidence_gap: '缺失证据',
+                  verification_interrupted: '核验中断',
+                  source: '来源',
+                  code: '问题代码',
+                  message: '当前问题',
+                  severity: '级别',
+                  scope: '范围',
+                  observed_at: '观察时间（北京）',
+                  recovery_phase: '恢复阶段',
+                }}
+              />
+            )
+          })}
           {state.health.warnings.map((warning) => (
             <p key={warning}>{warning}</p>
           ))}

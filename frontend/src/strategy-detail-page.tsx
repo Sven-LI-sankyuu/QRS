@@ -39,10 +39,14 @@ export function StrategyDetailPage() {
         title={strategy?.name ?? '策略详情'}
         breadcrumbs={[{ label: '策略库', href: '/strategies' }, { label: strategy?.name ?? '策略详情' }]}
         actions={
-          strategy && <StatusBadge status={strategy.completed_run_count > 0 ? 'completed' : 'registered'} />
+          strategy && (
+            <>
+              <Lineage kind="strategy" identity={strategyId} />
+              <StatusBadge status={strategy.completed_run_count > 0 ? 'completed' : 'registered'} />
+            </>
+          )
         }
       />
-      {strategy && <Lineage kind="strategy" identity={strategyId} />}
       {query.isPending ? (
         <LoadingState>正在读取策略定义…</LoadingState>
       ) : (

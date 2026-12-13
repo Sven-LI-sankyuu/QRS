@@ -22,6 +22,8 @@ def ops_alerts(settings: Settings) -> list[dict[str, str]]:
     alerts = []
     for row in ops_status(settings):
         state = row["actual_state"]
+        if row["desired_state"] == "stopped":
+            continue
         if state == "crashed_locked" or (
             row["tier"] == "infra" and state in {"circuit_open", "stopped"}
         ):
@@ -30,7 +32,11 @@ def ops_alerts(settings: Settings) -> list[dict[str, str]]:
                     "severity": "error" if state != "stopped" else "warning",
                     "source": "ops:" + row["service_id"],
                     "title": row["service_id"],
-                    "detail": row["last_error_summary"] or "服务已停止",
+                    "detail": {
+                        "crashed_locked": "异常退出，已锁定",
+                        "circuit_open": "重启熔断",
+                        "stopped": "服务已停止",
+                    }[state],
                     "target_path": "/",
                 }
             )

@@ -62,7 +62,7 @@ qrs run ingest-bundle "$WORK/bundle" --experiment-id "$EXP" > "$WORK/import.json
 
 ## 独立转换
 
-复制整个 skill 或安装独立工具包。使用其依赖声明安装 PyArrow 以及共享验账器的依赖。运行转换不会连接终端，也不需要安装 MT5 或平台后端。
+在技能根目录运行下方命令。转换脚本调用 QRS 包内的转换器，需要匹配版本的 `qrs-sven` 和相应数值依赖，版本要求见[工具包依赖声明](../../pyproject.toml)。仅复制技能目录无法提供这些依赖。转换已有原件时无需启动平台服务，也无需安装或连接 MT5 终端。
 
 ```bash
 python scripts/mt5_to_bundle.py \

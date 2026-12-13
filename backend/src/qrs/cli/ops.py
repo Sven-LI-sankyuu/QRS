@@ -162,6 +162,10 @@ def register_commands(parent: typer.Typer) -> None:
         """显式控制服务；未运行管家时忠实返回连接错误。"""
         active_config = config or get_settings().config_root / "ops/services.yaml"
         specs, _, runtime = load_config(active_config)
+        if action == "restart":
+            from qrs.ops.web_check import check_web_release
+
+            check_web_release(specs, service_id)
         result = asyncio.run(
             request_control(
                 runtime,

@@ -248,7 +248,8 @@ export function FactorDiagnostics({
   const relationDeclaration =
     declarations.find((item) => item.kind === 'feature_relations') ??
     report.evaluation.analyses.find((item) => item.kind === 'feature_relations')
-  const related = Boolean(relationDeclaration)
+  // 当前切片的矩阵由页首比较标签展示，其他阶段的关联分析仍可从这里进入。
+  const related = Boolean(relationDeclaration) && !declarations.some((item) => item.kind === 'feature_relations')
   const relationSelection = relationDeclaration
     ? {
         ...context.selection,
@@ -268,7 +269,7 @@ export function FactorDiagnostics({
   )
   const options = factorOptions(context)
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <CollapsibleSection title="覆盖与数值质量" onOpenChange={setQuality}>
         {quality && <QualityDiagnostic context={context} />}
       </CollapsibleSection>
@@ -285,7 +286,10 @@ export function FactorDiagnostics({
         )}
       </CollapsibleSection>
       {(related || combined) && (
-        <CollapsibleSection title="因子相关性与组合贡献" onOpenChange={setRelations}>
+        <CollapsibleSection
+          title={related && combined ? '因子相关性与组合贡献' : related ? '因子相关性' : '组合贡献'}
+          onOpenChange={setRelations}
+        >
           {relations && (
             <FactorRelationsDiagnostic
               context={context}
@@ -297,10 +301,7 @@ export function FactorDiagnostics({
           )}
         </CollapsibleSection>
       )}
-      <CollapsibleSection
-        title={prediction ? '逐期与分组明细' : '评价明细'}
-        onOpenChange={setDetails}
-      >
+      <CollapsibleSection title={prediction ? '逐期与分组明细' : '评价明细'} onOpenChange={setDetails}>
         {details && (
           <div className="space-y-5">
             {prediction && (

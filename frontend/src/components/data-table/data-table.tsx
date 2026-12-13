@@ -48,6 +48,7 @@ type DataTableProps<TData> = {
   toolbarFilters?: ReactNode
   onResetToolbarFilters?: () => void
   searchPlaceholder?: string
+  showPagination?: boolean
   showSearch?: boolean
   showViewOptions?: boolean
   emptyText?: string
@@ -69,6 +70,7 @@ export function DataTable<TData>({
   toolbarFilters,
   onResetToolbarFilters,
   searchPlaceholder = '搜索…',
+  showPagination = true,
   showSearch = true,
   showViewOptions = true,
   emptyText = '没有符合条件的数据。',
@@ -141,15 +143,17 @@ export function DataTable<TData>({
     table.getPreFilteredRowModel().rows.some((row) => typeof row.getValue(id) === 'number')
   return (
     <div className="flex flex-col gap-4">
-      <DataTableToolbar
-        table={table}
-        searchPlaceholder={searchPlaceholder}
-        showSearch={showSearch}
-        showViewOptions={showViewOptions}
-        filters={filters}
-        extraFilters={toolbarFilters}
-        onResetExtraFilters={onResetToolbarFilters}
-      />
+      {(showSearch || showViewOptions || filters.length > 0 || toolbarFilters) && (
+        <DataTableToolbar
+          table={table}
+          searchPlaceholder={searchPlaceholder}
+          showSearch={showSearch}
+          showViewOptions={showViewOptions}
+          filters={filters}
+          extraFilters={toolbarFilters}
+          onResetExtraFilters={onResetToolbarFilters}
+        />
+      )}
       {focusedRowId && !table.getFilteredRowModel().rows.some((row) => row.id === focusedRowId) && <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
         当前项已不在筛选结果中
         <Button variant="outline" size="sm" disabled={!table.getSortedRowModel().rows.length} onClick={() => {
@@ -210,7 +214,7 @@ export function DataTable<TData>({
           </TableBody>
         </Table>
       </div>
-      <DataTablePagination table={table} />
+      {showPagination && <DataTablePagination table={table} />}
     </div>
   )
 }

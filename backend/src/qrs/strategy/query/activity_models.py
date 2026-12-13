@@ -62,6 +62,7 @@ class ActivityDay(BaseModel):
     sell_count: int
     closed_trade_count: int
     account_fill_count: int
+    account_marker: Literal["buy", "sell", "neutral"] | None = None
     portfolio_marker_count: int
     preview: list[ActivityItem]
 

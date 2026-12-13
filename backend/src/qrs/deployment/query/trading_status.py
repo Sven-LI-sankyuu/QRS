@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+from datetime import UTC, datetime
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from qrs.config import Settings
+from qrs.deployment.controls.controls import READ_ERRORS, account_evidence
 from qrs.deployment.definition.deployment_registry import Deployment, Deployments
 from qrs.deployment.observation.observation_contracts import (
     read_generation,
 )
 from qrs.io import FileIdentity, file_identity, read_json
+from qrs.strategy.definition.registry import strategy_read_descriptor
 
 ACCOUNT_VIEW_VERSION = 5
 
@@ -35,7 +39,10 @@ def _generation(
     directory: Path, pointer_identity: FileIdentity, view_identity: FileIdentity
 ) -> dict[str, Any]:
     """按轻量清单身份核验一次发布，不接触历史 Parquet。"""
-    return read_generation(directory)
+    try:
+        return read_generation(directory)
+    except (KeyError, TypeError) as exc:
+        raise ValueError("观察代清单或内容结构损坏") from exc
 
 
 def published_status(settings: Settings, deployment_id: str) -> dict[str, Any]:
@@ -45,8 +52,8 @@ def published_status(settings: Settings, deployment_id: str) -> dict[str, Any]:
     pointer = read_status_file(pointer_path)
     if pointer is None:
         raise FileNotFoundError("部署尚无已发布观察")
-    generation = pointer["generation"]
-    if not generation.isalnum():
+    generation = pointer.get("generation") if isinstance(pointer, dict) else None
+    if not isinstance(generation, str) or not generation.isalnum():
         raise ValueError("观察代标识无效")
     return _generation(
         directory,
@@ -91,7 +98,40 @@ class TradingStatusQuery:
     ) -> dict[str, Any]:
         """返回轻量状态与内容版本，所有业务判断只在后端执行。"""
         instance = self.registry.get(deployment_id)
+        try:
+            result = self._observation(instance)
+        except FileNotFoundError:
+            result = self._unpublished(instance, "观察尚未发布或文件缺失")
+            if (
+                not (
+                    self.settings.storage_root
+                    / "deployment_views"
+                    / deployment_id
+                    / "latest.json"
+                ).exists()
+                and result["lifecycle"] != "active"
+            ):
+                result["health"]["active_issues"] = []
+                result["health"]["warnings"] = ["尚无已发布观察，观察状态未知"]
+        except READ_ERRORS as exc:
+            result = self._unpublished(
+                instance, f"观察核验中断（{type(exc).__name__}）"
+            )
+        return account_status(
+            self.settings, self.registry, result, instance, include_probe=include_probe
+        )
+
+    def _observation(self, instance):
+        """核对发布身份并读取观察，账户账本由外层独立核对。"""
+        deployment_id = instance.deployment_id
         published = published_status(self.settings, deployment_id)
+        if (
+            not isinstance(published, dict)
+            or not isinstance(published.get("execution_view"), dict)
+            or not {"instance", "execution_view", "revision", "deployment_id"}
+            <= published.keys()
+        ):
+            raise ValueError("观察清单字段不完整")
         if Deployment.model_validate(published["instance"]) != instance:
             from qrs.deployment.definition.strategy_binding import (
                 validate_bound_observation,
@@ -112,41 +152,92 @@ class TradingStatusQuery:
             result["data_revision"] += f":{ACCOUNT_VIEW_VERSION}"
         else:
             raise ValueError("未识别的部署观察合同，请离线转换旧工件")
-        return account_status(self.settings, self.registry, result, instance)
+        return result
+
+    def _unpublished(self, instance: Deployment, reason: str) -> dict[str, Any]:
+        """新登记明确显示缺观察事实，资金和收益保持空值。"""
+        control = self.registry.control(instance.deployment_id)
+        state = {
+            "deployment_id": instance.deployment_id,
+            "strategy_name": strategy_read_descriptor(
+                self.settings, instance.strategy_id
+            )[0].name
+            if instance.strategy_id
+            else "账户观察",
+            "name": instance.name,
+            "strategy_id": instance.strategy_id,
+            "environment": instance.environment,
+            "observation_source": instance.metadata.get(
+                "observation_source", "execution"
+            ),
+            "lifecycle": control["state"],
+            "execution_gate": {
+                "state": "blocked" if control["state"] == "active" else "disarmed",
+                "block_reasons": [
+                    {"code": "unpublished", "message": "尚无已核验观察事实"}
+                ],
+            },
+            "health": {
+                "status": "offline",
+                "active_issues": [
+                    {
+                        "source": "observer",
+                        "code": "missing",
+                        "severity": "warning",
+                        "message": reason,
+                    }
+                ],
+                "observer_updated_at": None,
+                "warnings": [],
+            },
+            "revision": 0,
+            "data_revision": "unpublished:" + str(control["revision"]),
+            "view_revision": "0",
+            "as_of": None,
+            "generated_at": control["updated_at"],
+            "extensions": [],
+            "notification": {"status": "unknown", "as_of": None},
+            "capabilities": {"candidates": False},
+        }
+        return state
 
 
-def account_status(settings, registry, state: dict, instance: Deployment) -> dict:
-    """账户停单直接投影到门禁，观察缓存不能覆盖持久锁。"""
-    from qrs.deployment.controls.controls import (
-        outstanding_issues,
-        read_account_state,
+def account_status(
+    settings, registry, state: dict, instance: Deployment, *, include_probe=True
+) -> dict:
+    """已知风险持续阻断，按各自事实来源确认解除，投递状态独立展示。"""
+    from qrs.notifications.query.status import pipeline_status
+
+    now = datetime.now(UTC).isoformat()
+    probe_path = (
+        settings.storage_root / "health_probes" / f"{instance.deployment_id}.json"
     )
-
-    control = read_account_state(settings, instance)
+    try:
+        previous = (read_status_file(probe_path) or {}).get("families", {})
+        probe_error = None
+    except READ_ERRORS as exc:
+        previous = {}
+        probe_error = "巡检记录不可读（" + type(exc).__name__ + "）"
+    control, issues, checked, errors = account_evidence(
+        settings, instance, registry, previous
+    )
+    if probe_error:
+        errors["probe"] = probe_error
     gate = state["execution_gate"]
     health = state["health"]
-    issues = outstanding_issues(settings, instance, registry)
-    if issues:
+    observed = state["revision"] != 0
+    if control and control.state == "halted":
+        at = control.triggered_at.isoformat() if control.triggered_at else None
         gate = {
             "state": "blocked",
             "block_reasons": [
                 *gate["block_reasons"],
-                *({"code": i["code"], "message": i["message"]} for i in issues),
+                {"code": "account_halted", "message": control.reason or "账户已停单"},
             ],
         }
-    if control.state == "halted":
-        reasons = [
-            r
-            for r in gate["block_reasons"]
-            if r["code"] not in {"account_halted", "kill_switch_halted"}
-        ]
-        gate = {
-            "state": "blocked",
-            "block_reasons": [
-                *reasons,
-                {"code": "account_halted", "message": control.reason},
-            ],
-        }
+        for item in issues:
+            if item["source"] == "account":
+                item.update(message="账户已停单，" + item["message"], halted_at=at)
         if control.trigger_source not in {None, "manual"}:
             issues.insert(
                 0,
@@ -156,34 +247,102 @@ def account_status(settings, registry, state: dict, instance: Deployment) -> dic
                     code="risk_halt",
                     scope="account",
                     message=f"账户风控已停止新增订单：{control.reason}",
-                    observed_at=control.triggered_at.isoformat()
-                    if control.triggered_at
-                    else None,
+                    observed_at=at,
                 ),
             )
-    observation = [
-        item
-        for item in health["active_issues"]
-        if item["code"] != "unpublished"
-        and not (
-            state["lifecycle"] != "active"
-            and item["code"]
-            in {"broker_or_observer_unavailable", "account_data_lagging"}
-        )
-    ]
-    active = {(item["source"], item["code"]): item for item in [*issues, *observation]}
-    from qrs.notifications.query.status import pipeline_status
+    for item in issues:
+        item["checked_at"] = now
+        if item.get("references"):
+            item["evidence_gap"] = "缺少能唯一关联原请求的券商回执"
 
+    for name, old in previous.items():
+        source, code, tier = name.split(":")
+        if (
+            tier != "L0"
+            or old["state"] == "healthy"
+            or code in checked
+            or any(i["code"] == code for i in issues)
+        ):
+            continue
+        if "ledger" not in errors:
+            errors.setdefault(code, "上次风险尚缺解除证据")
+        if include_probe:
+            issues.extend(
+                {**item, "verification_interrupted": True}
+                for item in old.get("issues", [])
+            )
+    for key, reason in errors.items():
+        issues.append(
+            dict(
+                source="verification",
+                code=key + "_unavailable",
+                severity="error",
+                message=reason,
+            )
+        )
+    if issues:
+        gate = {
+            "state": "blocked",
+            "block_reasons": [
+                *gate["block_reasons"],
+                *({"code": i["code"], "message": i["message"]} for i in issues),
+            ],
+        }
+    for item in health["active_issues"]:
+        if state["lifecycle"] != "active" and item["code"] in {
+            "broker_or_observer_unavailable",
+            "account_data_lagging",
+        }:
+            continue
+        issues.append(item)
+    for item in issues:
+        family = previous.get(f"{item['source']}:{item['code']}:L0", {})
+
+        sequence = family.get("incident_seq", 0) + int(
+            family.get("state", "healthy") == "healthy"
+        )
+        if item.get("references"):
+            before = {
+                ref
+                for old in family.get("issues", [])
+                for ref in old.get("references", [])
+            }
+            if (
+                before
+                and set(item["references"]) - before
+                and family.get("state") != "healthy"
+            ):
+                sequence += 1
+        item["episode"] = hashlib.sha256(str(sequence).encode()).hexdigest()[:16]
+    if include_probe:
+        for item in issues:
+            if refs := item.pop("references", None):
+                item["pending_ids"] = [
+                    hashlib.sha256((instance.deployment_id + ref).encode()).hexdigest()[
+                        :16
+                    ]
+                    for ref in refs
+                ]
+    notification = {"status": "unknown", "as_of": None}
+    if include_probe:
+        try:
+            notification = pipeline_status(
+                settings, instance.deployment_id, instance.metadata.get("notifications")
+            )
+        except READ_ERRORS as exc:
+            notification["configuration_error"] = (
+                "投递状态不可读（" + type(exc).__name__ + "）"
+            )
     return state | {
-        "notification": pipeline_status(
-            settings, instance.deployment_id, instance.metadata.get("notifications")
-        ),
+        "notification": notification,
         "execution_gate": gate,
         "health": health
         | {
-            "active_issues": list(active.values()),
+            "active_issues": issues,
             "status": "degraded"
             if issues and health["status"] == "ok"
             else health["status"],
+            "checked_codes": sorted(checked),
+            "observation_readable": observed,
         },
     }
