@@ -181,14 +181,16 @@ pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
 
 ## 进一步了解
 
-- **面向量化与程序化交易研究员**：[快速上手](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [设计理念](https://sven-li-sankyuu.github.io/QRS/docs/philosophy) · [四个核心概念](https://sven-li-sankyuu.github.io/QRS/docs/domain-model) · [策略研究](https://sven-li-sankyuu.github.io/QRS/docs/strategy-research) · [因子研究](https://sven-li-sankyuu.github.io/QRS/docs/factor-research) · [策略部署](https://sven-li-sankyuu.github.io/QRS/docs/deployments-and-ops)
-- **面向开发者与贡献者**：[系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [扩展开发](https://sven-li-sankyuu.github.io/QRS/docs/extending-qrs) · [贡献指南](CONTRIBUTING.md) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md)
+- **面向量化与程序化交易研究员**：[快速上手](https://qrs.sven-li.com/docs/tldr) · [设计理念](https://qrs.sven-li.com/docs/philosophy) · [四个核心概念](https://qrs.sven-li.com/docs/domain-model) · [策略研究](https://qrs.sven-li.com/docs/strategy-research) · [因子研究](https://qrs.sven-li.com/docs/factor-research) · [策略部署](https://qrs.sven-li.com/docs/deployments-and-ops)
+- **面向开发者与贡献者**：[系统架构](https://qrs.sven-li.com/docs/system-architecture) · [扩展开发](https://qrs.sven-li.com/docs/extending-qrs) · [贡献指南](CONTRIBUTING.md) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 研究指引](.agents/skills/qrs-workflow/SKILL.md)
 
 ## 致谢与许可
 
 感谢 **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** 的维护者、贡献者及其生态项目，QRS 的主交易路线建立在这些开源成果之上。其他依赖与复用项目见 [第三方致谢](THIRD_PARTY_NOTICES.md)。
 
 QRS 自有代码与文档采用 [AGPL-3.0-only](LICENSE)，其他授权需求见 [商业授权联系](COMMERCIAL.md)。
+
+> **声明**：仅供学术交流使用，不代表任何组织、机构或个人的观点和看法，不构成投资或法律建议。
 
 ## 开发验证
 

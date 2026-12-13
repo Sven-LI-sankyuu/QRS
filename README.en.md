@@ -127,3 +127,5 @@ Optional Python extras: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`.
 Thank you to the maintainers and contributors of **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** and its ecosystem, on which QRS's primary trading path is built. Additional dependencies and attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 QRS code and documentation are licensed under [AGPL-3.0-only](LICENSE). For alternative licensing options, see [COMMERCIAL.md](COMMERCIAL.md).
+
+> **Disclaimer**: For academic discussion only. Views do not represent any organization, institution or individual. No investment or legal advice is provided.
