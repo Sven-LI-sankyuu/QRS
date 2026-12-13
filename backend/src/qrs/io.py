@@ -130,25 +130,28 @@ def write_yaml(path: Path, value: object) -> None:
 
 def read_yaml(path: Path) -> dict[str, Any]:
     """读取 YAML 对象，拒绝空文件和非对象顶层。"""
+    return _parse_yaml(path, path.read_text(encoding="utf-8"))
+
+
+def _parse_yaml(path: Path, text: str) -> dict[str, Any]:
+    """统一校验普通读取和缓存读取的配置结构。"""
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    value = yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+    value = yaml.load(text, Loader=loader)
     if not isinstance(value, dict):
         raise TypeError(f"YAML 顶层必须是对象: {path}")
     return value
 
 
-@lru_cache(maxsize=128)
-def _yaml_version(path: Path, identity: FileIdentity) -> dict[str, Any]:
-    """按文件身份复用配置解析，读取期间变动或错误均不进入缓存。"""
-    value = read_yaml(path)
-    if file_identity(path) != identity:
-        raise ValueError(f"配置在读取期间发生变化: {path}")
-    return value
+_yaml_version = lru_cache(maxsize=128)(_parse_yaml)
 
 
 def read_yaml_cached(path: Path) -> dict[str, Any]:
-    """对轻量配置逐次核对文件身份，返回独立副本供调用者使用。"""
-    return deepcopy(_yaml_version(path, file_identity(path)))
+    """轻量配置按原文复用解析结果，避免同一时钟刻度内等长改写命中旧值。"""
+    identity = file_identity(path)
+    text = path.read_text(encoding="utf-8")
+    if file_identity(path) != identity:
+        raise ValueError(f"配置在读取期间发生变化: {path}")
+    return deepcopy(_yaml_version(path, text))
 
 
 def sha256_file(path: Path) -> str:

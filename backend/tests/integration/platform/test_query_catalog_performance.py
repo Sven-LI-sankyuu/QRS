@@ -36,6 +36,22 @@ def test_configuration_cache_preserves_identity_and_caller_isolation(tmp_path):
             read_yaml_cached(path)
 
 
+def test_configuration_cache_rechecks_content_on_same_tick(tmp_path, monkeypatch):
+    """模拟文件系统在一个时钟刻度内连续收到同长度改写。"""
+    from qrs import io
+
+    path = tmp_path / "same-tick.yaml"
+    path.write_text("feeds: {value: one}\n")
+    identity = io.file_identity(path)
+    monkeypatch.setattr(io, "file_identity", lambda _: identity)
+    assert io.read_yaml_cached(path)["feeds"]["value"] == "one"
+    path.write_text("feeds: {value: two}\n")
+    assert io.read_yaml_cached(path)["feeds"]["value"] == "two"
+    path.write_text("- invalid-top-level\n")
+    with pytest.raises(TypeError, match="YAML 顶层"):
+        io.read_yaml_cached(path)
+
+
 def test_strategy_catalog_cache_rechecks_changed_files(tmp_path):
     """源码摘要错误及时拒绝，参数描述副本不会反向改写目录。"""
     from pathlib import Path
