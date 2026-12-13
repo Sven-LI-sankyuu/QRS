@@ -97,6 +97,9 @@
 }
 
 @layer components {
+  .cockpit-matrix {
+    overflow-anchor: none;
+  }
   .cockpit-matrix > .grid {
     min-width: 0;
   }

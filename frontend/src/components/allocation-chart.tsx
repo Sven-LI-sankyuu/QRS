@@ -17,6 +17,7 @@ import { ChartChoice } from '@/components/chart-choice'
 import { ChartContextMenu } from '@/components/chart-context-menu'
 import {
   formatChartTime,
+  formatChartAxisTime,
   chartTapGuard,
   UNIFIED_CHART_INTERACTION,
   SYNC_LEFT_PRICE_SCALE_WIDTH,
@@ -295,6 +296,7 @@ export function AllocationChart({
         layout: {
           background: { type: ColorType.Solid, color: 'transparent' },
           textColor: dark ? '#a1a1aa' : '#52525b',
+          fontSize: 11,
           attributionLogo: false,
           panes: {
             separatorColor: dark ? '#3f3f46' : '#e4e4e7',
@@ -328,6 +330,7 @@ export function AllocationChart({
         scaleMargins: { top: 0.12, bottom: 0.06 },
       },
       timeScale: { timeVisible: resolution !== 'day', secondsVisible: resolution === 'second' },
+      localization: { locale: 'zh-CN', timeFormatter: formatChartAxisTime },
     })
     const bandColors = prepared.symbols.map((_, index) => ({
       line: colors[index % colors.length],

@@ -18,6 +18,7 @@ import { readMarketPalette } from '@/lib/market-colors'
 import {
   chartTapGuard,
   formatChartTime,
+  formatChartAxisTime,
   UNIFIED_CHART_INTERACTION,
   useChartSync,
   type ChartTimeRange,
@@ -145,17 +146,7 @@ export function CandleChart({
       },
       localization: {
         locale: 'zh-CN',
-        timeFormatter: (value: Time) =>
-          typeof value === 'number'
-            ? new Intl.DateTimeFormat('zh-CN', {
-                timeZone: timezone,
-                month: '2-digit',
-                day: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
-                hour12: false,
-              }).format(new Date(Number(value) * 1000))
-            : (formatChartTime(value) ?? ''),
+        timeFormatter: (value: Time) => formatChartAxisTime(value, timezone),
       },
     })
     series.applyOptions({

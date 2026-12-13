@@ -2522,7 +2522,7 @@
     },
     {
       "path": "frontend/src/components/allocation-chart.tsx",
-      "sha256": "d55cd267b6f876df6b1853cae275953b5d9f9ee45273c87bba507c914bb0e664"
+      "sha256": "ccf52d10824d225be803f46cc55b1e54ae9a067e7e4d483ccffa13cc5b282c35"
     },
     {
       "path": "frontend/src/components/artifact-recovery.tsx",
@@ -2542,7 +2542,7 @@
     },
     {
       "path": "frontend/src/components/candle-chart.tsx",
-      "sha256": "0f535e92426772440957e1b8c03b9b5d34acd5f4913bc9ce2c566da3456cc739"
+      "sha256": "10c4d9e54c4cb323afa3cc9d842266c4d12fbcb32e8c5944a6b9af670a1bc6bb"
     },
     {
       "path": "frontend/src/components/chart-choice.tsx",
@@ -2734,7 +2734,7 @@
     },
     {
       "path": "frontend/src/components/strategy-performance.tsx",
-      "sha256": "eae1369488680932647907b0b1cfb0d8c534984d2ecb7962e7b4d5b516215cce"
+      "sha256": "fd26d70fd07a616310d8e6bea6bb5e05a2560510d34873e5f697645c37236ad3"
     },
     {
       "path": "frontend/src/components/themes/active-theme.tsx",
@@ -2778,7 +2778,7 @@
     },
     {
       "path": "frontend/src/components/trading-chart.tsx",
-      "sha256": "6765827b8e8f5c93f6cead2b7650810c67d09dea2c0b74d6ab9b61dab6e3aea1"
+      "sha256": "236bc32310e4f301955d6e01babf667e45c862f86da5968138c12281bd773b79"
     },
     {
       "path": "frontend/src/components/trading-report.tsx",
@@ -2938,7 +2938,7 @@
     },
     {
       "path": "frontend/src/lib/chart-sync.ts",
-      "sha256": "837c72311bd30a698b36574bffed53cb36e0e6e386e9ffd5eec93796e11f751b"
+      "sha256": "4f7313502dbe806c2e4372d6a8fd8740b51934291e424ae7bc7b4363e7b26377"
     },
     {
       "path": "frontend/src/lib/chart-view.ts",
@@ -3090,7 +3090,7 @@
     },
     {
       "path": "frontend/src/styles.css",
-      "sha256": "8274c77ed9c63bb7e77560f58a2fa34898d8046efeeb3f93a4f4b6d8ffe03e0b"
+      "sha256": "0994eb9e9c57cc7944789bfab39f47246438ba6192571c037d032800af822b75"
     },
     {
       "path": "frontend/src/vite-env.d.ts",

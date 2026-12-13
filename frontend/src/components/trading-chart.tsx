@@ -25,6 +25,7 @@ import { formatNumber } from '@/lib/format'
 import { readMarketPalette } from '@/lib/market-colors'
 import {
   formatChartTime,
+  formatChartAxisTime,
   chartTapGuard,
   UNIFIED_CHART_INTERACTION,
   useChartSync,
@@ -214,6 +215,7 @@ export function TradingChart({
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: dark ? '#a1a1aa' : '#52525b',
+        fontSize: 11,
         attributionLogo: false,
       },
       grid: {
@@ -255,28 +257,13 @@ export function TradingChart({
                   : (formatChartTime(value) ?? '')
             : undefined,
       },
-      crosshair: {
-        vertLine: { labelBackgroundColor: dark ? '#fafafa' : '#18181b' },
-        horzLine: { labelBackgroundColor: dark ? '#fafafa' : '#18181b' },
-      },
       ...UNIFIED_CHART_INTERACTION,
       localization: {
         priceFormatter: percentage ? (value: number) => `${value.toFixed(2)}%` : undefined,
+        locale: 'zh-CN',
         timeFormatter: tradeSequence
           ? (value: Time) => `第 ${String(value)} 笔交易`
-          : timezone && effectiveResolution !== 'day'
-            ? (value: Time) =>
-                typeof value === 'number'
-                  ? new Intl.DateTimeFormat('zh-CN', {
-                      timeZone: timezone,
-                      month: '2-digit',
-                      day: '2-digit',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: false,
-                    }).format(new Date(Number(value) * 1000))
-                  : (formatChartTime(value) ?? '')
-            : undefined,
+          : (value: Time) => formatChartAxisTime(value, timezone),
       },
     })
   }, [
@@ -360,10 +347,7 @@ export function TradingChart({
       chunks.forEach((data, chunkIndex) => {
         if (!data.length) return
         const commonOptions = {
-          title:
-            !showVisibleEndLabel && chunkIndex === lastPricedChunk && item.lastValueVisible !== false
-              ? item.name
-              : '',
+          title: '',
           lastValueVisible:
             !showVisibleEndLabel && chunkIndex === lastPricedChunk && (item.lastValueVisible ?? true),
           priceLineVisible:
@@ -483,7 +467,7 @@ export function TradingChart({
             }
             const options = {
               price: last.value!,
-              title: `${item.name} ${last.date.slice(0, 10)}`,
+              title: '',
               color,
               axisLabelVisible: true,
               lineVisible: false,

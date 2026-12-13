@@ -484,7 +484,8 @@ export function StrategyPerformance({
     const measure = () => {
       const matrix = host.querySelector<HTMLElement>('[data-testid="cockpit-matrix"]')
       if (!matrix) return
-      const top = matrix.getBoundingClientRect().top + globalThis.scrollY
+      const navigation = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+      const top = Math.max(matrix.getBoundingClientRect().top, navigation)
       const height = Math.max(360, Math.floor(globalThis.innerHeight - top - 16))
       const next = `${height}px`
       if (host.style.getPropertyValue('--cockpit-height') !== next)
@@ -493,10 +494,21 @@ export function StrategyPerformance({
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(host.parentElement ?? host)
-    globalThis.addEventListener('resize', measure)
+    let frame = 0
+    const schedule = () => {
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          measure()
+        })
+    }
+    globalThis.addEventListener('resize', schedule)
+    globalThis.addEventListener('scroll', schedule, { passive: true })
     return () => {
       observer.disconnect()
-      globalThis.removeEventListener('resize', measure)
+      cancelAnimationFrame(frame)
+      globalThis.removeEventListener('resize', schedule)
+      globalThis.removeEventListener('scroll', schedule)
     }
   }, [singleAsset, hasAllocation])
   const activityQuery = useQuery({

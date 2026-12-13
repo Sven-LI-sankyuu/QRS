@@ -92,6 +92,20 @@ export function formatChartTime(time: Time | undefined): string | null {
   return `${time.year}-${String(time.month).padStart(2, '0')}-${String(time.day).padStart(2, '0')}`
 }
 
+/** 所有金融图表共用十字线日期格式；日内时刻使用已声明时区，未声明时按 UTC。 */
+export function formatChartAxisTime(time: Time, timezone = 'UTC'): string {
+  if (typeof time !== 'number') return formatChartTime(time) ?? ''
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(time * 1000))
+}
+
 /** 按时间边界比较区间，阻止各图之间的重复回传。 */
 function sameRange(a: ChartTimeRange | null, b: ChartTimeRange | null): boolean {
   if (a === b) return true
