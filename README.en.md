@@ -33,7 +33,7 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 ## Demo Video & Interface Preview
 
 <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">
-  <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20-second product teaser: factor evaluation, frozen K-line trade review, and intraday drawdown comparison (Public Demo)" width="100%" />
+  <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: factor evaluation, frozen K-line trade review, and intraday drawdown comparison (Public Demo)" width="100%" />
 </a>
 
 > Watch the full 88-second product launch film with audio: [English (MP4)](https://qrs.sven-li.com/media/qrs-launch-en.mp4) · [中文版 (MP4)](https://qrs.sven-li.com/media/qrs-launch-zh.mp4).
