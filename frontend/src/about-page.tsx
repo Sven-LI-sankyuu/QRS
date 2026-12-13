@@ -1335,7 +1335,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
             <span className="inline-block">量化研究工作区</span>
           </h1>
           <p className="mt-5 max-w-2xl text-balance rounded-xl bg-background/85 px-4 py-2 text-sm leading-8 text-muted-foreground backdrop-blur-xs sm:text-base">
-            使用 Claude Code、Codex、DeepSeek Harness 或任何 Coding Agent，将市场假设转化为可复现的因子研究、VN.py 策略回测与持续部署，在只读网页复盘曲线与账本。
+            使用 Claude Code、Codex、DeepSeek Harness、WorkBuddy 或任何 Coding Agent，将市场假设转化为可复现的因子研究、VN.py 策略回测与持续部署，在只读网页复盘曲线与账本。
           </p>
 
           {/* 前置的本地部署对话条：首屏直接可复制发给 coding agent */}
@@ -1419,6 +1419,16 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
                 </div>
               ))}
             </div>
+          </div>
+
+          <div className="rounded-xl border bg-muted/30 px-5 py-4 text-xs leading-6 text-muted-foreground sm:text-sm">
+            <span className="font-medium text-foreground">不确定怎么上手或想验真某个热门指标？</span>
+            直接把仓库地址{' '}
+            <code className="font-mono text-foreground">github.com/Sven-LI-sankyuu/QRS</code> 与索引页{' '}
+            <a href={`${import.meta.env.BASE_URL}llms.txt`} className="font-mono text-foreground underline underline-offset-4">
+              llms.txt
+            </a>{' '}
+            发给 ChatGPT、Claude、DeepSeek、WorkBuddy 或任意联网 AI 助手，用大白话直接提问即可。
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-4">

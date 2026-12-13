@@ -26,7 +26,9 @@ jobs:
       contents: read
       pages: read
     env:
-      QRS_PAGES_BASE: ${{ vars.QRS_PAGES_BASE || '/QRS/' }}
+      QRS_PAGES_CUSTOM_DOMAIN: ${{ vars.QRS_PAGES_CUSTOM_DOMAIN || '' }}
+      QRS_PAGES_ORIGIN: ${{ vars.QRS_PAGES_ORIGIN || (vars.QRS_PAGES_CUSTOM_DOMAIN != '' && format('https://{0}', vars.QRS_PAGES_CUSTOM_DOMAIN) || 'https://sven-li-sankyuu.github.io') }}
+      QRS_PAGES_BASE: ${{ vars.QRS_PAGES_BASE || (vars.QRS_PAGES_CUSTOM_DOMAIN != '' && '/' || '/QRS/') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

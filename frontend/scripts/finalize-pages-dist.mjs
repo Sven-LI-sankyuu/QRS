@@ -10,8 +10,15 @@ const manual = new URL('docs/manual/', repoRoot)
 const chapters = JSON.parse(await readFile(new URL('manifest.json', manual), 'utf8'))
 const template = await readFile(new URL('pages.html', output), 'utf8')
 
-const SITE_ORIGIN = (process.env.QRS_PAGES_ORIGIN || 'https://sven-li-sankyuu.github.io').replace(/\/+$/, '')
-const SITE_BASE = pagesBase(process.env.QRS_PAGES_BASE)
+const CUSTOM_DOMAIN = (process.env.QRS_PAGES_CUSTOM_DOMAIN || '').trim()
+if (CUSTOM_DOMAIN && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(CUSTOM_DOMAIN)) {
+  throw new Error(`QRS_PAGES_CUSTOM_DOMAIN 格式无效：${CUSTOM_DOMAIN}`)
+}
+const SITE_ORIGIN = (
+  process.env.QRS_PAGES_ORIGIN ||
+  (CUSTOM_DOMAIN ? `https://${CUSTOM_DOMAIN}` : 'https://sven-li-sankyuu.github.io')
+).replace(/\/+$/, '')
+const SITE_BASE = pagesBase(process.env.QRS_PAGES_BASE || (CUSTOM_DOMAIN ? '/' : '/QRS/'))
 const SITE_URL = `${SITE_ORIGIN}${SITE_BASE}`
 const OG_IMAGE_URL = `${SITE_URL}og-preview.png`
 const REPO_URL = 'https://github.com/Sven-LI-sankyuu/QRS'
@@ -19,7 +26,7 @@ const BUILD_DATE = new Date().toISOString().slice(0, 10)
 
 const HOME_TITLE = 'QRS · 为 Coding Agent 而构建的量化研究工作区'
 const HOME_DESCRIPTION =
-  'QRS（Quant Research System）是为 Coding Agent 而构建的开源量化研究与交易工作区，支持 Claude Code、Codex、DeepSeek Harness 等完成因子研究、VN.py 策略回测与持续模拟实盘观察。'
+  'QRS（Quant Research System）是为 Coding Agent 而构建的开源量化研究与交易工作区，支持 Claude Code、Codex、DeepSeek Harness、WorkBuddy 等完成因子研究、VN.py 策略回测与持续模拟实盘观察。'
 
 /** 将文本安全写入 HTML 属性或正文。 */
 function escapeHtml(text) {
@@ -122,7 +129,7 @@ await writeEntry({
     description: HOME_DESCRIPTION,
     image: OG_IMAGE_URL,
   },
-  noscriptHtml: `<main style="max-width:760px;margin:2rem auto;padding:0 1rem;font-family:sans-serif;line-height:1.7"><h1>${escapeHtml(HOME_TITLE)}</h1><p>${escapeHtml(HOME_DESCRIPTION)}</p><p>The Quant Research Workspace for Coding Agents (Claude Code, Codex, DeepSeek Harness, Cursor, Windsurf, OpenCode, Antigravity). Core objects: Strategy, Factor, Experiment, Deployment. Primary trading framework: VN.py (VeighNa).</p><h2>在线手册</h2><ul>${chapterListHtml}</ul><p><a href="${REPO_URL}">GitHub 仓库</a> · <a href="${REPO_URL}/blob/main/README.en.md">English README</a> · <a href="${SITE_BASE}llms.txt">llms.txt</a></p></main>`,
+  noscriptHtml: `<main style="max-width:760px;margin:2rem auto;padding:0 1rem;font-family:sans-serif;line-height:1.7"><h1>${escapeHtml(HOME_TITLE)}</h1><p>${escapeHtml(HOME_DESCRIPTION)}</p><p>The Quant Research Workspace for Coding Agents (Claude Code, Codex, DeepSeek Harness, WorkBuddy, Cursor, Windsurf, OpenCode, Antigravity). Core objects: Strategy, Factor, Experiment, Deployment. Primary trading framework: VN.py (VeighNa).</p><h2>在线手册</h2><ul>${chapterListHtml}</ul><p><a href="${REPO_URL}">GitHub 仓库</a> · <a href="${REPO_URL}/blob/main/README.en.md">English README</a> · <a href="${SITE_BASE}llms.txt">llms.txt</a></p></main>`,
 })
 
 await writeEntry({
@@ -194,7 +201,7 @@ const llmsTxt = `# QRS (Quant Research System)
 > 为 Coding Agent 而构建的开源量化研究与交易工作区。
 > The Quant Research Workspace for Coding Agents.
 
-QRS is a deterministic, self-hosted quantitative research and trading workspace built for coding agents (Claude Code, Codex, DeepSeek Harness / dsh, Cursor, Windsurf, OpenCode, Antigravity). It organizes research into four orthogonal domain objects (Strategy, Factor, Experiment, and Deployment), eliminating the ambiguous "alpha" layer. Primary trading framework: VN.py (VeighNa), with canonical multi-engine bundle ingestion (including MT5), leakage-safe PIT data pools, auditable disk artifacts, and read-only web observation.
+QRS is a deterministic, self-hosted quantitative research and trading workspace built for coding agents (Claude Code, Codex, DeepSeek Harness / dsh, WorkBuddy, Cursor, Windsurf, OpenCode, Antigravity). It organizes research into four orthogonal domain objects (Strategy, Factor, Experiment, and Deployment), eliminating the ambiguous "alpha" layer. Primary trading framework: VN.py (VeighNa), with canonical multi-engine bundle ingestion (including MT5), leakage-safe PIT data pools, auditable disk artifacts, and read-only web observation.
 
 ## Key Links
 
@@ -234,6 +241,9 @@ const notFoundHtml = template
   .replace('<!--QRS_NOSCRIPT_FALLBACK-->', '')
 await writeFile(new URL('404.html', output), notFoundHtml)
 await writeFile(new URL('.nojekyll', output), '')
+if (CUSTOM_DOMAIN) {
+  await writeFile(new URL('CNAME', output), `${CUSTOM_DOMAIN}\n`)
+}
 await rm(new URL('pages.html', output))
 console.log(
   `已生成官网、文档目录、${chapters.length} 章手册、SEO 元信息、sitemap.xml、robots.txt、llms.txt、llms-full.txt 与 404 入口：${fileURLToPath(output)}`,

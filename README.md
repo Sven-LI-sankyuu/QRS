@@ -12,15 +12,15 @@
 
 # QRS：为 Coding Agent 而构建的量化研究工作区
 
-[官网](https://sven-li-sankyuu.github.io/QRS/) · [在线手册](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [系统架构](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
+[官网](https://qrs.sven-li.com/) · [在线手册](https://qrs.sven-li.com/docs/tldr) · [系统架构](https://qrs.sven-li.com/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
 
-**QRS**（*Quant Research System*，量化研究系统）是**为 Coding Agent 而构建的开源量化研究与交易工作区**。使用 Claude Code、Codex、DeepSeek Harness（`dsh`）、Cursor、Windsurf、OpenCode 或 Antigravity，将市场假设转化为可复现的因子研究、策略回测与持续运行的交易策略。
+**QRS**（*Quant Research System*，量化研究系统）是**为 Coding Agent 而构建的开源量化研究与交易工作区**。使用 Claude Code、Codex、DeepSeek Harness（`dsh`）、WorkBuddy、Cursor、Windsurf、OpenCode 或 Antigravity，将市场假设转化为可复现的因子研究、策略回测与持续运行的交易策略。
 
 使用 QRS 时，研究员专注市场假设、交易规则和复盘判断，把数据入库、代码编写、回测执行和异常排查交给自己的 Coding Agent。仓库内置完整的工作指引（Skills）、防泄漏数据校验与冻结合同约束；你在对话里提出研究想法，跑完后打开只读网页复盘图表和账本即可。
 
 ## 从一句话开始
 
-在能够读写本机目录并执行终端命令的编程 Agent（例如 Claude Code、Codex、DeepSeek Harness、Cursor、Windsurf、OpenCode 或 Antigravity）中，直接发送下面这段话：
+在能够读写本机目录并执行终端命令的编程 Agent（例如 Claude Code、Codex、DeepSeek Harness、WorkBuddy、Cursor、Windsurf、OpenCode 或 Antigravity）中，直接发送下面这段话：
 
 ```text
 帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地，跑通自带的案例并启动网页，确认我能打开页面查看实验结果。
@@ -28,11 +28,15 @@
 
 自带的离线合成案例可直接走通因子检验、VN.py 策略回测与本地模拟运行；接入外部行情或券商账户时再按研究需要配置。你的策略源码、私有数据和券商凭据全部保存在本机独立工作区，QRS 平台本身纯本地运行。
 
+> **有疑问直接让 AI 帮你读仓库**：不确定某个概念或想确认 QRS 能不能跑你的想法？直接把仓库链接 `https://github.com/Sven-LI-sankyuu/QRS` 与索引页 `https://qrs.sven-li.com/llms.txt` 发给 ChatGPT、Claude、DeepSeek、WorkBuddy 或任意支持联网读仓的 AI 助手，用大白话直接提问即可。
+
 ## 网页界面预览
 
-<img src="docs/assets/preview-backtest.png" alt="QRS 策略回测单页复盘视图（纯合成演示数据）" width="100%" />
+<img src="docs/assets/preview-backtest.png" alt="QRS 单资产 K 线复盘驾驶舱：叠画策略冻结通道上下轨、买卖标记、成交理由与收益回撤双子图（公开示例）" width="100%" />
 
-<img src="docs/assets/preview-factor.png" alt="QRS 因子统计检验视图（纯合成演示数据）" width="100%" />
+<img src="docs/assets/preview-portfolio.png" alt="QRS 多资产 4h 组合复盘：多标的走势对比、盘中与日终回撤对照及交易活动定位（公开示例）" width="100%" />
+
+<img src="docs/assets/preview-factor.png" alt="QRS 两行紧凑因子研究驾驶舱：候选排行、6 格核心指标、分层累计净值与分组均收益（公开示例）" width="100%" />
 
 [手册阅读器预览](docs/assets/preview-docs.png)
 
@@ -50,13 +54,19 @@
 - **从成交回看决策**。在全屏工作台调整三行比例，对照行情、账户回撤与实际持仓。通道突破和双均线记录的指标直接叠在 K 线上，临时参考线单独标注。
 
 - **同源交易主线**：以 **VN.py（VeighNa）** 为主交易框架，使策略在历史回测与持续部署中复用完整交易规则；支持通过标准回测包验账导入 **MT5（MetaTrader 5）** 等外部引擎结果。
-- **内置因子库与可选加速**：内置经典因子及 **Alpha158**（158 项）、**FactorMiner**（110 项）公开目录（Alpha101 可让 Agent 参考 [arXiv:1601.00991](https://arxiv.org/abs/1601.00991) 在工作区按需复现），支持可选 Polars、机器学习（LightGBM / scikit-learn）与 PyTorch CUDA GPU 计算后端。
+- **内置因子库与可选加速**：内置经典因子及 **Alpha158**（158 项）、**FactorMiner**（110 项）公开目录（Alpha101 可让 Agent 参考 [arXiv:1601.00991](https://arxiv.org/abs/1601.00991) 在工作区按需复现；外部 TradingView Pine 指标公式同样可交给 Coding Agent 直接转写为防泄漏的 Python Factor 或策略规则，复用完整统计检验、回测与部署链路），支持可选 Polars、机器学习（LightGBM / scikit-learn）与 PyTorch CUDA GPU 计算后端。
 - **防泄漏统一数据池**：支持公开行情、券商源与自有 CSV / Parquet 文件正式入库，Excel 由 Agent 转换后导入；提供历史时点标的池（Point-in-Time Universe）、历史修订拦截与热温冷分层存储。
 - **只读观察与独立通知**：模拟与实盘部署网页保持严格只读观察，通过三维状态呈现生命周期、下单门禁与运行健康，收益展示自动剔除外部出入金影响；可选启用独立通知服务推送飞书或 Webhook 告警与收盘摘要。
 
 ## 你可以这样提问
 
 向 Agent 提任务可粗可细，完全按你的习惯决定。随口抛出简短想法时，Agent 会按平台默认规矩补齐样本外切分与成本假设；有明确要求时，也可以一次指定时间段、过滤条件和风控参数。
+
+**把网上热门策略或 TradingView 指标拿来验真**
+
+```text
+帮我把 TradingView 上常用的 SuperTrend 和 Squeeze Momentum 指标转写成防泄漏的 Python 因子，在美股样本外测试并计入手续费与滑点，看看真实表现和主要回撤出在哪里。
+```
 
 **简短试测一个策略想法**
 
@@ -117,7 +127,7 @@
 ## 常见问题（FAQ）
 
 - **QRS 和 VN.py 是什么关系？** VN.py 是 QRS 默认复用的主回测与实盘交易框架；QRS 在其上层提供统一防泄漏数据池、实验登记冻结、因子统计、多引擎统一验账（含 MT5 标准回测包导入）、只读复盘界面和持续部署安全门禁。
-- **QRS 支持哪些 Coding Agent 与大模型？** QRS 完全保持模型与客户端中立。任何可读写本地目录并执行命令的 Coding Agent（如 Claude Code、Codex、DeepSeek Harness、Cursor、Windsurf、OpenCode、Antigravity）均可通过内置 `.agents/skills/` 与 `qrs` CLI 直接驱动。
+- **QRS 支持哪些 Coding Agent 与大模型？** QRS 完全保持模型与客户端中立。任何可读写本地目录并执行命令的 Coding Agent（如 Claude Code、Codex、DeepSeek Harness、WorkBuddy、Cursor、Windsurf、OpenCode、Antigravity）均可通过内置 `.agents/skills/` 与 `qrs` CLI 直接驱动。
 - **如何防止回测和因子研究出现未来数据泄漏？** 所有行情、财务、宏观与成分表统一经 `DataFeed` 与 PIT（Point-in-Time，历史时点可知）读取器进入研究，严格记录并校验每条记录的 `available_at`、交易日历与标签成熟时刻，并冻结精确数据版本与代码摘要。
 - **我的策略代码、私有数据和券商凭据安全吗？** 全部策略、因子、自有数据与券商凭据仅保存在本机独立工作区；QRS 纯本地运行，部署网页严格保持只读观察，默认关闭下单权限。
 
@@ -160,6 +170,8 @@ pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
 公开因子输入与数值复用示例：`python examples/factor_research/run.py --workspace /absolute/empty/workspace`，需要已安装 QRS 及研究依赖；全过程使用合成数据并通过正式 CLI 登记、运行和发布。
 
 </details>
+
+双因子到持续模拟示例：`python examples/factor_to_deployment/run.py /absolute/empty/workspace`，使用 CC0 公开美股无公司行动窗口，核对原值发布、同源回测、标准包与重启；`--synthetic` 可改用工程夹具。Binance 数据入口：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`，网络下载应在独立直连进程执行。
 
 ## 进一步了解
 

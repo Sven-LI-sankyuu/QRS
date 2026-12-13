@@ -12,15 +12,15 @@
 
 # QRS: The Quant Research Workspace for Coding Agents
 
-[Website](https://sven-li-sankyuu.github.io/QRS/) · [User Manual (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/tldr) · [Architecture (ZH)](https://sven-li-sankyuu.github.io/QRS/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://sven-li-sankyuu.github.io/QRS/llms.txt)
+[Website](https://qrs.sven-li.com/) · [User Manual (ZH)](https://qrs.sven-li.com/docs/tldr) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
 
-**QRS** (*Quant Research System*) is **the deterministic multi-market quantitative research and trading workspace built for coding agents**. Turn market hypotheses into reproducible factor studies, strategy backtests, and continuous live deployments with Claude Code, Codex, DeepSeek Harness (`dsh`), Cursor, Windsurf, OpenCode, or Antigravity.
+**QRS** (*Quant Research System*) is **the deterministic multi-market quantitative research and trading workspace built for coding agents**. Turn market hypotheses into reproducible factor studies, strategy backtests, and continuous live deployments with Claude Code, Codex, DeepSeek Harness (`dsh`), WorkBuddy, Cursor, Windsurf, OpenCode, or Antigravity.
 
 Dropping the ambiguous "alpha" layer, QRS organizes research into **Strategies**, **Factors**, **Experiments**, and **Deployments**, backed by immutable contracts, auditable disk artifacts, and strict separation between CLI control and read-only web observation.
 
 ## Start with One Message
 
-In a coding agent that can read and write local files and run terminal commands (such as Claude Code, Codex, DeepSeek Harness, Cursor, Windsurf, OpenCode, or Antigravity), send:
+In a coding agent that can read and write local files and run terminal commands (such as Claude Code, Codex, DeepSeek Harness, WorkBuddy, Cursor, Windsurf, OpenCode, or Antigravity), send:
 
 ```text
 Deploy https://github.com/Sven-LI-sankyuu/QRS locally, run the built-in synthetic example end to end, start the web interface, and confirm I can open the results in a browser.
@@ -28,11 +28,15 @@ Deploy https://github.com/Sven-LI-sankyuu/QRS locally, run the built-in syntheti
 
 The built-in synthetic example runs offline with zero API keys or broker credentials, covering factor evaluation, a VN.py portfolio backtest, and a local simulated paper deployment. Your strategies, private data, and broker credentials stay inside your own local workspace; QRS runs completely locally.
 
+> **Ask any AI directly about this repo**: Unsure how a feature works or whether QRS fits your trading idea? Drop `https://github.com/Sven-LI-sankyuu/QRS` and `https://qrs.sven-li.com/llms.txt` into ChatGPT, Claude, DeepSeek, WorkBuddy, or any web-connected AI assistant and ask in plain language.
+
 ## Web Interface Preview
 
-<img src="docs/assets/preview-backtest.png" alt="QRS Backtest Review Cockpit (Synthetic Demo Data)" width="100%" />
+<img src="docs/assets/preview-backtest.png" alt="QRS Single-Asset K-Line Cockpit with Frozen Strategy Bands, Trade Markers, and Account Return/Drawdown (Public Demo)" width="100%" />
 
-<img src="docs/assets/preview-factor.png" alt="QRS Factor Research View (Synthetic Demo Data)" width="100%" />
+<img src="docs/assets/preview-portfolio.png" alt="QRS Multi-Asset 4h Portfolio Review Comparing Asset Divergence, Intraday Drawdown, and Activity Markers (Public Demo)" width="100%" />
+
+<img src="docs/assets/preview-factor.png" alt="QRS Two-Row Factor Research Cockpit with Leaderboard, Quantile NAV, and Rolling Rank IC (Public Demo)" width="100%" />
 
 [Manual Reader Preview](docs/assets/preview-docs.png)
 
@@ -50,7 +54,7 @@ Key implemented capabilities:
 - **Trace a fill to its decision**. Resize the three rows in full screen to compare prices, account drawdown and actual holdings. The chart shows frozen channel and moving average values from recorded decisions. Temporary overlays have separate labels.
 
 - **Shared Trading Core via VN.py**: Uses **VN.py (VeighNa)** as the primary trading framework so historical backtests and continuous deployments share full trading rules. External backtest engines such as **MT5 (MetaTrader 5)** ingest into the same review UI via Canonical Backtest Bundle v1.1 verification.
-- **Factor Catalog & Optional Compute Backends**: Ships classic factors plus public **Alpha158** (158 items) and **FactorMiner** (110 items) catalogs (for **Alpha101**, ask your agent to reproduce formulas locally from [arXiv:1601.00991](https://arxiv.org/abs/1601.00991)). Supports optional Polars, ML (`lightgbm` / `scikit-learn`), and PyTorch CUDA GPU extras.
+- **Factor Catalog & Optional Compute Backends**: Ships classic factors plus public **Alpha158** (158 items) and **FactorMiner** (110 items) catalogs (for **Alpha101**, ask your agent to reproduce formulas locally from [arXiv:1601.00991](https://arxiv.org/abs/1601.00991); external TradingView Pine formulas can likewise be translated by your Coding Agent into leakage-checked Python `Factor` definitions or strategy rules reusing the full evaluation, backtest, and deployment workflow). Supports optional Polars, ML (`lightgbm` / `scikit-learn`), and PyTorch CUDA GPU extras.
 - **Leakage-Safe Data Pool**: Supports public daily feeds, broker feeds, and user-owned CSV / Parquet ingestion (Excel files can be converted and imported by your agent), point-in-time universes, historical revision conflict guards, and hot/warm/cold artifact lifecycle management.
 - **Read-Only Deployment Observation & Notifications**: Paper and live web pages remain strictly read-only with orthogonal lifecycle, order-gate, and health states, plus cash-flow-adjusted return views alongside real account equity for risk checks. Optional workspace-configured notifications deliver Feishu or Webhook alerts and daily close summaries.
 
@@ -58,6 +62,7 @@ Key implemented capabilities:
 
 You decide how brief or detailed to be. Short prompts let the agent apply sensible defaults; detailed prompts lock exact windows, filters, and cost models.
 
+- **Myth-bust a popular indicator or strategy**: `Translate TradingView's SuperTrend and Squeeze Momentum formulas into leakage-checked Python factors, run an out-of-sample test with commissions and slippage, and show where the drawdowns happen.`
 - **Quick strategy test**: `Backtest a dual moving-average strategy on SPY daily data and summarize where the main drawdowns occur.`
 - **Controlled comparison**: `Add a volatility filter to the previous strategy while keeping the original experiment for comparison. Fit parameters on 2018-2022, hold out 2023 onward, include commissions and slippage, and compare drawdown and turnover.`
 - **Factor evaluation**: `Test whether 20-day return combined with up-day volume expansion predicts forward returns on US equities.`
@@ -82,7 +87,7 @@ Strategies, factors, experiment plans, and broker configurations live in an isol
 ## FAQ
 
 - **How does QRS relate to VN.py?** VN.py is the default backtest and live execution framework reused by QRS. QRS adds a leakage-safe `DataFeed` pool, immutable experiment registration, factor statistics, canonical multi-engine bundle ingestion (including MT5), read-only review dashboards, and guarded deployment controls.
-- **Which coding agents and models work with QRS?** QRS is completely model- and client-agnostic. Any local coding agent that can edit files and run shell commands (Claude Code, Codex, DeepSeek Harness, Cursor, Windsurf, OpenCode, Antigravity) works directly via `.agents/skills/` and the `qrs` CLI.
+- **Which coding agents and models work with QRS?** QRS is completely model- and client-agnostic. Any local coding agent that can edit files and run shell commands (Claude Code, Codex, DeepSeek Harness, WorkBuddy, Cursor, Windsurf, OpenCode, Antigravity) works directly via `.agents/skills/` and the `qrs` CLI.
 - **How does QRS prevent look-ahead bias?** Market, fundamental, macro, and constituent datasets flow through versioned `DataFeed` snapshots and a point-in-time (`PITDataPanel`) reader that enforces per-row `available_at`, exchange calendars, and label maturity timestamps.
 - **Where do my strategies, private data, and broker keys stay?** Everything stays locally inside your isolated workspace directory. QRS runs fully self-hosted, and the web dashboard stays strictly read-only with order submission disabled by default.
 
