@@ -20,7 +20,11 @@ from qrs.experiment.definition.service import register_experiment
 from qrs.experiment.research.factor_parameters import FactorEvaluationParameters
 from qrs.experiment.runs.service import execute_experiment
 from qrs.factor.definition.registry import get_factor
-from qrs.factor.evaluation.statistics import FactorEvaluationConfig
+from qrs.factor.definition.specifications import ResearchEvaluationConfig
+from qrs.factor.evaluation.statistics import (
+    FactorEvaluationConfig,
+    screening_parameters,
+)
 from qrs.factor.library.classic.fundamentals import CLASSIC_FACTORS
 from qrs.io import read_json, read_yaml, write_yaml
 
@@ -46,6 +50,7 @@ def _parameters(
     libraries=None,
     backend="numpy_f64",
     chunk_rows=256,
+    neutralize_volatility=False,
 ):
     """冻结请求与处理默认值；显式配置内的全部参数均由严格模型校验。"""
     if demo == (config is not None):
@@ -109,7 +114,7 @@ def _parameters(
             }
             for key in selected
         ]
-        payload.setdefault("evaluation", {})["undefined_policy"] = "report"
+        payload.setdefault("evaluation", {})
         if libraries == ["factorminer"]:
             payload["evaluation"].update(interval_unit="bar", periods_per_year=252 * 39)
     elif backend != "numpy_f64" or chunk_rows != 256:
@@ -141,10 +146,66 @@ def _parameters(
             ("neutralize_industry", neutralize_industry),
             ("neutralize_size", neutralize_size),
             ("neutralize_beta", neutralize_beta),
+            ("neutralize_volatility", neutralize_volatility),
         ]:
             if enabled:
                 processing[name] = True
-    payload.setdefault("evaluation", FactorEvaluationConfig().model_dump(mode="json"))
+    raw = payload.get("evaluation", {})
+    if raw.get("schema_version") == "3.0":
+        spec = ResearchEvaluationConfig.model_validate(raw)
+        screening_parameters(spec)
+    else:
+        if "schema_version" in raw:
+            raise typer.BadParameter("快捷筛选要求具名 3.0 评价，旧实验按原合同复现")
+        options = FactorEvaluationConfig.model_validate(
+            {"undefined_policy": "report", **raw}
+        )
+        keys = [i["factor_key"] for i in payload["factors"]]
+        panel = PITDataPanel(
+            settings, PITPanelRequest.model_validate(payload["pit_panel"])
+        )
+        basis = "none" if panel.contract.price_adjustment == "none" else "total_return"
+        labels = [
+            dict(
+                price_adjustment=basis,
+                label_key=f"forward_{h}",
+                horizon=h,
+                entry_lag=options.entry_lag,
+                entry_price=options.entry_price,
+                exit_price=options.entry_price.removeprefix("next_"),
+            )
+            for h in options.horizons
+        ]
+        analyses = [
+            dict(
+                kind="cross_sectional",
+                output_keys=keys,
+                label_keys=[item["label_key"] for item in labels],
+                min_assets=options.min_assets,
+                quantiles=options.quantiles,
+                min_valid_periods=options.min_valid_periods
+                if options.undefined_policy == "reject"
+                else 0,
+            )
+        ]
+        if len(keys) > 1:
+            analyses.append(
+                dict(
+                    kind="feature_relations",
+                    output_keys=keys,
+                    min_assets=options.min_assets,
+                )
+            )
+        spec = ResearchEvaluationConfig.model_validate(
+            dict(
+                labels=labels,
+                analyses=analyses,
+                interval_unit=options.interval_unit,
+                periods_per_year=options.periods_per_year,
+                screening_cost_bps_grid=options.cost_bps_grid,
+            )
+        )
+    payload["evaluation"] = spec.model_dump(mode="json")
     if baselines is not None:
         if baselines and "ablation_baseline_keys" in payload:
             raise typer.BadParameter(
@@ -239,6 +300,7 @@ def register_commands(factor_app: typer.Typer) -> None:
         neutralize_industry: bool = False,
         neutralize_size: bool = False,
         neutralize_beta: bool = False,
+        neutralize_volatility: bool = False,
         json_output: Annotated[bool, typer.Option("--json")] = False,
     ):
         """冻结并批量评价经典因子或配置中的表达式实例。"""
@@ -256,6 +318,7 @@ def register_commands(factor_app: typer.Typer) -> None:
             library,
             backend,
             chunk_rows,
+            neutralize_volatility,
         )
         _execute(parameters, settings, json_output)
 
@@ -272,6 +335,7 @@ def register_commands(factor_app: typer.Typer) -> None:
         neutralize_industry: bool = False,
         neutralize_size: bool = False,
         neutralize_beta: bool = False,
+        neutralize_volatility: bool = False,
         json_output: Annotated[bool, typer.Option("--json")] = False,
     ):
         """在冻结基线之上核验候选的正交预测力与组合增益。"""
@@ -289,5 +353,6 @@ def register_commands(factor_app: typer.Typer) -> None:
             library,
             backend,
             chunk_rows,
+            neutralize_volatility,
         )
         _execute(parameters, settings, json_output)

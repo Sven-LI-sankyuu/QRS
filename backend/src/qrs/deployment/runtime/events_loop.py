@@ -89,11 +89,14 @@ def runtime_identity(manifest):
             "strategy_parameters",
             "native_model_sha256",
             "deployment_hook",
+            "fixed_replay_run_id",
             "environment",
         },
     )
     contract["code"] = {
-        k: v for k, v in files.items() if k.startswith(("backend/", "native_model/"))
+        k: v
+        for k, v in files.items()
+        if k.startswith(("backend/", "native_model/")) or k == "replay-inputs.json"
     }
     return hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
 
@@ -117,9 +120,24 @@ def run_events(
         raise ValueError("停机修复只允许原 VN.py 发布的停机核对")
     if not manifest.symbols or len(set(manifest.symbols)) != len(manifest.symbols):
         raise ValueError("运行策略需要唯一的完整标的清单")
-    if manifest.native_model_sha256:
-        import os
+    proof = None
+    cursor = 0
+    if manifest.fixed_replay_run_id:
+        from qrs.io import read_json
 
+        comparison = read_json(
+            Path(os.environ["QRS_RELEASE_ROOT"]) / "source-experiment-comparison.json"
+        )
+        if comparison["fixed_replay_run_id"] != manifest.fixed_replay_run_id:
+            raise ValueError("固定回放运行与冻结发布不一致")
+        from qrs.deployment.releases.replay import check_input, check_journal
+
+        proof = read_json(Path(os.environ["QRS_RELEASE_ROOT"]) / "replay-inputs.json")[
+            "inputs"
+        ]
+        if not proof or events is None:
+            raise ValueError("固定回放需要完整的冻结依据和显式事件流")
+    if manifest.native_model_sha256:
         from qrs.io import read_json, sha256_file
         from qrs.strategy.definition.mt5 import Mt5Registration
 
@@ -181,7 +199,7 @@ def run_events(
 
     def recover(journal, switching):
         """在发送锁内核对事件、账户和新策略能否接续原检查点。"""
-        nonlocal store, runtime, inputs, recovering_owner
+        nonlocal store, runtime, inputs, recovering_owner, cursor
         path = registry.directory(manifest.deployment_id) / "journals" / journal
         others = {p.parent.name for p in path.parent.glob("*/events.sqlite3")}
         if others and journal not in others:
@@ -189,6 +207,12 @@ def run_events(
         if switching and not (path / "events.sqlite3").is_file():
             raise ValueError("原发布的持续日志缺失")
         store = open_journal(journal)
+        if proof is not None and not repair_shutdown:
+            cursor = check_journal(
+                proof,
+                store.iter_kind_events({"deployment_input", "deployment_complete"}),
+                complete=False,
+            )
         pending = {
             e.event_id.removeprefix("input:")
             for e in store.iter_kind_events({"deployment_input"})
@@ -329,6 +353,8 @@ def run_events(
                 if store.event("complete:" + key):
                     continue
                 raise ValueError("部署事件中断，需核对账户与日志后恢复")
+            if proof is not None:
+                check_input(proof, cursor, payload)
             store.append("deployment_input", payload, "input:" + key)
             for quote in event.quotes:
                 if not isinstance(session.broker, PaperSimBroker):
@@ -350,6 +376,7 @@ def run_events(
                 store.append("market_input_state", {"state": inputs.dump_state()})
             session.observe(publish=True)
             store.append("deployment_complete", {"event_id": key}, "complete:" + key)
+            cursor += 1
     except BaseException as error:
         failed = True
         if session.armed or runtime is not None or recovering_owner:

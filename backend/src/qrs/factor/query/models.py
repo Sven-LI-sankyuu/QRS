@@ -121,6 +121,7 @@ class FactorQuantileRow(QueryModel):
     method: str | None = None
     quantile: int
     mean_return: float
+    turnover: float | None = None
     asset_count: int
 
 
@@ -180,6 +181,10 @@ class FactorEventSummary(QueryModel):
     """表示独立于明细分页计算的完整事件样本汇总。"""
 
     event_count: int
+    benchmark_path: list[FactorEventPathPoint] = Field(default_factory=list)
+    mean_forward_return: float | None = None
+    median_forward_return: float | None = None
+    positive_return_fraction: float | None = None
     trigger_grid_count: int
     observable_count: int
     overlap_policy: str

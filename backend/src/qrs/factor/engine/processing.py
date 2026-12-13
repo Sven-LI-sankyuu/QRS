@@ -78,6 +78,9 @@ class FactorProcessingConfig(BaseModel):
     neutralize_industry: bool = Field(default=False, description="按当日可知行业残差化")
     neutralize_size: bool = Field(default=False, description="按当日对数市值残差化")
     neutralize_beta: bool = Field(default=False, description="按过去窗口市场Beta残差化")
+    neutralize_volatility: bool = Field(
+        default=False, description="按截至决策时完整20期收益的历史波动率残差化"
+    )
     min_neutralization_obs: int = Field(
         default=8, ge=2, description="残差化最少完整样本数"
     )
@@ -131,6 +134,7 @@ def process_factor_values(
             ("industry", config.neutralize_industry),
             ("log_market_cap", config.neutralize_size),
             ("beta", config.neutralize_beta),
+            ("historical_volatility_20", config.neutralize_volatility),
         )
         if enabled
     ]

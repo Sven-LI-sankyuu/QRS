@@ -42,6 +42,18 @@ class DonchianEngineStrategy(AuditedTargetStrategy):
         self.bar_count += 1
         if weights is not None:
             if len(self.vt_symbols) == 1:
+                self.decision_context["indicators"] = [
+                    dict(
+                        key=key,
+                        name=label,
+                        metric=label,
+                        parameters=dict(window=period),
+                    )
+                    for key, label, period in (
+                        ("entry", "入场通道", self.decision.parameters.entry_window),
+                        ("exit", "退出通道", self.decision.parameters.exit_window),
+                    )
+                ]
                 self.decision_context["context_metrics"] = (
                     self.decision.last_context_metrics[self.vt_symbols[0]]
                 )

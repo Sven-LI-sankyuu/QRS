@@ -16,7 +16,7 @@ class AccountRiskLimits(BaseModel):
     max_gross_exposure_fraction: float = Field(default=1, gt=0)
     max_order_notional: float = Field(gt=0)
     quote_currency_order_caps: dict[
-        Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")], PositiveFloat
+        Annotated[str, StringConstraints(pattern=r"^(?:[A-Z]{3}|USDT)$")], PositiveFloat
     ] = Field(
         default_factory=dict, description="按已核验合约计价币种另设的单笔绝对上限。"
     )
@@ -62,7 +62,7 @@ def check_broker_order(
     from qrs.brokers.contracts import validate_order
 
     spec = broker.symbol_spec(request.symbol)
-    validate_order(request, spec)
+    validate_order(request, spec, at=now)
     if request.order_type not in broker.capabilities().order_types:
         raise ValueError("unsupported_order_type")
     quotes = {}

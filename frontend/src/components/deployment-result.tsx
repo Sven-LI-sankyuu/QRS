@@ -111,7 +111,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
       asOf: view.generated_at,
       data: await api.deploymentAllocations(id, revision, signal),
     }),
-    runtimeConfig().access_mode !== 'workspace',
+    !runtimeConfig().allow_review,
   )
   const verifiedReturn = result?.chart.return_percentage ?? false
   const allocationView = allocations.data
@@ -396,10 +396,10 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
         ].join(' · ')}
         key={id}
         activity={
-          runtimeConfig().access_mode === 'workspace' && !query.isPlaceholderData ? activity : undefined
+          runtimeConfig().allow_review && !query.isPlaceholderData ? activity : undefined
         }
         marketReview={
-          runtimeConfig().access_mode === 'workspace' && !query.isPlaceholderData ? marketReview : undefined
+          runtimeConfig().allow_review && !query.isPlaceholderData ? marketReview : undefined
         }
         rangeContext="deployment"
         rangeMode="live_anchored"
@@ -603,6 +603,7 @@ function DiagnosticBody({ view, title }: { view: BrokerView; title: DiagnosticTi
           revision={query.data.revision}
           historyVersion={query.data.version}
           account={query.data.data}
+          currency={view.account?.currency}
           selectedSection={title}
         />
       )}

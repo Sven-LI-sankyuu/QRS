@@ -94,6 +94,11 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
                 )
             write_yaml(stage / "deployment.yaml", frozen_manifest(manifest, settings))
+            from .reference import reference_comparison
+
+            comparison = reference_comparison(
+                settings, manifest, deployment.source_experiment_id, plugins, stage
+            )
             from qrs.workspace_git import freeze_evidence
 
             receipt = dict(
@@ -127,6 +132,9 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
                         "plugin_snapshot": plugins["sha256"] if plugins else None,
                         "created_at": datetime.now(UTC).isoformat(),
                         "source_experiment_id": deployment.source_experiment_id,
+                        "fixed_replay_run_id": manifest.fixed_replay_run_id,
+                        "reference_run_id": manifest.reference_run_id,
+                        "comparison": comparison,
                         "execution_policy": manifest.execution_policy.model_dump(
                             mode="json"
                         ),

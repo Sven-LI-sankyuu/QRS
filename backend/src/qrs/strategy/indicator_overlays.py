@@ -15,9 +15,13 @@ def decision_overlays(records, source_id, interval, adjustment, version, revisio
         item = dict(raw)
         if "context_metrics_json" in item:
             item["context_metrics"] = json.loads(item.pop("context_metrics_json"))
+            item["indicators"] = json.loads(item.pop("indicators_json", "[]"))
         record = DecisionRecord.model_validate(item)
         metrics = record.context_metrics
-        if record.reason_code == "donchian_breakout_target":
+        if record.indicators:
+            names = {i.key: i.metric for i in record.indicators}
+        # 历史冻结决策没有声明，只识别当时已有的两种固定字段。
+        elif record.reason_code == "donchian_breakout_target":
             names = {"entry": "入场通道", "exit": "退出通道"}
         elif record.reason_code == "dual_moving_average_target":
             names = {"fast": "快均线", "slow": "慢均线"}
@@ -37,7 +41,18 @@ def decision_overlays(records, source_id, interval, adjustment, version, revisio
                 continue
             if not isinstance(value, (float, int)) or not math.isfinite(value):
                 raise ValueError("冻结指标不是有限数值")
+            declared = next((i for i in record.indicators if i.key == key), None)
             window = metrics.get(name[0] + "线窗口")
+            parameters = (
+                declared.parameters
+                if declared
+                else ({"window": window} if window else {})
+            )
+            title = declared.name if declared else name
+            label = " ".join(
+                str(v) if k == "window" else f"{k}={v}"
+                for k, v in sorted(parameters.items())
+            )
             point = dict(
                 source_id=source_id,
                 revision=revision or source_id,
@@ -47,9 +62,10 @@ def decision_overlays(records, source_id, interval, adjustment, version, revisio
                 interval=interval,
                 price_adjustment=adjustment,
                 input_version=version,
-                name=name + (f" {window}" if window else ""),
-                unit="price",
-                pane="overlay",
+                name=(title + " " + label).strip(),
+                definition=json.dumps(parameters, sort_keys=True, ensure_ascii=False),
+                unit=declared.unit if declared else "price",
+                pane=declared.pane if declared else "overlay",
                 open_at=record.bar_open_at.isoformat(),
                 close_at=record.bar_close_at.isoformat(),
                 available_at=record.available_at.isoformat(),

@@ -234,7 +234,9 @@ def public_response(request, *, full_workspace: bool):
     path = request.url.path
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         return JSONResponse({"detail": "公开只读入口禁止业务写入"}, status_code=403)
-    if path.endswith(
+    if full_workspace and path.endswith("/logs"):
+        return JSONResponse({"detail": "运行日志仅供本机查询"}, status_code=403)
+    if not full_workspace and path.endswith(
         (
             "/activity",
             "/market-review",
@@ -405,3 +407,99 @@ def public_response(request, *, full_workspace: bool):
         if detail := records.get(parts[2], {}).get("detail"):
             return JSONResponse(detail)
     return JSONResponse({"detail": "此内容未公开"}, status_code=404)
+
+
+_SENSITIVE = re.compile(
+    r"(?:^|_)(?:account(?:_?(?:id|number|no|key|digest|identifier))?|acct(?:_?id)?|"
+    r"connection_profile_id|broker_manifest|login|user(?:name)?|authorization|cookie|"
+    r"api_?key|access_?key|private_?key|password|passwd|secret|token|credentials?|"
+    r"signature|source_code|env_file|directory|path|dsn|webhook)(?:$|_value$)",
+    re.I,
+)
+_EMBEDDED = re.compile(
+    r"(?i)(?:\b(?:DU|U|F|DF|I|DI)\d{5,}\b|(?:account[ _-]?(?:id|key|number)|账号|帐号|"
+    r"账户号|password|secret|token|api[_-]?key|auth(?:orization)?|bearer)"
+    r"\s*[:= ]\s*[^\s,;]+|"
+    r"(?:/home/|/hpc\w*/|/Users/|[A-Z]:[\\/])\S+|https?://[^\s/]+:[^\s/]+@\S+)"
+)
+
+
+def mask_workspace(value):
+    """保留账户曲线和金额，隐藏嵌套凭证、账号、路径及自由文本中的同一标识。"""
+    hidden = set()
+
+    def collect(item):
+        """先收集本响应内的身份，防止摘要、说明或字典键重复暴露。"""
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if (
+                    key != "login_path"
+                    and _SENSITIVE.search(key)
+                    and isinstance(child, (str, int))
+                    and len(str(child)) >= 5
+                ):
+                    hidden.add(str(child))
+                collect(child)
+        elif isinstance(item, list):
+            for child in item:
+                collect(child)
+
+    collect(value)
+    pattern = (
+        re.compile("|".join(map(re.escape, sorted(hidden, key=len, reverse=True))))
+        if hidden
+        else None
+    )
+
+    def clean(item):
+        """按原类型返回展示值，授权范围外的明文只保留空占位。"""
+        if isinstance(item, dict):
+            result = {}
+            for key, child in item.items():
+                if (
+                    key != "login_path"
+                    and _SENSITIVE.search(key)
+                    and not (key == "account" and isinstance(child, (dict, list)))
+                ):
+                    result[key] = "" if isinstance(child, str) else None
+                elif key in {
+                    "metadata",
+                    "source_metadata",
+                    "credentials",
+                    "environment_variables",
+                } and isinstance(child, dict):
+                    result[key] = {}
+                else:
+                    result[clean(key)] = clean(child)
+            return result
+        if isinstance(item, list):
+            return [clean(child) for child in item]
+        if isinstance(item, str):
+            return _EMBEDDED.sub("•••", pattern.sub("•••", item) if pattern else item)
+        return item
+
+    return clean(value)
+
+
+async def workspace_projection(response):
+    """完整只读入口只发送经投影的 JSON，后端异常详情和自定义响应头留在本机。"""
+    import json
+
+    from starlette.concurrency import run_in_threadpool
+
+    if response.status_code >= 400 or not response.headers.get(
+        "content-type", ""
+    ).startswith("application/json"):
+        return JSONResponse(
+            {"detail": "只读查询不可用"},
+            status_code=response.status_code if response.status_code >= 400 else 403,
+        )
+    raw = b"".join([part async for part in response.body_iterator])
+
+    def project():
+        """大组合的解析和重编码在工作线程进行。"""
+        return JSONResponse(
+            mask_workspace(json.loads(raw)), status_code=response.status_code
+        )
+
+    return await run_in_threadpool(project)

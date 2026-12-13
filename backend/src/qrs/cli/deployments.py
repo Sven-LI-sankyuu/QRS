@@ -220,6 +220,10 @@ def register_commands(app: typer.Typer) -> None:
         name: Annotated[str, typer.Option()],
         calendar: str = "XNYS",
         timezone: str = "America/New_York",
+        source_experiment_id: str | None = None,
+        cash_flow_coverage: Literal[
+            "unknown", "verified_no_external_flows"
+        ] = "unknown",
     ) -> None:
         """只读核验券商并登记真实期初，初始暂停且禁止下单。"""
         import hashlib
@@ -256,6 +260,8 @@ def register_commands(app: typer.Typer) -> None:
                 baseline_at=snapshot.observed_at,
                 calendar=calendar,
                 timezone=timezone,
+                source_experiment_id=source_experiment_id,
+                cash_flow_coverage=cash_flow_coverage,
                 metadata={
                     "broker_manifest": (
                         str(path.resolve().relative_to(settings.workspace_root))

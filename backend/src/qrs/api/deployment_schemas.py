@@ -35,6 +35,7 @@ class RuntimeConfig(BaseModel):
     """按当前入口声明访问权限，浏览器不自行推导权限。"""
 
     access_mode: Literal["workspace", "public_readonly"]
+    allow_review: bool
     allow_writes: bool
     login_required: bool
     login_path: str | None

@@ -18,25 +18,11 @@ import {
   experimentContextColumns,
   researchMetricColumns,
 } from '@/lib/experiment-columns'
-import {
-  LoadingState,
-  EmptyState,
-  PageHeader,
-  QueryError,
-  Section,
-  StatusBadge,
-} from '@/components/domain'
+import { LoadingState, EmptyState, PageHeader, QueryError, Section, StatusBadge } from '@/components/domain'
 import { TradingChart } from '@/components/trading-chart'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import {
   formatComparisonTerms,
@@ -120,9 +106,7 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
         {row.original.integrity_error && (
           <p className="text-xs text-destructive">{row.original.integrity_error}</p>
         )}
-        <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-          {row.original.hypothesis}
-        </div>
+        <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">{row.original.hypothesis}</div>
       </div>
     ),
   },
@@ -131,13 +115,17 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
     header: '策略',
     cell: ({ row }) => (
       <div className="min-w-32 max-w-44 whitespace-normal">
-        {row.original.strategy_id ? <Link
-          className="block hover:underline"
-          to="/strategies/$strategyId"
-          params={{ strategyId: row.original.strategy_id }}
-        >
-          {row.original.strategy_name}
-        </Link> : <span>因子研究</span>}
+        {row.original.strategy_id ? (
+          <Link
+            className="block hover:underline"
+            to="/strategies/$strategyId"
+            params={{ strategyId: row.original.strategy_id }}
+          >
+            {row.original.strategy_name}
+          </Link>
+        ) : (
+          <span>因子研究</span>
+        )}
       </div>
     ),
   },
@@ -145,18 +133,14 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
     id: 'functionalKind',
     accessorFn: (row) => row.strategy_functional_kind,
     header: '功能类型',
-    cell: ({ row }) => (
-      <Badge variant="secondary">{humanLabel(row.original.strategy_functional_kind)}</Badge>
-    ),
+    cell: ({ row }) => <Badge variant="secondary">{humanLabel(row.original.strategy_functional_kind)}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     id: 'businessFamily',
     accessorFn: (row) => row.strategy_business_family ?? 'other',
     header: '业务标签',
-    cell: ({ row }) => (
-      <Badge variant="outline">{humanLabel(row.original.strategy_business_family)}</Badge>
-    ),
+    cell: ({ row }) => <Badge variant="outline">{humanLabel(row.original.strategy_business_family)}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
@@ -201,9 +185,7 @@ function categoryColumns(
             sortUndefined: 'last' as const,
             header: ({ column }) => <DataTableColumnHeader column={column} title="历史选择夏普" />,
             cell: ({ getValue }) => (
-              <span className="font-mono tabular-nums">
-                {formatNumber(getValue<number | undefined>())}
-              </span>
+              <span className="font-mono tabular-nums">{formatNumber(getValue<number | undefined>())}</span>
             ),
           },
         ]
@@ -240,10 +222,7 @@ function ComparisonHeader({ items }: { items: ColoredComparisonItem[] }) {
       {items.map(({ item, color }) => (
         <TableHead key={item.experiment_id} className="min-w-56 whitespace-normal align-top">
           <div className="flex items-start gap-2">
-            <span
-              className="mt-1.5 size-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: color }}
-            />
+            <span className="mt-1.5 size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
             <div>
               <Link
                 className="font-medium text-foreground hover:underline"
@@ -366,7 +345,13 @@ function ResearchComparisonTable({ items }: { items: ColoredComparisonItem[] }) 
 }
 
 export function ComparisonView({ comparison }: { comparison: ResultComparison }) {
-  const coloredItems = comparison.items.map((item, index) => ({
+  const [benchmark, setBenchmark] = useState('')
+  const baseline = comparison.items.find((i) => i.experiment_id === benchmark && i.mode === 'backtest')
+  const ordered = baseline ? [baseline, ...comparison.items.filter((i) => i !== baseline)] : comparison.items
+  const differences = [...new Set(ordered.flatMap((i) => Object.keys(i.variant.parameters)))].filter(
+    (key) => new Set(ordered.map((i) => JSON.stringify(i.variant.parameters[key]))).size > 1,
+  )
+  const coloredItems = ordered.map((item, index) => ({
     item,
     color: comparisonColors[index],
   }))
@@ -375,9 +360,7 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
   const curves = backtests.filter(({ item }) => item.curve.length > 0)
   const ComparisonStatusIcon = comparison.comparable ? CheckCircle2 : CircleAlert
   const curveName = (item: ComparisonItem) =>
-    item.curve_basis === 'realized_balance'
-      ? `${item.experiment_name}（已实现余额）`
-      : item.experiment_name
+    item.curve_basis === 'realized_balance' ? `${item.experiment_name}（已实现余额）` : item.experiment_name
   const returnSeries = curves.map(({ item, color }) => ({
     id: item.experiment_id,
     name: curveName(item),
@@ -392,6 +375,57 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
   }))
   return (
     <div className="space-y-8">
+      {backtests.length > 1 && (
+        <div className="space-y-3">
+          <label className="flex items-center gap-3 text-sm">
+            基准列
+            <select
+              className="max-w-64 rounded border bg-background p-1"
+              value={baseline?.experiment_id ?? ''}
+              onChange={(e) => setBenchmark(e.target.value)}
+            >
+              <option value="">按勾选顺序</option>
+              {backtests.map(({ item }) => (
+                <option key={item.experiment_id} value={item.experiment_id}>
+                  {item.strategy_id === 'equal_weight_buy_hold' ? '买入持有 · ' : ''}
+                  {item.experiment_name} · {item.experiment_id}
+                </option>
+              ))}
+            </select>
+          </label>
+          {differences.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th className="sticky left-0 bg-background py-2 pr-3 whitespace-nowrap">参数差异</th>
+                    {ordered.map((i) => (
+                      <th className="min-w-36 max-w-64 px-2 py-2 align-top" key={i.experiment_id}>
+                        {i === baseline ? '基准 · ' : ''}
+                        {i.experiment_name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {differences.map((key) => (
+                    <tr key={key} className="border-t">
+                      <td className="sticky left-0 max-w-40 bg-background py-2 pr-3 break-all">{key}</td>
+                      {ordered.map((i) => (
+                        <td className="max-w-60 px-2 break-all" key={i.experiment_id}>
+                          {JSON.stringify(i.variant.parameters[key]) ?? '—'}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="text-sm text-muted-foreground">所选方案参数相同</div>
+          )}
+        </div>
+      )}
       {comparison.overlap_start && (
         <p className="text-xs text-muted-foreground">
           共同观察区间：{comparison.overlap_start} 至 {comparison.overlap_end}
@@ -633,14 +667,10 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
             query.data.total < 1 ||
             query.data.total > 8 ||
             rows.some(
-              (row) =>
-                row.integrity_status !== 'ok' ||
-                !(row.representative_variant ?? row.browser_variant),
+              (row) => row.integrity_status !== 'ok' || !(row.representative_variant ?? row.browser_variant),
             )
           }
-          onClick={() =>
-            setSelection(Object.fromEntries(rows.map((row) => [row.experiment_id, true])))
-          }
+          onClick={() => setSelection(Object.fromEntries(rows.map((row) => [row.experiment_id, true])))}
         >
           比较本组（最多 8 项）
         </Button>
@@ -686,12 +716,9 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
             searchPlaceholder="按实验、假设或策略搜索…"
             getRowId={(row) => row.experiment_id}
             rowSelection={selection}
-            onRowSelectionChange={(next) =>
-              setSelection(Object.fromEntries(Object.entries(next).slice(-8)))
-            }
+            onRowSelectionChange={(next) => setSelection(Object.fromEntries(Object.entries(next).slice(-8)))}
             canSelectRow={(row) =>
-              row.integrity_status === 'ok' &&
-              Boolean(row.representative_variant ?? row.browser_variant)
+              row.integrity_status === 'ok' && Boolean(row.representative_variant ?? row.browser_variant)
             }
             onRowClick={(row) =>
               navigate({
@@ -704,15 +731,25 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
           <EmptyState>尚无该类别的实验。</EmptyState>
         )}
       </Section>
+      {selected.length >= 2 && (
+        <Button
+          className="fixed bottom-6 left-1/2 z-30 -translate-x-1/2 shadow-md"
+          onClick={() => document.getElementById('selected-comparison')?.scrollIntoView({ block: 'start' })}
+        >
+          查看对比 · {selected.length} 项
+        </Button>
+      )}
       {selected.length > 0 && (
-        <Section title="结果比较">
-          {comparison.data ? (
-            <ComparisonView comparison={comparison.data} />
-          ) : comparison.isPending ? (
-            <LoadingState>正在整理比较结果…</LoadingState>
-          ) : null}
-          <QueryError error={comparison.error as Error | null} />
-        </Section>
+        <div id="selected-comparison" className="scroll-mt-16 pb-20">
+          <Section title="结果比较">
+            {comparison.data ? (
+              <ComparisonView comparison={comparison.data} />
+            ) : comparison.isPending ? (
+              <LoadingState>正在整理比较结果…</LoadingState>
+            ) : null}
+            <QueryError error={comparison.error as Error | null} />
+          </Section>
+        </div>
       )}
       <QueryError error={query.error as Error | null} />
     </>

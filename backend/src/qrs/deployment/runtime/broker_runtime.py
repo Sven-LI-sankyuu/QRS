@@ -329,7 +329,9 @@ class BrokerDeploymentSession(AccountOrderSession):
                     else None,
                     symbol=position.symbol,
                     quantity=float(position.quantity),
-                    average_cost=float(position.average_price),
+                    average_cost=float(position.average_price)
+                    if position.average_price is not None
+                    else None,
                     price=float(price),
                     price_at=price_at.isoformat(),
                     valuation_source=valuation_source,

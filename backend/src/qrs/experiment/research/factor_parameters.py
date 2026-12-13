@@ -328,8 +328,32 @@ class FactorEvaluationParameters(BaseModel):
         if self.outputs.combinations != bool(self.combinations):
             raise ValueError("outputs.combinations 必须与 combinations 配置一致")
         if isinstance(self.evaluation, ResearchEvaluationConfig):
-            if any(isinstance(item, RollingCombinationConfig) for item in expanded):
-                raise ValueError("新评价合同近期仅支持静态组合，滚动组合使用旧合同")
+            for item in expanded:
+                if isinstance(item, RollingCombinationConfig):
+                    matches = [
+                        label
+                        for label in self.evaluation.labels
+                        if label.horizon == item.horizon
+                    ]
+                    if len(matches) != 1:
+                        raise ValueError("滚动配置的持有期必须精确对应唯一具名标签")
+            if self.evaluation.screening_cost_bps_grid is not None:
+                from qrs.factor.evaluation.statistics import screening_parameters
+
+                screening_parameters(self.evaluation)
+                cross = next(
+                    a for a in self.evaluation.analyses if a.kind == "cross_sectional"
+                )
+                if (
+                    self.pit_panel is None
+                    or self.combinations
+                    or cross.output_keys != factor_keys
+                ):
+                    raise ValueError(
+                        "批量筛选要求冻结时点面板与完整候选顺序，组合独立声明"
+                    )
+            elif self.ablation_baseline_keys:
+                raise ValueError("具名消融须声明筛选费率网格")
             has_events = any(
                 isinstance(item, EventPathAnalysis) for item in self.evaluation.analyses
             )

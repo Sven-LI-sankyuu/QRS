@@ -360,6 +360,17 @@ def _write_success_artifacts(
             directory, record, metrics, result, compact, settings=settings
         )
     )
+    _, implementation, _ = get_strategy(record.resolved_config.strategy_id)
+    if (
+        getattr(implementation, "requires_canonical_bundle", False)
+        and record.resolved_config.strategy_parameters.get("exit_date")
+        or record.resolved_config.strategy_id == "binance_spot_rank"
+    ):
+        if compact:
+            raise ValueError("本策略的独立标准包验账要求 full 工件")
+        from qrs.experiment.backtest.engines.vnpy.to_bundle import publish_run_bundle
+
+        names.extend(publish_run_bundle(directory, record, result))
     _manifest(directory, record.run_id, names, rows, mode=RunMode.BACKTEST)
     if compact:
         deferred = (
@@ -472,11 +483,6 @@ def _calculate_run_artifacts(
             )
         from qrs.experiment.backtest.engines.vnpy import run_portfolio_backtest
 
-        result = run_portfolio_backtest(config, frames)
-        if benchmark := benchmark_reference(config.data):
-            benchmark_frame = load_dataset_frames(settings, benchmark)[
-                benchmark.symbols[0]
-            ]
         factor = strategy_factor_artifacts(
             config.strategy_id,
             config.strategy_parameters,
@@ -485,6 +491,11 @@ def _calculate_run_artifacts(
             data_ref=config.data,
             settings=settings,
         )
+        result = run_portfolio_backtest(config, frames, factor_inputs=factor)
+        if benchmark := benchmark_reference(config.data):
+            benchmark_frame = load_dataset_frames(settings, benchmark)[
+                benchmark.symbols[0]
+            ]
     performance = analyze_performance(
         result.metrics,
         result.equity,

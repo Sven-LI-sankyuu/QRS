@@ -40,6 +40,7 @@ function useChartInputs(timeKey: string, markerKey: string) {
 const PERIODS = ['1m', '5m', '10m', '15m', '1h', '4h', '1d']
 const colors = ['#3b82f6', '#d97706', '#8b5cf6', '#0d9488', '#db2777', '#64748b']
 const empty: ReviewCapabilities = {
+  account_only: false,
   available: false,
   source_id: '',
   revision: '',
@@ -275,7 +276,7 @@ export function StrategyReview({
   const [period, setInterval] = useState('')
   const interval = period || capabilities.default_interval || '1d'
   const [focus, setFocus] = useState<string | null>(null)
-  const closeOnly = capabilities.available && !capabilities.feed_id && capabilities.native_interval === '1d'
+  const closeOnly = capabilities.available && !capabilities.feed_id && !capabilities.input_versions?.length && capabilities.native_interval === '1d'
   const instrument = closeOnly ? null : single ? capabilities.instrument_id : focus
   const compare = !instrument
   const [highlight, setHighlight] = useState<string | null>(null)
@@ -1082,7 +1083,7 @@ export function StrategyReview({
         <details>
           <summary>时间与技术口径</summary>
           {active.open_at} 至 {active.close_at} · 成交量 {quantity(active.volume)} · {label} ·{' '}
-          {capabilities.feed_id
+          {active.input_version ? [active.release_id, active.input_version].join(" · ") : capabilities.feed_id
             ? capabilities.feed_id + '@' + capabilities.feed_revision
             : capabilities.source_id}
         </details>
@@ -1113,6 +1114,7 @@ export function StrategyReview({
       .filter(Boolean)
       .join(' · '),
     detailsOpen,
+    capabilities.account_only,
   )
   return (
     <div
@@ -1128,7 +1130,7 @@ export function StrategyReview({
         data-testid="cockpit-matrix"
         data-cockpit={single ? 'single-asset' : 'portfolio'}
       >
-        {section(
+        {!capabilities.account_only && section(
           <>
             {source && capabilities.available ? marketControls : '市场'}
             {layout.buttons}
@@ -1197,6 +1199,10 @@ export function StrategyReview({
         {section(
           <>
             <span>账户收益</span>
+            {capabilities.account_only && <>
+              <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>
+              {layout.buttons}
+            </>}
             <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
               {controls}
               {!single && source && (

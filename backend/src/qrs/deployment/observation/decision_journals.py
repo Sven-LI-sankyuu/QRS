@@ -31,6 +31,33 @@ def observe_decision_journals(settings, instance, state, collect):
         mark = watermarks.get(path.parent.name, {"sequence": 0, "digest": None})
         while batch := journal.read_batch(mark["sequence"], mark["digest"], limit=1000):
             for event in batch:
+                if event.kind == "deployment_complete":
+                    key = event.payload["event_id"]
+                    original = journal.event("input:" + key)
+                    if original is None:
+                        raise ValueError("已完成的策略事件缺少原始输入")
+                    decision = original.payload.get("decision")
+                    if decision and decision["features"].get("bars"):
+                        collect(
+                            dict(
+                                kind="consumed_bars",
+                                journal_id=identity.release_id,
+                                at=event.recorded_at.isoformat(),
+                                recorded_at=event.recorded_at.isoformat(),
+                                observed_at=event.recorded_at.isoformat(),
+                                payload=dict(
+                                    event_id=key,
+                                    input_version=decision["input_version"],
+                                    available_at=decision["available_at"],
+                                    bars=decision["features"]["bars"],
+                                    source_bars=decision["features"].get(
+                                        "source_bars", []
+                                    ),
+                                ),
+                            ),
+                            "journal:" + identity.release_id,
+                            event.sequence,
+                        )
                 if event.kind in {
                     "decision_record",
                     "vnpy_submission",

@@ -45,6 +45,28 @@ class BrokerConfiguration(BaseModel):
 
     def validate_environment(self, environment: str) -> None:
         """核对接入端的模拟或真实账户环境。"""
+        if self.kind == "binance":
+            if (
+                self.parameters.get("environment") != environment
+                or self.parameters.get("product") != "spot"
+                or set(self.environment_variables) != {"api_key", "api_secret"}
+                or len(set(self.environment_variables.values())) != 2
+                or any(
+                    not var.startswith(f"BINANCE_SPOT_{environment.upper()}_")
+                    for var in self.environment_variables.values()
+                )
+            ):
+                raise ValueError(
+                    "现货凭据必须明确区分 BINANCE_SPOT_PAPER_ 与 BINANCE_SPOT_LIVE_"
+                )
+            if set(self.parameters) - {
+                "environment",
+                "product",
+                "account_id",
+                "instruments",
+                "testnet_authorized",
+            }:
+                raise ValueError("Binance 不允许覆盖端点或发送权限")
         if self.kind == "paper_sim" and environment != "paper":
             raise ValueError("部署身份或券商环境无效")
         if (
@@ -57,7 +79,15 @@ class BrokerConfiguration(BaseModel):
         self, settings: Settings, environment: str, allow_orders: bool, **injected
     ):
         """从清单构建已登记的券商，仅读取显式绑定的环境凭据。"""
+        self.validate_environment(environment)
         parameters = dict(self.parameters)
+        if self.kind == "binance":
+            if allow_orders and (
+                environment != "paper"
+                or parameters.get("testnet_authorized") is not True
+            ):
+                raise PermissionError("Binance 下单缺少独立测试网授权或环境错误")
+            parameters.update(settings=settings, allow_orders=allow_orders)
         for name, variable in self.environment_variables.items():
             if not os.environ.get(variable):
                 raise ValueError(f"缺少券商凭据环境变量: {variable}")

@@ -3,6 +3,7 @@ import { deploymentSummarySchema } from '@/lib/deployment-schemas'
 import { z } from 'zod'
 
 const scalarSchema = z.union([z.string(), z.number(), z.boolean()])
+export const experimentSearchSchema = z.object({ mode: z.enum(['research', 'backtest']).optional() })
 
 export const researchMetricSchema = z.object({
   output_key: z.string(),
@@ -126,9 +127,7 @@ export const experimentDetailSchema = z.object({
   cost: z.record(z.string(), z.unknown()).nullable(),
   execution: z.record(z.string(), z.unknown()).nullable(),
   evaluation: z.record(z.string(), z.unknown()).nullable(),
-  performance: z
-    .object({ annual_risk_free_rate: z.number(), periods_per_year: z.number() })
-    .nullable(),
+  performance: z.object({ annual_risk_free_rate: z.number(), periods_per_year: z.number() }).nullable(),
   engine: z.object({
     engine_id: z.string(),
     name: z.string(),
@@ -310,10 +309,7 @@ export const comparisonSchema = z.object({
           drawdown_percent: z.number(),
         }),
       ),
-      curve_basis: z
-        .enum(['daily_equity', 'realized_balance', 'mt5_daily_equity'])
-        .nullable()
-        .optional(),
+      curve_basis: z.enum(['daily_equity', 'realized_balance', 'mt5_daily_equity']).nullable().optional(),
       engine: z.record(z.string(), z.unknown()).default({}),
     }),
   ),
@@ -460,11 +456,13 @@ const factorBase = {
 
 export const factorSchema = z.object({
   ...factorBase,
-  source_metadata: z.object({
-    catalog: z.string().optional(),
-    language: z.string().optional(),
-    execution_backends: z.array(z.string()).optional(),
-  }).default({}),
+  source_metadata: z
+    .object({
+      catalog: z.string().optional(),
+      language: z.string().optional(),
+      execution_backends: z.array(z.string()).optional(),
+    })
+    .default({}),
 })
 export const factorDetailSchema = z.object({
   definition_version: z.string().nullable().optional(),
@@ -492,7 +490,6 @@ export const factorDetailSchema = z.object({
     }),
   ),
 })
-
 
 export const strategyBrokerTradingSchema = z.object({
   strategy_id: z.string(),
@@ -527,9 +524,7 @@ export const runDetailSchema = z.object({
   finished_at: z.string().nullable(),
   retry_of: z.string().nullable(),
   error: z.string().nullable(),
-  resolved_config: z
-    .object({ strategy_parameters: z.record(z.string(), z.unknown()) })
-    .passthrough(),
+  resolved_config: z.object({ strategy_parameters: z.record(z.string(), z.unknown()) }).passthrough(),
   metrics: z.record(z.string(), z.unknown()).nullable(),
   manifest: z
     .object({
@@ -697,12 +692,20 @@ const factorEventRowSchema = z.object({
   overlap_policy: z.string(),
 })
 const factorEventSummarySchema = z.object({
+  benchmark_path: z
+    .array(z.object({ relative_period: z.number(), mean_path_return: z.number(), sample_count: z.number() }))
+    .default([]),
   event_count: z.number(),
+  mean_forward_return: z.number().nullable().optional(),
+  median_forward_return: z.number().nullable().optional(),
+  positive_return_fraction: z.number().nullable().optional(),
   trigger_grid_count: z.number(),
   observable_count: z.number(),
   overlap_policy: z.string(),
   statistics_scope: z.string(),
-  timeline: z.array(z.object({ date: z.string(), event_count: z.number(), cumulative_event_count: z.number() })).default([]),
+  timeline: z
+    .array(z.object({ date: z.string(), event_count: z.number(), cumulative_event_count: z.number() }))
+    .default([]),
   path: z.array(
     z.object({
       relative_period: z.number(),
@@ -714,16 +717,7 @@ const factorEventSummarySchema = z.object({
 export const factorRunViewSchema = z.object({
   schema_version: z.enum(['2.0', '3.0']),
   run_id: z.string(),
-  view: z.enum([
-    'summary',
-    'values',
-    'periods',
-    'quantiles',
-    'relations',
-    'combination',
-    'events',
-    'plots',
-  ]),
+  view: z.enum(['summary', 'values', 'periods', 'quantiles', 'relations', 'combination', 'events', 'plots']),
   total_rows: z.number(),
   returned_rows: z.number(),
   offset: z.number(),
@@ -816,6 +810,81 @@ export const factorRunViewSchema = z.object({
       quality: z.array(z.record(z.string(), z.unknown())).optional(),
       distribution_count: z.number().optional(),
       distribution_total: z.number().optional(),
+      persistence: z
+        .array(
+          z.object({
+            lag: z.number(),
+            mean: z.number().nullable(),
+            overlap_count: z.number(),
+            valid_periods: z.number(),
+            period_total: z.number(),
+          }),
+        )
+        .optional(),
+      screening: z
+        .object({
+          tests: z.number(),
+          candidates: z.number(),
+          qvalue: z.number().nullable(),
+          pvalue: z.number().nullable(),
+          decay: z.array(
+            z.object({
+              horizon: z.number(),
+              mean_ic: z.number().nullable(),
+              mean_rank_ic: z.number().nullable(),
+              ic_half_life_days: z.number().nullable(),
+              ic_half_life_bars: z.number().nullable(),
+            }),
+          ),
+          ablation: z.array(
+            z.object({
+              name: z.string(),
+              common_period_count: z.number(),
+              orthogonal_mean_ic: z.number().nullable(),
+              exclusions: z.record(z.string(), z.number()).optional(),
+              baseline_mean_ic: z.number().nullable(),
+              augmented_mean_ic: z.number().nullable(),
+              mean_ic_delta: z.number().nullable(),
+              net_sharpe_delta: z.number().nullable(),
+            }),
+          ),
+        })
+        .optional(),
+      direction: z.string().optional(),
+      portfolio: z
+        .object({
+          stride: z.number(),
+          mean_turnover: z.number().nullable(),
+          commission_bps: z.number().nullable(),
+          slippage_bps: z.number().nullable(),
+          missing_dates: z.array(z.string()),
+          paths: z.array(
+            z.object({
+              date: z.string(),
+              group: z.string(),
+              gross: z.number().nullable(),
+              net: z.number().nullable(),
+              turnover: z.number().nullable(),
+              commission: z.number().nullable(),
+              slippage: z.number().nullable(),
+            }),
+          ),
+        })
+        .optional(),
+      calendar: z
+        .array(
+          z.object({
+            period: z.string(),
+            count: z.number(),
+            total: z.number(),
+            rank_ic: z.number().nullable(),
+            ic: z.number().nullable(),
+            win_rate: z.number().nullable(),
+            spread: z.number().nullable(),
+            partial: z.boolean(),
+          }),
+        )
+        .optional(),
       monotonicity: z.number().nullable().optional(),
       long_group_mean: z.number().nullable().optional(),
       short_group_mean: z.number().nullable().optional(),
@@ -830,7 +899,13 @@ export const factorRunViewSchema = z.object({
   relations: z.array(factorRelationRowSchema).default([]),
   combination: z.array(factorCombinationRowSchema).default([]),
   events: z.array(factorEventRowSchema).default([]),
-})
+}).refine((view) => {
+  if (view.view !== 'events' || view.schema_version !== '3.0') return true
+  const summary = view.event_summary
+  if (!summary) return false
+  if (summary.event_count === 0) return view.total_rows === 0 && !summary.timeline.length && !summary.path.length
+  return summary.path.length > 0 && summary.timeline.at(-1)?.cumulative_event_count === summary.event_count
+}, { message: '事件路径、触发日期或样本数不完整', path: ['event_summary'] })
 export const diagnosticsSchema = z.array(z.record(z.string(), z.unknown()))
 
 const diagnosticCapabilitySchema = z.object({
@@ -925,9 +1000,7 @@ export const tradePerformanceDiagnosticsSchema = z.object({
   view: z.literal('trade-performance'),
   summary: z.record(z.string(), z.unknown()).nullable(),
   distribution_status: diagnosticCapabilitySchema,
-  net_r_distribution: z.array(
-    z.object({ lower: z.number(), upper: z.number(), count: z.number().int() }),
-  ),
+  net_r_distribution: z.array(z.object({ lower: z.number(), upper: z.number(), count: z.number().int() })),
   rolling_status: diagnosticCapabilitySchema,
   rolling_edge: z.array(
     z.object({

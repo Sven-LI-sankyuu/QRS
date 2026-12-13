@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/table'
 import { api, experimentResults } from '@/lib/api'
 import { useDeploymentQuery } from '@/lib/deployment-query'
-import { formatMoney, formatNumber, formatPercent, formatScalar } from '@/lib/format'
+import { formatBeijingTime, formatMoney, formatNumber, formatPercent, formatScalar, formatTrade } from '@/lib/format'
 import type { AccountDiagnostics } from '@/lib/schemas'
 import { marketChangeClass } from '@/lib/market-colors'
 
@@ -65,6 +65,7 @@ function DiagnosticSection({ selected, title, children, onOpenChange }: {
 export function BacktestDiagnostics({
   runId,
   account,
+  currency,
   deploymentId,
   revision,
   historyVersion,
@@ -77,6 +78,7 @@ export function BacktestDiagnostics({
   variant?: string
   runId: string
   account: AccountDiagnostics
+  currency?: string | null
   deploymentId?: string
   revision?: number
   historyVersion?: string | number
@@ -125,6 +127,14 @@ export function BacktestDiagnostics({
     !!deploymentId,
   )
   const periods = Object.entries(account.evaluation_periods)
+  const summary = tradePerformance.data?.summary
+  const slices = summary?.trade_count_basis === 'fifo_closed_slices'
+  const reviewSlices = trades.data?.summary?.trade_count_basis === 'fifo_closed_slices'
+  const showPrices = account.curve_basis != null || reviewSlices
+  const countLabel = slices ? '闭合分片数' : '完整交易数'
+  const winLabel = slices ? '分片胜率' : '交易胜率'
+  const pnlLabel = slices ? '已闭合部分净损益' : '净损益'
+  const money = (amount?: number | null) => formatMoney(amount, currency ?? null)
 
   return (
     <div className="space-y-8">
@@ -193,16 +203,16 @@ export function BacktestDiagnostics({
                       <TableRow key={row.month}>
                         <TableCell>{row.month}</TableCell>
                         <TableCell className={`text-right font-mono tabular-nums ${marketChangeClass(row.gross_pnl)}`}>
-                          {formatMoney(row.gross_pnl)}
+                          {money(row.gross_pnl)}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">
-                          {formatMoney(row.transaction_cost)}
+                          {money(row.transaction_cost)}
                         </TableCell>
                         <TableCell className={`text-right font-mono tabular-nums ${marketChangeClass(row.net_pnl)}`}>
-                          {formatMoney(row.net_pnl)}
+                          {money(row.net_pnl)}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">
-                          {formatMoney(row.turnover)}
+                          {money(row.turnover)}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">
                           {formatNumber(row.trade_count, 0)}
@@ -294,12 +304,13 @@ export function BacktestDiagnostics({
                 <DescriptionTable
                   columns={2}
                   rows={[
+                    ...(slices ? [
+                      ['实际成交笔数', formatScalar(summary?.fill_count)],
+                      ['盈利分片数', formatScalar(summary?.profitable_slice_count)],
+                    ] as [string, string][] : []),
+                    [countLabel, formatScalar(summary?.completed_trade_count)],
                     [
-                      '完整交易数',
-                      formatScalar(tradePerformance.data.summary?.completed_trade_count),
-                    ],
-                    [
-                      '净胜率',
+                      winLabel,
                       formatPercent(
                         tradePerformance.data.summary?.net_win_rate == null
                           ? null
@@ -319,13 +330,13 @@ export function BacktestDiagnostics({
                       ),
                     ],
                     [
-                      '最长连续亏损',
+                      slices ? '最长连续亏损分片数' : '最长连续亏损',
                       formatScalar(tradePerformance.data.summary?.longest_net_loss_streak),
                     ],
                     [
-                      '净损益',
+                      pnlLabel,
                       <span className={marketChangeClass(tradePerformance.data.summary?.net_pnl)}>
-                        {formatMoney(tradePerformance.data.summary?.net_pnl as number | undefined)}
+                        {money(summary?.net_pnl as number | undefined)}
                       </span>,
                     ],
                   ]}
@@ -335,12 +346,12 @@ export function BacktestDiagnostics({
                 </Suspense>
                 {tradePerformance.data.distribution_status.status === 'unavailable' && (
                   <p className="text-sm text-muted-foreground">
-                    净 R 分布：{tradePerformance.data.distribution_status.reason}
+                    {tradePerformance.data.distribution_status.reason}
                   </p>
                 )}
                 {tradePerformance.data.rolling_status.status === 'unavailable' && (
                   <p className="text-sm text-muted-foreground">
-                    滚动优势：{tradePerformance.data.rolling_status.reason}
+                    {tradePerformance.data.rolling_status.reason}
                   </p>
                 )}
                 <div className="grid gap-8 xl:grid-cols-2">
@@ -350,10 +361,10 @@ export function BacktestDiagnostics({
                       <TableHeader>
                         <TableRow>
                           <TableHead>原因</TableHead>
-                          <TableHead className="text-right">交易数</TableHead>
-                          <TableHead className="text-right">净损益</TableHead>
+                          <TableHead className="text-right">{countLabel}</TableHead>
+                          <TableHead className="text-right">{pnlLabel}</TableHead>
                           <TableHead className="text-right">平均净 R</TableHead>
-                          <TableHead className="text-right">胜率</TableHead>
+                          <TableHead className="text-right">{winLabel}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -364,7 +375,7 @@ export function BacktestDiagnostics({
                               {row.trade_count}
                             </TableCell>
                             <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
-                              {formatMoney(row.net_pnl)}
+                              {money(row.net_pnl)}
                             </TableCell>
                             <TableCell className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}>
                               {formatNumber(row.mean_net_r)}
@@ -384,10 +395,10 @@ export function BacktestDiagnostics({
                         <TableHeader className="sticky top-0 bg-background">
                           <TableRow>
                             <TableHead>标的</TableHead>
-                            <TableHead className="text-right">交易数</TableHead>
-                            <TableHead className="text-right">净损益</TableHead>
+                            <TableHead className="text-right">{countLabel}</TableHead>
+                            <TableHead className="text-right">{pnlLabel}</TableHead>
                             <TableHead className="text-right">平均净 R</TableHead>
-                            <TableHead className="text-right">胜率</TableHead>
+                            <TableHead className="text-right">{winLabel}</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -398,7 +409,7 @@ export function BacktestDiagnostics({
                                 {row.trade_count}
                               </TableCell>
                               <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
-                                {formatMoney(row.net_pnl)}
+                                {money(row.net_pnl)}
                               </TableCell>
                               <TableCell className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}>
                                 {formatNumber(row.mean_net_r)}
@@ -569,8 +580,8 @@ export function BacktestDiagnostics({
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <span className="text-muted-foreground">
-                    第 {tradeOffset + 1} 至 {tradeOffset + trades.data.items.length} 笔，共{' '}
-                    {trades.data.total} 笔完整交易
+                    第 {tradeOffset + 1} 至 {tradeOffset + trades.data.items.length} 条，共{' '}
+                    {trades.data.total} {reviewSlices ? '个闭合分片（先进先出）' : '笔完整交易'}
                   </span>
                   {!deploymentId && (
                     <>
@@ -598,18 +609,17 @@ export function BacktestDiagnostics({
                     <TableHeader className="sticky top-0 bg-background">
                       <TableRow>
                         <TableHead>标的</TableHead>
-                        <TableHead>入场</TableHead>
-                        <TableHead>退出</TableHead>
+                        <TableHead>入场（北京时间）</TableHead>
+                        <TableHead>退出（北京时间）</TableHead>
                         <TableHead>原因</TableHead>
-                        {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
-      {account.curve_basis && (
+                        {showPrices && (
                           <>
-                            <TableHead>方向／手数</TableHead>
+                            <TableHead>方向／数量</TableHead>
                             <TableHead className="text-right">入场／退出价</TableHead>
                             <TableHead className="text-right">初始止损</TableHead>
                           </>
                         )}
-                        <TableHead className="text-right">净损益</TableHead>
+                        <TableHead className="text-right">{reviewSlices ? '分片净损益' : '净损益'}</TableHead>
                         <TableHead className="text-right">净 R</TableHead>
                         <TableHead className="text-right">持有小时</TableHead>
                       </TableRow>
@@ -618,18 +628,19 @@ export function BacktestDiagnostics({
                       {trades.data.items.map((row) => (
                         <TableRow key={row.outcome_id}>
                           <TableCell>{row.vt_symbol}</TableCell>
-                          <TableCell>{row.entry_at.replace('T', ' ').slice(0, 16)}</TableCell>
-                          <TableCell>{row.exit_at.replace('T', ' ').slice(0, 16)}</TableCell>
+                          <TableCell>{formatBeijingTime(row.entry_at)}</TableCell>
+                          <TableCell>{formatBeijingTime(row.exit_at)}</TableCell>
                           <TableCell>{row.exit_reason}</TableCell>
-                          {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
-      {account.curve_basis && (
+                          {showPrices && (
                             <>
                               <TableCell>
                                 {row.side === 'long' ? '多' : row.side === 'short' ? '空' : '—'}{' '}
-                                {formatNumber(row.volume)}
+                                {formatTrade(row.volume)}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {formatNumber(row.entry_price)} / {formatNumber(row.exit_price)}
+                                <span title={String(row.entry_price ?? '—')}>{formatScalar(row.entry_price)}</span>
+                                {' / '}
+                                <span title={String(row.exit_price ?? '—')}>{formatScalar(row.exit_price)}</span>
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 {formatNumber(row.initial_stop)}
@@ -637,10 +648,7 @@ export function BacktestDiagnostics({
                             </>
                           )}
                           <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
-                            {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
-      {account.curve_basis
-                              ? formatNumber(row.net_pnl)
-                              : formatMoney(row.net_pnl)}
+                            {money(row.net_pnl)}
                           </TableCell>
                           <TableCell className={`text-right font-mono ${marketChangeClass(row.net_r)}`}>
                             {formatNumber(row.net_r)}

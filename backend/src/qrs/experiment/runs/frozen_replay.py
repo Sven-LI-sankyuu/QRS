@@ -28,21 +28,26 @@ namespace=sys.argv[5]
 Settings=import_module(namespace+'.config').Settings
 RunRecord=import_module(namespace+'.experiment.definition.contracts').RunRecord
 read_yaml=import_module(namespace+'.io').read_yaml
-settings = Settings(backend_root=Path(sys.argv[1]), storage_root=Path(sys.argv[2]))
+settings = Settings(
+    backend_root=Path(sys.argv[1]), storage_root=Path(sys.argv[2]),
+    workspace_root=Path(sys.argv[6]) if sys.argv[6] else None,
+)
 record = RunRecord.model_validate(read_yaml(Path(sys.argv[3]) / 'run.yaml'))
 if sys.argv[4] != '-':
     service=import_module(namespace+'.experiment.runs.service')
-    result, benchmark, factor = service._calculate_run_artifacts(
-        settings, record.resolved_config,
-    )
-    options = {}
-    if 'settings' in signature(service._write_success_artifacts).parameters:
-        options['settings'] = settings
-    if getattr(record, 'artifact_profile', 'full') == 'compact':
-        options['artifact_profile'] = 'full'
-    service._write_success_artifacts(
-        Path(sys.argv[4]), record, result, benchmark, factor, **options,
-    )
+    scope=import_module(namespace+'.config').settings_scope
+    with scope(settings):
+        result, benchmark, factor = service._calculate_run_artifacts(
+            settings, record.resolved_config,
+        )
+        options = {}
+        if 'settings' in signature(service._write_success_artifacts).parameters:
+            options['settings'] = settings
+        if getattr(record, 'artifact_profile', 'full') == 'compact':
+            options['artifact_profile'] = 'full'
+        service._write_success_artifacts(
+            Path(sys.argv[4]), record, result, benchmark, factor, **options,
+        )
 """
 
 
@@ -85,6 +90,9 @@ def replay_frozen(
                 str(run_path.resolve()),
                 str(destination.resolve()),
                 source_namespace(source),
+                str(settings.workspace_root.resolve())
+                if settings.workspace_root
+                else "",
             ],
             cwd=source,
             env=dict(

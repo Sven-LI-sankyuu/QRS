@@ -87,7 +87,7 @@ class BrokerTradingRiskLimits(StrictModel):
 
     capital_basis: Literal["allocated", "account_equity"] = "allocated"
     allocated_capital: float | None = Field(default=None, gt=0)
-    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+    currency: str = Field(default="USD", pattern=r"^(?:[A-Z]{3}|USDT)$")
     observation_only: bool = False
     max_order_notional: float | None = Field(default=None, gt=0)
     max_daily_buy_notional: float | None = Field(default=None, gt=0)

@@ -331,6 +331,7 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
             metrics = self._metric_summary(
                 result_row.get("metrics") if result_row else None,
                 str(result_payload["run_id"]) if result_payload is not None else None,
+                data=contract.data,
             )
             if metrics is not None and engine["comparison"].get("currency"):
                 metrics.currency = engine["comparison"]["currency"]
@@ -719,13 +720,25 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
         return metric.value, metric.sample_count, reason
 
     def _metric_summary(
-        self, metrics: Any, run_id: str | None = None
+        self, metrics: Any, run_id: str | None = None, *, data=None
     ) -> MetricSummary | None:
         """从可扩展指标工件中提取公共比较合同。"""
         if not isinstance(metrics, dict):
             return None
         if metrics.get("mode") == "research":
             return None
+        if metrics.get("currency") is None and run_id is not None:
+            from qrs.data.research.input import frozen_feed_contract
+
+            data = data or self.registry.get_run_record(run_id).resolved_config.data
+            if data.source_id == "data_feed":
+                contract, _ = frozen_feed_contract(
+                    self.settings,
+                    f"{data.feed_id or data.dataset_id}@{data.revision}",
+                    require_research=False,
+                )
+                if contract.currency != "per_record":
+                    metrics = {**metrics, "currency": contract.currency}
         fields = MetricSummary.model_fields
         return MetricSummary.model_validate(
             {key: value for key, value in metrics.items() if key in fields}

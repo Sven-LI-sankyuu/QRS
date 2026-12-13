@@ -127,7 +127,16 @@ def test_authenticated_workspace_scope(workspace, monkeypatch, tmp_path):
         assert response.json()["deployment_id"] == "second"
         assert response.headers["cache-control"] == "private, no-store"
         control = client.get("/api/deployments/second/control", headers=headers)
-        assert control.json()["account_digest"] == digest
+        assert digest not in control.text
+        assert control.json()["account_digest"] == ""
+        assert config["allow_review"]
+        assert client.get("/api/runs/demo/logs", headers=headers).status_code == 403
+        assert (
+            client.get(
+                "/api/experiments/missing/market-review", headers=headers
+            ).status_code
+            != 403
+        )
         for route in (
             "/api/preferences",
             "/api/runs/missing/rehydrate",

@@ -24,7 +24,7 @@ function initial() {
   }
   return defaults
 }
-export function useReviewLayout(identity: string, closeDialog: boolean) {
+export function useReviewLayout(identity: string, closeDialog: boolean, accountOnly = false) {
   const [full, setFull] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [ratio, setRatio] = useState(initial)
@@ -49,7 +49,7 @@ export function useReviewLayout(identity: string, closeDialog: boolean) {
   }, [full, closeDialog])
   function change(index: number, value: number, remember: boolean) {
     const next = ratio.slice()
-    next[index] = Math.min([ratio[1] - 22, 82, 80][index], Math.max([18, ratio[0] + 22, 50][index], value))
+    next[index] = Math.min([ratio[1] - 22, 82, 80][index], Math.max(accountOnly && index === 1 ? 22 : [18, ratio[0] + 22, 50][index], value))
     setRatio(next)
     if (remember)
       try {
@@ -85,7 +85,7 @@ export function useReviewLayout(identity: string, closeDialog: boolean) {
     full,
     collapsed: full && collapsed,
     style: {
-      '--review-rows': ratio[0] + '% ' + (ratio[1] - ratio[0]) + '% ' + (100 - ratio[1]) + '%',
+      '--review-rows': accountOnly ? ratio[1] + '% ' + (100 - ratio[1]) + '%' : ratio[0] + '% ' + (ratio[1] - ratio[0]) + '% ' + (100 - ratio[1]) + '%',
       '--review-width': ratio[2] + '%',
     } as CSSProperties,
     buttons: !full && (
@@ -109,7 +109,7 @@ export function useReviewLayout(identity: string, closeDialog: boolean) {
       </div>
     ),
     separators: ratio.map((value, index) =>
-      index === 2 && full && collapsed ? null : (
+      (index === 0 && accountOnly) || (index === 2 && full && collapsed) ? null : (
         <div
           key={index}
           role="separator"

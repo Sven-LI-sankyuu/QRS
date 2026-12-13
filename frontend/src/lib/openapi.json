@@ -357,7 +357,7 @@
           "quote_currency_order_caps": {
             "description": "按已核验合约计价币种另设的单笔绝对上限。",
             "patternProperties": {
-              "^[A-Z]{3}$": {
+              "^(?:[A-Z]{3}|USDT)$": {
                 "exclusiveMinimum": 0.0,
                 "type": "number"
               }
@@ -952,6 +952,13 @@
             "title": "Scope",
             "type": "string"
           },
+          "scorecards": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionScores"
+            },
+            "title": "Scorecards",
+            "type": "array"
+          },
           "source_id": {
             "title": "Source Id",
             "type": "string"
@@ -1159,6 +1166,17 @@
             "title": "High",
             "type": "number"
           },
+          "input_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Version"
+          },
           "low": {
             "title": "Low",
             "type": "number"
@@ -1170,6 +1188,17 @@
           "open_at": {
             "title": "Open At",
             "type": "string"
+          },
+          "release_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Id"
           },
           "session_close": {
             "default": false,
@@ -1419,6 +1448,14 @@
             ],
             "title": "Deployment Id"
           },
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/IndicatorDefinition"
+            },
+            "maxItems": 32,
+            "title": "Indicators",
+            "type": "array"
+          },
           "input_event_id": {
             "anyOf": [
               {
@@ -1545,6 +1582,54 @@
           "session_date"
         ],
         "title": "DecisionRecord",
+        "type": "object"
+      },
+      "DecisionScores": {
+        "description": "同一决策的完整候选及关联成交，成交可以发生在之后的交易日。",
+        "properties": {
+          "decision_at": {
+            "title": "Decision At",
+            "type": "string"
+          },
+          "decision_id": {
+            "title": "Decision Id",
+            "type": "string"
+          },
+          "fills": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ActivityItem"
+              },
+              "type": "array"
+            },
+            "title": "Fills",
+            "type": "object"
+          },
+          "scores": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "title": "Scores",
+            "type": "object"
+          }
+        },
+        "required": [
+          "decision_id",
+          "decision_at",
+          "scores",
+          "fills"
+        ],
+        "title": "DecisionScores",
         "type": "object"
       },
       "DeploymentCapabilities": {
@@ -3719,6 +3804,70 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "IndicatorDefinition": {
+        "additionalProperties": false,
+        "description": "以稳定键引用本次决策的原始标量。显示名独立于数值和参数。",
+        "properties": {
+          "key": {
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "metric": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Metric",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "pane": {
+            "default": "overlay",
+            "enum": [
+              "overlay",
+              "subpane"
+            ],
+            "title": "Pane",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "maxProperties": 12,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "unit": {
+            "default": "price",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "metric",
+          "name"
+        ],
+        "title": "IndicatorDefinition",
+        "type": "object"
+      },
       "KillSwitchState": {
         "additionalProperties": false,
         "description": "首个触发原因持续保留，恢复必须记录人工操作者。",
@@ -5591,6 +5740,11 @@
       "ReviewCapabilities": {
         "description": "交易范围独立于行情和权益能力，组合聚焦时单独指定标的。",
         "properties": {
+          "account_only": {
+            "default": false,
+            "title": "Account Only",
+            "type": "boolean"
+          },
           "available": {
             "title": "Available",
             "type": "boolean"
@@ -5665,6 +5819,13 @@
             "default": false,
             "title": "Has Intraday Equity",
             "type": "boolean"
+          },
+          "input_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Input Versions",
+            "type": "array"
           },
           "instrument_id": {
             "anyOf": [
@@ -6006,6 +6167,10 @@
             "title": "Access Mode",
             "type": "string"
           },
+          "allow_review": {
+            "title": "Allow Review",
+            "type": "boolean"
+          },
           "allow_writes": {
             "title": "Allow Writes",
             "type": "boolean"
@@ -6036,6 +6201,7 @@
         },
         "required": [
           "access_mode",
+          "allow_review",
           "allow_writes",
           "login_required",
           "login_path",
@@ -10606,6 +10772,65 @@
           }
         },
         "summary": "Factor"
+      }
+    },
+    "/api/lineage/{kind}/{identity}": {
+      "get": {
+        "description": "只在本机工作区展示实际运行与登记关系。",
+        "operationId": "lineage_api_lineage__kind___identity__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "strategy",
+                "run",
+                "deployment"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "identity",
+            "required": true,
+            "schema": {
+              "title": "Identity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Lineage Api Lineage  Kind   Identity  Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lineage"
       }
     },
     "/api/market-watch/sessions": {

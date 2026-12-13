@@ -6,7 +6,9 @@ VN.py 的 BacktestingEngine 完成。
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, time
+from decimal import Decimal
 from typing import Any
 
 import pandas as pd
@@ -27,17 +29,35 @@ class CapturingBacktestingEngine(BacktestingEngine):  # type: ignore[misc]
         super().__init__()
         self.system_logs: list[str] = []
         self.order_decisions: dict[str, str] = {}
+        self.order_timings: dict[str, Any] = {}
+
+    def validate_target_timing(self, timing):
+        """日线驱动只承诺下一真实开盘，其他执行网格在创建原生委托前失败。"""
+        next_open = self.execution_times[self.datetime]
+        if timing.effective_at != next_open or timing.expires_at <= next_open:
+            raise ValueError("目标有效期无法由当前下一开盘日线驱动执行")
 
     def send_order(self, strategy, *args, **kwargs):
-        """只保存原生委托与当前决策的关联，不改变原生订单。"""
+        """保存本引擎实际委托号与当前决策的关联，不改变原生请求。"""
+        timing = getattr(strategy, "_target_timing", None)
+        if timing is not None:
+            self.validate_target_timing(timing)
         orders = super().send_order(strategy, *args, **kwargs)
+        if timing is not None:
+            self.order_timings.update(dict.fromkeys(orders, timing))
         decision_id = getattr(strategy, "current_decision_id", None)
         if decision_id:
             self.order_decisions.update(dict.fromkeys(orders, decision_id))
         return orders
 
+    def output(self, msg: object) -> None:
+        """把引擎输出保存到 Run 工件。"""
+        self.system_logs.append(str(msg))
+
     def new_bars(self, dt):
-        """每个原生行情回调清理旧解释，撮合继续交给原生引擎。"""
+        """撮合前拒绝缺行情；完整闭环保留初始化首日的独立零仓基准。"""
+        if any((dt, symbol) not in self.history_data for symbol in self.vt_symbols):
+            raise ValueError("撮合切片缺行情，禁止沿用前收成交")
         self.strategy.current_decision_id = None
         self.strategy.decision_context = {}
         try:
@@ -45,10 +65,81 @@ class CapturingBacktestingEngine(BacktestingEngine):  # type: ignore[misc]
         finally:
             self.strategy.current_decision_id = None
             self.strategy.decision_context = {}
+        if not self.strategy.inited and getattr(
+            self.strategy, "requires_canonical_bundle", False
+        ):
+            self.update_daily_close(self.bars, dt)
 
-    def output(self, msg: object) -> None:
-        """把引擎输出保存到 Run 工件。"""
-        self.system_logs.append(str(msg))
+    def strategy_context(self, bars):
+        """从本引擎唯一成交与当前可见行情组装账户上下文。"""
+        from qrs.brokers.contracts import BrokerQuote
+        from qrs.strategy.definition.core import PortfolioView, StrategyContext
+
+        at = next(iter(bars.values())).datetime
+        equity = self.get_decision_equity()
+        quantities = {s: Decimal(str(self.strategy.get_pos(s))) for s in bars}
+        cash = Decimal(str(equity)) - sum(
+            (q * Decimal(str(bars[s].close_price)) for s, q in quantities.items()),
+            Decimal(0),
+        )
+        return StrategyContext(
+            decision_at=at,
+            available_at=at,
+            input_version=self.input_identity,
+            portfolio=PortfolioView(
+                equity=Decimal(str(equity)),
+                cash=cash,
+                available_funds=cash,
+                quantities=quantities,
+                currency="USD",
+            ),
+            quotes={
+                s: BrokerQuote(
+                    symbol=s, bid=b.close_price, ask=b.close_price, observed_at=at
+                )
+                for s, b in bars.items()
+            },
+            features={"effective_at": self.execution_times[at].isoformat()},
+        )
+
+    def cross_limit_order(self):
+        """共同日线模板的成交标记为本根实际开盘，信号仍在收盘后一秒。"""
+        original = self.datetime
+        original_bars = self.bars
+        opening_only = bool(self.order_timings) or getattr(
+            self.strategy, "requires_canonical_bundle", False
+        )
+        if opening_only:
+            self.datetime = self.replay_calendar.session_open(
+                original.date()
+            ).to_pydatetime()
+        try:
+            for order_id in list(self.active_limit_orders):
+                timing = self.order_timings.get(order_id)
+                if timing is None:
+                    continue
+                if self.datetime >= timing.expires_at:
+                    self.cancel_order(self.strategy, order_id)
+                elif self.datetime < timing.effective_at:
+                    raise ValueError("历史撮合早于目标生效时间")
+            if opening_only:
+                # 原生限价撮合读取高低价，开盘时只能向它提供开盘快照。
+                self.bars = {
+                    symbol: replace(
+                        bar,
+                        high_price=bar.open_price,
+                        low_price=bar.open_price,
+                        close_price=bar.open_price,
+                        volume=0,
+                        turnover=0,
+                    )
+                    for symbol, bar in original_bars.items()
+                }
+            super().cross_limit_order()
+        finally:
+            self.bars = original_bars
+            self.datetime = original
+            self.strategy.current_decision_id = None
 
     def get_decision_equity(self) -> float:
         """按决策时已成交事实和当前收盘价计算股票账户权益。"""
@@ -143,6 +234,9 @@ def _inject_history(
         for raw_row in frame.to_dict(orient="records"):
             row = {str(key): value for key, value in raw_row.items()}
             bar = standard_bar_to_vnpy(row)
+            bar.datetime += pd.Timedelta(
+                seconds=getattr(engine.strategy, "decision_delay_seconds", 0)
+            )
             bar_datetime = bar.datetime
             engine.dts.add(bar_datetime)
             engine.history_data[(bar_datetime, vt_symbol)] = bar
@@ -331,7 +425,7 @@ def _apply_financing_contract(
 
 
 def run_portfolio_backtest(
-    config: ResolvedRunConfig, frames: dict[str, pd.DataFrame]
+    config: ResolvedRunConfig, frames: dict[str, pd.DataFrame], *, factor_inputs=None
 ) -> BacktestResult:
     """使用 VN.py PortfolioStrategy 执行一次日线回测并返回标准结果。"""
     if config.portfolio is None or config.cost is None or config.execution is None:
@@ -367,10 +461,25 @@ def run_portfolio_backtest(
     engine.input_identity = (
         f"{config.data.feed_id or config.data.dataset_id}@{config.data.revision}"
     )
+    if hasattr(engine.strategy, "bind_factor_inputs"):
+        if factor_inputs is None:
+            raise ValueError("策略要求在撮合前装配同次运行因子原值")
+        engine.strategy.bind_factor_inputs(factor_inputs)
     engine.strategy.allow_short = config.portfolio.allow_short
     engine.strategy.max_net_exposure = config.portfolio.max_net_exposure
     engine.strategy.sizing_basis = config.portfolio.sizing_basis
     _inject_history(engine, strategy_frames)
+    import exchange_calendars as xcals
+
+    calendar = xcals.get_calendar(
+        "XNYS",
+        start=config.data.start,
+        end=pd.Timestamp(config.data.end_exclusive) + pd.Timedelta(days=14),
+    )
+    engine.execution_times = {
+        at: calendar.session_open(calendar.next_session(at.date())) for at in engine.dts
+    }
+    engine.replay_calendar = calendar
     engine.run_backtesting()
     if any("触发异常" in line for line in engine.system_logs):
         raise RuntimeError("VN.py 策略执行失败：" + " | ".join(engine.system_logs[-3:]))
@@ -407,6 +516,7 @@ def run_portfolio_backtest(
         columns=[
             "decision_at",
             "effective_at",
+            "expires_at",
             "strategy_id",
             "instrument_id",
             "target_weight",
@@ -427,6 +537,17 @@ def run_portfolio_backtest(
         extra_artifacts={
             "decisions.parquet": decision_frame(
                 getattr(strategy, "decision_records", [])
-            )
+            ),
+            "reference_prices.parquet": pd.concat(
+                [
+                    frame.assign(
+                        date=pd.to_datetime(frame.datetime, utc=True).dt.strftime(
+                            "%Y-%m-%d"
+                        )
+                    )[["date", "vt_symbol", "close"]]
+                    for frame in strategy_frames.values()
+                ],
+                ignore_index=True,
+            ),
         },
     )

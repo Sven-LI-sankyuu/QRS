@@ -236,8 +236,59 @@ def _rolling_ic_history(
     *,
     horizon: int,
     correlation: str,
+    sample_evaluation=None,
+    data_ref=None,
 ) -> pd.DataFrame:
     """构造逐期完整 IC 矩阵，并保留每期标签成熟时刻。"""
+    from qrs.factor.definition.specifications import ResearchEvaluationConfig
+
+    if isinstance(evaluation, ResearchEvaluationConfig):
+        from qrs.data.research.input import frame_contract
+        from qrs.factor.evaluation.declared_evaluation import (
+            _grid,
+            _labels,
+            _segments,
+            _visible,
+        )
+
+        grid = _grid(frames, data_ref)
+        label = next(x for x in evaluation.labels if x.horizon == horizon)
+        calendar = (frame_contract(frames) or {}).get("calendar", "XNYS")
+        sample = grid.merge(
+            _labels(frames, grid, label, calendar),
+            on=["date", "instrument_id"],
+            validate="one_to_one",
+        )
+        keys = []
+        for frame in inputs:
+            key = str(frame.factor_key.iloc[0])
+            visible = _visible(frame, grid)
+            timely = pd.to_datetime(visible.decision_at, utc=True) < pd.to_datetime(
+                sample.label_entry_at, utc=True
+            )
+            sample[key] = visible.value.where(timely)
+            keys.append(key)
+        sample["cross"] = _segments(sample, sample_evaluation).eq("excluded_boundary")
+        rows = []
+        for day, group in sample.groupby("date", sort=True):
+            if (
+                group.cross.any()
+                or group[[*keys, "label_value", "label_mature_at"]].isna().any().any()
+            ):
+                continue
+            coeff = (
+                group[keys]
+                .astype(float)
+                .corrwith(group.label_value.astype(float), method=correlation)
+            )
+            rows.append(
+                dict(
+                    date=day,
+                    label_mature_at=group.label_mature_at.max(),
+                    **coeff.to_dict(),
+                )
+            )
+        return pd.DataFrame(rows, columns=["date", "label_mature_at", *keys])
     history: pd.DataFrame | None = None
     value_column = "ic" if correlation == "pearson" else "rank_ic"
     for frame in inputs:
@@ -269,11 +320,9 @@ def _rolling_ic_history(
             for column in maturity_columns
         }
     )
-    reference_maturity = maturity[maturity_columns[0]]
-    for column in maturity_columns[1:]:
-        if not reference_maturity.equals(maturity[column]):
-            raise ValueError("滚动组合组件的标签成熟时刻不一致")
-    history["label_mature_at"] = reference_maturity
+    history["label_mature_at"] = maturity.max(axis=1).where(
+        maturity.notna().all(axis=1)
+    )
     return (
         history.drop(columns=maturity_columns)
         .sort_values("date")
@@ -371,12 +420,25 @@ def run_factor_research(
         data_ref=data_ref,
         calendar_name=calendar_name,
         membership=panel.universe_mask if panel else None,
-        exposures=build_pit_exposures(panel) if panel else None,
+        exposures=build_pit_exposures(
+            panel,
+            include_volatility=any(
+                item.processing.neutralize_volatility for item in parsed.factors
+            ),
+        )
+        if panel
+        else None,
         raw_values=raw_values,
     )
-    if panel is not None and not isinstance(
-        parsed.evaluation, ResearchEvaluationConfig
+    if panel is not None and (
+        not isinstance(parsed.evaluation, ResearchEvaluationConfig)
+        or parsed.evaluation.screening_cost_bps_grid is not None
     ):
+        if (
+            isinstance(parsed.evaluation, ResearchEvaluationConfig)
+            and sample_evaluation is not None
+        ):
+            raise ValueError("批量候选筛选只评价完整探索区间，分段研究须独立声明")
         from .pit_research import evaluate_pit_outputs
 
         return evaluate_pit_outputs(
@@ -388,6 +450,7 @@ def run_factor_research(
             definitions,
             execution,
             references,
+            data_ref,
         )
     event_observations = [
         raw
@@ -445,6 +508,8 @@ def run_factor_research(
                 parsed.evaluation,
                 horizon=combination.horizon,
                 correlation=combination.correlation,
+                sample_evaluation=sample_evaluation,
+                data_ref=data_ref,
             )
             result = combine_factor_instances_rolling(
                 trimmed,
@@ -672,6 +737,7 @@ def evaluate_strategy_outputs(
     contributions: list[pd.DataFrame] | None = None,
     definitions: dict[str, Any] | None = None,
     references: list[dict[str, Any]] | None = None,
+    screened: tuple[pd.DataFrame, pd.DataFrame] | None = None,
 ) -> StrategyFactorArtifacts:
     """评价策略实际标准输出，保留完整维度和诊断，不重复调用公式计算。
 
@@ -682,7 +748,7 @@ def evaluate_strategy_outputs(
     validate_factor_frame(values)
     contributions = contributions or []
     evaluation = evaluate_declared(
-        values, frames, specification, sample_evaluation, data_ref
+        values, frames, specification, sample_evaluation, data_ref, screened=screened
     )
     required = {"combinations"} if contributions else set()
     if any(item.kind == "feature_relations" for item in specification.analyses):
@@ -708,6 +774,8 @@ def evaluate_strategy_outputs(
             "definitions": definitions or {},
             "evaluation": specification.model_dump(mode="json"),
             "diagnostics": {"sample_failures": evaluation.failures},
+            "event_benchmarks": evaluation.event_benchmarks,
+            "persistence": evaluation.persistence,
             "quality": evaluation.quality,
             "quality_series": evaluation.quality_series,
             "exclusions": evaluation.exclusions,

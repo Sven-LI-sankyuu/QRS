@@ -130,7 +130,11 @@ def panel_frames(
     )
     actual_closes = (
         result.index.get_level_values("date").map(
-            lambda day: calendar.session_close(day)
+            lambda day: (
+                pd.Timestamp(day, tz="UTC") + pd.Timedelta(days=1)
+                if panel.contract.calendar == "24/7"
+                else calendar.session_close(day)
+            )
         )
         if panel.frequency == "1d"
         else result.available_at

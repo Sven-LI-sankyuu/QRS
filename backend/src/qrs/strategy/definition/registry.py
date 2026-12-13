@@ -428,7 +428,7 @@ def _register_equal_strategy_combination() -> tuple[
 @cache
 def _register_multi_factor_rank() -> tuple[StrategyDefinition, type, type[BaseModel]]:
     """加载 multi_factor_rank 的定义、完整参数和执行实现。"""
-    from qrs.experiment.backtest.engines.vnpy.strategies.multi_factor_rank import (
+    from qrs.strategy.implementations.multi_factor_rank import (
         MultiFactorRankParameters,
         MultiFactorRankStrategy,
     )
@@ -437,14 +437,14 @@ def _register_multi_factor_rank() -> tuple[StrategyDefinition, type, type[BaseMo
         StrategyDefinition(
             strategy_id="multi_factor_rank",
             name="动量、趋势与低波动多因子排名",
-            description="复用三个 Factor 核心，按横截面等权排名选择资产。",
+            description="动量与低波动可搭配趋势，按截面排名或标准分合成，支持等权、滚动权重和调仓缓冲。",
             strategy_functional_kind=StrategyFunctionalKind.INDEPENDENT,
             strategy_business_family=StrategyBusinessFamily.PREMIA,
             compatibility=StrategyCompatibility(
                 markets=["us_equity"],
                 asset_types=["equity"],
                 frequencies=["1d"],
-                modes=[RunMode.BACKTEST],
+                modes=[RunMode.BACKTEST, RunMode.PAPER],
             ),
             data_requirements=["open", "high", "low", "close", "volume"],
             default_parameters={
@@ -458,6 +458,34 @@ def _register_multi_factor_rank() -> tuple[StrategyDefinition, type, type[BaseMo
         ),
         MultiFactorRankStrategy,
         MultiFactorRankParameters,
+    )
+
+
+def _register_binance_spot_rank():
+    """登记固定范围、完整网格、无借币的现货排名配方。"""
+    from qrs.strategy.implementations.multi_factor_rank import (
+        SpotRankParameters,
+        SpotRankStrategy,
+    )
+
+    return (
+        StrategyDefinition(
+            strategy_id="binance_spot_rank",
+            name="Binance 现货截面排名",
+            description="按收盘价做动量低波动排名，支持 4h（1h 聚合）。缺行情停算。",
+            strategy_functional_kind=StrategyFunctionalKind.INDEPENDENT,
+            strategy_business_family=StrategyBusinessFamily.PREMIA,
+            compatibility=StrategyCompatibility(
+                markets=["spot"],
+                asset_types=["crypto"],
+                frequencies=["1h", "1d"],
+                modes=[RunMode.BACKTEST, RunMode.PAPER],
+            ),
+            data_requirements=["open", "high", "low", "close", "volume"],
+            default_parameters={},
+        ),
+        SpotRankStrategy,
+        SpotRankParameters,
     )
 
 
@@ -476,6 +504,7 @@ STRATEGIES: dict[
     "allocated_momentum": _register_allocated_momentum,
     "equal_strategy_combination": _register_equal_strategy_combination,
     "multi_factor_rank": _register_multi_factor_rank,
+    "binance_spot_rank": _register_binance_spot_rank,
 }
 
 

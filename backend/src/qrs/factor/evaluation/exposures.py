@@ -26,7 +26,11 @@ def rolling_beta(
 
 
 def build_pit_exposures(
-    panel: PITDataPanel, beta_window: int = 60, *, size_proxy_column: str | None = None
+    panel: PITDataPanel,
+    beta_window: int = 60,
+    *,
+    size_proxy_column: str | None = None,
+    include_volatility: bool = False,
 ) -> pd.DataFrame:
     """构建同日暴露；规模代理须显式指定，缺少规模输入保留可审计缺失。"""
     prices = raw_prices(panel)
@@ -53,6 +57,15 @@ def build_pit_exposures(
             "missing_market_cap_or_shares",
         )
     result["log_market_cap"] = np.log(cap.where(cap > 0))
+    if include_volatility:
+        # 先恢复全体决策网格，缺失的整期价格不能被压缩成相邻收益。
+        close = prices.adjclose.unstack("symbol").reindex(list(panel.decisions))
+        volatility = (
+            close.pct_change(fill_method=None).rolling(20, min_periods=20).std(ddof=1)
+        )
+        result["historical_volatility_20"] = volatility.stack(
+            future_stack=True
+        ).reindex(result.index)
     if panel.request.benchmark_feed:
         benchmark = panel.benchmark
         if benchmark.index.get_level_values("symbol").nunique() != 1:

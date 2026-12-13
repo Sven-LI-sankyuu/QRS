@@ -111,8 +111,12 @@ class PITDataPanel:
         definition, _ = frozen_feed_contract(settings, request.price_feed)
         self.contract = definition
         self._contracts = {request.price_feed: definition}
-        if definition.frequency not in {"1d", "10m"}:
-            raise ValueError("PIT面板当前支持日频与10分钟完整bar")
+        if definition.frequency not in {"1d", "10m", "4h", "1h"}:
+            raise ValueError("PIT面板不支持此原生频率")
+        if definition.frequency in {"4h", "1h"} and definition.calendar != "24/7":
+            raise ValueError("小时面板要求全天 UTC 合同")
+        if definition.data_kind in {"mark_price_bars", "funding_rate"}:
+            raise ValueError("标记价与费率不能充当可交易价格")
         self.frequency = definition.frequency
         self.timezone = definition.timezone
         calendar = xcals.get_calendar(
@@ -129,6 +133,20 @@ class PITDataPanel:
             + pd.Timedelta(seconds=1)
             for day in dates
         }
+        if definition.calendar == "24/7":
+            from qrs.data.quality.continuous_grid import STEPS, continuous_starts
+
+            starts = continuous_starts(
+                request.start, request.end_exclusive, self.frequency
+            )
+            self.decisions = {
+                start.date().isoformat()
+                if self.frequency == "1d"
+                else start + STEPS[self.frequency]: start
+                + STEPS[self.frequency]
+                + pd.Timedelta(seconds=1)
+                for start in starts
+            }
         if self.frequency == "10m":
             from qrs.data.quality.bar_grid import intraday_bar_ends
 
@@ -140,7 +158,7 @@ class PITDataPanel:
         if isinstance(request.decision_at, dict):
             explicit = {
                 pd.Timestamp(day).tz_convert("UTC")
-                if self.frequency == "10m"
+                if self.frequency != "1d"
                 else day: pd.Timestamp(at).tz_convert("UTC")
                 for day, at in request.decision_at.items()
             }
@@ -162,7 +180,15 @@ class PITDataPanel:
                 if isinstance(day, pd.Timestamp)
                 else day
             )
-            if at.tz_convert(definition.timezone).date().isoformat() != expected_day:
+            if definition.calendar == "24/7":
+                closed = (
+                    pd.Timestamp(day, tz="UTC") + pd.Timedelta(days=1)
+                    if self.frequency == "1d"
+                    else day
+                )
+                if at < closed:
+                    raise ValueError("全天决策不能早于行情收盘")
+            elif at.tz_convert(definition.timezone).date().isoformat() != expected_day:
                 raise ValueError("决策时刻必须属于对应交易日期")
         self._cache = {}
         mask = self.universe_mask
@@ -228,8 +254,8 @@ class PITDataPanel:
             .dt.tz_convert(definition.timezone)
             .dt.strftime("%Y-%m-%d")
         )
-        if self.frequency == "10m":
-            if definition.frequency != "10m" or "bar_end" not in frame:
+        if self.frequency != "1d":
+            if definition.frequency != self.frequency or "bar_end" not in frame:
                 raise ValueError("日内面板要求同频完整bar_end，禁止隐式频率转换")
             frame["date"] = pd.to_datetime(frame.bar_end, utc=True)
         if self.request.availability_policy == "session_close":
@@ -240,7 +266,14 @@ class PITDataPanel:
             )
             frame["source_available_at"] = frame.available_at
             frame["available_at"] = pd.to_datetime(
-                frame.date.map(lambda day: calendar.session_close(day)), utc=True
+                frame.date.map(
+                    lambda day: (
+                        pd.Timestamp(day, tz="UTC") + pd.Timedelta(days=1)
+                        if definition.calendar == "24/7"
+                        else calendar.session_close(day)
+                    )
+                ),
+                utc=True,
             )
             # reported_at表达真实发布时间，获取时间继续留在原列，不能冒充历史发布时间。
             if "reported_at" in frame:
@@ -609,7 +642,7 @@ class PITDataPanel:
                     list(self.decisions),
                     self.symbols,
                     decision_at=self.decisions,
-                    bar_timestamps=self.frequency == "10m",
+                    bar_timestamps=self.frequency != "1d",
                     timezone=self.timezone,
                 )
             )

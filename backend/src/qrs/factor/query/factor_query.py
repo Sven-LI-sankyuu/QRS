@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.dataset as pads
 
 from qrs.config import Settings
@@ -236,6 +237,10 @@ class FactorQuery(RunTableReader):
                             raise ValueError(f"无效报告引用 {field}={selected}")
                         results = [item for item in results if item[field] == selected]
                 summary = {**summary, "results": results}
+            if modern:
+                summary.pop("event_benchmarks", None)
+                summary.pop("persistence", None)
+                summary.pop("deep_research", None)
             scoreboard = factor_scoreboard(summary) if modern else []
             return FactorRunView(
                 schema_version="3.0" if modern else "2.0",
@@ -357,7 +362,22 @@ class FactorQuery(RunTableReader):
         dataset = pads.dataset(path, format="parquet")
         schema_names = set(dataset.schema.names)
         filters: list[pads.Expression] = []
+
+        def date_key(name):
+            """旧工件可能用 UTC 日期或完整 ISO 收盘时刻表示同一日键。"""
+            field = dataset.schema.field(name)
+            expression = pads.field(name)
+            if name == "date" and (
+                pa.types.is_string(field.type) or pa.types.is_large_string(field.type)
+            ):
+                field = pa.field(name, pa.date32())
+                expression = pc.utf8_slice_codeunits(expression, start=0, stop=10).cast(
+                    pa.date32()
+                )
+            return field, expression
+
         if shared_value:
+            shared_field, shared_date = date_key("date")
             config = read_yaml(run_path / "run.yaml")["resolved_config"]["data"]
             filters.extend(
                 [
@@ -368,14 +388,10 @@ class FactorQuery(RunTableReader):
                         .instrument_id.unique()
                         .tolist()
                     ),
-                    pads.field("date")
-                    >= self._arrow_time_scalar(
-                        dataset.schema.field("date"), config["start"]
-                    ),
-                    pads.field("date")
-                    < self._arrow_time_scalar(
-                        dataset.schema.field("date"), config["end_exclusive"]
-                    ),
+                    shared_date
+                    >= self._arrow_time_scalar(shared_field, config["start"]),
+                    shared_date
+                    < self._arrow_time_scalar(shared_field, config["end_exclusive"]),
                 ]
             )
         for field, selected in [
@@ -415,19 +431,18 @@ class FactorQuery(RunTableReader):
                 }:
                     raise ValueError("无效样本分段")
                 filters.append(pads.field(field) == selected)
-        date_column = next(
-            (name for name in ["decision_at", "date"] if name in schema_names), None
+        # 事件路径按触发时刻回顾，筛选与累计曲线使用同一个时间键。
+        date_column = (
+            "event_at"
+            if view == "events"
+            else next(
+                (name for name in ["decision_at", "date"] if name in schema_names), None
+            )
         )
-        date_field = dataset.schema.field(date_column) if date_column else None
-        date_expression = pads.field(date_column) if date_column else None
-        if (
-            date_field is not None
-            and date_column == "date"
-            and pa.types.is_string(date_field.type)
-        ):
-            # 历史因子工件的 ISO 日期以字符串存储；显式转换后按日期比较并拒绝坏值。
-            date_field = pa.field(date_column, pa.date32())
-            date_expression = date_expression.cast(pa.date32())
+        if view == "events" and "label_mature_at" in schema_names:
+            filters.append(pads.field("label_mature_at").is_valid())
+        if date_column:
+            date_field, date_expression = date_key(date_column)
         if date_column and start:
             filters.append(
                 date_expression >= self._arrow_time_scalar(date_field, start)
@@ -443,6 +458,32 @@ class FactorQuery(RunTableReader):
             if view == "events"
             else None
         )
+        if event_summary is not None and all([output_key, stage, label_key, segment]):
+            rows = [
+                item
+                for item in summary.get("event_benchmarks", [])
+                if (
+                    item["output_key"],
+                    item["stage"],
+                    item["label_key"],
+                    item["segment"],
+                )
+                == (output_key, stage, label_key, segment)
+                and (not start or item["date"] >= str(start)[:10])
+                and (not end or item["date"] < str(end)[:10])
+            ]
+            if rows:
+                count = sum(x["count"] for x in rows)
+                event_summary["benchmark_path"] = [
+                    dict(
+                        relative_period=i,
+                        mean_path_return=sum(values) / count,
+                        sample_count=count,
+                    )
+                    for i, values in enumerate(
+                        zip(*(x["sums"] for x in rows), strict=True)
+                    )
+                ]
         records = self._arrow_page(
             dataset.scanner(filter=expression, batch_size=max(1024, limit)),
             offset,
@@ -539,6 +580,7 @@ class FactorQuery(RunTableReader):
         path_totals: dict[int, tuple[float, int]] = {}
         timeline: dict[str, set[str]] = {}
         observable_count = 0
+        terminal_returns: dict[str, float] = {}
         overlap_policy = "—"
         for batch in scanner.to_batches():
             frame = batch.to_pandas()
@@ -549,6 +591,8 @@ class FactorQuery(RunTableReader):
                 timeline.setdefault(day, set()).add(event_id)
                 trigger_grid.add((str(row.instrument_id), str(row.event_at)))
                 period = int(row.relative_period)
+                if hasattr(row, "horizon") and period == int(row.horizon):
+                    terminal_returns[event_id] = float(row.path_return)
                 total, count = path_totals.get(period, (0.0, 0))
                 path_totals[period] = (total + float(row.path_return), count + 1)
                 observable_count = max(observable_count, int(row.observable_count))
@@ -565,14 +609,23 @@ class FactorQuery(RunTableReader):
                     "cumulative_event_count": cumulative,
                 }
             )
+        returns = pd.Series(list(terminal_returns.values()), dtype=float)
+        complete_returns = len(returns) == len(event_ids) and not returns.empty
         return {
             "event_count": len(event_ids),
+            "mean_forward_return": float(returns.mean()) if complete_returns else None,
+            "median_forward_return": float(returns.median())
+            if complete_returns
+            else None,
+            "positive_return_fraction": float(returns.gt(0).mean())
+            if complete_returns
+            else None,
             "timeline": timeline_rows,
             "trigger_grid_count": len(trigger_grid),
             "observable_count": observable_count,
             "overlap_policy": overlap_policy,
             "statistics_scope": (
-                "当前筛选范围内的完整冻结样本；不受明细 offset/limit 影响"
+                "按触发日归组，统计筛选范围内的冻结事件路径，不受明细分页影响"
             ),
             "path": [
                 {

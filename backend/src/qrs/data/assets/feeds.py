@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from qrs.config import Settings, get_settings
+from qrs.data.sources.binance.definition import binance_feeds
 
 
 class DataFeedDefinition(BaseModel):
@@ -317,6 +318,7 @@ DEFINITIONS += (
     ),
 )
 
+DEFINITIONS += binance_feeds(DataFeedDefinition)
 FEEDS = {item.feed_id: item for item in DEFINITIONS}
 for _provider in ("demo", "alpaca"):
     _feed = _definition(

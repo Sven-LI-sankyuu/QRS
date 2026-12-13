@@ -24,6 +24,7 @@ def capability_view(root: Path) -> dict[str, bool]:
         "has_daily_equity": daily.is_file(),
         "has_daily_cost_breakdown": bool(costs),
         "has_portfolio_weights": (root / "weights.parquet").is_file()
+        or (root / "daily_positions.parquet").is_file()
         or (
             meta["engine_id"] == "mt5"
             and any(item["role"] == "mt5_account" for item in meta["raw_files"])
@@ -129,7 +130,7 @@ def account_view(root: Path, run_id: str) -> dict[str, Any]:
 
 
 def trade_view(
-    root: Path, run_id: str, view: str, offset: int, limit: int
+    root: Path, run_id: str, view: str, offset: int, limit: int, *, paired_rows=None
 ) -> dict[str, Any]:
     """投影已验证成交与执行缺口，缺少风险路径时明确声明能力缺失。"""
     from qrs.analytics.trade_statistics import (
@@ -138,7 +139,9 @@ def trade_view(
         unavailable,
     )
 
-    frame = pd.read_parquet(root / "trades.parquet")
+    frame = (
+        pd.read_parquet(root / "trades.parquet") if paired_rows is None else paired_rows
+    )
     trades = []
     for row in frame.to_dict(orient="records"):
         trades.append(
@@ -167,7 +170,11 @@ def trade_view(
     base = {"schema_version": "1.1", "run_id": run_id, "view": view, "capabilities": {}}
     missing = unavailable("规范包没有冻结逐日风险暴露及决策报价。")
     if view == "trade-performance":
-        return base | {"summary": _trade_stats(trades), **_trade_performance(trades)}
+        unit = "个闭合分片" if paired_rows is not None else "笔完整交易"
+        return base | {
+            "summary": _trade_stats(trades),
+            **_trade_performance(trades, unit=unit),
+        }
     if view == "trades":
         return base | {
             "summary": _trade_stats(trades),

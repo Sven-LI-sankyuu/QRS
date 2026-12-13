@@ -76,8 +76,15 @@ def validate_batch(
             raise ValueError("FEED_INVALID_TIME：行情终点或完整可用时刻不一致")
     if result.duplicated(list(definition.key_columns)).any():
         raise ValueError("FEED_DUPLICATE_KEY：同一批次的事实主键重复")
-    if definition.data_kind in {"equity_bars", "commodity_bars"}:
+    if definition.data_kind in {"equity_bars", "commodity_bars", "crypto_bars"}:
         _validate_prices(result)
+        if definition.data_kind == "crypto_bars":
+            _validate_crypto_trades(result)
+    elif definition.data_kind == "mark_price_bars":
+        _validate_prices(result.assign(volume=0.0))
+    elif definition.data_kind == "funding_rate":
+        if "funding_rate" not in result or not np.isfinite(result.funding_rate).all():
+            raise ValueError("FEED_INVALID_FUNDING：结算费率缺失或无效")
     elif definition.data_kind == "benchmark_series":
         if "adjclose" not in result:
             raise ValueError("FEED_INVALID_PRICE：核心基准缺少复权收盘价")
@@ -86,6 +93,27 @@ def validate_batch(
             raise ValueError("FEED_INVALID_PRICE：核心基准复权收盘价无效")
     _validate_calendar(definition, result, preserve_daily_gaps=preserve_daily_gaps)
     return result.sort_values(list(definition.key_columns)).reset_index(drop=True)
+
+
+def _validate_crypto_trades(frame: pd.DataFrame) -> None:
+    """成交额、主动买入量与笔数均为必需事实，零成交按原值保留。"""
+    required = [
+        "volume",
+        "amt",
+        "trade_count",
+        "taker_base_volume",
+        "taker_quote_volume",
+    ]
+    if not set(required).issubset(frame.columns):
+        raise ValueError("FEED_INVALID_TRADES：交易行情缺少数量、金额或成交笔数")
+    values = frame[required].apply(pd.to_numeric, errors="raise")
+    if (
+        not np.isfinite(values).all().all()
+        or values.lt(0).any().any()
+        or values.trade_count.mod(1).ne(0).any()
+        or frame.trade_count.map(lambda value: isinstance(value, bool)).any()
+    ):
+        raise ValueError("FEED_INVALID_TRADES：数量和金额须有限非负，笔数须为非负整数")
 
 
 def _validate_prices(frame: pd.DataFrame) -> None:
@@ -116,6 +144,15 @@ def _validate_calendar(
     preserve_daily_gaps: bool = False,
 ) -> list[dict]:
     """按证券日历检查日线连续性和分钟会话，不填充任何缺失分钟。"""
+    if (
+        definition.calendar == "24/7"
+        and definition.frequency in {"1d", "4h", "1h"}
+        and definition.time_basis == "bar_start"
+    ):
+        from .continuous_grid import validate_continuous_bars
+
+        validate_continuous_bars(definition, frame)
+        return []
     if definition.frequency not in {"1d", "1m", "10m"}:
         return []
     gaps = []
@@ -235,6 +272,11 @@ def partition_ranges(definition: DataFeedDefinition, frame: pd.DataFrame) -> dic
             if "calendar_exclusions" in group
             else [],
         }
+        if definition.calendar == "24/7" and definition.time_basis == "bar_start":
+            result[symbol].update(
+                first_bar=group.timestamp.min().isoformat(),
+                last_bar=group.timestamp.max().isoformat(),
+            )
     return result
 
 
@@ -245,6 +287,26 @@ def validate_partition_boundaries(
     preserve_daily_gaps: bool = False,
 ) -> list[dict]:
     """跨年新增日期仍须连续，阻止把缺失的交易日藏在两个合法分区之间。"""
+    if (
+        definition.calendar == "24/7"
+        and definition.time_basis == "bar_start"
+        and definition.frequency in {"1d", "4h", "1h"}
+    ):
+        from .continuous_grid import STEPS
+
+        continuous = {}
+        for entry in entries:
+            for symbol, item in entry.get("symbol_ranges", {}).items():
+                continuous.setdefault(symbol, []).append(item)
+        for symbol, items in continuous.items():
+            items.sort(key=lambda item: item["first_bar"])
+            for before, after in zip(items, items[1:], strict=False):
+                if (
+                    pd.Timestamp(after["first_bar"]) - pd.Timestamp(before["last_bar"])
+                    != STEPS[definition.frequency]
+                ):
+                    raise ValueError(f"FEED_MISSING_BARS：{symbol} 跨分区行情不连续")
+        return []
     if definition.frequency != "1d":
         return []
     gaps = []

@@ -22,7 +22,7 @@ class AccountGateway(BaseGateway):
     """美股组合代表使用 SMART 路由，所有价格、数量和回报来自所选券商。"""
 
     default_name = "QRS"
-    exchanges = [Exchange.SMART]
+    exchanges = [Exchange.SMART, Exchange.LOCAL]
 
     def connect(self, setting):
         """绑定已验证会话，向原生引擎报告每个已选合约。"""
@@ -34,14 +34,35 @@ class AccountGateway(BaseGateway):
         self.event_id = None
         self.sequence = 0
         self.decision_id = None
+        self.target_timing = None
         self.action_decisions = {
             e.payload["client_id"]: e.payload.get("decision_id")
             for e in self.store.iter_kind_events({"vnpy_action"})
         }
         self.symbols = set(self.session.manifest.symbols)
+        spot = self.session.manifest.strategy_id == "binance_spot_rank"
+        self.exchange = Exchange.LOCAL if spot else Exchange.SMART
+        rules = {}
+        if spot:
+            from qrs.strategy.implementations.multi_factor_rank import (
+                SpotRankParameters,
+            )
+
+            p = SpotRankParameters.model_validate(
+                self.session.manifest.strategy_parameters
+            )
+            rules = {rule.identity: rule for rule in p.instruments}
+            if set(rules) != self.symbols:
+                raise ValueError("现货部署标的与冻结规格不符")
         for symbol in self.symbols:
             spec = self.session.broker.symbol_spec(symbol)
-            if (
+            if spot:
+                if (
+                    spec.binance != rules[symbol]
+                    or not self.session.broker.capabilities().fractional
+                ):
+                    raise ValueError("现货券商步长或规格与冻结版本不符")
+            elif (
                 spec.currency != "USD"
                 or spec.contract_size != 1
                 or spec.volume_step != 1
@@ -50,25 +71,26 @@ class AccountGateway(BaseGateway):
             self.on_contract(
                 ContractData(
                     symbol=symbol,
-                    exchange=Exchange.SMART,
+                    exchange=self.exchange,
                     name=symbol,
-                    product=Product.EQUITY,
+                    product=Product.SPOT if spot else Product.EQUITY,
                     size=1,
                     pricetick=float(spec.price_tick),
-                    min_volume=float(spec.volume_min),
+                    min_volume=float(spec.volume_step),
                     gateway_name=self.gateway_name,
                 )
             )
 
     def subscribe(self, req):
         """订阅由发布选定的输入源供给，拒绝扩大标的范围。"""
-        if req.symbol not in self.symbols or req.exchange != Exchange.SMART:
+        if req.symbol not in self.symbols or req.exchange != self.exchange:
             raise ValueError("原生行情订阅越出冻结范围")
 
     def send_order(self, req):
         """按发布、输入和序号固定客户身份，只允许经账户风控发送。"""
         if (
             not self.event_id
+            or req.exchange != self.exchange
             or req.type != OrderType.LIMIT
             or req.symbol not in self.symbols
         ):
@@ -76,6 +98,8 @@ class AccountGateway(BaseGateway):
         self.sequence += 1
         identity = [self.session.manifest.release_id, self.event_id, str(self.sequence)]
         key = sha256("\0".join(identity).encode()).hexdigest()[:40]
+        if self.exchange == Exchange.LOCAL:
+            key = key[:36]
         request = BrokerOrderRequest(
             client_order_id=key,
             symbol=req.symbol,
@@ -84,9 +108,19 @@ class AccountGateway(BaseGateway):
             order_type="limit",
             limit_price=Decimal(str(req.price)),
             reduce_only=req.offset == Offset.CLOSE,
+            time_in_force="gtc" if self.exchange == Exchange.LOCAL else "day",
         )
+        timing = self.target_timing
+        if timing is not None and not (
+            timing.effective_at <= self.session.clock.now() < timing.expires_at
+        ):
+            raise ValueError("目标不在有效期内，禁止提交券商委托")
         self.record_submission(request)
         try:
+            if timing is not None and not (
+                timing.effective_at <= self.session.clock.now() < timing.expires_at
+            ):
+                raise ValueError("目标不在有效期内，禁止提交券商委托")
             result = self.session.submit_order(request)
         except Exception as error:
             self.record_failure(request, error)
@@ -149,7 +183,7 @@ class AccountGateway(BaseGateway):
         request = receipt.request
         order = OrderData(
             symbol=request.symbol,
-            exchange=Exchange.SMART,
+            exchange=self.exchange,
             orderid=receipt.order_id,
             type={
                 "limit": OrderType.LIMIT,
@@ -259,7 +293,7 @@ class AccountGateway(BaseGateway):
             self.on_position(
                 PositionData(
                     symbol=symbol,
-                    exchange=Exchange.SMART,
+                    exchange=self.exchange,
                     direction=Direction.NET,
                     volume=float(positions.get(symbol, 0)),
                     gateway_name=self.gateway_name,

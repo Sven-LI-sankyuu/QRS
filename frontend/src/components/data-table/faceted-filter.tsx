@@ -64,7 +64,7 @@ export function DataTableFacetedFilter<TData, TValue>({
           </>
         )}
       </PopoverTrigger>
-      <PopoverContent className="w-50 p-0" align="start">
+      <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] p-0" align="start">
         <Command>
           <CommandInput placeholder={title} />
           <CommandList>
@@ -94,9 +94,9 @@ export function DataTableFacetedFilter<TData, TValue>({
                       <CheckIcon className={cn('h-4 w-4 text-background')} />
                     </div>
                     {option.icon && <option.icon className="size-4 text-muted-foreground" />}
-                    <span>{option.label}</span>
+                    <span className="min-w-0 flex-1 whitespace-normal">{option.label}</span>
                     {facets?.get(option.value) && (
-                      <span className="ms-auto flex h-4 w-4 items-center justify-center font-mono text-xs">
+                      <span className="ms-auto flex h-4 min-w-8 shrink-0 items-center justify-end font-mono text-xs">
                         {facets.get(option.value)}
                       </span>
                     )}

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -74,7 +75,12 @@ def factor_plots(
     data = summary.get("data")
     if not data:
         raise ValueError("新报告缺少冻结行情上下文")
-    plots["assets"] = ["us_equity:" + symbol for symbol in data["symbols"]]
+    identities = pd.read_parquet(
+        query.registry.get_run_path(run) / "factors.parquet",
+        columns=["instrument_id"],
+        filters=[("output_key", "==", output)],
+    )
+    plots["assets"] = sorted(identities.instrument_id.dropna().unique().tolist())
     plots["dates"] = sorted(
         {
             item["date"]
@@ -84,14 +90,14 @@ def factor_plots(
             and item["segment"] == segment
         }
     )
-    if start is not None and start[:10] not in plots["dates"]:
+    if start is not None and start[:10] not in {d[:10] for d in plots["dates"]}:
         raise ValueError("绘图日期不属于所选冻结分段")
     if asset is not None and asset not in plots["assets"]:
         raise ValueError("绘图资产不属于冻结范围")
     total = 0
     sampling = "未抽样；统计使用完整筛选样本"
     if plot_kind == "quality":
-        if any(value is not None for value in [start, end, asset, label]):
+        if any(value is not None for value in [start, end, asset]):
             raise ValueError("质量覆盖时序只支持冻结阶段和分段")
         rows = [
             item
@@ -144,10 +150,52 @@ def factor_plots(
     elif plot_kind == "prediction":
         if label is None or asset is not None:
             raise ValueError("预测绘图需要具名标签，使用完整横截面")
-        window = {"start": start, "end": end}
         query.run_factor_view(
             run, "summary", **base, label_key=label, method="cross_sectional"
         )
+        window = {"start": start, "end": end}
+        if not (start or end):
+            plots["persistence"] = [
+                r
+                for r in summary.get("persistence", [])
+                if all(r[k] == v for k, v in base.items())
+            ]
+        report = summary.get("deep_research")
+        if report and report.get("labels") and not (start or end):
+            h = report["labels"][label]
+            screen = next(
+                row
+                for row in report["screening"]
+                if row["factor_key"] == output and row["horizon"] == h
+            )
+            comparisons = (
+                report.get("ablation_by_label", {}).get(label, {}).get("candidates", {})
+            )
+            plots["screening"] = dict(
+                tests=report["audit"]["hypothesis_count"],
+                candidates=report["audit"]["candidate_count"],
+                qvalue=screen["qvalue"],
+                pvalue=screen["pvalue"],
+                decay=report["factors"][output]["decay_profile"],
+                ablation=[
+                    dict(
+                        name=k,
+                        exclusions=dict(
+                            Counter(
+                                point["status"]
+                                for point in v.get("sample_audit", [])
+                                if point["status"] != "defined"
+                            )
+                        ),
+                        **{
+                            key: value
+                            for key, value in v.items()
+                            if key != "sample_audit"
+                        },
+                    )
+                    for k, v in comparisons.items()
+                ],
+            )
         periods = _full(
             query,
             run,
@@ -183,6 +231,9 @@ def factor_plots(
             and stage in item["stages"]
             and label in item["label_keys"]
         )
+        from qrs.factor.evaluation.diagnostics import calendar_performance, group_paths
+
+        groups = pd.DataFrame()
         if (
             declaration["quantiles"] is not None
             and periods["quantile_status"].eq("defined").any()
@@ -196,6 +247,12 @@ def factor_plots(
                 label_key=label,
                 method="cross_sectional",
             )
+            spec = next(
+                row
+                for row in summary["evaluation"]["labels"]
+                if row["label_key"] == label
+            )
+            plots["portfolio"] = group_paths(periods, groups, declaration, spec)
             aggregate = (
                 groups.groupby("quantile", sort=True)
                 .agg(
@@ -207,14 +264,29 @@ def factor_plots(
             )
             plots["groups"] = _records(aggregate)
             if len(aggregate):
-                plots["long_group_mean"] = float(aggregate.iloc[0]["mean_return"])
-                plots["short_group_mean"] = float(aggregate.iloc[-1]["mean_return"])
+                plots["long_group_mean"] = float(
+                    aggregate.iloc[
+                        -1 if declaration.get("direction") != "negative" else 0
+                    ]["mean_return"]
+                )
+                plots["short_group_mean"] = float(
+                    aggregate.iloc[
+                        0 if declaration.get("direction") != "negative" else -1
+                    ]["mean_return"]
+                )
             if len(aggregate) >= 3 and aggregate["mean_return"].nunique() > 1:
                 plots["monotonicity"] = float(
                     aggregate["quantile"].corr(
                         aggregate["mean_return"], method="spearman"
                     )
                 )
+        plots["calendar"] = calendar_performance(
+            periods,
+            groups,
+            declaration.get("direction", "positive"),
+            summary["evaluation"].get("market_states"),
+        )
+        plots["direction"] = declaration.get("direction", "positive")
         if plots["monotonicity"] is None:
             plots["reasons"]["monotonicity"] = "有效分组少于3组或组均收益为常数"
         if plots["long_group_mean"] is None:
@@ -222,7 +294,7 @@ def factor_plots(
             plots["reasons"]["short_group_mean"] = "当前切片没有有效分组"
         total = len(periods)
     elif plot_kind == "relations":
-        if any(value is not None for value in [start, end, asset, label]):
+        if any(value is not None for value in [start, end, asset]):
             raise ValueError("关系矩阵仅支持阶段和完整冻结分段")
         declarations = summary["evaluation"]["analyses"]
         if not any(
@@ -232,7 +304,49 @@ def factor_plots(
             for item in declarations
         ):
             raise ValueError("该输出阶段未声明特征关系")
-        relation_rows = _full(query, run, "relations", stage=stage, segment=segment)
+        # 关系明细可能含数百万行，只在冻结表中读取当前段和前二十项。
+        from qrs.experiment.artifacts.lifecycle import require_artifacts
+        from qrs.factor.query.factor_summary import factor_scoreboard
+
+        keys = next(
+            a["output_keys"]
+            for a in declarations
+            if a["kind"] == "feature_relations"
+            and output in a["output_keys"]
+            and stage in a["stages"]
+        )
+        scores = [
+            r
+            for r in factor_scoreboard(summary)
+            if r["stage"] == stage
+            and r["segment"] == segment
+            and r["output_key"] in keys
+            and r["label_key"] == label
+            and r["mean_rank_ic"] is not None
+        ]
+        ordered = list(
+            dict.fromkeys(
+                [
+                    output,
+                    *(
+                        r["output_key"]
+                        for r in sorted(scores, key=lambda r: -abs(r["mean_rank_ic"]))
+                    ),
+                    *keys,
+                ]
+            )
+        )[:20]
+        root = query.registry.get_run_path(run)
+        require_artifacts(root, ["factor_relations.parquet"])
+        relation_rows = pd.read_parquet(
+            root / "factor_relations.parquet",
+            filters=[
+                ("stage", "==", stage),
+                ("segment", "==", segment),
+                ("left_output_key", "in", ordered),
+                ("right_output_key", "in", ordered),
+            ],
+        )
         for (left, right), cells in relation_rows.groupby(
             ["left_output_key", "right_output_key"], sort=True
         ):

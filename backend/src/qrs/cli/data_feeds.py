@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Annotated
 
 import pandas as pd
 import typer
@@ -15,6 +16,29 @@ from qrs.io import read_json
 
 def register_commands(app: typer.Typer) -> None:
     """复用既有 data 命令组，所有写入都通过明确命令触发。"""
+
+    @app.command("collect-binance")
+    def collect_binance(
+        feed_id: str,
+        symbols: Annotated[list[str], typer.Option("--symbol")],
+        start: Annotated[str, typer.Option()],
+        end_exclusive: Annotated[str, typer.Option()],
+        archive: bool = False,
+        spot_mirror: bool = False,
+    ) -> None:
+        """采集显式固定范围的公开 Binance 历史，费用事件与标记价分别发布。"""
+        from qrs.data.sources.binance.history import collect_history
+
+        result = collect_history(
+            get_settings(),
+            feed_id,
+            symbols,
+            start,
+            end_exclusive,
+            archive=archive,
+            spot_mirror=spot_mirror,
+        )
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
 
     @app.command("register-feed")
     def register_feed(definition: Path) -> None:

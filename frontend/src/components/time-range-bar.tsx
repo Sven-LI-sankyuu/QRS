@@ -72,8 +72,8 @@ export function TimeRangeBar({
   const format = (value: number) => new Date(value * 1000).toISOString().slice(0, daily ? 10 : 19)
   const options = bounds ? rangePresets(bounds, context, mode, resolution) : []
   return (
-    <div className="flex h-9 min-w-0 items-center gap-2" data-testid="time-range-bar">
-      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto whitespace-nowrap">
+    <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2" data-testid="time-range-bar">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
         {options.map((item) => (
           <Button
             key={item.id}

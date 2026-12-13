@@ -40,7 +40,7 @@ class Deployment(BaseModel):
     end_exclusive: datetime | None = None
     calendar: str = "XNYS"
     timezone: str = "America/New_York"
-    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    currency: str = Field(pattern=r"^(?:[A-Z]{3}|USDT)$")
     baseline_at: datetime
     competition_ref: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)

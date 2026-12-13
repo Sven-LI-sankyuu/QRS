@@ -24,6 +24,7 @@ import pyarrow.parquet as pq
 
 META = "bundle_meta.json"
 TRADES = "trades.parquet"
+OPEN_LOTS = "open_lots.parquet"
 EQUITY = "daily_equity.parquet"
 POSITIONS = "daily_positions.parquet"
 REFERENCE = "reference_prices.parquet"
@@ -67,6 +68,17 @@ OBSERVATION_META = {
     "capabilities",
 }
 SCHEMAS = {
+    OPEN_LOTS: {
+        "trade_id",
+        "symbol",
+        "side",
+        "entry_time",
+        "entry_session",
+        "quantity",
+        "entry_price",
+        "commission",
+        "entry_cash_pnl",
+    },
     WEIGHTS: {"session_date", "symbol", "weight"},
     ORDERS: {
         "order_id",
@@ -168,6 +180,7 @@ class VerifiedBundle:
     content_digest: str
     core_digest: str
     warnings: list[dict[str, Any]]
+    open_lots: pd.DataFrame | None = None
     weights: pd.DataFrame | None = None
     orders: pd.DataFrame | None = None
     capabilities: dict[str, bool] | None = None
@@ -507,7 +520,7 @@ def meta_bounds(meta: dict[str, Any]) -> Bounds:
         CORE_META | OBSERVATION_META | RESEARCH_META
     ):
         fail("meta_fields", "bundle_meta.json 的字段集合不符。")
-    if meta["schema_version"] not in {"1.0", "1.1"}:
+    if meta["schema_version"] not in {"1.0", "1.1", "1.2"}:
         fail("schema_version", "不支持该外部回测包版本。")
     if "terminal_boundary" in meta and (
         meta["terminal_boundary"] != "previous_session_close"
@@ -661,9 +674,9 @@ class Trade:
 
     quantity: Decimal
     entry: pd.Timestamp
-    exit: pd.Timestamp
+    exit: pd.Timestamp | None
     entry_day: str
-    exit_day: str
+    exit_day: str | None
     entry_cash: int
     net: int
 
@@ -746,6 +759,57 @@ def parse_trades(
     return output, unknown, forced
 
 
+def parse_open_lots(data, trades, meta, bounds):
+    """仅接受完整日终层的现货多头余仓，按数量、入场费和独立标记价逐日核对。"""
+    clock, start, end, n = bounds
+    required = {EQUITY, POSITIONS, REFERENCE, EVENTS}
+    if (
+        not required <= data.keys()
+        or any(data[key].empty for key in required | {OPEN_LOTS})
+        or meta.get("market") != "spot"
+        or meta["currency"] != "USDT"
+        or meta["evidence_tier"] != "reconciled_daily_equity"
+    ):
+        fail("open_lots", "现货余仓缺少可核对的日结、持仓、现金或独立价格")
+    model = meta["cost_model"]
+    size = positive(model["contract_size"], "contract_size")
+    rate = decimal(model["commission_rate"], "commission_rate")
+    if size != 1 or rate < 0 or rate >= 1:
+        fail("open_lots", "现货乘数或费率无效")
+    quantum = Decimal(1).scaleb(-n)
+    basis = {}
+    for row in data[OPEN_LOTS].itertuples(index=False):
+        key = ident(row.trade_id, "trade_id")
+        if key in trades or row.symbol not in symbols(meta) or row.side != "long":
+            fail("open_lots", "重复或未知现货余仓")
+        entry = timestamp(row.entry_time, clock, "entry_time")
+        in_window(entry, start, end, "entry_time")
+        day = date_key(row.entry_session, "entry_session")
+        day_matches(day, entry, "entry_session")
+        quantity = positive(row.quantity, "quantity")
+        price = positive(row.entry_price, "entry_price")
+        fee = money(row.commission, n, "commission")
+        cost = money(row.entry_cash_pnl, n, "entry_cash_pnl")
+        if fee != -cost or fee != money(
+            (price * quantity * size * rate).quantize(quantum), n, "commission"
+        ):
+            fail("open_lots", "现货余仓入场费用不符")
+        trades[key] = Trade(quantity, entry, None, day, None, cost, cost)
+        basis[key] = (row.symbol, price)
+    prices = {
+        (r.session_date, r.symbol): positive(r.close, "close")
+        for r in data[REFERENCE].itertuples()
+    }
+    for row in data[POSITIONS].itertuples():
+        if row.trade_id in basis:
+            symbol, entry_price = basis[row.trade_id]
+            close = prices.get((row.session_date, symbol))
+            if close is None or (
+                (close - entry_price) * trades[row.trade_id].quantity
+            ).quantize(quantum) != decimal(row.marked_pnl, "marked_pnl"):
+                fail("open_lots", "余仓逐日估值与参考价不符")
+
+
 def day_cash(
     trades: dict[str, Trade], events: pd.DataFrame | None, bounds: Bounds
 ) -> tuple[dict[str, int], SessionSpan]:
@@ -762,7 +826,8 @@ def day_cash(
     if events is None:
         for trade in trades.values():
             add(trade.entry_day, trade.entry, trade.entry_cash)
-            add(trade.exit_day, trade.exit, trade.net - trade.entry_cash)
+            if trade.exit is not None:
+                add(trade.exit_day, trade.exit, trade.net - trade.entry_cash)
         return result, spans
     clock, start, end, n = bounds
     previous = None
@@ -794,8 +859,12 @@ def day_cash(
             ),
         )
         if (
-            not trade.entry <= moment <= trade.exit
-            or not trade.entry_day <= day <= trade.exit_day
+            moment < trade.entry
+            or day < trade.entry_day
+            or (
+                trade.exit is not None and (moment > trade.exit or day > trade.exit_day)
+            )
+            or (trade.exit is None and kind != "entry")
         ):
             fail("cash_event", "现金事件超出对应仓位的生命周期。")
         value = money(row.amount, n, "cash_events.amount")
@@ -849,7 +918,11 @@ def daily_ledger(
     previous = None
     previous_marks: dict[str, pd.Timestamp | None] = {}
     openings = sorted((trade.entry, trade.entry_day) for trade in trades.values())
-    closings = sorted((trade.exit, trade.exit_day) for trade in trades.values())
+    closings = sorted(
+        (trade.exit, trade.exit_day)
+        for trade in trades.values()
+        if trade.exit is not None
+    )
     for row, day in zip(table.itertuples(index=False), days, strict=True):
         as_of = timestamp(row.as_of, clock, "daily_equity.as_of")
         in_window(
@@ -879,17 +952,23 @@ def daily_ledger(
             fail("daily_balance", "空仓时仍有浮动损益。")
         mark[day] = (as_of, unrealized)
     for trade in trades.values():
-        if trade.entry_day not in mark or trade.exit_day not in mark:
+        if trade.entry_day not in mark or (
+            trade.exit is not None and trade.exit_day not in mark
+        ):
             fail("session_coverage", "交易开平归属日缺少日终账。")
         for moment, day in (
             (trade.entry, trade.entry_day),
             (trade.exit, trade.exit_day),
         ):
+            if moment is None:
+                continue
             prior = previous_marks[day]
             if moment > mark[day][0] or (prior is not None and moment < prior):
                 fail("session_coverage", "交易时刻在其归属日的观测边界之外。")
-    if mark[expected[-1]][1] != 0 or (
-        trades and max(trade.exit for trade in trades.values()) > mark[expected[-1]][0]
+    if (
+        len(closings) == len(trades)
+        and mark[expected[-1]][1] != 0
+        or (closings and closings[-1][0] > mark[expected[-1]][0])
     ):
         fail("terminal_balance", "最后日终须在完全结算后，浮动损益为零。")
     return mark
@@ -921,7 +1000,9 @@ def match_positions(
         ((trade.entry, trade.entry_day), key) for key, trade in trades.items()
     )
     closings = sorted(
-        ((trade.exit, trade.exit_day), key) for key, trade in trades.items()
+        ((trade.exit, trade.exit_day), key)
+        for key, trade in trades.items()
+        if trade.exit is not None
     )
     start = stop = 0
     active = {}
@@ -1011,6 +1092,11 @@ def verify_external_bundle(bundle_dir: str | Path) -> VerifiedBundle:
         fail("bundle_io", "标准包无法完整读取。")
     trades, unknown, forced = parse_trades(data[TRADES], loaded, bounds)
     expected = sessions(loaded)
+    closed_count = len(trades)
+    if (loaded["schema_version"] == "1.2") != (OPEN_LOTS in data):
+        fail("open_lots", "期末未平仓必须使用 1.2 且提供逐笔余仓")
+    if OPEN_LOTS in data:
+        parse_open_lots(data, trades, loaded, bounds)
     cash, spans = day_cash(trades, data.get(EVENTS), bounds)
     native = loaded["native_metrics"]
     for key in OPTIONAL_NATIVE:
@@ -1021,13 +1107,18 @@ def verify_external_bundle(bundle_dir: str | Path) -> VerifiedBundle:
         and abs(
             money(native["net_pnl"], bounds[3], "native_metrics.net_pnl")
             - sum(t.net for t in trades.values())
+            - (
+                money(data[EQUITY].iloc[-1].unrealized_pnl, bounds[3], "unrealized_pnl")
+                if OPEN_LOTS in data
+                else 0
+            )
         )
         > 1
     ):
         fail("native_metrics", "通用净盈亏字段与标准成交不符。")
     if native.get("closed_trade_count") is not None and (
         type(native["closed_trade_count"]) is not int
-        or native["closed_trade_count"] != len(trades)
+        or native["closed_trade_count"] != closed_count
     ):
         fail("native_metrics", "通用闭仓分片计数与标准成交不符。")
     marks = {}
@@ -1093,7 +1184,7 @@ def verify_external_bundle(bundle_dir: str | Path) -> VerifiedBundle:
                 f"闭仓中含 {forced} 个强制平仓分片。",
             )
         )
-    if not trades:
+    if not closed_count:
         notices.append(
             warning("no_trades", ["win_rate"], "样本期间没有闭仓成交，胜率无定义。")
         )
@@ -1112,6 +1203,7 @@ def verify_external_bundle(bundle_dir: str | Path) -> VerifiedBundle:
     core = {
         "meta": immutable_meta,
         "trades": tables[TRADES],
+        **({"open_lots": tables[OPEN_LOTS]} if OPEN_LOTS in tables else {}),
         "raw": sorted(
             (item for item in raw_files if item["scope"] == "core"),
             key=lambda item: item["path"],
@@ -1120,6 +1212,7 @@ def verify_external_bundle(bundle_dir: str | Path) -> VerifiedBundle:
     return VerifiedBundle(
         meta=loaded,
         trades=data[TRADES],
+        open_lots=data.get(OPEN_LOTS),
         daily_equity=data.get(EQUITY),
         daily_positions=data.get(POSITIONS),
         reference_prices=data.get(REFERENCE),

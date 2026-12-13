@@ -246,6 +246,10 @@ def load_factor_values(
     selected = (dates >= pd.Timestamp(data.start, tz=zone)) & (
         dates < pd.Timestamp(data.end_exclusive, tz=zone)
     )
+    if data.frequency in {"1h", "4h"}:
+        selected = (dates > pd.Timestamp(data.start, tz=zone)) & (
+            dates <= pd.Timestamp(data.end_exclusive, tz=zone)
+        )
     if instrument_ids is None:
         from qrs.data.research.frames import panel_frames
         from qrs.data.research.input import prepare_research_input

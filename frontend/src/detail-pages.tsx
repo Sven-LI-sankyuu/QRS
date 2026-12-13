@@ -1,3 +1,4 @@
+import { Lineage } from '@/components/lineage'
 import { experimentBreadcrumbs } from '@/lib/breadcrumbs'
 /** 实验详情复用公共绩效工作台，按冻结引擎的账户与仓位事实展示研究结果。 */
 import { runtimeConfig } from '@/lib/runtime-config'
@@ -253,8 +254,8 @@ function ResultOverview({
       <StrategyPerformance
         identity={experimentId + ' · ' + runId}
         key={runId}
-        activity={runtimeConfig().access_mode === 'workspace' ? activity : undefined}
-        marketReview={runtimeConfig().access_mode === 'workspace' ? marketReview : undefined}
+        activity={runtimeConfig().allow_review ? activity : undefined}
+        marketReview={runtimeConfig().allow_review ? marketReview : undefined}
         syncLeftPriceScaleWidth={
           hasObservedAllocations && account.data?.position_series.length === 1
             ? SYNC_LEFT_PRICE_SCALE_WIDTH
@@ -352,6 +353,7 @@ function ResultOverview({
           experimentId={experimentId}
           variant={variant.variant_key}
           account={account.data}
+          currency={variant.metrics?.currency}
           historyVersion={historyVersion}
         />
       )}
@@ -377,11 +379,32 @@ export function ExperimentDetailPage() {
   const experiment = query.data
   const search = useSearch({ from: '/experiments/$experimentId' })
   const navigate = useNavigate({ from: '/experiments/$experimentId' })
-  const selected = search.variant
-    ? experiment?.variants.find((item) => item.variant_key === search.variant)
-    : (experiment?.representative_variant ?? experiment?.browser_variant ?? experiment?.variants[0])
+  const selected = search.run
+    ? experiment?.variants.find((item) => item.result_run_id === search.run)
+    : search.variant
+      ? experiment?.variants.find((item) => item.variant_key === search.variant)
+      : (experiment?.representative_variant ?? experiment?.browser_variant ?? experiment?.variants[0])
   const researchOutputOptions = selected?.research_output_keys ?? []
   const selectedExecutions = selected?.executions ?? []
+  if (experiment && search.run && !selected) {
+    const historical = experiment.variants.find((v) => v.executions.some((e) => e.run_id === search.run))
+    const execution = historical?.executions.find((e) => e.run_id === search.run)
+    if (historical && execution && (!search.variant || search.variant === historical.variant_key)) {
+      return (
+        <div className="space-y-4">
+          <h1>{experiment.name} · 历史运行</h1>
+          <Lineage kind="run" identity={execution.run_id} />
+          <ExecutionAudit
+            execution={execution}
+            experimentId={experimentId}
+            variant={historical.variant_key}
+          />
+        </div>
+      )
+    }
+  }
+  if (experiment && search.run && (!selected || (search.variant && search.variant !== selected.variant_key)))
+    return <QueryError error={new Error('所选运行与当前实验结果不匹配')} />
   if (experiment && search.variant && !selected)
     return <QueryError error={new Error(`无效参数方案：${search.variant}`)} />
   if (
@@ -433,6 +456,16 @@ export function ExperimentDetailPage() {
           : []),
         ['代码版本', <code>{experiment.code_revision}</code>],
         ['运行模式', humanLabel(experiment.mode)],
+        ...(experiment.strategy_id === 'binance_spot_rank' && selected
+          ? [
+              [
+                '决策周期',
+                selected.parameters.frequency === '4h'
+                  ? '4h（1h 聚合）'
+                  : String(selected.parameters.frequency),
+              ] as [string, string],
+            ]
+          : []),
         ...experiment.engine.configuration.map(
           (item) => [item.label, String(item.value)] as [string, string],
         ),
@@ -544,6 +577,9 @@ export function ExperimentDetailPage() {
                   <span className="text-muted-foreground">·</span>
                   <span className="text-xs text-muted-foreground">
                     {isBacktest ? experiment.engine.name : experiment.research_targets.join('、')}
+                    {experiment.strategy_id === 'binance_spot_rank' &&
+                      selected?.parameters.frequency === '4h' &&
+                      ' · 4h（1h 聚合）'}
                   </span>
                 </div>
                 <Button
@@ -560,8 +596,8 @@ export function ExperimentDetailPage() {
                       ? '收起合同与研究思路'
                       : '合同与研究思路'
                     : showContract
-                      ? '收起合同与样本切分'
-                      : '合同与样本切分'}
+                      ? '收起实验设置与样本区间'
+                      : '实验设置与样本区间'}
                 </Button>
               </div>
               {(showContract || !isBacktest) && experiment.hypothesis && (
@@ -601,6 +637,7 @@ export function ExperimentDetailPage() {
               {warning}
             </p>
           ))}
+          {selected?.result_run_id && <Lineage kind="run" identity={selected.result_run_id} />}
           {experiment.variant_count > 1 && selected?.selection_reason && (
             <p className="text-sm text-muted-foreground">历史浏览说明：{selected.selection_reason}</p>
           )}
@@ -754,15 +791,16 @@ function ExecutionAudit({
   const run = useQuery({
     queryKey: ['run', runId],
     queryFn: ({ signal }) => api.run(runId, signal),
-    enabled: open,
+    enabled: open && runtimeConfig().allow_writes,
     staleTime: 30_000,
   })
   const logs = useQuery({
     queryKey: ['logs', runId],
     queryFn: ({ signal }) => api.logs(runId, signal),
-    enabled: open,
+    enabled: open && runtimeConfig().allow_writes,
     staleTime: Number.POSITIVE_INFINITY,
   })
+  if (!runtimeConfig().allow_writes) return null
   return (
     <details className="border-b py-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm">

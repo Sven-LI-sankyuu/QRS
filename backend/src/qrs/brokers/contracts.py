@@ -6,6 +6,8 @@ from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from qrs.data.instruments.binance import BinanceInstrument
+
 
 class QuoteUnavailable(ValueError):
     """订阅正在等待可用双边报价；调用方须保留缺口并等待下一次行情。"""
@@ -59,7 +61,46 @@ class BrokerSymbolSpec(BrokerModel):
     volume_min: Decimal = Field(gt=0)
     volume_step: Decimal = Field(gt=0)
     price_tick: Decimal = Field(gt=0)
-    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    currency: str = Field(pattern=r"^(?:[A-Z]{3}|USDT)$")
+    binance: BinanceInstrument | None = None
+
+    @model_validator(mode="after")
+    def check_binance(self):
+        """交易场所身份与步长、单位和计价币必须同源。"""
+        rule = self.binance
+        if rule is not None and (
+            self.symbol,
+            self.currency,
+            self.price_tick,
+            self.volume_step,
+            self.volume_min,
+            self.contract_size,
+        ) != (
+            rule.identity,
+            rule.quote,
+            rule.tick,
+            rule.step,
+            rule.minimum,
+            rule.multiplier,
+        ):
+            raise ValueError("Binance 规格与券商单位不匹配")
+        if self.symbol.startswith("BINANCE:") and not rule:
+            raise ValueError("缺少 Binance 规格")
+        return self
+
+    @classmethod
+    def from_binance(cls, rule):
+        """从同一份规则构造历史与模拟使用的交易单位。"""
+        return cls(
+            symbol=rule.identity,
+            currency=rule.quote,
+            price_tick=rule.tick,
+            volume_step=rule.step,
+            volume_min=rule.minimum,
+            contract_size=rule.multiplier,
+            binance=rule,
+        )
+
     account_mode: Literal["netting", "hedging"] = "netting"
     initial_margin_rate: Decimal | None = Field(default=None, gt=0, le=1)
     maintenance_margin_rate: Decimal | None = Field(default=None, gt=0, le=1)
@@ -103,7 +144,7 @@ class BrokerPosition(BrokerModel):
     position_id: str
     symbol: str
     quantity: Decimal
-    average_price: Decimal = Field(ge=0)
+    average_price: Decimal | None = Field(ge=0)
     unrealized_pnl: Decimal | None = None
     market_price: Decimal | None = Field(default=None, gt=0)
     market_value: Decimal | None = None
@@ -206,10 +247,20 @@ class BrokerHealth(BrokerModel):
     consecutive_failures: int = 0
 
 
-def validate_order(request: BrokerOrderRequest, spec: BrokerSymbolSpec) -> None:
+def validate_order(
+    request: BrokerOrderRequest, spec: BrokerSymbolSpec, *, at: datetime | None = None
+) -> None:
     """所有适配器共用的精确十进制交易单位检查。"""
     if request.symbol != spec.symbol:
         raise ValueError("订单标的与合约规格不符")
+    if spec.binance:
+        if request.limit_price is None or at is None:
+            raise ValueError("Binance 委托需要限价及核验时刻")
+        if spec.binance.limit(request.quantity, request.limit_price, at) != (
+            request.quantity,
+            request.limit_price,
+        ):
+            raise ValueError("Binance 订单未对齐或低于最小名义金额")
     if request.quantity < spec.volume_min or request.quantity % spec.volume_step:
         raise ValueError("invalid_volume_step")
     if request.limit_price is not None and request.limit_price % spec.price_tick:

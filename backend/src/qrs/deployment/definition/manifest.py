@@ -40,6 +40,9 @@ class DeploymentManifest(BaseModel):
     deployment_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
     strategy_id: str | None = Field(default=None, min_length=1)
     release_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    reference_run_id: str | None = Field(default=None, min_length=1)
+    reference_differences: dict[str, str] = Field(default_factory=dict)
+    fixed_replay_run_id: str | None = Field(default=None, min_length=1)
     deployment_hook: str | None = Field(default=None, min_length=1)
     strategy_parameters: dict[str, Any] = Field(default_factory=dict)
     native_model_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
@@ -56,6 +59,29 @@ class DeploymentManifest(BaseModel):
     @model_validator(mode="after")
     def valid_environment(self):
         """模拟券商不能冒充实盘，特殊路径标识直接拒绝。"""
+        if (
+            self.broker.kind == "binance"
+            and self.environment == "live"
+            and (
+                not self.observation_only
+                or self.execution_policy.allow_order_submission
+            )
+        ):
+            raise ValueError("Binance 实盘只允许关闭发送的观察部署")
+        if self.reference_run_id and self.fixed_replay_run_id:
+            raise ValueError("参考回测与固定回放只能选择一种用途")
+        if self.reference_differences and (
+            not (self.reference_run_id or self.fixed_replay_run_id)
+            or any(not v.strip() for v in self.reference_differences.values())
+        ):
+            raise ValueError("声明差异需要选中运行并说明影响")
+        if self.fixed_replay_run_id and (
+            self.environment != "paper"
+            or self.broker.kind != "paper_sim"
+            or self.deployment_hook
+            or self.observation_only
+        ):
+            raise ValueError("固定同源回放只允许本地模拟的显式事件流")
         if self.strategy_id is None and (
             not self.observation_only
             or self.execution_policy.allow_order_submission
@@ -106,6 +132,12 @@ def frozen_manifest(manifest, settings):
     content = manifest.model_dump(mode="json")
     if not content["risk_limits"]["quote_currency_order_caps"]:
         del content["risk_limits"]["quote_currency_order_caps"]
+    if not content["reference_run_id"]:
+        del content["reference_run_id"]
+    if not content["reference_differences"]:
+        del content["reference_differences"]
+    if content["fixed_replay_run_id"] is None:
+        del content["fixed_replay_run_id"]
     if content["native_model_sha256"] is None:
         del content["native_model_sha256"]
     parameters = content["broker"]["parameters"]

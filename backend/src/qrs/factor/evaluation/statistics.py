@@ -124,12 +124,56 @@ def _bar_available_at(normalized: pd.DataFrame) -> pd.Series:
     return dates.dt.tz_localize("America/New_York") + pd.Timedelta(hours=16)
 
 
+def screening_parameters(specification):
+    """把统一入场规则的具名标签编译为已有批量统计内核的参数。"""
+    if specification.screening_cost_bps_grid is None:
+        raise ValueError("快捷筛选必须明确指定 screening_cost_bps_grid 费率网格")
+    analyses = [a for a in specification.analyses if a.kind == "cross_sectional"]
+    labels = specification.labels
+    if len(analyses) != 1 or not labels:
+        raise ValueError("筛选需要一项横截面分析及具名收益标签")
+    a = analyses[0]
+    if (
+        a.stages != ["processed"]
+        or a.correlation != "both"
+        or a.direction != "positive"
+        or a.quantiles is None
+        or a.label_keys != [x.label_key for x in labels]
+        or any(
+            item.kind not in {"cross_sectional", "feature_relations"}
+            for item in specification.analyses
+        )
+        or any(
+            (x.entry_price, x.entry_lag) != (labels[0].entry_price, labels[0].entry_lag)
+            or x.exit_price != x.entry_price.removeprefix("next_")
+            for x in labels
+        )
+    ):
+        raise ValueError("批量筛选要求统一入场延迟和同类起止价、处理后双相关与正向分组")
+    return FactorEvaluationConfig(
+        horizons=[x.horizon for x in labels],
+        entry_price=labels[0].entry_price,
+        entry_lag=labels[0].entry_lag,
+        quantiles=a.quantiles,
+        min_assets=a.min_assets,
+        interval_unit=specification.interval_unit,
+        periods_per_year=specification.periods_per_year or 252,
+        min_valid_periods=max(1, a.min_valid_periods),
+        undefined_policy="report" if not a.min_valid_periods else "reject",
+        cost_bps_grid=specification.screening_cost_bps_grid,
+    )
+
+
 def _forward_returns(
     frames: dict[str, pd.DataFrame],
     config: FactorEvaluationConfig,
     delisting_returns: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """沿公共交易日网格构造标签，并将退市前最后收盘复合已知补偿收益。"""
+    from qrs.factor.definition.specifications import ResearchEvaluationConfig
+
+    if isinstance(config, ResearchEvaluationConfig):
+        config = screening_parameters(config)
     parts: list[pd.DataFrame] = []
     price_column = "open" if config.entry_price == "next_open" else "close"
     if not frames:
@@ -479,6 +523,7 @@ def evaluate_factor(
             "mean_return",
             "asset_count",
             "holding_count",
+            "turnover",
         ],
     )
     quantile_frame["mean_return"] = pd.to_numeric(

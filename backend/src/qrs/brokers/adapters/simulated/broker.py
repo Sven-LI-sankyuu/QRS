@@ -122,6 +122,19 @@ class PaperSimBroker:
         self.symbols = {
             k: BrokerSymbolSpec.model_validate(v) for k, v in symbols.items()
         }
+        if any(spec.binance for spec in self.symbols.values()):
+            if (
+                allow_short
+                or account_type != "equity_cash"
+                or session_timezone != "UTC"
+                or any(
+                    not spec.binance or spec.binance.product != "spot"
+                    for spec in self.symbols.values()
+                )
+            ):
+                raise ValueError(
+                    "Binance 本地现货须为独立 UTC 现金账户，禁止借币与永续混用"
+                )
         if set(self.margin_schedule) - set(self.symbols):
             raise ValueError("保证金时间表包含未知标的")
         self.currency, self.account_id = currency, account_id
@@ -252,6 +265,10 @@ class PaperSimBroker:
 
     def capabilities(self):
         """现金账户支持市价、限价及小数数量。"""
+        if any(spec.binance for spec in self.symbols.values()):
+            return BrokerCapabilities(
+                fractional=True, positions_scoped=True, order_types=("limit",)
+            )
         return BrokerCapabilities(
             fractional=True,
             positions_scoped=True,
@@ -356,7 +373,7 @@ class PaperSimBroker:
         """客户订单身份幂等；每次提交同步提交全部记账事实。"""
         if not self.connected:
             raise RuntimeError("模拟券商未连接")
-        validate_order(request, self.symbol_spec(request.symbol))
+        validate_order(request, self.symbol_spec(request.symbol), at=self.clock.now())
         if request.position_id is not None:
             raise ValueError("净额模拟账户不接受 position_id")
         quote = self.latest_quote(request.symbol)

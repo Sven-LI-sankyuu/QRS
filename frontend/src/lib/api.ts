@@ -23,6 +23,7 @@ import type {
 } from '@/lib/market-review'
 import {
   deploymentStatusSchema,
+  deploymentReleaseSchema,
   deploymentAllocationsSchema,
   deploymentRiskDiagnosticsSchema,
   deploymentSnapshotSchema,
@@ -178,9 +179,7 @@ const accountControlBoundary = z.custom<components['schemas']['AccountControl']>
         account_digest: z.string().regex(/^[0-9a-f]{20}$/),
         environment: z.string(),
         affected_deployments: z.array(z.object({ deployment_id: z.string(), name: z.string() })),
-        history: z.array(
-          z.object({ state: z.enum(['armed', 'halted']), operator: z.string().nullable() }),
-        ),
+        history: z.array(z.object({ state: z.enum(['armed', 'halted']), operator: z.string().nullable() })),
         kill_switch: z.object({
           state: z.enum(['armed', 'halted']),
           reason: z.string().nullable(),
@@ -280,18 +279,7 @@ export const api = {
   deploymentReleases: (id: string, signal?: AbortSignal) =>
     request(
       '/api/deployments/' + encodeURIComponent(id) + '/releases',
-      z.array(
-        z.object({
-          release_id: z.string(),
-          workspace_commit: z.string().nullable().optional(),
-          plugin_snapshot: z.string().nullable().optional(),
-          source_experiment_id: z.string().nullable(),
-          execution_policy: z.record(z.string(), z.boolean()),
-          deployment_hook: z.string().nullable(),
-          created_at: z.string(),
-          sha256: z.string(),
-        }),
-      ),
+      z.array(deploymentReleaseSchema),
       signal,
     ),
   publishedObservation: (id: string, signal?: AbortSignal) =>
@@ -398,11 +386,7 @@ export const api = {
       signal,
     ),
   deploymentBenchmarks: (id: string, signal?: AbortSignal) =>
-    request(
-      `/api/deployments/${encodeURIComponent(id)}/benchmarks`,
-      z.array(benchmarkOverlaySchema),
-      signal,
-    ),
+    request(`/api/deployments/${encodeURIComponent(id)}/benchmarks`, z.array(benchmarkOverlaySchema), signal),
   deploymentSnapshot: (id: string, day: string, at: string, revision: number, signal?: AbortSignal) =>
     request(
       `/api/deployments/${encodeURIComponent(id)}/snapshot?${new URLSearchParams({ day, at, revision: String(revision) })}`,
@@ -421,13 +405,7 @@ export const api = {
       brokerEventsSchema,
       signal,
     ),
-  tradingPrices: (
-    id: string,
-    day: string,
-    instrumentId: string,
-    revision: number,
-    signal?: AbortSignal,
-  ) =>
+  tradingPrices: (id: string, day: string, instrumentId: string, revision: number, signal?: AbortSignal) =>
     request(
       `/api/deployments/${encodeURIComponent(id)}/history?${new URLSearchParams({ kind: 'prices', start: day, end: day, instrument_id: instrumentId, revision: String(revision), cursor: '0', limit: '50000' })}`,
       brokerHistorySchema,
@@ -440,11 +418,7 @@ export const api = {
       signal,
     ),
   deploymentReports: (id: string, signal?: AbortSignal) =>
-    request(
-      `/api/deployments/${encodeURIComponent(id)}/reports`,
-      z.array(deploymentReportSchema),
-      signal,
-    ),
+    request(`/api/deployments/${encodeURIComponent(id)}/reports`, z.array(deploymentReportSchema), signal),
   marketSessions: (market: WatchMarket, signal?: AbortSignal) =>
     request(`/api/market-watch/sessions?market=${market}`, marketSessionsSchema, signal),
   marketWatch: (market: WatchMarket, day: string, signal?: AbortSignal) =>
@@ -489,34 +463,23 @@ export const api = {
   dataPipelines: (signal?: AbortSignal) => request('/api/data-pipelines', dataPipelinesSchema, signal),
   dataFeeds: (signal?: AbortSignal) => request('/api/data-feeds', z.array(dataFeedSchema), signal),
   dataFeedDetail: (feedId: string, filters: Record<string, string | number>, signal?: AbortSignal) => {
-    const search = new URLSearchParams(
-      Object.entries(filters).map(([key, value]) => [key, String(value)]),
-    )
-    return request(
-      `/api/data-feeds/${encodeURIComponent(feedId)}?${search}`,
-      dataFeedDetailSchema,
-      signal,
-    )
+    const search = new URLSearchParams(Object.entries(filters).map(([key, value]) => [key, String(value)]))
+    return request(`/api/data-feeds/${encodeURIComponent(feedId)}?${search}`, dataFeedDetailSchema, signal)
   },
   dataRuns: (filters: Record<string, string | number | boolean>, signal?: AbortSignal) => {
-    const search = new URLSearchParams(
-      Object.entries(filters).map(([key, value]) => [key, String(value)]),
-    )
+    const search = new URLSearchParams(Object.entries(filters).map(([key, value]) => [key, String(value)]))
     return request(`/api/data-runs?${search}`, dataRunsSchema, signal)
   },
   dataJobs: (signal?: AbortSignal) => request('/api/data-jobs', z.array(dataJobSchema), signal),
-  dataIngestions: (signal?: AbortSignal) =>
-    request('/api/data-ingestions', z.array(ingestionSchema), signal),
-  dataMaintenance: (signal?: AbortSignal) =>
-    request('/api/data-maintenance', dataMaintenanceSchema, signal),
+  dataIngestions: (signal?: AbortSignal) => request('/api/data-ingestions', z.array(ingestionSchema), signal),
+  dataMaintenance: (signal?: AbortSignal) => request('/api/data-maintenance', dataMaintenanceSchema, signal),
   datasetSample: (source: string, dataset: string, revision: string, signal?: AbortSignal) =>
     request(
       `/api/datasets/${[source, dataset, revision].map(encodeURIComponent).join('/')}/sample`,
       datasetSampleSchema,
       signal,
     ),
-  strategies: (signal?: AbortSignal) =>
-    request('/api/strategies', z.array(strategySummarySchema), signal),
+  strategies: (signal?: AbortSignal) => request('/api/strategies', z.array(strategySummarySchema), signal),
   strategy: (strategyId: string, signal?: AbortSignal) =>
     request(`/api/strategies/${encodeURIComponent(strategyId)}`, strategyDetailSchema, signal),
   factors: (signal?: AbortSignal) => request('/api/factors', z.array(factorSchema), signal),
@@ -533,6 +496,27 @@ export const api = {
     })
     return request(`/api/experiments?${query}`, experimentPageSchema, signal)
   },
+  lineage: (kind: string, identity: string, signal?: AbortSignal) =>
+    request(
+      `/api/lineage/${kind}/${encodeURIComponent(identity)}`,
+      z.array(
+        z.object({
+          releases: z.array(z.object({
+            release:z.string(),deployment:z.string(),fixed:z.boolean(),
+            comparison:z.object({ difference_keys:z.array(z.string()),declared_differences:z.record(z.string(),z.string()) }).nullish()
+          })).optional(),
+          frequency: z.string().nullable().optional(),
+          source_run: z.string().nullable(),
+          source_experiment: z.string().nullable(),
+          version: z.string().nullable(),
+          strategy: z.string().nullable(),
+          experiment: z.string().nullable(),
+          run: z.string().nullable(),
+          deployments: z.array(z.string()),
+        }),
+      ),
+      signal,
+    ),
   experiment: (experimentId: string, signal?: AbortSignal) =>
     request(`/api/experiments/${encodeURIComponent(experimentId)}`, experimentDetailSchema, signal),
   comparison: (experimentIds: string[], signal?: AbortSignal) => {
@@ -559,11 +543,7 @@ export const api = {
       }),
     ),
   equity: (runId: string, signal?: AbortSignal) =>
-    request(
-      `/api/runs/${encodeURIComponent(runId)}/equity?limit=50000`,
-      z.array(equityPointSchema),
-      signal,
-    ),
+    request(`/api/runs/${encodeURIComponent(runId)}/equity?limit=50000`, z.array(equityPointSchema), signal),
   accountDiagnostics: (runId: string, signal?: AbortSignal) =>
     request(
       `/api/runs/${encodeURIComponent(runId)}/diagnostics?view=account`,
@@ -577,11 +557,7 @@ export const api = {
       signal,
     ),
   riskDiagnostics: (runId: string, signal?: AbortSignal) =>
-    request(
-      `/api/runs/${encodeURIComponent(runId)}/diagnostics?view=risk`,
-      riskDiagnosticsSchema,
-      signal,
-    ),
+    request(`/api/runs/${encodeURIComponent(runId)}/diagnostics?view=risk`, riskDiagnosticsSchema, signal),
   tradeReviewDiagnostics: (runId: string, signal?: AbortSignal, offset = 0) =>
     request(
       `/api/runs/${encodeURIComponent(runId)}/diagnostics?view=trades&offset=${offset}&limit=100`,
@@ -589,11 +565,7 @@ export const api = {
       signal,
     ),
   benchmarks: (runId: string, signal?: AbortSignal) =>
-    request(
-      `/api/runs/${encodeURIComponent(runId)}/benchmarks`,
-      z.array(benchmarkOverlaySchema),
-      signal,
-    ),
+    request(`/api/runs/${encodeURIComponent(runId)}/benchmarks`, z.array(benchmarkOverlaySchema), signal),
   factorsForRun: (runId: string, signal?: AbortSignal) =>
     optionalRequest(`/api/runs/${encodeURIComponent(runId)}/factors`, factorRunSchema, signal),
   factorView: (
@@ -682,11 +654,7 @@ export function experimentResults(experimentId: string, variant?: string) {
     account: (signal?: AbortSignal) =>
       request(path('diagnostics', { view: 'account' }), accountDiagnosticsSchema, signal),
     tradePerformance: (signal?: AbortSignal) =>
-      request(
-        path('diagnostics', { view: 'trade-performance' }),
-        tradePerformanceDiagnosticsSchema,
-        signal,
-      ),
+      request(path('diagnostics', { view: 'trade-performance' }), tradePerformanceDiagnosticsSchema, signal),
     risk: (signal?: AbortSignal) =>
       request(path('diagnostics', { view: 'risk' }), riskDiagnosticsSchema, signal),
     trades: (signal?: AbortSignal, offset = 0) =>

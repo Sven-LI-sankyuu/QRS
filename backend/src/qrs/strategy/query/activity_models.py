@@ -72,6 +72,15 @@ class ActivityPoint(ActivityDay):
     date: str
 
 
+class DecisionScores(BaseModel):
+    """同一决策的完整候选及关联成交，成交可以发生在之后的交易日。"""
+
+    decision_id: str
+    decision_at: str
+    scores: dict[str, dict[str, float | None]]
+    fills: dict[str, list[ActivityItem]]
+
+
 class ActivityResponse(BaseModel):
     """固定运行或观察代的窗口汇总及可选逐笔页。"""
 
@@ -82,5 +91,6 @@ class ActivityResponse(BaseModel):
     days: list[ActivityDay]
     points: list[ActivityPoint] = Field(default_factory=list)
     items: list[ActivityItem] = Field(default_factory=list)
+    scorecards: list[DecisionScores] = Field(default_factory=list)
     total: int = 0
     next_cursor: int | None = None

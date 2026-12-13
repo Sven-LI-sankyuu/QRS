@@ -57,7 +57,7 @@ class FactorValuesAdapter(DataSourceAdapter):
         name="原始因子数值",
         description="成功 Run 发布的 raw 特征；values_ref 读取，行情单独绑定。",
         markets=["us_equity"],
-        frequencies=["1d"],
+        frequencies=["1d", "10m", "4h", "1h"],
         supports_incremental_update=False,
         data_kinds=["factor_values"],
     )

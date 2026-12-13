@@ -1,15 +1,10 @@
 /** 多因子成绩单按验证排序相关强度排列，单因子并列展示样本段。 */
+import { useState } from 'react'
+import { Input } from '@/components/ui/input'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   factorName,
   segmentLabels,
@@ -24,10 +19,7 @@ import { marketMetricClass } from '@/lib/market-colors'
 function scoreCell(row: FactorScore | undefined, key: keyof FactorScore, percent = false) {
   const value = row?.[key]
   return (
-    <span
-      title={row?.reasons[key]}
-      className={marketMetricClass(key, value)}
-    >
+    <span title={row?.reasons[key]} className={marketMetricClass(key, value)}>
       {percent
         ? formatPercent(typeof value === 'number' ? value * 100 : null)
         : formatNumber(
@@ -49,6 +41,8 @@ export function FactorScoreboard({
   selection: FactorSelection
   onSelect: (output: string) => void
 }) {
+  const [minimum, setMinimum] = useState('')
+  const [coverage, setCoverage] = useState('')
   const relevant = rows.filter(
     (row) => row.label_key === selection.label_key && row.method === selection.method,
   )
@@ -71,7 +65,7 @@ export function FactorScoreboard({
       metrics.splice(
         0,
         metrics.length,
-        ['event_count', '成熟事件数'],
+        ['event_count', '已到期事件数'],
         ['trigger_count', '触发次数'],
         ['mean_forward_return', '平均事件收益', true],
         ['median_forward_return', '事件收益中位数', true],
@@ -116,38 +110,29 @@ export function FactorScoreboard({
   const segment = selection.segment
   const data = report.output_keys.flatMap((output) => {
     const available = relevant.filter((row) => row.output_key === output && row.segment === segment)
-    const row =
-      available.find((item) => item.stage === selection.stage) ??
-      available.find((item) => item.stage === 'processed') ??
-      available[0]
+    const row = available.find((item) => item.stage === selection.stage)
     return row
       ? [
           {
             ...row,
             name: factorName(report, row.output_key),
-            strength: row.mean_rank_ic == null ? -1 : Math.abs(row.mean_rank_ic),
+            strength: row.mean_rank_ic == null ? undefined : Math.abs(row.mean_rank_ic),
             training: relevant.find(
               (item) =>
-                item.output_key === row.output_key &&
-                item.stage === row.stage &&
-                item.segment === 'training',
+                item.output_key === row.output_key && item.stage === row.stage && item.segment === 'training',
             ),
           },
         ]
       : []
   })
   type Row = (typeof data)[number]
-  const metricColumn = (
-    key: keyof FactorScore,
-    title: string,
-    percent = false,
-  ): ColumnDef<Row> => ({
-    accessorKey: key,
+  const metricColumn = (key: keyof FactorScore, title: string, percent = false): ColumnDef<Row> => ({
+    id: key,
+    accessorFn: (row) => row[key] ?? undefined,
+    sortUndefined: 'last',
     header: ({ column }) => <DataTableColumnHeader column={column} title={title} />,
     cell: ({ row }) => (
-      <div className="text-right font-mono tabular-nums">
-        {scoreCell(row.original, key, percent)}
-      </div>
+      <div className="text-right font-mono tabular-nums">{scoreCell(row.original, key, percent)}</div>
     ),
   })
   const columns: Array<ColumnDef<Row>> = [
@@ -158,30 +143,26 @@ export function FactorScoreboard({
         <div className="flex items-center gap-2">
           <span
             className={
-              row.original.output_key === selection.output_key
-                ? 'font-semibold text-primary'
-                : undefined
+              row.original.output_key === selection.output_key ? 'font-semibold text-primary' : undefined
             }
           >
             {row.original.name}
           </span>
-          {row.original.output_key === selection.output_key && (
-            <Badge variant="secondary">当前</Badge>
-          )}
+          {row.original.output_key === selection.output_key && <Badge variant="secondary">当前</Badge>}
         </div>
       ),
     },
     {
       accessorKey: 'strength',
+      sortUndefined: 'last',
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={`${segmentLabels[segment]} Rank IC`} />
+        <DataTableColumnHeader column={column} title={`${segmentLabels[segment]} |Rank IC| 强度`} />
       ),
       cell: ({ row }) => (
-        <div className="text-right font-mono tabular-nums">
-          {scoreCell(row.original, 'mean_rank_ic')}
-        </div>
+        <div className="text-right font-mono tabular-nums">{formatNumber(row.original.strength, 4)}</div>
       ),
     },
+    metricColumn('mean_rank_ic', `${segmentLabels[segment]} Rank IC（带符号）`),
     metricColumn('rank_icir', 'Rank ICIR'),
     metricColumn('top_minus_bottom_return', '顶底组收益差', true),
     metricColumn('rank_ic_win_rate', '方向一致率', true),
@@ -207,7 +188,7 @@ export function FactorScoreboard({
     columns.splice(
       1,
       columns.length - 1,
-      metricColumn('event_count', '成熟事件数'),
+      metricColumn('event_count', '已到期事件数'),
       metricColumn('mean_forward_return', '平均事件收益', true),
       metricColumn('mean_excess_return', '相对无条件均值', true),
       metricColumn('positive_return_fraction', '正收益比例', true),
@@ -218,13 +199,53 @@ export function FactorScoreboard({
     <div aria-label="因子横向成绩单">
       <div className="[&_tbody_tr[data-state=selected]]:bg-primary/10 [&_tbody_tr[data-state=selected]]:font-medium">
         <DataTable
-          data={data}
+          data={data.filter(
+            (row) =>
+              (!minimum || (row.strength != null && row.strength >= Number(minimum))) &&
+              (!coverage || (row.value_coverage != null && row.value_coverage * 100 >= Number(coverage))),
+          )}
+          toolbarFilters={
+            <>
+              {selection.method === 'cross_sectional' && (
+                <Input
+                  className="h-8 w-36"
+                  type="number"
+                  min={0}
+                  max={1}
+                  step="any"
+                  placeholder="最低 |Rank IC|"
+                  value={minimum}
+                  onChange={(e) => setMinimum(e.target.value)}
+                />
+              )}
+              <Input
+                className="h-8 w-36"
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                placeholder="最低覆盖率 %"
+                value={coverage}
+                onChange={(e) => setCoverage(e.target.value)}
+              />
+            </>
+          }
+          onResetToolbarFilters={
+            minimum || coverage
+              ? () => {
+                  setMinimum('')
+                  setCoverage('')
+                }
+              : undefined
+          }
           columns={columns}
           getRowId={(row) => row.output_key}
+          initialPageSize={25}
           initialSorting={selection.method === 'event_path' ? [] : [{ id: 'strength', desc: true }]}
           onRowClick={(row) => onSelect(row.output_key)}
           rowSelection={{ [selection.output_key]: true }}
           canSelectRow={() => false}
+          focusedRowId={selection.output_key}
           searchPlaceholder="搜索因子…"
         />
       </div>

@@ -246,6 +246,13 @@ def incremental_ablation(
             "orthogonal_nw_pvalue": pvalue,
             "orthogonal_period_count": int(orthogonal_ic.notna().sum()),
             "common_period_count": int(common.sum()),
+            "baseline_mean_ic": float(base_ic[common].mean()) if common.any() else None,
+            "augmented_mean_ic": float(augmented_ic[common].mean())
+            if common.any()
+            else None,
+            "mean_ic_delta": float((augmented_ic[common] - base_ic[common]).mean())
+            if common.any()
+            else None,
             "baseline_ic_ir": base_ir,
             "augmented_ic_ir": aug_ir,
             "ic_ir_delta": aug_ir - base_ir

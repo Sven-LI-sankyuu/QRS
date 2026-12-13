@@ -12,6 +12,7 @@ from typing import Any
 
 from qrs.optional_dependencies import optional_import_error
 from qrs.strategy.composition import StrategyTarget
+from qrs.strategy.definition.core import ExecutionTimingContract
 
 try:
     from vnpy.trader.constant import Direction
@@ -44,9 +45,9 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         self.optimizer_records: list[dict[str, object]] = []
         self.target_records: list[dict[str, object]] = []
         self._last_recorded_weights: dict[str, float] | None = None
-        self.decision_records = []
-        self.current_decision_id = None
-        self.decision_context = {}
+        self.decision_records: list[dict[str, object]] = []
+        self.current_decision_id: str | None = None
+        self.decision_context: dict[str, Any] = {}
         self._pending_decision_diagnostics = None
 
     def record_decision(
@@ -90,6 +91,7 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         reference_prices: dict[str, float | None],
         sizing_basis: str,
         sizing_equity: float,
+        expires_at: datetime | None = None,
         changed_symbols: set[str] | None = None,
     ) -> None:
         """记录完整目标快照或目标变化事件，不触发调仓。"""
@@ -128,7 +130,7 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             if vt_symbol not in recorded:
                 continue
             weight = float(weights[vt_symbol])
-            target = int(targets[vt_symbol])
+            target = targets[vt_symbol]
             reference_price = reference_prices[vt_symbol]
             if reference_price is not None and (
                 not isfinite(reference_price) or reference_price <= 0
@@ -140,6 +142,7 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             target_record = StrategyTarget(
                 decision_at=decision_at,
                 effective_at=effective,
+                expires_at=expires_at,
                 strategy_id=self.strategy_name,
                 instrument_id=vt_symbol,
                 target_weight=weight,
@@ -147,6 +150,8 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             self.weight_records.append(
                 {
                     "datetime": decision_at,
+                    "effective_at": effective,
+                    "expires_at": expires_at,
                     "vt_symbol": vt_symbol,
                     "target_weight": weight,
                     "target_position": target,
@@ -165,8 +170,12 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         weights: dict[str, float],
         signal: str,
         diagnostics: dict[str, object] | None = None,
+        *,
+        timing: ExecutionTimingContract | None = None,
     ) -> None:
         """把完整账户权重转换为整数股目标，并保留组合诊断。"""
+        if timing is not None:
+            self.strategy_engine.validate_target_timing(timing)
         if set(weights) != set(self.vt_symbols):
             raise RuntimeError("目标权重必须覆盖策略的全部标的")
         missing = sorted(set(self.vt_symbols) - set(bars))
@@ -188,6 +197,9 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             raise ValueError(f"未知权重换算基数: {self.sizing_basis}")
         if base_equity <= 0:
             raise RuntimeError("决策时账户权益必须为正")
+        import json
+
+        retained = set(json.loads((diagnostics or {}).get("retained_json", "[]")))
         targets: dict[str, int] = {}
         reference_prices: dict[str, float | None] = {}
         for vt_symbol in self.vt_symbols:
@@ -196,6 +208,8 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             target = int(abs(notional) // price)
             if notional < 0:
                 target = -target
+            if vt_symbol in retained:
+                target = self.get_pos(vt_symbol)
             targets[vt_symbol] = target
             reference_prices[vt_symbol] = price
         if gross > 0 and not any(targets.values()):
@@ -203,7 +217,7 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         decision_times = {bars[symbol].datetime for symbol in self.vt_symbols}
         if len(decision_times) != 1:
             raise RuntimeError("同一完整目标快照的 Bar 时刻必须一致")
-        decision_at = decision_times.pop()
+        decision_at = timing.signal_at if timing else decision_times.pop()
         normalized_weights = {
             symbol: float(weights[symbol]) for symbol in self.vt_symbols
         }
@@ -215,7 +229,8 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         if weights_changed:
             self.record_target_snapshot(
                 decision_at=decision_at,
-                effective_at=decision_at,
+                effective_at=timing.effective_at if timing else decision_at,
+                expires_at=timing.expires_at if timing else None,
                 weights=normalized_weights,
                 targets=targets,
                 reference_prices=reference_prices,
@@ -249,7 +264,10 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
                 ),
             },
         )
-        self.apply_targets(bars, targets, signal)
+        if timing is None:
+            self.apply_targets(bars, targets, signal)
+        else:
+            self.apply_targets(bars, targets, signal, timing=timing)
 
     def apply_targets(
         self,
@@ -260,8 +278,11 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         context_metrics: dict | None = None,
         reason_code: str | None = None,
         summary: str | None = None,
+        timing: ExecutionTimingContract | None = None,
     ) -> None:
         """记录并执行当前切片的完整目标仓位。"""
+        if timing is not None:
+            self.strategy_engine.validate_target_timing(timing)
         if set(targets) != set(self.vt_symbols):
             raise RuntimeError("目标仓位必须覆盖策略的全部标的")
         missing = sorted(set(self.vt_symbols) - set(bars))
@@ -273,7 +294,7 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             for key in ("bar_open_at", "bar_close_at", "trigger_timing")
             if key in (bar.extra or {})
         }
-        if getattr(bar.interval, "value", None) == "d":
+        if getattr(bar.interval, "value", None) == "d" and not bar_context:
             from qrs.data.instruments.calendar import calendar_from, session_date
 
             name = getattr(self.strategy_engine, "decision_calendar", "XNYS")
@@ -327,9 +348,11 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
                     "reference_price": bars[vt_symbol].close_price,
                 }
             )
+        self._target_timing = timing
         try:
             self.rebalance_portfolio(bars)
         finally:
+            self._target_timing = None
             self.current_decision_id = None
 
     def calculate_price(

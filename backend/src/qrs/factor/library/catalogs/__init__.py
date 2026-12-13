@@ -70,7 +70,7 @@ class ParameterModel(BaseModel):
         le=100000,
         description="滚动算子每个时间块的bar数，保留完整窗口和完整截面",
     )
-    input_frequency: Literal["native", "1d", "10m"] = Field(
+    input_frequency: Literal["native", "1d", "10m", "4h", "1h"] = Field(
         default="native",
         description="native要求原论文频率；显式1d或10m表示冻结以bar为单位的异频研究，来源原生频率继续保留",
     )

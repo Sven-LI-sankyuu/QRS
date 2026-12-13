@@ -40,6 +40,7 @@
 !backend/src/qrs/brokers/accounts/returns.py
 !backend/src/qrs/brokers/accounts/statement_facts.py
 !backend/src/qrs/brokers/adapters/alpaca/adapter.py
+!backend/src/qrs/brokers/adapters/binance/adapter.py
 !backend/src/qrs/brokers/adapters/ibkr/__init__.py
 !backend/src/qrs/brokers/adapters/ibkr/adapter.py
 !backend/src/qrs/brokers/adapters/ibkr/broker.py
@@ -73,6 +74,7 @@
 !backend/src/qrs/brokers/adapters/mt5/terminal.py
 !backend/src/qrs/brokers/adapters/simulated/accounting.py
 !backend/src/qrs/brokers/adapters/simulated/broker.py
+!backend/src/qrs/brokers/adapters/simulated/perpetual.py
 !backend/src/qrs/brokers/configuration.py
 !backend/src/qrs/brokers/contracts.py
 !backend/src/qrs/brokers/orders/instructions.py
@@ -122,6 +124,7 @@
 !backend/src/qrs/data/assets/store.py
 !backend/src/qrs/data/instruments/__init__.py
 !backend/src/qrs/data/instruments/bars.py
+!backend/src/qrs/data/instruments/binance.py
 !backend/src/qrs/data/instruments/calendar.py
 !backend/src/qrs/data/instruments/clock.py
 !backend/src/qrs/data/instruments/futures_schedule.py
@@ -154,6 +157,7 @@
 !backend/src/qrs/data/quality/audit.py
 !backend/src/qrs/data/quality/audit_status.py
 !backend/src/qrs/data/quality/bar_grid.py
+!backend/src/qrs/data/quality/continuous_grid.py
 !backend/src/qrs/data/quality/error_classifier.py
 !backend/src/qrs/data/quality/feed_readiness.py
 !backend/src/qrs/data/quality/feed_validation.py
@@ -180,6 +184,9 @@
 !backend/src/qrs/data/sources/alpaca/windows.py
 !backend/src/qrs/data/sources/base.py
 !backend/src/qrs/data/sources/benchmark.py
+!backend/src/qrs/data/sources/binance/archive.py
+!backend/src/qrs/data/sources/binance/definition.py
+!backend/src/qrs/data/sources/binance/history.py
 !backend/src/qrs/data/sources/deribit/deribit.py
 !backend/src/qrs/data/sources/factor_values.py
 !backend/src/qrs/data/sources/feed_sources.py
@@ -259,7 +266,9 @@
 !backend/src/qrs/deployment/query/trading_performance.py
 !backend/src/qrs/deployment/query/trading_status.py
 !backend/src/qrs/deployment/releases/input_revisions.py
+!backend/src/qrs/deployment/releases/reference.py
 !backend/src/qrs/deployment/releases/releases.py
+!backend/src/qrs/deployment/releases/replay.py
 !backend/src/qrs/deployment/runtime/broker_runtime.py
 !backend/src/qrs/deployment/runtime/events.py
 !backend/src/qrs/deployment/runtime/events_loop.py
@@ -286,6 +295,8 @@
 !backend/src/qrs/experiment/backtest/engines/mt5/to_bundle.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/__init__.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/adapter.py
+!backend/src/qrs/experiment/backtest/engines/vnpy/bundle_accounting.py
+!backend/src/qrs/experiment/backtest/engines/vnpy/continuous.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/history.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/intraday.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/signals.py
@@ -296,7 +307,6 @@
 !backend/src/qrs/experiment/backtest/engines/vnpy/strategies/macd_cross.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/strategies/momentum.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/strategies/moving_average.py
-!backend/src/qrs/experiment/backtest/engines/vnpy/strategies/multi_factor_rank.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/strategies/short_term_reversal.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/strategies/time_series_momentum.py
 !backend/src/qrs/experiment/backtest/engines/vnpy/strategies/volatility_scaled_trend.py
@@ -415,6 +425,7 @@
 !backend/src/qrs/storage/workspace_sources.py
 !backend/src/qrs/strategy/__init__.py
 !backend/src/qrs/strategy/adapters/vnpy/donchian.py
+!backend/src/qrs/strategy/adapters/vnpy/factor_rank.py
 !backend/src/qrs/strategy/adapters/vnpy/signals.py
 !backend/src/qrs/strategy/adapters/vnpy/targets.py
 !backend/src/qrs/strategy/composition/__init__.py
@@ -422,6 +433,7 @@
 !backend/src/qrs/strategy/composition/allocators.py
 !backend/src/qrs/strategy/composition/contracts.py
 !backend/src/qrs/strategy/composition/cross_sectional.py
+!backend/src/qrs/strategy/composition/factor_rank.py
 !backend/src/qrs/strategy/composition/factors.py
 !backend/src/qrs/strategy/composition/optimizers.py
 !backend/src/qrs/strategy/decision_cores.py
@@ -435,9 +447,11 @@
 !backend/src/qrs/strategy/definition/registry.py
 !backend/src/qrs/strategy/implementations/__init__.py
 !backend/src/qrs/strategy/implementations/donchian_breakout.py
+!backend/src/qrs/strategy/implementations/multi_factor_rank.py
 !backend/src/qrs/strategy/indicator_overlays.py
 !backend/src/qrs/strategy/query/activity.py
 !backend/src/qrs/strategy/query/activity_models.py
+!backend/src/qrs/strategy/query/lineage.py
 !backend/src/qrs/strategy/query/market_review.py
 !backend/src/qrs/strategy/query/models.py
 !backend/src/qrs/strategy/query/review_indicators.py
@@ -483,6 +497,13 @@
 !examples/custom_strategy_plugin/src/qrs_example_strategy/__init__.py
 !examples/factor_research/README.md
 !examples/factor_research/run.py
+!examples/factor_to_deployment/README.md
+!examples/factor_to_deployment/prices.csv
+!examples/factor_to_deployment/run.py
+!examples/factor_to_deployment/shadow.py
+!examples/factor_to_deployment/source.json
+!examples/factor_to_deployment/strategy.py
+!examples/factor_to_deployment/verify.py
 !frontend/.npmrc
 !frontend/.prettierrc.json
 !frontend/components.json
@@ -545,6 +566,7 @@
 !frontend/src/components/factor-scoreboard.tsx
 !frontend/src/components/icons.tsx
 !frontend/src/components/layout.tsx
+!frontend/src/components/lineage.tsx
 !frontend/src/components/markdown-doc.tsx
 !frontend/src/components/mermaid-doc.tsx
 !frontend/src/components/overview-tables.tsx

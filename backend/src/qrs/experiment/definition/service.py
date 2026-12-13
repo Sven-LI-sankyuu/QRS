@@ -212,6 +212,21 @@ def register_experiment(
     if len(set(keys)) != len(keys):
         raise ValueError("参数空间包含重复的解析后方案")
     specifications = _research_specifications(experiment_input, variants)
+    if (
+        isinstance(experiment_input.data, DatasetRef)
+        and experiment_input.data.source_id == "data_feed"
+    ):
+        from qrs.data.research.input import research_request
+        from qrs.data.research.pit_panel import PITPanelRequest
+
+        for specification in specifications:
+            if specification.get("factors"):
+                explicit = specification.get("pit_panel")
+                request = research_request(
+                    experiment_input.data,
+                    PITPanelRequest.model_validate(explicit) if explicit else None,
+                )
+                specification["pit_panel"] = request.model_dump(mode="json")
     _validate_selection(experiment_input, specifications)
     if not pit_research and any(
         item["evaluation"].get("schema_version") == "3.0" for item in specifications

@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import partial
 from threading import Lock, Thread
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import (
     BackgroundTasks,
@@ -156,6 +156,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             result = public_response(request, full_workspace=full_reader)
             if result is None:
                 result = await call_next(request)
+                if (
+                    full_reader
+                    and request.method == "GET"
+                    and result.status_code != 204
+                ):
+                    from .public_view import workspace_projection
+
+                    result = await workspace_projection(result)
             result.headers["Cache-Control"] = "private, no-store"
             return result
         if request.method == "GET" and request.url.path in {
@@ -192,6 +200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         public = public_readonly(request)
         return {
             "access_mode": "public_readonly" if public else "workspace",
+            "allow_review": not public or full_reader,
             "allow_writes": not public,
             "login_required": public,
             "login_path": "/login" if public else None,
@@ -689,6 +698,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def strategies() -> list[dict[str, object]]:
         """列出策略定义和研究进展。"""
         return query_service.strategies()
+
+    @application.get("/api/lineage/{kind}/{identity}")
+    def lineage(
+        kind: Literal["strategy", "run", "deployment"], identity: str, request: Request
+    ) -> list[dict[str, Any]]:
+        """仅工作区和获准登录只读者可查看实际运行与登记关系。"""
+        from qrs.strategy.query.lineage import lineage_rows
+
+        if public_readonly(request) and not full_reader:
+            raise HTTPException(403, "仅工作区可查看运行来源")
+        return lineage_rows(query_service.registry, active_settings, kind, identity)
 
     @application.get("/api/strategies/{strategy_id}", response_model=StrategyDetail)
     def strategy(strategy_id: str, request: Request) -> dict[str, object]:

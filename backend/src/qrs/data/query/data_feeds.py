@@ -43,6 +43,17 @@ def _freshness_summary(path: Path, identity: FileIdentity) -> dict:
     return result
 
 
+def _dataset_keys(row):
+    """仅数据集引用带有运维键。原始文件按标准源身份关联，不能伪造数据集。"""
+    keys = []
+    for ref in json.loads(row["source_refs_json"]) if row else []:
+        if "source_id" in ref and "dataset_id" in ref:
+            keys.append(ref["source_id"] + ":" + ref["dataset_id"])
+        elif "dataset_id" in ref:
+            raise ValueError("数据集引用缺少来源身份")
+    return list(dict.fromkeys(keys))
+
+
 class DataFeedQuery:
     """复用请求进程的 Registry，仅从写端维护的索引组合目录。"""
 
@@ -90,11 +101,9 @@ class DataFeedQuery:
                         else attempt
                     )
             elif row and not attempt:
-                refs = json.loads(row["source_refs_json"])
-                if refs:
-                    attempt = attempts.get(
-                        refs[0]["source_id"] + ":" + refs[0]["dataset_id"]
-                    )
+                keys = _dataset_keys(row)
+                if keys:
+                    attempt = attempts.get(keys[0])
             state = "idle" if row else "missing"
             if pipeline and pipeline["enabled"]:
                 state = {"fresh": "fresh", "lagging": "lagging", "missing": "missing"}[
@@ -282,13 +291,9 @@ class DataFeedQuery:
         store = DataOpsStore(self.settings, initialize=False)
         if not store.path.exists():
             return []
-        references = json.loads(row["source_refs_json"]) if row else []
-        keys = [
-            "feed:" + feed_id,
-            *[ref["source_id"] + ":" + ref["dataset_id"] for ref in references],
-        ]
+        keys = ["feed:" + feed_id, *_dataset_keys(row)]
         pipeline_id = next(
-            (key for key, value in PIPELINE_FEEDS.items() if value == feed_id), ""
+            (key for key, value in PIPELINE_FEEDS.items() if value == feed_id), None
         )
         marks = ",".join("?" for _ in keys)
         with store.connect(readonly=True) as connection:

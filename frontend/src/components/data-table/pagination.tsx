@@ -18,6 +18,7 @@ export function DataTablePagination<TData>({ table, className }: DataTablePagina
   const currentPage = table.getState().pagination.pageIndex + 1
   const totalPages = table.getPageCount()
   const pageNumbers = getPageNumbers(currentPage, totalPages)
+  if (totalPages === 0) return null
 
   return (
     <div
@@ -43,7 +44,7 @@ export function DataTablePagination<TData>({ table, className }: DataTablePagina
               <SelectValue placeholder={table.getState().pagination.pageSize} />
             </SelectTrigger>
             <SelectContent side="top">
-              {[10, 20, 30, 40, 50].map((pageSize) => (
+              {[10, 20, 25, 30, 40, 50].map((pageSize) => (
                 <SelectItem key={pageSize} value={`${pageSize}`}>
                   {pageSize}
                 </SelectItem>

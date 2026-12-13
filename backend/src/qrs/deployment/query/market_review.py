@@ -26,20 +26,19 @@ from qrs.strategy.query.review_models import (
 
 
 def deployment_review_source(query, deployment_id, revision=None):
-    """仅从本代已消费决策中确认精确版本，跨版本价格不自动拼接。"""
+    """按本代决策确认每个标的、发布和原生柱，两种来源有冲突时只排除该柱。"""
     published = query.published(deployment_id, revision)
     instance = query.registry.bounded(deployment_id)
     capabilities = ReviewCapabilities(
         source_id=deployment_id,
         revision=str(published["revision"]),
         available=False,
+        account_only=not instance.strategy_id
+        or published.get("execution_view", {}).get("observation_source") == "statement",
         currency=instance.currency,
     )
     capabilities.scope = published.get("activity_scope", "unknown")
-    refs = set()
     symbols = set(published.get("review_symbols") or [])
-    unresolved = False
-    input_bounds = []
     cutoff = pd.Timestamp(published["generated_at"])
     if instance.end_exclusive is not None:
         cutoff = min(
@@ -72,111 +71,199 @@ def deployment_review_source(query, deployment_id, revision=None):
         if capabilities.scope == "single" and len(symbols) == 1
         else None
     )
-    for row in query._rows(deployment_id, "events", published):
+    from qrs.strategy.query.market_review import review_symbol
+
+    contracts = {}
+    evidence = {}
+    invalid = set()
+    actual = {}
+    rows = query._rows(deployment_id, "events", published)
+    for row in rows:
+        if pd.Timestamp(row["recorded_at"]) > cutoff:
+            continue
         body = row.get("payload", {})
+        if row["kind"] == "consumed_bars":
+            ref = body["input_version"]
+            release = row["journal_id"]
+            if not re.fullmatch(r"[a-z][a-z0-9_.]*@[a-f0-9]{16}", ref):
+                invalid.add(release)
+                continue
+            if ref not in contracts:
+                try:
+                    contract, _ = frozen_feed_contract(
+                        query.settings, ref, require_research=False
+                    )
+                except (OSError, ValueError):
+                    invalid.add(ref)
+                    continue
+                if (
+                    contract.data_kind
+                    not in {"equity_bars", "crypto_bars", "futures_bars"}
+                    or contract.calendar == "per_record"
+                ):
+                    invalid.add(ref)
+                    continue
+                contracts[ref] = contract
+            contract = contracts[ref]
+            visible = pd.Timestamp(body["available_at"])
+            native = []
+            if body["source_bars"]:
+                for bar in body["source_bars"]:
+                    if bar["symbol"] in body["bars"]:
+                        native.append(
+                            (
+                                bar["symbol"],
+                                pd.Timestamp(bar["bar_start"]),
+                                pd.Timestamp(bar["bar_end"]),
+                                bar,
+                            )
+                        )
+            elif contract.frequency == "1d" and contract.calendar == "XNYS":
+                from qrs.data.instruments.calendar import calendar_from
+
+                day = visible.tz_convert(contract.timezone).date().isoformat()
+                clock = calendar_from(contract.calendar, day)
+                if clock.is_session(day) and clock.session_close(day) == visible:
+                    native = [
+                        (key, clock.session_open(day), visible, bar)
+                        for key, bar in body["bars"].items()
+                    ]
+            if not native:
+                invalid.add(visible)
+            for symbol, left, right, bar in native:
+                symbol = symbol.removeprefix("BINANCE:spot:").removesuffix(".SMART")
+                key = symbol, left
+                value = release, ref, right, visible
+                prices = tuple(
+                    float(bar[k]) for k in ("open", "high", "low", "close", "volume")
+                )
+                symbols.add(symbol)
+                if (
+                    not left < right <= visible <= cutoff
+                    or evidence.setdefault(key, value) != value
+                    or actual.setdefault(key, prices) != prices
+                ):
+                    evidence[key] = None
+                    invalid.add(key)
+            continue
         if (
             row["kind"] != "decision_record"
-            or pd.Timestamp(row["recorded_at"]) > cutoff
             or pd.Timestamp(body["decision_at"]) > cutoff
         ):
             continue
-        value = body.get("input_version")
-        if value and re.fullmatch(r"[a-z][a-z0-9_.]*@[a-f0-9]{16}", value):
-            refs.add(value)
-            if body.get("bar_open_at") and body.get("bar_close_at"):
-                input_bounds.append(
-                    (
-                        pd.Timestamp(body["bar_open_at"]),
-                        pd.Timestamp(body["bar_close_at"]),
-                    )
-                )
-        else:
-            unresolved = True
-        if capabilities.scope == "single" and body.get("instrument_id"):
-            symbols.add(body["instrument_id"].removesuffix(".SMART"))
-    capabilities.symbols = sorted(symbols)
-    if (
-        unresolved
-        or len(refs) != 1
-        or not symbols
-        or (capabilities.scope == "single" and len(symbols) != 1)
-    ):
-        capabilities.reason = (
-            "本代缺少唯一可核对的已消费行情版本和交易范围，价格保持不可用"
-        )
-        return capabilities, None, published
-    reference = next(iter(refs))
-    try:
-        contract, manifest = frozen_feed_contract(
-            query.settings, reference, require_research=False
-        )
-    except (ValueError, OSError) as error:
-        capabilities.reason = f"已消费行情核验失败：{error}"
-        return capabilities, None, published
-    if (
-        contract.data_kind not in {"equity_bars", "crypto_bars", "futures_bars"}
-        or contract.calendar == "per_record"
-    ):
-        capabilities.reason = "冻结来源尚未提供可核对的单资产 OHLC 会话合同"
-        return capabilities, None, published
-    capabilities.instrument_id = (
-        next(iter(symbols)) if capabilities.scope == "single" else None
-    )
-    lower = max(
-        pd.Timestamp(instance.started_at),
-        pd.Timestamp(manifest["start"], tz=contract.timezone),
-    )
-    upper = min(cutoff, pd.Timestamp(manifest["end_exclusive"], tz=contract.timezone))
-    if lower >= upper and input_bounds and instance.environment == "paper":
-        lower = max(
-            min(left for left, _ in input_bounds),
-            pd.Timestamp(manifest["start"], tz=contract.timezone),
-        )
-        upper = min(max(right for _, right in input_bounds), upper)
-        capabilities.reason = "模拟输入与账户观测分属不同时间，按各自实际时刻展示"
-    if lower >= upper:
-        capabilities.reason = "已消费的冻结行情版本未覆盖该部署的实际观测期间"
-        return capabilities, None, published
-    for row in snapshots if capabilities.instrument_id else []:
-        if pd.Timestamp(row["at"]) < pd.Timestamp(instance.started_at):
+        ref, release = body.get("input_version"), body.get("release_id")
+        if not body.get("instrument_id"):
             continue
-        if not row["account"].get("positions_complete") or any(
-            p.get("quantity") is None
-            or (p["symbol"] != capabilities.instrument_id and float(p["quantity"]) != 0)
-            for p in row["positions"]
+        if (
+            body.get("deployment_id") != deployment_id
+            or row.get("journal_id", release) != release
+            or not release
+            or not body.get("bar_open_at")
+            or not body.get("bar_close_at")
         ):
-            capabilities.reason = "账户单资产持仓范围未完整核验，保留账户组合视图"
-            return capabilities, None, published
-    has_intraday = has_intraday_observations(
-        observed, contract.calendar, contract.timezone
+            invalid.add(row.get("event_id"))
+            continue
+        left, right = (
+            pd.Timestamp(body["bar_open_at"]),
+            pd.Timestamp(body["bar_close_at"]),
+        )
+        visible = pd.Timestamp(body.get("available_at"))
+        instrument = body.get("instrument_id")
+        if instrument:
+            traded = [
+                review_symbol(instrument, symbols)
+                if symbols
+                else instrument.removesuffix(".SMART")
+            ]
+        else:
+            # 组合的真实输入逐标的取自已完成事件，不能用当前组合倒推历史覆盖。
+            continue
+        if not traded:
+            invalid.add(left)
+            continue
+        if (
+            ref not in contracts
+            and ref
+            and re.fullmatch(r"[a-z][a-z0-9_.]*@[a-f0-9]{16}", ref)
+        ):
+            try:
+                contract, _ = frozen_feed_contract(
+                    query.settings, ref, require_research=False
+                )
+                if (
+                    contract.data_kind in {"equity_bars", "crypto_bars", "futures_bars"}
+                    and contract.calendar != "per_record"
+                ):
+                    contracts[ref] = contract
+            except (OSError, ValueError):
+                invalid.add(left)
+        for symbol in traded:
+            symbols.add(symbol)
+            key = symbol, left
+            value = release, ref, right, visible
+            if (
+                ref not in contracts
+                or pd.isna(visible)
+                or not left < right <= visible <= pd.Timestamp(body["decision_at"])
+                or evidence.setdefault(key, value) != value
+            ):
+                evidence[key] = None
+                invalid.add(key)
+    capabilities.symbols = sorted(symbols)
+    capabilities.instrument_id = (
+        next(iter(symbols))
+        if len(symbols) == 1 and capabilities.scope == "single"
+        else None
     )
-    feed, version = reference.split("@")
+    if len(symbols) > 1:
+        capabilities.scope = "portfolio"
+    valid = {k: v for k, v in evidence.items() if v}
+    if not valid:
+        capabilities.reason = "没有可核对的已消费行情区间，保留账户事实"
+        return capabilities, None, published
+    first = contracts[next(iter(valid.values()))[1]]
+
+    def basis(c):
+        """不同币种、价格口径和会话不可直接拼成同一条曲线。"""
+        return c.frequency, c.calendar, c.timezone, c.price_adjustment, c.currency
+
+    for key, value in list(valid.items()):
+        if basis(contracts[value[1]]) != basis(first):
+            invalid.add(key)
+            del valid[key]
+    refs = sorted({v[1] for v in valid.values()})
+    lower = min(key[1] for key in valid)
+    upper = max(value[2] for value in valid.values())
+    feed, version = refs[0].split("@") if len(refs) == 1 else (None, None)
+    reasons = []
+    if invalid:
+        reasons.append("部分区间来源缺失、口径不一致或存在冲突")
+    if upper < pd.Timestamp(instance.started_at):
+        reasons.append("模拟输入与账户观测分属不同时段")
     capabilities = capabilities.model_copy(
         update=dict(
             available=True,
             feed_id=feed,
             feed_revision=version,
-            native_interval=contract.frequency,
-            default_interval=contract.frequency,
-            price_adjustment=contract.price_adjustment,
-            intervals=allowed_intervals(contract.frequency),
+            input_versions=refs,
+            reason="，".join(reasons) or None,
+            native_interval=first.frequency,
+            default_interval=first.frequency,
+            price_adjustment=first.price_adjustment,
+            intervals=allowed_intervals(first.frequency),
             start=lower.isoformat(),
             end=upper.isoformat(),
-            calendar=contract.calendar,
-            timezone=contract.timezone,
-            currency=instance.currency,
-            price_currency=contract.currency
-            if contract.currency != "per_record"
-            else None,
-            has_intraday_equity=has_intraday,
+            calendar=first.calendar,
+            timezone=first.timezone,
+            price_currency=first.currency if first.currency != "per_record" else None,
             intraday_equity_reason=None
-            if has_intraday
+            if capabilities.has_intraday_equity
             else "本代没有真实日内账户权益观测",
         )
     )
     return (
         capabilities,
-        {**capabilities.model_dump(), "through": cutoff.isoformat()},
+        dict(**capabilities.model_dump(), evidence=valid, actual_bars=actual),
         published,
     )
 
@@ -510,13 +597,17 @@ def deployment_review_indicators(query, deployment_id, revision, **filters):
                 and pd.Timestamp(body["decision_at"]) <= through
             ):
                 records.append(body)
-        return decision_overlays(
-            records,
-            deployment_id,
-            caps.native_interval,
-            caps.price_adjustment,
-            f"{caps.feed_id}@{caps.feed_revision}",
-            caps.revision,
-        )
+        return [
+            point
+            for ref in caps.input_versions
+            for point in decision_overlays(
+                [r for r in records if r.get("input_version") == ref],
+                deployment_id,
+                caps.native_interval,
+                caps.price_adjustment,
+                ref,
+                caps.revision,
+            )
+        ]
 
     return review_indicators(query.settings, source, read_frozen=frozen, **filters)

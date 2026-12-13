@@ -86,6 +86,26 @@ def refresh_feed(settings: Settings, feed_id: str, target: str) -> dict[str, Any
     registry = DataIndex(settings)
     register_feed_definitions(registry)
     config = feed_pipeline_config(settings)[feed_id]
+    if get_feed(feed_id).provider == "binance":
+        from qrs.data.sources.binance.history import collect_history
+
+        request = config["request"]
+        end = date.fromisoformat(target) + timedelta(days=1)
+        start = end - timedelta(days=config.get("overlap_days", 7))
+        result = collect_history(
+            settings,
+            feed_id,
+            request["symbols"],
+            str(start),
+            str(end),
+            archive=request.get("archive", False),
+            spot_mirror=request.get("spot_mirror", False),
+        )
+        return dict(
+            feed_id=feed_id,
+            feed_revision=result["revision"],
+            reused_bytes=result["reused_bytes"],
+        )
     preserve_gaps = config.get("preserve_daily_gaps", False)
     if not isinstance(preserve_gaps, bool):
         raise ValueError("保留日线缺口配置必须为布尔值")

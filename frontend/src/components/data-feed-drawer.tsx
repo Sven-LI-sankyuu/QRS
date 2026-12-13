@@ -127,6 +127,9 @@ export function DataFeedDrawer({ feedId }: { feedId: string }) {
       ),
   })
   const value = detail.data
+  const binance = value?.definition.provider === 'binance'
+  const topic = value?.definition.topic
+  const usage = topic === 'usdt_mark' ? '估值及保证金、强平模型的参考价格；不能用于成交撮合' : topic === 'usdt_funding' ? '已观察的市场结算费率；账户实际扣款须另行核对' : '成交行情；可用于研究和已支持交易适配器的撮合'
   const fields = value?.sample.length
     ? Object.keys(value.sample[0]).filter(
         (key) =>
@@ -146,8 +149,13 @@ export function DataFeedDrawer({ feedId }: { feedId: string }) {
               ['稳定标识', value.definition.feed_id],
               [
                 '价格口径',
-                prices[value.definition.price_adjustment] ?? value.definition.price_adjustment,
+                binance && topic !== 'usdt_funding' ? '原始未复权价格' : prices[value.definition.price_adjustment] ?? value.definition.price_adjustment,
               ],
+              ...(binance ? [
+                ['市场与用途', topic === 'spot' ? '现货成交价' : topic === 'usdt_perpetual' ? 'USDT 永续成交价' : topic === 'usdt_mark' ? 'USDT 永续标记价' : 'USDT 永续实际结算费率'],
+                ['用途边界', usage],
+                ['UTC 时钟', topic === 'usdt_funding' ? '按实际结算时刻记录，结算间隔以原始记录为准' : 'UTC 全天连续；日线归属开盘日期，完整收盘后可用，研究决策延后一秒'],
+              ] as [string, string][] : []),
               ['时间口径', timeLabels[value.definition.time_basis] ?? value.definition.time_basis],
               ['日历 / 时区', `${value.definition.calendar} / ${value.definition.timezone}`],
               [

@@ -28,6 +28,22 @@ def recorded_metrics(diagnostic, instrument):
         for key, values in json.loads(components).items():
             if instrument in values:
                 result[key] = values[instrument]
+    for field, prefix in [
+        ("rank_components_json", "排名"),
+        ("contributions_json", "分数贡献"),
+    ]:
+        if isinstance(diagnostic.get(field), str):
+            for key, values in json.loads(diagnostic[field]).items():
+                if instrument in values:
+                    result[f"{prefix} · {key}"] = values[instrument]
+    if isinstance(diagnostic.get("factor_weights_json"), str):
+        for key, weight in json.loads(diagnostic["factor_weights_json"]).items():
+            result[f"单因子权重 · {key}"] = weight
+    if isinstance(diagnostic.get("target_json"), str):
+        targets = json.loads(diagnostic["target_json"])["weights"]
+        if instrument in targets:
+            result["目标仓位"] = float(targets[instrument])
+            result["目标总敞口"] = sum(abs(float(v)) for v in targets.values())
     return result
 
 
@@ -47,6 +63,7 @@ def activity_response(
     detail=False,
     fills_only=False,
     observations=None,
+    diagnostics=None,
 ):
     """窗口计数仅含期内事件，引用的原决策允许位于窗口之外。"""
     if cursor < 0 or not 1 <= limit <= 500:
@@ -226,6 +243,47 @@ def activity_response(
     detail_rows = (
         [row for row in selected if row.kind == "fill"] if fills_only else selected
     )
+    page = detail_rows[cursor : cursor + limit] if detail else []
+    scorecards = []
+    if diagnostics and detail:
+        relevant = dict.fromkeys(r.decision_id for r in page if r.decision_id)
+        if day and cursor == 0:
+            relevant.update(
+                dict.fromkeys(r.decision_id for r in selected if r.kind == "decision")
+            )
+        linked = defaultdict(lambda: defaultdict(list))
+        for fill in unique.values():
+            if (
+                fill.kind == "fill"
+                and fill.scope == "strategy"
+                and fill.decision_id in relevant
+            ):
+                linked[fill.decision_id][fill.instrument_id].append(fill)
+        for key in relevant:
+            snapshot = diagnostics.get(key, {})
+            if key not in decisions or not isinstance(snapshot.get("scores_json"), str):
+                continue
+            symbols = json.loads(snapshot["scores_json"])
+            if not isinstance(symbols, dict) or not symbols:
+                continue
+            cards = {}
+            fills = {}
+            for symbol in symbols:
+                name = (
+                    symbol
+                    if symbol in linked[key]
+                    else symbol.removesuffix(".SMART").removesuffix(".LOCAL")
+                )
+                cards[symbol] = recorded_metrics(snapshot, symbol)
+                fills[symbol] = linked[key].get(name, [])
+            scorecards.append(
+                dict(
+                    decision_id=key,
+                    decision_at=decisions[key].decision_at.isoformat(),
+                    scores=cards,
+                    fills=fills,
+                )
+            )
     return ActivityResponse(
         source_id=source_id,
         revision=str(revision),
@@ -233,7 +291,8 @@ def activity_response(
         evidence=evidence,
         days=days,
         points=points,
-        items=detail_rows[cursor : cursor + limit] if detail else [],
+        items=page,
+        scorecards=scorecards,
         total=len(detail_rows),
         next_cursor=cursor + limit
         if detail and cursor + limit < len(detail_rows)

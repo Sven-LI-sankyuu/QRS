@@ -11,8 +11,10 @@ import { PublicLoginPage } from '@/public-login-page'
 import { RouteError, RoutePending } from '@/components/route-feedback'
 import { z } from 'zod'
 import { watchMarketSchema } from '@/lib/market-watch-schemas'
+import { experimentSearchSchema } from '@/lib/schemas'
 
 const reportSearch = z.object({
+  run: z.string().min(1).optional(),
   variant: z.string().min(1).optional(),
   output: z.string().min(1).optional(),
   view: z.enum(['overview', 'values', 'relations', 'events']).optional(),
@@ -82,8 +84,15 @@ const experimentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/experiments',
   component: lazyRouteComponent(() => import('@/experiments-page'), 'ExperimentsPage'),
-  validateSearch: (search: Record<string, unknown>) =>
-    z.object({ mode: z.enum(['research', 'backtest']).optional() }).parse(search),
+  validateSearch: (search: Record<string, unknown>) => {
+    const parsed = experimentSearchSchema.safeParse(search)
+    return parsed.success ? parsed.data : {}
+  },
+  beforeLoad: ({ location }) => {
+    if (!experimentSearchSchema.safeParse(location.search).success) {
+      throw redirect({ to: '/experiments', search: { mode: 'backtest' }, replace: true })
+    }
+  },
 })
 const experimentDetailRoute = createRoute({
   getParentRoute: () => rootRoute,

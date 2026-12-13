@@ -1,5 +1,6 @@
 import { AlertCircle } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ZodError } from 'zod'
 
 export function RoutePending() {
   return (
@@ -12,7 +13,8 @@ export function RoutePending() {
 }
 
 export function RouteError({ error }: { error: unknown }) {
-  const message = error instanceof Error ? error.message : String(error)
+  const invalidSearch = error instanceof ZodError || (error instanceof Error && (error.name === 'SearchParamError' || error.cause instanceof ZodError))
+  const message = invalidSearch ? '页面参数无效，请从导航重新进入。' : error instanceof Error ? error.message : '请刷新后重试。'
   return (
     <div className="flex items-start gap-2 border-l-2 border-destructive px-4 py-3 text-sm text-destructive">
       <AlertCircle className="mt-0.5 size-4 shrink-0" />

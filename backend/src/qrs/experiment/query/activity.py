@@ -152,6 +152,7 @@ def run_activity(query, run_id, **filters):
     for raw in decisions:
         try:
             raw["context_metrics"] = json.loads(raw.pop("context_metrics_json"))
+            raw["indicators"] = json.loads(raw.pop("indicators_json", "[]"))
             record = DecisionRecord.model_validate(raw)
         except (ValueError, KeyError, TypeError) as error:
             evidence["decisions"] = dict(
@@ -261,6 +262,7 @@ def run_activity(query, run_id, **filters):
                     price=raw["exit_price"],
                 )
             )
+    by_id = {}
     equity = facts.get("equity", [])
     if filters.get("detail") and "optimizer_diagnostics.parquet" in entries:
         diagnostics = table("optimizer_diagnostics.parquet", "diagnostics")
@@ -282,5 +284,12 @@ def run_activity(query, run_id, **filters):
                 dict(date=point["date"], value=point.get("balance")) for point in equity
             ]
     return activity_response(
-        run_id, run_id, scope, evidence, rows, observations=observations, **filters
+        run_id,
+        run_id,
+        scope,
+        evidence,
+        rows,
+        observations=observations,
+        diagnostics=by_id,
+        **filters,
     )

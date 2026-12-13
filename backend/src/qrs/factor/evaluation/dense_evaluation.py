@@ -106,7 +106,15 @@ def period_statistics(merged, visible, label_valid, horizon, config, output_key)
         assignments[:, :, None] == np.arange(config.quantiles)
     )
     counts = group_mask.sum(axis=1)
-    finite_counts = (group_mask & np.isfinite(labels)[:, :, None]).sum(axis=1)
+    finite_counts = (group_mask & label_ok[:, :, None]).sum(axis=1)
+    defined_bins &= (counts > 0).all(axis=1) & (raw_counts >= config.min_assets)
+    turnover = np.full_like(counts, np.nan, dtype=float)
+    # 同一组等权目标的双边换手，重合部分按较小的单标的权重抵消。
+    if len(days) > horizon:
+        overlap = (group_mask[horizon:] & group_mask[:-horizon]).sum(axis=1)
+        denominator = np.maximum(counts[horizon:], counts[:-horizon])
+        paired = defined_bins[horizon:] & defined_bins[:-horizon]
+        turnover[horizon:][paired] = 2 * (1 - overlap[paired] / denominator[paired])
     sums = np.where(group_mask, labels[:, :, None], 0).sum(axis=1)
     with np.errstate(all="ignore"):
         means = np.where(
@@ -125,6 +133,7 @@ def period_statistics(merged, visible, label_valid, horizon, config, output_key)
             "mean_return": means[defined_bins].ravel(),
             "asset_count": finite_counts[defined_bins].ravel(),
             "holding_count": counts[defined_bins].ravel(),
+            "turnover": turnover[defined_bins].ravel(),
         }
     )
     portfolio, top_groups = [], []

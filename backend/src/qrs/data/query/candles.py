@@ -66,7 +66,9 @@ def session_segments(contract, first, last):
     return rows
 
 
-def aggregate_candles(frame, contract, interval):
+def aggregate_candles(
+    frame, contract, interval, *, evidence=None, version=None, actual=None
+):
     """独立按 OHLCV 聚合，缺失桶丢出画布并报告数量，不补价或补量。"""
     native = interval_seconds(contract.frequency)
     target = interval_seconds(interval)
@@ -94,6 +96,7 @@ def aggregate_candles(frame, contract, interval):
     for day, left, right in segments:
         by_day.setdefault(day, []).append((left, right))
     buckets = {}
+    origins = {}
     seen = set()
     for raw in data.itertuples():
         values = [raw.open, raw.high, raw.low, raw.close, raw.volume]
@@ -142,6 +145,26 @@ def aggregate_candles(frame, contract, interval):
                 closed = min(opened + pd.Timedelta(seconds=target), right)
                 expected = math.ceil((closed - opened).total_seconds() / native)
             bucket = (day, opened, closed, expected)
+        if evidence is not None:
+            claim = evidence.get(point)
+            if (
+                not claim
+                or claim[1] != version
+                or (actual and point in actual and tuple(values) != actual[point])
+            ):
+                continue
+            close = (
+                closed
+                if native == 86400
+                else min(point + pd.Timedelta(seconds=native), right)
+            )
+            if (
+                close != claim[2]
+                or pd.isna(raw.available_at)
+                or pd.Timestamp(raw.available_at) > claim[3]
+            ):
+                continue
+            origins.setdefault(bucket, set()).add(claim[0])
         if point in seen:
             raise ValueError("同一原生 K 线时刻重复")
         seen.add(point)
@@ -152,12 +175,18 @@ def aggregate_candles(frame, contract, interval):
     for (day, opened, closed, expected), rows in sorted(
         buckets.items(), key=lambda item: item[0][1]
     ):
-        if len(rows) != expected:
+        releases = origins.get((day, opened, closed, expected), set())
+        if len(rows) != expected or len(releases) > 1:
             incomplete += 1
             continue
         rows.sort()
         bars.append(
             dict(
+                **(
+                    dict(input_version=version, release_id=next(iter(releases)))
+                    if releases
+                    else {}
+                ),
                 open_at=opened.isoformat(),
                 close_at=closed.isoformat(),
                 session_date=day,
@@ -231,6 +260,22 @@ def feed_candles(
     if direction not in {"backward", "forward"}:
         raise ValueError("K 线读取方向须为 backward 或 forward")
     scope = source.get("minute_scope")
+    actual = {}
+    evidence = None
+    if "evidence" in source:
+        evidence = {
+            t: v
+            for (sym, t), v in source["evidence"].items()
+            if sym == source["instrument_id"]
+        }
+        actual = {
+            t: v
+            for (sym, t), v in source.get("actual_bars", {}).items()
+            if sym == source["instrument_id"]
+        }
+        versions = source["input_versions"]
+    else:
+        versions = [f"{source.get('feed_id')}@{source.get('feed_revision')}"]
     if scope is not None:
         from types import SimpleNamespace
 
@@ -244,7 +289,7 @@ def feed_candles(
     else:
         contract, manifest = frozen_feed_contract(
             settings,
-            f"{source['feed_id']}@{source['feed_revision']}",
+            versions[0],
             require_research=False,
         )
     if interval not in allowed_intervals(contract.frequency):
@@ -281,53 +326,71 @@ def feed_candles(
     scan_last = pd.Timestamp(
         local_last + timedelta(days=1), tz=contract.timezone
     ).tz_convert("UTC")
-    if scope is not None:
-        frame = _scope_minutes(scope, source["instrument_id"], scan_first, scan_last)
-    else:
-        tables = []
-        count = 0
-        for entry in manifest["partitions"]:
-            if (
-                source["instrument_id"] not in entry["symbols"]
-                or pd.Timestamp(entry["last"]) < scan_first
-                or pd.Timestamp(entry["start"]) >= scan_last
-            ):
+    bars = []
+    incomplete = count = 0
+    active = {v[1] for t, v in (evidence or {}).items() if scan_first <= t < scan_last}
+    for version in versions:
+        if evidence is not None:
+            if version not in active:
                 continue
-            with open_verified_dataset_file(
-                feed_root(settings, source["feed_id"]), entry["file"], entry["sha256"]
-            ) as handle:
-                columns = [
-                    "symbol",
-                    "timestamp",
-                    "open",
-                    "high",
-                    "low",
-                    "close",
-                    "volume",
-                    "available_at",
-                ]
-                frame = pq.read_table(
-                    handle,
-                    columns=columns,
-                    filters=[
-                        ("symbol", "=", source["instrument_id"]),
-                        ("timestamp", ">=", scan_first),
-                        ("timestamp", "<", scan_last),
-                    ],
-                ).to_pandas()
-            if source.get("through"):
-                frame = frame.loc[
-                    pd.to_datetime(frame.available_at, utc=True)
-                    <= pd.Timestamp(source["through"])
-                ]
-            count += len(frame)
-            if count > 1_000_000:
-                raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
-            tables.append(frame)
-        frame = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame()
-    if not frame.empty and source.get("availability_policy") == "session_close":
-        frame = frame.drop(columns=["available_at"])
-    bars, incomplete = aggregate_candles(frame, contract, interval)
+            contract, manifest = frozen_feed_contract(
+                settings, version, require_research=False
+            )
+        if scope is not None:
+            frame = _scope_minutes(
+                scope, source["instrument_id"], scan_first, scan_last
+            )
+        else:
+            tables = []
+            for entry in manifest["partitions"]:
+                if (
+                    source["instrument_id"] not in entry["symbols"]
+                    or pd.Timestamp(entry["last"]) < scan_first
+                    or pd.Timestamp(entry["start"]) >= scan_last
+                ):
+                    continue
+                with open_verified_dataset_file(
+                    feed_root(settings, version.split("@")[0]),
+                    entry["file"],
+                    entry["sha256"],
+                ) as handle:
+                    columns = [
+                        "symbol",
+                        "timestamp",
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                        "volume",
+                        "available_at",
+                    ]
+                    frame = pq.read_table(
+                        handle,
+                        columns=columns,
+                        filters=[
+                            ("symbol", "=", source["instrument_id"]),
+                            ("timestamp", ">=", scan_first),
+                            ("timestamp", "<", scan_last),
+                        ],
+                    ).to_pandas()
+                if source.get("through"):
+                    frame = frame.loc[
+                        pd.to_datetime(frame.available_at, utc=True)
+                        <= pd.Timestamp(source["through"])
+                    ]
+                count += len(frame)
+                if count > 1_000_000:
+                    raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
+                tables.append(frame)
+            frame = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame()
+        if not frame.empty and source.get("availability_policy") == "session_close":
+            frame = frame.drop(columns=["available_at"])
+        batch, missing = aggregate_candles(
+            frame, contract, interval, evidence=evidence, version=version, actual=actual
+        )
+        bars.extend(batch)
+        incomplete += missing
+    bars.sort(key=lambda bar: pd.Timestamp(bar["open_at"]))
     bars = [
         bar
         for bar in bars

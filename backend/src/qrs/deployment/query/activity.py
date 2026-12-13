@@ -312,7 +312,10 @@ def deployment_activity(query, deployment_id, revision=None, through=None, **fil
             instrument = row.get("instrument_id")
             row["recorded_metrics"] = recorded_metrics(
                 diagnostics.get(row.get("decision_id")),
-                instrument + ".SMART" if instrument else None,
+                instrument
+                + (".LOCAL" if instrument.startswith("BINANCE:") else ".SMART")
+                if instrument
+                else None,
             )
     return activity_response(
         deployment_id,
@@ -320,5 +323,6 @@ def deployment_activity(query, deployment_id, revision=None, through=None, **fil
         published.get("activity_scope", "unknown"),
         evidence,
         rows,
+        diagnostics=diagnostics,
         **filters,
     )

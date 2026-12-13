@@ -28,12 +28,21 @@ def validate_pit_experiment(settings, experiment):
 
     if (
         isinstance(parsed.evaluation, ResearchEvaluationConfig)
-        and panel.frequency != "1d"
+        and panel.frequency == "10m"
+        and parsed.evaluation.screening_cost_bps_grid is None
     ):
-        raise ValueError("3.0评价当前只支持日频；日内请显式选择2.0 bar评价")
-    if panel.frequency == "10m" and (
+        raise ValueError("10分钟3.0评价尚未验收，请显式使用2.0 bar评价")
+
+    if (
+        isinstance(parsed.evaluation, ResearchEvaluationConfig)
+        and panel.contract.calendar == "24/7"
+        and parsed.evaluation.periods_per_year is None
+    ):
+        raise ValueError("全天研究须显式冻结 periods_per_year")
+    if panel.frequency != "1d" and (
         parsed.evaluation.interval_unit != "bar"
         or "periods_per_year" not in parsed.evaluation.model_fields_set
+        or parsed.evaluation.periods_per_year is None
     ):
         raise ValueError("日内研究必须显式冻结bar单位与periods_per_year")
     frames = panel_frames(
@@ -92,8 +101,23 @@ def evaluate_pit_outputs(
     definitions,
     execution,
     references,
+    data_ref=None,
 ):
-    """仅执行2.0深度评价，原始计算与处理已由统一阶段完成。"""
+    """在同一批量内核计算所有候选。具名报告直接复用每期结果。"""
+    from qrs.factor.definition.specifications import ResearchEvaluationConfig
+    from qrs.factor.evaluation.statistics import screening_parameters
+
+    spec = (
+        parsed.evaluation
+        if isinstance(parsed.evaluation, ResearchEvaluationConfig)
+        else None
+    )
+    if spec:
+        # panel_frames 将股票原始开高低收统一乘以 adjclose/raw_close。
+        basis = "none" if panel.contract.price_adjustment == "none" else "total_return"
+        if any(x.price_adjustment != basis for x in spec.labels):
+            raise ValueError("筛选标签与主行情价格口径不一致")
+        parsed = parsed.model_copy(update={"evaluation": screening_parameters(spec)})
     from .workflow import StrategyFactorArtifacts
 
     exposures = build_pit_exposures(panel)
@@ -160,21 +184,56 @@ def evaluate_pit_outputs(
         },
     }
     if parsed.ablation_baseline_keys:
-        horizon = parsed.evaluation.horizons[0]
-        labels = _forward_returns(frames, parsed.evaluation, panel.delisting_returns)
-        forward = labels.pivot(
-            index="date", columns="instrument_id", values=f"forward_return_{horizon}"
+        comparisons = {}
+        for horizon in (
+            parsed.evaluation.horizons if spec else parsed.evaluation.horizons[:1]
+        ):
+            forward = labels.pivot(
+                index="date",
+                columns="instrument_id",
+                values=f"forward_return_{horizon}",
+            )
+            comparisons[horizon] = incremental_ablation(
+                processed,
+                parsed.ablation_baseline_keys,
+                forward,
+                horizon=horizon,
+                cost_bps=parsed.ablation_cost_bps,
+                quantiles=parsed.evaluation.quantiles,
+                min_assets=parsed.evaluation.min_assets,
+                periods_per_year=parsed.evaluation.periods_per_year,
+            )
+        report["ablation"] = comparisons[parsed.evaluation.horizons[0]]
+        if spec:
+            report["ablation_by_label"] = {
+                x.label_key: comparisons[x.horizon] for x in spec.labels
+            }
+    if spec:
+        from .workflow import evaluate_strategy_outputs
+
+        artifact = evaluate_strategy_outputs(
+            pd.concat([*raw_frames, *processed.values()], ignore_index=True),
+            frames,
+            spec,
+            data_ref=data_ref,
+            observations=observations,
+            definitions=definitions,
+            references=references,
+            screened=(
+                pd.concat(periods, ignore_index=True),
+                pd.concat(quantiles, ignore_index=True),
+            ),
         )
-        report["ablation"] = incremental_ablation(
-            processed,
-            parsed.ablation_baseline_keys,
-            forward,
-            horizon=horizon,
-            cost_bps=parsed.ablation_cost_bps,
-            quantiles=parsed.evaluation.quantiles,
-            min_assets=parsed.evaluation.min_assets,
-            periods_per_year=parsed.evaluation.periods_per_year,
+        report["schema_version"] = "3.0"
+        report["labels"] = {x.label_key: x.horizon for x in spec.labels}
+        artifact.metrics["deep_research"] = report
+        artifact.metadata.update(
+            pit_panel=panel.request.model_dump(mode="json"),
+            pit_lineage=panel.lineage(),
+            research_assumptions=panel.research_assumptions(),
+            execution=execution,
         )
+        return artifact
     return StrategyFactorArtifacts(
         observations=pd.concat(raw_frames, ignore_index=True),
         values=pd.concat([*raw_frames, *processed.values()], ignore_index=True),

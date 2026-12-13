@@ -66,6 +66,7 @@ class StrategyTarget(BaseModel):
 
     decision_at: datetime
     effective_at: datetime
+    expires_at: datetime | None = None
     strategy_id: str
     instrument_id: str
     target_weight: float = Field(ge=-1, le=1)
@@ -78,6 +79,10 @@ class StrategyTarget(BaseModel):
             raise ValueError("StrategyTarget 时间必须包含时区")
         if self.effective_at < self.decision_at:
             raise ValueError("effective_at 不能早于 decision_at")
+        if self.expires_at is not None and (
+            self.expires_at.tzinfo is None or self.expires_at <= self.effective_at
+        ):
+            raise ValueError("expires_at 必须含时区且晚于 effective_at")
         if not self.strategy_id or not self.instrument_id:
             raise ValueError("StrategyTarget 身份不能为空")
         return self

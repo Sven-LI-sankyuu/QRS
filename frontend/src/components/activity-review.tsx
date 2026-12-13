@@ -8,7 +8,7 @@ import { ChartChoice } from './chart-choice'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { formatBeijingTime, formatNumber, formatScalar } from '@/lib/format'
+import { formatBeijingTime, formatNumber, formatTrade, formatScalar } from '@/lib/format'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { ActivityItem, ActivityResponse, ActivitySource } from '@/lib/activity'
 import { shortSymbol, quantity } from '@/lib/review-comparison'
@@ -93,7 +93,7 @@ function ItemRationale({ item, showSummary = true }: { item: ActivityItem; showS
       {item.execution_delay_seconds != null && (
         <div>
           决策至成交 · {duration(item.execution_delay_seconds)}
-          {item.reference_price_offset != null && ` · 相对参考价 ${formatNumber(item.reference_price_offset)}`}
+          {item.reference_price_offset != null && ` · 相对参考价 ${formatTrade(item.reference_price_offset)}`}
         </div>
       )}
       {item.time_precision === 'bar' && (
@@ -119,7 +119,9 @@ function RecordedInputs({ item }: { item: ActivityItem }) {
                 ([key, value]) => (
                   <div key={key} className="flex justify-between gap-3">
                     <dt>{key}</dt>
-                    <dd className="max-w-[70%] break-all font-mono" title={String(value ?? '—')}>{formatScalar(value)}</dd>
+                    <dd className="max-w-[70%] break-all font-mono" title={String(value ?? '—')}>
+                      {formatScalar(value)}
+                    </dd>
                   </div>
                 ),
               )}
@@ -129,6 +131,79 @@ function RecordedInputs({ item }: { item: ActivityItem }) {
           </details>
         )}
     </>
+  )
+}
+
+/** 按决策时刻查看完整候选。跨日及跨页成交仍按原决策关联。 */
+function ScorePivot({ cards }: { cards: NonNullable<ActivityResponse['scorecards']> }) {
+  const [id, setId] = useState('')
+  const card = cards.find((c) => c.decision_id === id) ?? cards[0]
+  if (!card) return null
+  const rows = Object.entries(card.scores)
+  const columns = [...new Set(rows.flatMap(([, values]) => Object.keys(values)))]
+  return (
+    <div className="min-w-0 space-y-2 text-xs">
+      <div className="flex items-center gap-3">
+        <span className="font-medium">调仓打分与成交</span>
+        <Select value={card.decision_id} onValueChange={(v) => setId(v ?? '')}>
+          <SelectTrigger aria-label="决策时刻" className="h-8">
+            <SelectValue>{formatBeijingTime(card.decision_at)}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {cards.map((c) => (
+              <SelectItem key={c.decision_id} value={c.decision_id}>
+                {formatBeijingTime(c.decision_at)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full whitespace-nowrap text-right [&_tr>*:first-child]:sticky [&_tr>*:first-child]:left-0 [&_tr>*:first-child]:bg-background [&_tr>*:first-child]:pr-2">
+          <thead>
+            <tr>
+              <th className="text-left">标的</th>
+              {rows.map(([symbol]) => (
+                <th className="px-2" key={symbol}>
+                  {symbol}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {columns.map((key) => (
+              <tr className="border-t" key={key}>
+                <td className="py-1 text-left">
+                  {key === 'score'
+                    ? '合成总分'
+                    : key.includes(' · ') || key.startsWith('目标')
+                      ? key
+                      : '原值 · ' + key}
+                </td>
+                {rows.map(([symbol, values]) => (
+                  <td className="px-2" key={symbol}>
+                    {formatScalar(values[key] ?? null)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            <tr className="border-t">
+              <td className="py-2 text-left">关联成交</td>
+              {rows.map(([symbol]) => (
+                <td key={symbol} className="px-2">
+                  {card.fills[symbol]
+                    ?.map(
+                      (i) =>
+                        `${i.side === 'buy' ? '买' : i.side === 'sell' ? '卖' : '—'} ${i.quantity} @ ${i.price}`,
+                    )
+                    .join('、') || '—'}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
@@ -210,7 +285,7 @@ export function ActivitySnapshot({
                 </span>{' '}
                 · {shortSymbol(item.instrument_id, symbols)}
                 {item.side &&
-                  ` · ${item.position_effect ?? (item.side === 'buy' ? '买入' : '卖出')} ${quantity(item.quantity)} @ ${formatNumber(item.price)}`}
+                  ` · ${item.position_effect ?? (item.side === 'buy' ? '买入' : '卖出')} ${quantity(item.quantity)} @ ${formatTrade(item.price)}`}
               </div>
               {item.kind === 'fill' && item.decision && (
                 <div className="text-[11px] text-muted-foreground">
@@ -321,9 +396,7 @@ export function ActivityDetails({
         id: 'market_at',
         header: '行情可知时间（北京）',
         cell: ({ row }) =>
-          row.original.decision?.available_at
-            ? formatBeijingTime(row.original.decision.available_at)
-            : '—',
+          row.original.decision?.available_at ? formatBeijingTime(row.original.decision.available_at) : '—',
       },
       {
         accessorKey: 'kind',
@@ -374,7 +447,7 @@ export function ActivityDetails({
         header: () => <div className="text-right">{key === 'quantity' ? '数量' : '价格'}</div>,
         enableSorting: false,
         cell: ({ row }: { row: { original: ActivityItem } }) => (
-          <div className="text-right font-mono tabular-nums">{formatNumber(row.original[key])}</div>
+          <div className="text-right font-mono tabular-nums">{formatTrade(row.original[key])}</div>
         ),
       })),
       {
@@ -419,9 +492,7 @@ export function ActivityDetails({
         {query.error && <QueryError error={query.error} />}
         {query.data &&
           Object.entries(query.data.evidence)
-            .filter(
-              ([key]) => key !== 'closed_trades' || query.data.evidence.fills?.state !== 'complete',
-            )
+            .filter(([key]) => key !== 'closed_trades' || query.data.evidence.fills?.state !== 'complete')
             .map(
               ([, item], index) =>
                 item.reason && (
@@ -430,6 +501,7 @@ export function ActivityDetails({
                   </p>
                 ),
             )}
+        <ScorePivot cards={query.data?.scorecards ?? []} />
         <DataTable
           columns={columns}
           data={query.data?.items ?? []}

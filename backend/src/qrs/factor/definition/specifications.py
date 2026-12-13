@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from qrs.contracts import StrictModel
 
@@ -114,6 +114,18 @@ class CrossSectionalAnalysis(StrictModel):
     ties: Literal["average_rank"] = Field(
         default="average_rank", description="并列值按平均秩处理，保持同值资产一致。"
     )
+    commission_bps: float = Field(
+        default=5,
+        ge=0,
+        allow_inf_nan=False,
+        description="统计分组按成交额计收的单边手续费基点",
+    )
+    slippage_bps: float = Field(
+        default=5,
+        ge=0,
+        allow_inf_nan=False,
+        description="统计分组按成交额计收的单边滑点基点",
+    )
     group_weight: Literal["equal"] = Field(
         default="equal", description="分组内部资产权重规则，当前固定为等权。"
     )
@@ -215,11 +227,31 @@ type Analysis = Annotated[
 ]
 
 
+class MarketState(StrictModel):
+    """工作区定义的单期市场状态，冻结原始可知时间。"""
+
+    name: str = Field(min_length=1, description="该期的市场状态名称")
+    available_at: AwareDatetime = Field(description="状态首次可知时间，必须含时区")
+
+
 class ResearchEvaluationConfig(StrictModel):
     """新版本只生成明确声明的分析和默认数值质量检查。"""
 
     schema_version: Literal["3.0"] = Field(
         default="3.0", description="此项配置的合同版本，决定标签与统计语义。"
+    )
+    interval_unit: Literal["session", "bar"] = Field(
+        default="session", description="标签窗口按交易日或完整原生bar计数"
+    )
+    periods_per_year: int | None = Field(
+        default=None, gt=0, description="显式冻结年观测数，日内不得套用交易日年化"
+    )
+    market_states: dict[str, MarketState] = Field(
+        default_factory=dict, description="按完整交易网格日期或 UTC 时刻声明的市场状态"
+    )
+    screening_cost_bps_grid: tuple[float, ...] | None = Field(
+        default=None,
+        description="时点候选筛选的单边费率网格（基点），覆盖全部具名标签。",
     )
     labels: list[ReturnLabel] = Field(
         default_factory=list,

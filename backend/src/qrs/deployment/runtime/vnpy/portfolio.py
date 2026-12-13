@@ -83,7 +83,9 @@ class FrozenPortfolioEngine(StrategyEngine):
             update={
                 "deployment_id": manifest.deployment_id,
                 "release_id": manifest.release_id,
-                "instrument_id": record.instrument_id.removesuffix(".SMART")
+                "instrument_id": record.instrument_id.removesuffix(
+                    ".SMART"
+                ).removesuffix(".LOCAL")
                 if record.instrument_id
                 else None,
             }
@@ -105,11 +107,16 @@ class FrozenPortfolioEngine(StrategyEngine):
     def send_order(self, strategy, *args, **kwargs):
         """只在本次原生发送期间携带明确的决策身份。"""
         gateway = self.main_engine.get_gateway("QRS")
+        timing = getattr(strategy, "_target_timing", None)
+        if timing is not None:
+            self.validate_target_timing(timing)
+        gateway.target_timing = timing
         gateway.decision_id = getattr(strategy, "current_decision_id", None)
         try:
             return super().send_order(strategy, *args, **kwargs)
         finally:
             gateway.decision_id = None
+            gateway.target_timing = None
 
     def record_diagnostics(self, strategy, row):
         """同次打分与约束证据在发送前进入现有诊断事件。"""
@@ -220,7 +227,14 @@ class NativePortfolio:
             self.engine.register_event()
             self.engine.classes[cls.__name__] = cls
             self.name = session.manifest.strategy_id
-            self.symbols = [s + ".SMART" for s in session.manifest.symbols]
+            self.suffix = "." + self.gateway.exchange.value
+            if self.gateway.exchange == Exchange.LOCAL and (
+                self.instance.currency,
+                self.instance.calendar,
+                self.instance.timezone,
+            ) != ("USDT", "24/7", "UTC"):
+                raise ValueError("现货部署必须冻结 USDT、24/7 与 UTC")
+            self.symbols = [s + self.suffix for s in session.manifest.symbols]
             if old and (
                 old["symbols"] != self.symbols
                 or (
@@ -388,15 +402,43 @@ class NativePortfolio:
             if self.last_bar and at.timestamp() <= self.last_bar:
                 raise ValueError("原生组合行情时间重复或倒序")
             values = decision.features["bars"]
+            if self.gateway.exchange == Exchange.LOCAL:
+                import pandas as pd
+
+                from qrs.data.quality.continuous_grid import STEPS
+                from qrs.experiment.backtest.engines.vnpy.continuous import (
+                    confirmed_bars,
+                )
+
+                frequency = self.strategy.rule.parameters.frequency
+                source = pd.DataFrame(decision.features["source_bars"])
+                for key in ("timestamp", "bar_start", "bar_end", "available_at"):
+                    source[key] = pd.to_datetime(source[key], utc=True)
+                confirmed = confirmed_bars(
+                    source,
+                    start=decision.available_at - STEPS[frequency],
+                    end=decision.available_at,
+                    frequency=frequency,
+                    symbols=list(self.session.manifest.symbols),
+                    as_of=decision.available_at,
+                )
+                fields = ["open", "high", "low", "close", "volume"]
+                if confirmed.set_index("symbol")[fields].to_dict("index") != values:
+                    raise ValueError("现货输入与已确认的原生行情不符")
             if set(values) != set(self.session.manifest.symbols):
                 raise ValueError("原生组合行情标的不完整")
             bars = {}
             for symbol, bar in values.items():
+                interval = Interval.DAILY
+                if self.gateway.exchange == Exchange.LOCAL:
+                    interval = {"1d": Interval.DAILY, "1h": Interval.HOUR, "4h": None}[
+                        self.strategy.rule.parameters.frequency
+                    ]
                 value = BarData(
                     symbol=symbol,
-                    exchange=Exchange.SMART,
+                    exchange=self.gateway.exchange,
                     datetime=at,
-                    interval=Interval.DAILY,
+                    interval=interval,
                     open_price=bar["open"],
                     high_price=bar["high"],
                     low_price=bar["low"],
@@ -422,6 +464,20 @@ class NativePortfolio:
                 calendar=self.instance.calendar,
                 timezone=self.instance.timezone,
             )
+            if hasattr(self.strategy, "set_input_context"):
+                self.strategy.set_input_context(
+                    StrategyContext(
+                        decision_at=self.session.clock.now(),
+                        available_at=decision.available_at,
+                        input_version=decision.input_version,
+                        portfolio=account_portfolio(self.session),
+                        quotes={
+                            symbol: self.session.broker.latest_quote(symbol)
+                            for symbol in values
+                        },
+                        features=decision.features,
+                    )
+                )
             targets_start = len(getattr(self.strategy, "weight_records", []))
             try:
                 self.events.call(self.strategy.on_bars, bars)
@@ -520,13 +576,13 @@ class NativePortfolio:
                 symbols.add(request.symbol)
                 left = request.quantity - receipt.filled_quantity
                 if left <= 0 or (request.side == "sell") != (
-                    self.strategy.get_pos(request.symbol + ".SMART") > 0
+                    self.strategy.get_pos(request.symbol + self.suffix) > 0
                 ):
                     return "减仓保护方向或剩余数量与持仓不符"
                 covered[request.symbol] += left if request.side == "sell" else -left
         positions = {p.symbol: p.quantity for p in self.session.broker.positions()}
         for symbol in symbols:
-            owned = Decimal(str(self.strategy.get_pos(symbol + ".SMART")))
+            owned = Decimal(str(self.strategy.get_pos(symbol + self.suffix)))
             account = positions.get(symbol, Decimal(0))
             if covered[symbol] != owned or (
                 owned and (account * owned <= 0 or abs(account) < abs(owned))

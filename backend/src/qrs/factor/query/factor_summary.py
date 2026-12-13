@@ -23,7 +23,9 @@ def default_selection(
         """使用稳定冻结顺序打破同优先级结果的平局。"""
         return (
             0 if item["method"] in {"cross_sectional", "event", "event_path"} else 1,
-            {"processed": 0, "combined": 1, "raw": 2}.get(item["stage"], 3),
+            0
+            if item["method"] == "numeric_quality" and item["stage"] == "raw"
+            else {"processed": 1, "combined": 2, "raw": 3}.get(item["stage"], 4),
             {"validation": 0, "training": 1, "all": 2, "final_observation": 3}[
                 item["segment"]
             ],

@@ -70,6 +70,16 @@ class ProviderTransportPolicy(BaseModel):
 
 
 DEFAULTS = {
+    "binance": {
+        "allowed_domains": (
+            "api.binance.com",
+            "testnet.binance.vision",
+            "fapi.binance.com",
+            "data-api.binance.vision",
+            "data.binance.vision",
+        ),
+        "rate_limit_per_minute": 90,
+    },
     "ibkr_flex": {
         "allowed_domains": (
             "ndcdyn.interactivebrokers.com",

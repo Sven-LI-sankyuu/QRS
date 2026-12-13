@@ -1014,6 +1014,25 @@ class Registry(FactorIndex, DataIndex):
                 raise KeyError(f"Registry 中不存在 {experiment_id}")
         self._store_list_projection(summary.model_dump(mode="json"), contract)
 
+    def lineage_runs(self) -> list[dict[str, Any]]:
+        """只读已完成运行的冻结引用，不把完整参数和账户信息传给网页。"""
+        return self._rows("""
+            SELECT experiment_id,run_id,strategy_id,
+              json_extract(
+                record_json,
+                '$.resolved_config.strategy_parameters.frequency') AS frequency,
+              json_extract(
+                record_json,
+                '$.resolved_config.mode') AS mode,
+              json_extract(
+                record_json,
+                '$.resolved_config.strategy_parameters.factor_values_refs') AS refs,
+              json_extract(
+                record_json,
+                '$.resolved_config.research_specification.factors') AS factors
+            FROM runs WHERE status='completed' ORDER BY created_at DESC
+        """)
+
     def list_runs(
         self, experiment_id: str | None = None, *, include_record: bool = False
     ) -> list[dict[str, Any]]:

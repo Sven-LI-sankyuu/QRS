@@ -43,7 +43,7 @@ export const metricDefinitions: Array<{
   kind: 'percent' | 'number' | 'money' | 'integer'
   group: 'performance' | 'activity' | 'cost'
 }> = [
-  { key: 'total_net_pnl', label: '净盈亏（账户货币）', kind: 'money', group: 'performance' },
+  { key: 'total_net_pnl', label: '净盈亏', kind: 'money', group: 'performance' },
   { key: 'total_return', label: '累计收益率（Cumulative Return）', kind: 'percent', group: 'performance' },
   { key: 'annual_return', label: '年化收益率（Annualized Return）', kind: 'percent', group: 'performance' },
   {
@@ -84,6 +84,12 @@ export const metricDefinitions: Array<{
 ]
 
 const labels: Record<string, string> = {
+  strength: 'Rank IC 绝对值强度',
+  mean_rank_ic: '带符号 Rank IC',
+  rank_icir: '排序信息系数比率',
+  rank_ic_win_rate: '方向一致率',
+  top_minus_bottom_return: '顶底组收益差',
+  value_coverage: '有效覆盖率',
   disabled: '已关闭',
   inactive: '未启用',
   initializing: '正在启动',
@@ -145,8 +151,6 @@ const labels: Record<string, string> = {
   numeric_quality: '数值质量',
   cross_sectional: '横截面预测',
   mean_ic: '平均信息系数（IC）',
-  mean_rank_ic: '平均排序信息系数（Rank IC）',
-  value_coverage: '有效值覆盖率',
   correlation: '相关系数',
   ratio: '比例',
   defined: '有定义',
@@ -157,7 +161,6 @@ const labels: Record<string, string> = {
   std_rank_ic: '排序信息系数样本标准差',
   direction_consistency_ic: '信息系数方向一致比例',
   direction_consistency_rank_ic: '排序信息系数方向一致比例',
-  top_minus_bottom_return: '高低组标签收益差',
   decimal_return: '十进制收益',
   current_constituents: '固定当前成分，含幸存者偏差',
   fixed_scope: '固定研究范围',
@@ -233,11 +236,18 @@ export function formatNumber(value: number | null | undefined, digits = 2) {
 export function formatPercent(value: number | null | undefined) {
   return value == null || !Number.isFinite(value) ? '—' : `${formatNumber(value)}%`
 }
+/** 保留小数交易单位，避免将小额成交或手续费显示成零。 */
+export function formatTrade(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 16 }).format(value)
+}
 export function formatMoney(value: number | null | undefined, currency: string | null = 'USD') {
+  if (currency === 'USDT' && value != null && Number.isFinite(value))
+    return `${Math.abs(value) < 0.01 ? formatTrade(value) : formatNumber(value)} USDT`
   return value == null || !Number.isFinite(value)
     ? '—'
     : currency == null
-      ? `${formatNumber(value)} 账户货币`
+      ? `${formatNumber(value)}（币种未记录）`
       : new Intl.NumberFormat('zh-CN', {
           style: 'currency',
           currency,
@@ -261,6 +271,7 @@ export function formatScalar(value: unknown): string {
   if (value == null) return '—'
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (typeof value === 'number') {
+    if (Number.isInteger(value)) return formatNumber(value, 0)
     const absolute = Math.abs(value)
     const digits = absolute > 0 && absolute < 0.01 ? 6 : absolute < 1 ? 4 : 2
     return formatNumber(value, digits)

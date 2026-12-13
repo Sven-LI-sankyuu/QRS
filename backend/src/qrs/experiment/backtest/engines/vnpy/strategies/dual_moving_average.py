@@ -87,6 +87,13 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
         )
         if len(self.vt_symbols) == 1:
             values = histories[self.vt_symbols[0]]
+            self.decision_context["indicators"] = [
+                dict(key=key, name=label, metric=label, parameters=dict(window=period))
+                for key, label, period in (
+                    ("fast", "快均线", self.fast_window),
+                    ("slow", "慢均线", self.slow_window),
+                )
+            ]
             self.decision_context["context_metrics"] = {
                 "快均线": sum(values[-self.fast_window :]) / self.fast_window,
                 "慢均线": sum(values[-self.slow_window :]) / self.slow_window,

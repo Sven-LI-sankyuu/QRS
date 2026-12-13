@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pandas as pd
 import pyarrow.dataset as pads
 
 from qrs.config import Settings
@@ -11,7 +12,7 @@ from qrs.data.query.benchmarks import BenchmarkQuery
 from qrs.experiment.artifacts.lifecycle import require_artifacts
 from qrs.experiment.artifacts.tables import RunTableReader
 from qrs.experiment.definition.index import Registry
-from qrs.io import read_json
+from qrs.io import read_json, read_yaml
 
 
 class DiagnosticsQuery(BenchmarkQuery, RunTableReader):
@@ -71,6 +72,66 @@ class DiagnosticsQuery(BenchmarkQuery, RunTableReader):
         path = self.registry.get_run_path(run_id)
         require_artifacts(path, ["backtest-details.json"])
         value = read_json(path / "backtest-details.json")[view]
+        if (
+            view in {"trades", "trade-performance"}
+            and value.get("summary") is None
+            and facts["engine"]["engine_id"] == "vnpy"
+        ):
+            require_artifacts(path, ["trades.parquet", "equity.parquet", "run.yaml"])
+            daily = pd.read_parquet(path / "equity.parquet")
+            if any(
+                daily[column].abs().sum() > 0
+                for column in ("financing_cost", "borrow_cost")
+                if column in daily
+            ):
+                value = {
+                    **value,
+                    "capabilities": {
+                        **value["capabilities"],
+                        "trade_edge": {
+                            "status": "unavailable",
+                            "reason": "未记录各分片的融资费用，无法核验分片净收益",
+                        },
+                    },
+                }
+            else:
+                from qrs.experiment.artifacts.bundle_facts import trade_view
+                from qrs.experiment.backtest.engines.vnpy.to_bundle import (
+                    paired_trade_rows,
+                )
+
+                config = read_yaml(path / "run.yaml")["resolved_config"]
+                fills = pd.read_parquet(path / "trades.parquet")
+                rows = paired_trade_rows(
+                    fills,
+                    {
+                        "contract_size": config["execution"]["contract_size"],
+                        "commission_rate": config["cost"]["commission_rate"],
+                        "slippage_per_unit": config["cost"]["slippage"],
+                    },
+                    require_flat=False,
+                )
+                for row in rows:
+                    row["exit_reason"] = "未记录"
+                result = trade_view(
+                    path, run_id, view, offset, limit, paired_rows=pd.DataFrame(rows)
+                )
+                result["summary"].update(
+                    trade_count_basis="fifo_closed_slices",
+                    fill_count=len(fills),
+                    profitable_slice_count=sum(
+                        float(row["net_pnl"]) > 0 for row in rows
+                    ),
+                )
+                result["capabilities"] = {
+                    "trade_edge": {
+                        "status": "generated" if rows else "unavailable",
+                        "reason": "按先进先出配对已闭合分片，余仓不参与统计"
+                        if rows
+                        else "当前回测没有已闭合分片，未平仓部分不计入分片胜率",
+                    }
+                }
+                return result
         if view == "trades":
             require_artifacts(path, ["closed-trades.parquet"])
             value = {

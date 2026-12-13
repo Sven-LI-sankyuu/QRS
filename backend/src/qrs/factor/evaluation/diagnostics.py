@@ -199,3 +199,118 @@ def cost_diagnostics(
             f"annualization={periods_per_year:g}/horizon"
         ),
     }
+
+
+def group_paths(periods, groups, declaration, label):
+    """固定网格采样，各组独立再投资，按目标双边换手扣费，内部缺口后停止复利。"""
+    stride = label["horizon"] + int(
+        label.get("entry_price") == "next_open" and label.get("exit_price") == "close"
+    )
+    count = declaration["quantiles"]
+    keys = list(range(1, count + 1))
+    dates = periods.date.iloc[::stride]
+    selected = groups.loc[groups.date.isin(dates)]
+    returns = selected.pivot(
+        index="date", columns="quantile", values="mean_return"
+    ).reindex(index=dates, columns=keys)
+    turns = selected.pivot(
+        index="date", columns="quantile", values="turnover"
+    ).reindex_like(returns)
+    complete = returns.notna().all(axis=1)
+    missing = [str(d) for d in dates if not complete.loc[d]]
+    result = dict(
+        paths=[],
+        missing_dates=missing,
+        stride=stride,
+        mean_turnover=None,
+        commission_bps=declaration.get("commission_bps"),
+        slippage_bps=declaration.get("slippage_bps"),
+    )
+    if not complete.any():
+        return result
+    start, end = complete[complete].index[[0, -1]]
+    gaps = complete.loc[start:end]
+    if not gaps.all():
+        # 仅对首段可完整核算的窗口再投资，缺口之前的持仓在最后可知退出价平仓。
+        end = gaps.index[int(np.flatnonzero(~gaps)[0]) - 1]
+    returns = returns.loc[start:end]
+    turns = turns.loc[start:end].astype(float)
+    turns.iloc[0] = 1
+    turns.iloc[-1] += 1
+    returns["spread"] = (returns[count] - returns[1]) / 2
+    turns["spread"] = (turns[count] + turns[1]) / 2
+    if (
+        turns["spread"].notna().all()
+        and result["commission_bps"] is not None
+        and result["slippage_bps"] is not None
+    ):
+        result["mean_turnover"] = float(turns["spread"].mean())
+    else:
+        turns.loc[:, :] = np.nan
+    commission = turns * (declaration.get("commission_bps") or 0) / 10000
+    slippage = turns * (declaration.get("slippage_bps") or 0) / 10000
+    gross = (1 + returns).cumprod(skipna=False)
+    net = (1 + returns - commission - slippage).cumprod(skipna=False)
+    for key in gross:
+        for date in gross.index:
+            row = dict(date=str(date), group=str(key))
+            for name, table in (
+                ("gross", gross),
+                ("net", net),
+                ("turnover", turns),
+                ("commission", commission),
+                ("slippage", slippage),
+            ):
+                value = table.loc[date, key]
+                row[name] = float(value) if pd.notna(value) else None
+            result["paths"].append(row)
+    return result
+
+
+def calendar_performance(periods, groups, direction, states=None):
+    """按自然年和季度汇总完整逐期结果，方向由分析声明指定。"""
+    data = periods.copy()
+    data["spread"] = np.nan
+    if not groups.empty:
+        wide = groups.pivot(index="date", columns="quantile", values="mean_return")
+        data["spread"] = data.date.map(wide.iloc[:, -1] - wide.iloc[:, 0])
+    dates = pd.to_datetime(data.date, utc=True)
+    result = []
+    categories = [
+        dates.dt.strftime("%Y"),
+        dates.dt.strftime("%Y") + "Q" + dates.dt.quarter.astype(str),
+    ]
+    if states:
+        categories.append(
+            data.date.map({k: "状态 · " + v["name"] for k, v in states.items()}).fillna(
+                "状态 · 未提供"
+            )
+        )
+    for keys in categories:
+        for key, rows in data.groupby(keys):
+            valid = rows.rank_ic.dropna().astype(float)
+            result.append(
+                dict(
+                    period=key,
+                    count=len(valid),
+                    total=len(rows),
+                    rank_ic=float(valid.mean()) if len(valid) else None,
+                    ic=float(rows.ic.mean()) if rows.ic.notna().any() else None,
+                    win_rate=float(
+                        (valid * (1 if direction == "positive" else -1) > 0).mean()
+                    )
+                    if len(valid)
+                    else None,
+                    spread=float(rows.spread.mean())
+                    if rows.spread.notna().any()
+                    else None,
+                    partial=bool(
+                        key.isdigit()
+                        and (
+                            str(rows.date.min())[5:7] != "01"
+                            or str(rows.date.max())[5:7] != "12"
+                        )
+                    ),
+                )
+            )
+    return result

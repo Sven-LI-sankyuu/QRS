@@ -42,6 +42,18 @@ class DeclaredEvaluationResult:
     exclusions: list[dict[str, Any]] = field(default_factory=list)
     quality_series: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
+    persistence: list[dict[str, Any]] = field(default_factory=list)
+    event_benchmarks: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _bar_keys(series):
+    """日线保持日期键，日内保留完整 UTC 时刻。"""
+    dates = pd.to_datetime(series)
+    return (
+        dates.map(lambda at: at.isoformat())
+        if dates.dt.tz is not None
+        else dates.dt.strftime("%Y-%m-%d")
+    )
 
 
 def _grid(frames: dict[str, pd.DataFrame], data: DatasetRef | None) -> pd.DataFrame:
@@ -63,8 +75,24 @@ def _grid(frames: dict[str, pd.DataFrame], data: DatasetRef | None) -> pd.DataFr
     ]
     if len(set(identifiers)) != len(identifiers):
         raise ValueError("评价网格的资产身份重复")
+    keys = [item.date().isoformat() for item in sessions]
+    contract = frame_contract(frames) or {}
+    if contract.get("frequency") == "10m":
+        # 时点面板已依据交易日历补全所有原生十分钟格。
+        keys = sorted(_bar_keys(dates).unique())
+    if contract.get("calendar") == "24/7" and contract.get("frequency") != "1d":
+        from qrs.data.quality.continuous_grid import STEPS, continuous_starts
+
+        if data is None:
+            raise ValueError("日内评价要求完整冻结数据范围")
+        frequency = contract["frequency"]
+        keys = [
+            at.isoformat()
+            for at in continuous_starts(data.start, data.end_exclusive, frequency)
+            + STEPS[frequency]
+        ]
     return pd.MultiIndex.from_product(
-        [[item.date().isoformat() for item in sessions], identifiers],
+        [keys, identifiers],
         names=["date", "instrument_id"],
     ).to_frame(index=False)
 
@@ -77,16 +105,51 @@ def _labels(
 ) -> pd.DataFrame:
     """按交易网格定位价格，标签成熟时刻覆盖起止实际依赖。"""
     parts: list[pd.DataFrame] = []
-    calendar = xcals.get_calendar(
-        calendar_name, start=grid.date.min(), end=grid.date.max()
+    contract = frame_contract(frames) or {}
+    calendar = (
+        None
+        if calendar_name == "24/7"
+        else xcals.get_calendar(
+            calendar_name, start=grid.date.min(), end=grid.date.max()
+        )
     )
+    if (
+        calendar_name == "24/7"
+        and label.entry_price == "next_open"
+        and label.entry_lag < 2
+    ):
+        raise ValueError("全天收盘后一秒决策须在至少第二根后续bar开盘生效")
+
+    def boundary(day):
+        """从冻结合同转换标签边界，完整bar键表示收盘。"""
+        if calendar is not None:
+            return (
+                calendar.session_open(day)
+                if label.entry_price == "next_open"
+                else calendar.session_close(day)
+            )
+        from qrs.data.quality.continuous_grid import STEPS
+
+        stamp = pd.Timestamp(day)
+        stamp = (
+            stamp.tz_localize("UTC")
+            if stamp.tzinfo is None
+            else stamp.tz_convert("UTC")
+        )
+        close = stamp + pd.Timedelta(days=1) if contract["frequency"] == "1d" else stamp
+        return (
+            close - STEPS[contract["frequency"]]
+            if label.entry_price == "next_open"
+            else close
+        )
+
     column = label.exit_price
     for symbol, frame in frames.items():
         identifier = (
             str(frame["instrument_id"].iloc[0]) if "instrument_id" in frame else symbol
         )
         source = frame.copy()
-        source["date"] = pd.to_datetime(source["date"]).dt.strftime("%Y-%m-%d")
+        source["date"] = _bar_keys(source["date"])
         if source["date"].duplicated().any():
             raise ValueError(f"标签输入 {symbol} 存在重复日期")
         source = source.set_index("date").reindex(
@@ -121,12 +184,7 @@ def _labels(
                 "instrument_id": identifier,
                 "label_value": (exit_prices / entry - 1).to_numpy(),
                 "label_mature_at": mature.to_numpy(),
-                "label_entry_at": [
-                    calendar.session_open(day)
-                    if label.entry_price == "next_open"
-                    else calendar.session_close(day)
-                    for day in source.index
-                ],
+                "label_entry_at": [boundary(day) for day in source.index],
             }
         )
         part["label_entry_at"] = part["label_entry_at"].shift(-label.entry_lag)
@@ -137,7 +195,7 @@ def _labels(
 def _visible(values: pd.DataFrame, grid: pd.DataFrame) -> pd.DataFrame:
     """补回未产生数值的格子，并拒绝尚不可见的数据参与评价。"""
     values = values.copy()
-    values["date"] = pd.to_datetime(values["date"]).dt.strftime("%Y-%m-%d")
+    values["date"] = _bar_keys(values["date"])
     if values.duplicated(["date", "instrument_id"]).any():
         raise ValueError("单输出单阶段的数值网格存在重复键")
     merged = grid.merge(
@@ -191,8 +249,13 @@ def _predict(
     """逐期计算相关和分组，各分段汇总只消费相应有效期。"""
     selected = frame.loc[frame["segment"].ne("excluded_boundary")]
     period_start = len(result.periods)
+    stride = label.horizon + int(
+        label.entry_price == "next_open" and label.exit_price == "close"
+    )
+    previous = {}
     for (segment, day), group in selected.groupby(["segment", "date"], sort=True):
-        valid = group.dropna(subset=["value", "label_value", "label_mature_at"])
+        signal = group.dropna(subset=["value"])
+        valid = signal.dropna(subset=["label_value", "label_mature_at"])
         reason = (
             "sample_insufficient"
             if len(valid) < analysis.min_assets
@@ -210,13 +273,13 @@ def _predict(
         group_reason = "not_declared" if groups is None else None
         binned: pd.Series | None = None
         if groups is not None:
-            if len(valid) < max(analysis.min_assets, groups):
+            if len(signal) < max(analysis.min_assets, groups):
                 group_reason = "sample_insufficient"
-            elif valid["value"].nunique() < groups:
+            elif signal["value"].nunique() < groups:
                 group_reason = "ties_insufficient"
             else:
                 try:
-                    binned = pd.qcut(valid["value"], groups, labels=False) + 1
+                    binned = pd.qcut(signal["value"], groups, labels=False) + 1
                 except ValueError:
                     group_reason = "ties_insufficient"
         if binned is not None:
@@ -227,12 +290,22 @@ def _predict(
             from qrs.factor.evaluation.alphalens import alphalens_period
 
             rank_ic, _ = alphalens_period(valid)
-        means = None
+        slot = (segment, (len(result.periods) - period_start) % stride)
+        prior = previous.pop(slot, {})
+        if binned is not None:
+            previous[slot] = {
+                int(q): set(m.instrument_id) for q, m in signal.groupby(binned)
+            }
+            if len(signal) != len(valid):
+                group_reason = "incomplete_labels"
+                binned = None
         if binned is not None:
             from qrs.factor.evaluation.alphalens import alphalens_period
 
             _, means = alphalens_period(valid, groups=binned)
             for quantile, members in valid.groupby(binned):
+                before = prior.get(int(quantile))
+                now = previous[slot][int(quantile)]
                 result.quantiles.append(
                     {
                         "date": day,
@@ -249,6 +322,10 @@ def _predict(
                             ]
                         ),
                         "asset_count": len(members),
+                        "turnover": 2
+                        * (1 - len(before & now) / max(len(before), len(now)))
+                        if before
+                        else None,
                     }
                 )
         count = len(group)
@@ -277,6 +354,11 @@ def _predict(
                 else pd.NaT,
             }
         )
+    _summarize_periods(result, period_start, output, stage, label, analysis, method)
+
+
+def _summarize_periods(result, period_start, output, stage, label, analysis, method):
+    """批量网格与逐期评价共享同一套具名统计和样本门槛。"""
     periods = pd.DataFrame(result.periods[period_start:])
     if periods.empty:
         result.failures.append(f"{output}/{stage}/{label.label_key} 没有评价期")
@@ -389,16 +471,66 @@ def _predict(
                 )
 
 
+def _screened_prediction(result, screened, analysis, labels):
+    """按冻结输出与具名标签装配批量内核的结果，不重复拟合或计算相关。"""
+    periods, groups = screened
+    for output in analysis.output_keys:
+        for key in analysis.label_keys:
+            label = labels[key]
+            common = dict(
+                stage="processed",
+                label_key=key,
+                segment="all",
+                method="cross_sectional",
+            )
+            start = len(result.periods)
+            q = groups.loc[
+                groups.output_key.eq(output) & groups.horizon.eq(label.horizon)
+            ].copy()
+            q["date"] = _bar_keys(q.date)
+            valid_dates = set(
+                q.loc[q.mean_return.notna()]
+                .groupby("date")
+                .size()
+                .loc[lambda n: n.eq(analysis.quantiles)]
+                .index
+            )
+            result.quantiles.extend(
+                q.loc[q.date.isin(valid_dates)]
+                .drop(columns="holding_count")
+                .assign(**common)
+                .to_dict("records")
+            )
+            p = periods.loc[
+                periods.output_key.eq(output) & periods.horizon.eq(label.horizon)
+            ].copy()
+            p["date"] = _bar_keys(p.date)
+            p["quantile_status"] = np.where(
+                p.date.isin(valid_dates), "defined", "incomplete_groups"
+            )
+            result.periods.extend(p.assign(**common).to_dict("records"))
+            _summarize_periods(
+                result, start, output, "processed", label, analysis, "cross_sectional"
+            )
+
+
 def evaluate_declared(
     values: pd.DataFrame,
     frames: dict[str, pd.DataFrame],
     specification: ResearchEvaluationConfig,
     evaluation: EvaluationConfig | None,
     data: DatasetRef | None = None,
+    *,
+    screened: tuple[pd.DataFrame, pd.DataFrame] | None = None,
 ) -> DeclaredEvaluationResult:
     """以实际策略值执行已声明的质量、预测、关系与静态对照。"""
+    if (specification.screening_cost_bps_grid is None) != (screened is None):
+        raise ValueError("候选筛选只接受冻结时点面板生成的完整逐期统计")
     result = DeclaredEvaluationResult()
     grid = _grid(frames, data)
+    states = specification.market_states
+    if set(states) - set(grid.date):
+        raise ValueError("市场状态超出冻结网格")
     outputs: dict[tuple[str, str], pd.DataFrame] = {}
     for (output, stage), rows in values.groupby(["output_key", "stage"], sort=True):
         frame = _visible(rows, grid)
@@ -418,6 +550,42 @@ def evaluate_declared(
                 }
             )
         for segment, selected in frame.groupby("segment", sort=True):
+            if states:
+                for day, first in selected.groupby("date").decision_at.min().items():
+                    if day in states and (
+                        pd.isna(first) or states[day].available_at > pd.Timestamp(first)
+                    ):
+                        raise ValueError(f"{day} 市场状态晚于决策或缺决策时间")
+            lags = {x.horizon for x in specification.labels}
+            if lags and any(
+                a.kind == "cross_sectional"
+                and output in a.output_keys
+                and stage in a.stages
+                for a in specification.analyses
+            ):
+                panel = (
+                    selected.pivot(
+                        index="date", columns="instrument_id", values="value"
+                    )
+                    .sort_index()
+                    .astype(float)
+                )
+                for lag in sorted(lags):
+                    past = panel.shift(lag)
+                    overlap = (panel.notna() & past.notna()).sum(axis=1)
+                    corr = panel.corrwith(past, axis=1)
+                    result.persistence.append(
+                        dict(
+                            output_key=output,
+                            stage=stage,
+                            segment=segment,
+                            lag=lag,
+                            overlap_count=int(overlap.sum()),
+                            period_total=len(panel),
+                            valid_periods=int(corr.count()),
+                            mean=float(corr.mean()) if corr.count() else None,
+                        )
+                    )
             count = int(selected["value"].notna().sum())
             numeric = selected["value"].dropna()
             result.quality.append(
@@ -460,8 +628,12 @@ def evaluate_declared(
                 sample_unit="asset_time_cells",
             )
     labels = {item.label_key: item for item in specification.labels}
-    if data is not None and any(
-        item.price_adjustment != data.price_adjustment for item in labels.values()
+    if (
+        screened is None
+        and data is not None
+        and any(
+            item.price_adjustment != data.price_adjustment for item in labels.values()
+        )
     ):
         raise ValueError("收益标签与主行情价格口径不一致")
     label_frames = {
@@ -469,6 +641,7 @@ def evaluate_declared(
             frames, grid, item, (frame_contract(frames) or {}).get("calendar", "XNYS")
         )
         for key, item in labels.items()
+        if screened is None
     }
     for analysis in specification.analyses:
         if isinstance(analysis, EventPathAnalysis):
@@ -492,6 +665,9 @@ def evaluate_declared(
                             evaluation,
                         )
         elif isinstance(analysis, CrossSectionalAnalysis):
+            if screened is not None:
+                _screened_prediction(result, screened, analysis, labels)
+                continue
             for output in analysis.output_keys:
                 for stage in analysis.stages:
                     for key in analysis.label_keys:
@@ -500,7 +676,10 @@ def evaluate_declared(
                             on=["date", "instrument_id"],
                             validate="one_to_one",
                         )
-                        merged["segment"] = _segments(merged, evaluation)
+                        # 跨界标签只屏蔽收益，不能用未来成熟情况重排当日成员。
+                        cross = _segments(merged, evaluation).eq("excluded_boundary")
+                        merged.loc[cross, "label_value"] = np.nan
+                        merged.loc[cross, "label_mature_at"] = pd.NaT
                         timely = pd.to_datetime(
                             merged["decision_at"], utc=True
                         ) < pd.to_datetime(merged["label_entry_at"], utc=True)
@@ -510,9 +689,7 @@ def evaluate_declared(
                                 "output_key": output,
                                 "stage": stage,
                                 "label_key": key,
-                                "boundary_excluded_cells": int(
-                                    merged["segment"].eq("excluded_boundary").sum()
-                                ),
+                                "boundary_excluded_cells": int(cross.sum()),
                                 "decision_after_entry_cells": int(
                                     (~timely & merged["label_entry_at"].notna()).sum()
                                 ),
@@ -547,7 +724,59 @@ def _event_predict(
     cohort["segment"] = _segments(cohort, evaluation)
     baseline = merged.copy()
     baseline["segment"] = _segments(baseline, evaluation)
-    observable = baseline.value.notna()
+    observable = baseline.value.notna() & (
+        pd.to_datetime(baseline.decision_at, utc=True)
+        < pd.to_datetime(baseline.label_entry_at, utc=True)
+    )
+    # 同期每个可观察格都可入基准，按日期保存总和与分母，支持任意区间重聚合。
+    calendar = sorted(grid.date.unique())
+    paths_by_asset = {}
+    offsets = range(label.horizon + 1)
+    for symbol, prices in frames.items():
+        asset = (
+            str(prices.instrument_id.iloc[0]) if "instrument_id" in prices else symbol
+        )
+        prices = prices.set_index(_bar_keys(prices.date)).reindex(calendar)
+        start = prices[label.entry_price.removeprefix("next_")].shift(-label.entry_lag)
+        prices_at = pd.concat(
+            [prices[label.exit_price].shift(-label.entry_lag - i) for i in offsets],
+            axis=1,
+        )
+        known = pd.concat(
+            [
+                pd.to_datetime(prices.available_at, utc=True).shift(
+                    -label.entry_lag - i
+                )
+                for i in offsets
+            ],
+            axis=1,
+        )
+        path = prices_at.div(start, axis=0) - 1
+        path.columns = list(offsets)
+        path["latest"] = known.max(axis=1).where(known.notna().all(axis=1))
+        paths_by_asset[asset] = path
+    full = pd.concat(paths_by_asset, names=["instrument_id", "date"]).reset_index()
+    full = (
+        baseline.loc[observable, ["instrument_id", "date", "decision_at"]]
+        .merge(full, on=["instrument_id", "date"])
+        .dropna()
+    )
+    full["label_mature_at"] = full["latest"]
+    full["segment"] = _segments(full, evaluation)
+    for (segment, day), rows in full.loc[full.segment.ne("excluded_boundary")].groupby(
+        ["segment", "date"]
+    ):
+        result.event_benchmarks.append(
+            dict(
+                output_key=output,
+                stage=stage,
+                label_key=label.label_key,
+                segment=segment,
+                date=day,
+                count=len(rows),
+                sums=rows[list(offsets)].sum().tolist(),
+            )
+        )
     result.exclusions.append(
         {
             "output_key": output,
@@ -566,9 +795,7 @@ def _event_predict(
         valid = events.loc[
             events.path_status.eq("defined") & events.label_value.notna()
         ]
-        population = baseline.loc[baseline.segment.eq(segment) & observable].dropna(
-            subset=["label_value", "label_mature_at"]
-        )
+        population = full.loc[full.segment.eq(segment)]
         total, count = len(events), len(valid)
         if count < analysis.min_events:
             result.failures.append(
@@ -576,7 +803,7 @@ def _event_predict(
             )
         mean = float(valid.label_value.mean()) if count else None
         baseline_mean = (
-            float(population.label_value.mean()) if len(population) else None
+            float(population[label.horizon].mean()) if len(population) else None
         )
         values = {
             "trigger_count": (float(total), "count"),
@@ -643,49 +870,43 @@ def _relations(
 ) -> None:
     """按声明阶段生成两两逐期相关，样本不足及常数仍保存记录。"""
     for stage in analysis.stages:
-        for left, right in combinations_with_replacement(analysis.output_keys, 2):
-            overlap = outputs[(left, stage)][
-                ["date", "instrument_id", "value", "segment", "decision_at"]
-            ].merge(
-                outputs[(right, stage)][["date", "instrument_id", "value"]],
-                on=["date", "instrument_id"],
-                suffixes=("_left", "_right"),
-                validate="one_to_one",
-            )
-            for (segment, day), group in overlap.groupby(
-                ["segment", "date"], sort=True
-            ):
-                valid = group.dropna(subset=["value_left", "value_right"])
+        keys = analysis.output_keys
+        # 逐期在各组件的共同资产上算相关，不构造跨期笛卡尔积。
+        base = outputs[(keys[0], stage)]
+        values = pd.DataFrame({key: outputs[(key, stage)]["value"] for key in keys})
+        for (segment, day), index in base.groupby(
+            ["segment", "date"], sort=True
+        ).groups.items():
+            sample = values.loc[index]
+            mask = sample.notna().to_numpy(dtype=int)
+            counts = mask.T @ mask
+            pearson = sample.corr(min_periods=analysis.min_assets).to_numpy()
+            ranks = sample.corr(
+                method="spearman", min_periods=analysis.min_assets
+            ).to_numpy()
+            decision = base.loc[index, "decision_at"].max()
+            for i, j in combinations_with_replacement(range(len(keys)), 2):
                 reason = (
                     "sample_insufficient"
-                    if len(valid) < analysis.min_assets
+                    if counts[i, j] < analysis.min_assets
                     else "constant_component"
-                    if (
-                        valid["value_left"].nunique() < 2
-                        or valid["value_right"].nunique() < 2
-                    )
+                    if not (np.isfinite(pearson[i, j]) and np.isfinite(ranks[i, j]))
                     else None
                 )
                 result.relations.append(
-                    {
-                        "decision_at": group["decision_at"].max(),
-                        "date": day,
-                        "stage": stage,
-                        "segment": segment,
-                        "left_output_key": left,
-                        "right_output_key": right,
-                        "overlap_count": len(valid),
-                        "expected_asset_count": len(group),
-                        "pearson": float(valid["value_left"].corr(valid["value_right"]))
-                        if reason is None
-                        else None,
-                        "spearman": float(
-                            valid["value_left"].rank().corr(valid["value_right"].rank())
-                        )
-                        if reason is None
-                        else None,
-                        "status": reason or "defined",
-                    }
+                    dict(
+                        decision_at=decision,
+                        date=day,
+                        stage=stage,
+                        segment=segment,
+                        left_output_key=keys[i],
+                        right_output_key=keys[j],
+                        overlap_count=int(counts[i, j]),
+                        expected_asset_count=len(index),
+                        pearson=None if reason else float(pearson[i, j]),
+                        spearman=None if reason else float(ranks[i, j]),
+                        status=reason or "defined",
+                    )
                 )
 
 

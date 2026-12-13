@@ -1,3 +1,4 @@
+import { Lineage } from '@/components/lineage'
 import { DeploymentTable } from '@/components/deployment-table'
 import { AssociatedExperiments } from '@/components/associated-experiments'
 import { useQuery } from '@tanstack/react-query'
@@ -15,14 +16,7 @@ import {
   TagList,
 } from '@/components/domain'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { formatScalar, humanLabel } from '@/lib/format'
 
@@ -38,22 +32,17 @@ export function StrategyDetailPage() {
   const backtests = strategy?.experiments.filter((item) => item.mode === 'backtest') ?? []
   const research = strategy?.experiments.filter((item) => item.mode === 'research') ?? []
   const otherExperiments =
-    strategy?.experiments.filter((item) => item.mode !== 'backtest' && item.mode !== 'research') ??
-    []
+    strategy?.experiments.filter((item) => item.mode !== 'backtest' && item.mode !== 'research') ?? []
   return (
     <>
       <PageHeader
         title={strategy?.name ?? '策略详情'}
-        breadcrumbs={[
-          { label: '策略库', href: '/strategies' },
-          { label: strategy?.name ?? '策略详情' },
-        ]}
+        breadcrumbs={[{ label: '策略库', href: '/strategies' }, { label: strategy?.name ?? '策略详情' }]}
         actions={
-          strategy && (
-            <StatusBadge status={strategy.completed_run_count > 0 ? 'completed' : 'registered'} />
-          )
+          strategy && <StatusBadge status={strategy.completed_run_count > 0 ? 'completed' : 'registered'} />
         }
       />
+      {strategy && <Lineage kind="strategy" identity={strategyId} />}
       {query.isPending ? (
         <LoadingState>正在读取策略定义…</LoadingState>
       ) : (
@@ -62,13 +51,16 @@ export function StrategyDetailPage() {
             <DescriptionTable
               columns={2}
               rows={[
-                ...(strategy.definition_version ? [['登记版本', <code>{strategy.definition_version.slice(0, 12)}</code>]] as [string, React.ReactNode][] : []),
+                ...(strategy.definition_version
+                  ? ([['登记版本', <code>{strategy.definition_version.slice(0, 12)}</code>]] as [
+                      string,
+                      React.ReactNode,
+                    ][])
+                  : []),
                 ['稳定标识', <code>{strategy.strategy_id}</code>],
                 [
                   '功能类型',
-                  <Badge variant="secondary">
-                    {humanLabel(strategy.strategy_functional_kind)}
-                  </Badge>,
+                  <Badge variant="secondary">{humanLabel(strategy.strategy_functional_kind)}</Badge>,
                 ],
                 [
                   '业务标签',
@@ -83,10 +75,7 @@ export function StrategyDetailPage() {
             />
             <DescriptionTable
               rows={[
-                [
-                  '策略思想',
-                  <DescriptionText key={strategy.description} text={strategy.description} />,
-                ],
+                ['策略思想', <DescriptionText key={strategy.description} text={strategy.description} />],
               ]}
             />
             {(strategy.compatibility.modes.includes('backtest') || backtests.length > 0) && (

@@ -1,0 +1,24 @@
+{
+  "source": "https://github.com/plotly/datasets/blob/master/all_stocks_5yr.csv",
+  "original_dataset": "https://www.kaggle.com/camnugent/sandp500/data",
+  "license": "CC0-1.0 (original dataset declaration)",
+  "parent_bytes": 29580549,
+  "parent_sha256": "6aea253cd19de60b568143991aaf1fa482456565c389205658d236e595e716cf",
+  "sample_sha256": "7b330625094e1c3e25de314413d615d95c4af30b239d83fe89301eaf45a05417",
+  "window": [
+    "2017-01-03",
+    "2017-02-16"
+  ],
+  "symbols": [
+    "AMZN",
+    "GOOGL",
+    "NFLX"
+  ],
+  "corporate_actions": "No split or cash dividend in this window; historical share units preserved.",
+  "split_evidence": [
+    "https://ir.aboutamazon.com/faqs/default.aspx",
+    "https://abc.xyz/investor/faqs-and-general-information/default.aspx",
+    "https://www.sec.gov/Archives/edgar/data/1065280/000106528015000027/a991pressreleaseforstocksp.htm"
+  ],
+  "scope": "explicit fixed research selection; not historical index membership"
+}

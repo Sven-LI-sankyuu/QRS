@@ -78,7 +78,7 @@ def test_explicit_engine_import_has_installation_guidance():
         from qrs.strategy.definition.registry import get_strategy
         from qrs.brokers.registry import create_broker
         actions = [
-            (lambda: get_strategy('multi_factor_rank'), 'vnpy'),
+            (lambda: get_strategy('multi_factor_rank')[1].vnpy_template(), 'vnpy'),
             (lambda: create_broker('ibkr'), 'ibkr'),
         ]
         for action, extra in actions:

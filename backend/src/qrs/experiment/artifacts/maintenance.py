@@ -64,6 +64,25 @@ def _manifest_outputs(
     return outputs, problems
 
 
+def _valid_artifact_path(name: str) -> bool:
+    """允许根级工件与同次运行的规范包目录，拒绝绝对路径和上级跳转。"""
+    path = Path(name)
+    parts = path.parts
+    return (
+        bool(parts)
+        and not path.is_absolute()
+        and path.as_posix() == name
+        and all(part not in {"", ".", ".."} for part in parts)
+        and (
+            len(parts) == 1
+            or len(parts) == 2
+            and parts[0] == "canonical"
+            or len(parts) == 3
+            and parts[:2] == ("canonical", "raw")
+        )
+    )
+
+
 def _manifest_entries(run_path: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """验证清单身份、路径和摘要字段，允许冷态工件暂缺。"""
     manifest_path = run_path / "manifest.json"
@@ -89,17 +108,19 @@ def _manifest_entries(run_path: Path) -> tuple[dict[str, dict[str, Any]], list[s
             problems.append("manifest 文件项格式无效")
             continue
         relative = Path(raw["path"])
-        if relative.name != raw["path"] or relative.name in {"", ".", ".."}:
+        if not _valid_artifact_path(raw["path"]):
             problems.append(f"manifest 包含越界路径: {relative}")
             continue
-        if relative.name in entries or relative.name in {"manifest.json", STATE_FILE}:
+        if raw["path"] in entries or raw["path"] in {"manifest.json", STATE_FILE}:
             problems.append(f"manifest 含重复或保留的路径: {relative}")
             continue
-        path = run_path / relative
-        if path.is_symlink():
+        if any(
+            (run_path / Path(*relative.parts[:i])).is_symlink()
+            for i in range(1, len(relative.parts) + 1)
+        ):
             problems.append(f"结果工件不能是符号链接: {relative}")
             continue
-        entries[relative.name] = raw
+        entries[raw["path"]] = raw
     if not {"run.yaml", "metrics.json", "equity.parquet"} <= entries.keys():
         problems.append("manifest 缺少 Run 记录、指标或账户时序")
     return entries, problems
@@ -529,11 +550,12 @@ def _rehydrate_locked(settings: Settings, registry: Registry, run_path: Path) ->
             generated = read_json(temporary / "manifest.json")
             generated_entries = {entry["path"]: entry for entry in generated["files"]}
             if generated.get("run_id") != run_id or any(
-                Path(name).name != name or name in {"manifest.json", STATE_FILE}
+                not _valid_artifact_path(name) or name in {"manifest.json", STATE_FILE}
                 for name in generated_entries
             ):
                 raise RuntimeError("重算工件清单身份或路径无效")
             for name in generated_entries:
+                (run_path / name).parent.mkdir(parents=True, exist_ok=True)
                 if name != "run.yaml" and name not in CORE_FILES:
                     (temporary / name).replace(run_path / name)
                 elif name != "run.yaml" and not (run_path / name).is_file():

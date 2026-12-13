@@ -22,6 +22,9 @@ const stateLabels = {
   incomplete: '待接续',
 }
 const kindLabels: Record<string, string> = {
+  crypto_bars: '加密资产成交行情',
+  mark_price_bars: '永续标记价',
+  funding_rate: '实际结算费率',
   equity_bars: '股票行情',
   commodity_bars: '大宗商品行情',
   benchmark_series: '核心基准',

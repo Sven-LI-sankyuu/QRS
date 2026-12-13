@@ -59,6 +59,7 @@ def verify_backtest_inputs(settings: Settings, config: ResolvedRunConfig) -> Non
                 item["parameters"],
                 data,
                 config.code_revision,
+                pit_panel=specification.get("pit_panel"),
             )
     checked = set()
     for reference in financial:

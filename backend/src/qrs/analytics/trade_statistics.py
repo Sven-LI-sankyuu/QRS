@@ -42,7 +42,9 @@ def _trade_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _trade_performance(trades: list[dict[str, Any]]) -> dict[str, Any]:
+def _trade_performance(
+    trades: list[dict[str, Any]], *, unit: str = "笔完整交易"
+) -> dict[str, Any]:
     """滚动窗口沿用平台的二十笔窗口，初始风险缺失时只展示金额和胜率。"""
     values = [row["net_r"] for row in trades if row["net_r"] is not None]
     histogram = []
@@ -86,10 +88,10 @@ def _trade_performance(trades: list[dict[str, Any]]) -> dict[str, Any]:
         **payload,
         "distribution_status": AVAILABLE
         if histogram
-        else unavailable("净 R 分布至少需要 20 笔有初始止损的交易"),
+        else unavailable(f"净 R 分布至少需要 20 {unit}，且须记录初始止损"),
         "net_r_distribution": histogram,
         "rolling_status": AVAILABLE
         if rolling
-        else unavailable("滚动交易表现至少需要 40 笔完整交易"),
+        else unavailable(f"滚动统计至少需要 40 {unit}"),
         "rolling_edge": rolling,
     }

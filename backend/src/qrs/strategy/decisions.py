@@ -16,6 +16,20 @@ from pydantic import (
 )
 
 
+class IndicatorDefinition(BaseModel):
+    """以稳定键引用本次决策的原始标量。显示名独立于数值和参数。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    key: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,63}$")
+    metric: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    unit: str = Field(default="price", min_length=1, max_length=32)
+    pane: Literal["overlay", "subpane"] = "overlay"
+    parameters: dict[str, int | float | str] = Field(
+        default_factory=dict, max_length=12
+    )
+
+
 class DecisionRecord(BaseModel):
     """一次实际决策及其输入引用，查询只读取原记录。"""
 
@@ -30,6 +44,7 @@ class DecisionRecord(BaseModel):
     context_metrics: dict[str, bool | int | float | str | None] = Field(
         default_factory=dict
     )
+    indicators: list[IndicatorDefinition] = Field(default_factory=list, max_length=32)
     input_version: str | None = Field(default=None, max_length=256)
     input_event_id: str | None = Field(default=None, max_length=256)
     available_at: AwareDatetime | None = None
@@ -64,6 +79,13 @@ class DecisionRecord(BaseModel):
     @model_validator(mode="after")
     def visible_input(self):
         """输入引用不能声明来自决策之后；文本本身仅为策略自述。"""
+        if len({i.key for i in self.indicators}) != len(self.indicators):
+            raise ValueError("决策指标声明重复")
+        for definition in self.indicators:
+            if type(self.context_metrics.get(definition.metric)) not in (int, float):
+                raise ValueError("指标声明必须引用实际数值")
+            if len(definition.model_dump_json().encode()) > 2048:
+                raise ValueError("指标参数过长")
         if self.available_at is not None and self.available_at > self.decision_at:
             raise ValueError("决策输入尚不可见")
         if (self.bar_open_at is None) != (self.bar_close_at is None):
@@ -102,9 +124,16 @@ def decision_frame(records):
         row["context_metrics_json"] = json.dumps(
             row.pop("context_metrics"), ensure_ascii=False
         )
+        row["indicators_json"] = json.dumps(row.pop("indicators"), ensure_ascii=False)
         rows.append(row)
-    columns = [key for key in DecisionRecord.model_fields if key != "context_metrics"]
-    return pd.DataFrame(rows, columns=[*columns, "context_metrics_json"])
+    columns = [
+        key
+        for key in DecisionRecord.model_fields
+        if key not in {"context_metrics", "indicators"}
+    ]
+    return pd.DataFrame(
+        rows, columns=[*columns, "context_metrics_json", "indicators_json"]
+    )
 
 
 def capture_decision(
@@ -154,6 +183,7 @@ def capture_decision(
             **context.get("context_metrics", {}),
             **(context_metrics or {}),
         },
+        indicators=context.get("indicators", []),
         purpose=purpose,
         input_event_id=input_id,
         input_version=context.get(

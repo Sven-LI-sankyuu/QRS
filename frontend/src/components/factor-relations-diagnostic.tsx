@@ -3,14 +3,7 @@ import { lazy, Suspense, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { LoadingState, QueryError } from '@/components/domain'
 import { FactorDetailTable } from '@/components/factor-detail-table'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import {
   factorOptions,
@@ -40,7 +33,7 @@ export function FactorRelationsDiagnostic({
   const options = {
     ...factorOptions({ ...context, selection: relationSelection }),
     method: 'relations',
-    label: undefined,
+    label: context.selection.label_key ?? undefined,
   }
   const query = useQuery({
     queryKey: ['factor-plots', context.runId, options],
@@ -49,7 +42,10 @@ export function FactorRelationsDiagnostic({
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   })
-  const matrix = query.data?.plots?.matrix ?? []
+  const pairs = query.data?.plots?.matrix ?? []
+  const matrix = pairs.flatMap((row) =>
+    row.left === row.right ? [row] : [row, { ...row, left: row.right, right: row.left, source: row }],
+  )
   const outputs = [...new Set(matrix.flatMap((row) => [row.left, row.right]))]
   const dates = report.quality_series
     .filter(
@@ -72,42 +68,54 @@ export function FactorRelationsDiagnostic({
       <QueryError error={query.error as Error | null} />
       {query.isFetching && <LoadingState>正在读取相关矩阵…</LoadingState>}
       {matrix.length > 0 && (
-        <div className={outputs.length <= 4 ? 'max-w-xl' : undefined}>
-          <Suspense fallback={<LoadingState>正在加载相关矩阵…</LoadingState>}>
-            <FactorEChart
-              label="因子排序相关矩阵"
-              onClick={(index) => setPair([matrix[index].left, matrix[index].right])}
-              option={{
-                grid: { left: 140, right: 24, top: 24, bottom: 95 },
-                tooltip: { position: 'top' },
-                xAxis: { type: 'category', data: outputs, axisLabel: { rotate: 25 } },
-                yAxis: { type: 'category', data: outputs },
-                visualMap: {
-                  min: -1,
-                  max: 1,
-                  orient: 'horizontal',
-                  left: 'center',
-                  bottom: 0,
-                  inRange: { color: ['#f97316', '#f4f4f5', '#2563eb'] },
-                },
-                series: [
-                  {
-                    type: 'heatmap',
-                    data: matrix.map((row) => [
-                      outputs.indexOf(row.left),
-                      outputs.indexOf(row.right),
-                      row.spearman,
-                    ]),
-                    label: {
-                      show: true,
-                      formatter: ({ value }: { value: [number, number, number | null] }) =>
-                        formatNumber(value[2], 3),
-                    },
+        <div className="overflow-x-auto">
+          <div style={{ minWidth: Math.max(360, outputs.length * 90 + 160) }}>
+            <Suspense fallback={<LoadingState>正在加载相关矩阵…</LoadingState>}>
+              <FactorEChart
+                minHeight={Math.max(320, outputs.length * 48 + 120)}
+                label="因子排序相关矩阵"
+                onClick={(index) => {
+                  const match = matrix[index]
+                  const row = 'source' in match ? match.source : match
+                  setPair([row.left, row.right])
+                }}
+                option={{
+                  grid: { left: 140, right: 24, top: 24, bottom: 95 },
+                  tooltip: { position: 'top' },
+                  xAxis: { type: 'category', data: outputs, axisLabel: { rotate: 25 } },
+                  yAxis: { type: 'category', data: outputs },
+                  visualMap: {
+                    min: -1,
+                    max: 1,
+                    orient: 'horizontal',
+                    left: 'center',
+                    bottom: 0,
+                    inRange: { color: ['#f97316', '#f4f4f5', '#2563eb'] },
                   },
-                ],
-              }}
-            />
-          </Suspense>
+                  series: [
+                    {
+                      type: 'heatmap',
+                      data: matrix.map((row) => [
+                        outputs.indexOf(row.left),
+                        outputs.indexOf(row.right),
+                        row.spearman,
+                      ]),
+                      label: {
+                        show: true,
+                        formatter: ({
+                          value,
+                          dataIndex,
+                        }: {
+                          value: [number, number, number | null]
+                          dataIndex: number
+                        }) => `${formatNumber(value[2], 3)}\n共同 ${matrix[dataIndex].overlap_count}`,
+                      },
+                    },
+                  ],
+                }}
+              />
+            </Suspense>
+          </div>
         </div>
       )}
       {pair && (
@@ -145,9 +153,7 @@ export function FactorRelationsDiagnostic({
             {comparisons.map((row) => (
               <TableRow key={`${row.output_key}:${row.method}:${row.metric}`}>
                 <TableCell>{row.output_key}</TableCell>
-                <TableCell>
-                  {row.method === 'static_comparison_own' ? '自身样本' : '共同样本'}
-                </TableCell>
+                <TableCell>{row.method === 'static_comparison_own' ? '自身样本' : '共同样本'}</TableCell>
                 <TableCell>{row.metric === 'mean_rank_ic' ? 'Rank IC' : 'IC'}</TableCell>
                 <TableCell
                   title={row.reason ?? undefined}
@@ -155,9 +161,7 @@ export function FactorRelationsDiagnostic({
                 >
                   {formatNumber(row.value, 4)}
                 </TableCell>
-                <TableCell className="text-right font-mono tabular-nums">
-                  {row.sample_count}
-                </TableCell>
+                <TableCell className="text-right font-mono tabular-nums">{row.sample_count}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -168,8 +172,7 @@ export function FactorRelationsDiagnostic({
           context={context}
           view="combination"
           options={{
-            outputKey:
-              context.selection.stage === 'combined' ? context.selection.output_key : undefined,
+            outputKey: context.selection.stage === 'combined' ? context.selection.output_key : undefined,
             start: dates[0],
             end: dates.length ? nextFactorDate(dates[dates.length - 1]) : undefined,
           }}

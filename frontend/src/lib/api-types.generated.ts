@@ -1044,6 +1044,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lineage/{kind}/{identity}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lineage
+         * @description 只在本机工作区展示实际运行与登记关系。
+         */
+        get: operations["lineage_api_lineage__kind___identity__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market-watch/sessions": {
         parameters: {
             query?: never;
@@ -1846,6 +1866,8 @@ export interface components {
              * @enum {string}
              */
             scope: "single" | "portfolio" | "unknown";
+            /** Scorecards */
+            scorecards?: components["schemas"]["DecisionScores"][];
             /** Source Id */
             source_id: string;
             /**
@@ -1931,12 +1953,16 @@ export interface components {
             close_at: string;
             /** High */
             high: number;
+            /** Input Version */
+            input_version?: string | null;
             /** Low */
             low: number;
             /** Open */
             open: number;
             /** Open At */
             open_at: string;
+            /** Release Id */
+            release_id?: string | null;
             /**
              * Session Close
              * @default false
@@ -2020,6 +2046,8 @@ export interface components {
             decision_id: string;
             /** Deployment Id */
             deployment_id?: string | null;
+            /** Indicators */
+            indicators?: components["schemas"]["IndicatorDefinition"][];
             /** Input Event Id */
             input_event_id?: string | null;
             /** Input Version */
@@ -2043,6 +2071,26 @@ export interface components {
             summary?: string | null;
             /** Trigger Timing */
             trigger_timing?: ("bar_open" | "intrabar" | "bar_close" | "scheduled") | null;
+        };
+        /**
+         * DecisionScores
+         * @description 同一决策的完整候选及关联成交，成交可以发生在之后的交易日。
+         */
+        DecisionScores: {
+            /** Decision At */
+            decision_at: string;
+            /** Decision Id */
+            decision_id: string;
+            /** Fills */
+            fills: {
+                [key: string]: components["schemas"]["ActivityItem"][];
+            };
+            /** Scores */
+            scores: {
+                [key: string]: {
+                    [key: string]: number | null;
+                };
+            };
         };
         /**
          * DeploymentCapabilities
@@ -2836,6 +2884,33 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * IndicatorDefinition
+         * @description 以稳定键引用本次决策的原始标量。显示名独立于数值和参数。
+         */
+        IndicatorDefinition: {
+            /** Key */
+            key: string;
+            /** Metric */
+            metric: string;
+            /** Name */
+            name: string;
+            /**
+             * Pane
+             * @default overlay
+             * @enum {string}
+             */
+            pane: "overlay" | "subpane";
+            /** Parameters */
+            parameters?: {
+                [key: string]: number | string;
+            };
+            /**
+             * Unit
+             * @default price
+             */
+            unit: string;
+        };
+        /**
          * KillSwitchState
          * @description 首个触发原因持续保留，恢复必须记录人工操作者。
          */
@@ -3487,6 +3562,11 @@ export interface components {
          * @description 交易范围独立于行情和权益能力，组合聚焦时单独指定标的。
          */
         ReviewCapabilities: {
+            /**
+             * Account Only
+             * @default false
+             */
+            account_only: boolean;
             /** Available */
             available: boolean;
             /** Calendar */
@@ -3506,6 +3586,8 @@ export interface components {
              * @default false
              */
             has_intraday_equity: boolean;
+            /** Input Versions */
+            input_versions?: string[];
             /** Instrument Id */
             instrument_id?: string | null;
             /** Intervals */
@@ -3617,6 +3699,8 @@ export interface components {
              * @enum {string}
              */
             access_mode: "workspace" | "public_readonly";
+            /** Allow Review */
+            allow_review: boolean;
             /** Allow Writes */
             allow_writes: boolean;
             /** Login Path */
@@ -5500,6 +5584,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FactorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lineage_api_lineage__kind___identity__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "strategy" | "run" | "deployment";
+                identity: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
                 };
             };
             /** @description Validation Error */

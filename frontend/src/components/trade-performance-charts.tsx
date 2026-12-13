@@ -33,6 +33,9 @@ export default function TradePerformanceCharts({
 }: {
   diagnostics: TradePerformanceDiagnostics
 }) {
+  const slices = diagnostics.summary?.trade_count_basis === 'fifo_closed_slices'
+  const countLabel = slices ? '分片数' : '交易数'
+  const winLabel = slices ? '分片胜率' : '交易胜率'
   const textColor = '#71717a'
   const gridColor = '#d4d4d833'
   return (
@@ -41,11 +44,11 @@ export default function TradePerformanceCharts({
         <div className="min-w-0">
           <h3 className="mb-2 text-sm font-medium">净 R 分布</h3>
           <EChart
-            label="完整交易净 R 分布直方图"
+            label={slices ? '闭合分片净 R 分布直方图' : '完整交易净 R 分布直方图'}
             option={{
               animation: false,
               grid: { left: 54, right: 18, top: 18, bottom: 42 },
-              tooltip: { trigger: 'axis', valueFormatter: (value: number) => `${value} 笔` },
+              tooltip: { trigger: 'axis', valueFormatter: (value: number) => `${value} ${slices ? '个分片' : '笔交易'}` },
               xAxis: {
                 type: 'category',
                 axisLabel: { color: textColor, rotate: 25 },
@@ -62,7 +65,7 @@ export default function TradePerformanceCharts({
               series: [
                 {
                   type: 'bar',
-                  name: '交易数',
+                  name: countLabel,
                   data: diagnostics.net_r_distribution.map((bin) => bin.count),
                   itemStyle: { color: '#5475a3' },
                   markLine: { silent: true, symbol: 'none', data: [] },
@@ -74,21 +77,23 @@ export default function TradePerformanceCharts({
       )}
       {diagnostics.rolling_status.status === 'generated' && (
         <div className="min-w-0">
-          <h3 className="mb-2 text-sm font-medium">滚动二十笔交易优势</h3>
+          <h3 className="mb-2 text-sm font-medium">
+            {slices ? '滚动统计 · 每 20 个闭合分片' : '滚动统计 · 每 20 笔完整交易'}
+          </h3>
           <TradingChart
-            tradeSequence
+            tradeSequence={slices ? '分片' : '交易'}
             series={[
-              {
+              ...(diagnostics.rolling_edge.some((row) => row.rolling_mean_net_r != null) ? [{
                 name: '平均净 R',
                 color: '#2563eb',
-                unit: 'R',
+                unit: 'R' as const,
                 data: diagnostics.rolling_edge.map((row, index) => ({
                   date: String(index + 20),
                   value: row.rolling_mean_net_r,
                 })),
-              },
+              }] : []),
               {
-                name: '胜率',
+                name: winLabel,
                 color: '#0f9f75',
                 dashed: true,
                 priceScaleId: 'left',

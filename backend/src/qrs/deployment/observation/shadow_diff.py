@@ -526,3 +526,63 @@ def deployment_shadow_report(
             else:
                 report = next(r for r in replays if r["status"] != "determined")
     return report
+
+
+def closed_execution_diff(reference, actual, total):
+    """对照两本已平仓的逐笔账，按决策时刻、标的和方向配对，金额差独立验算。"""
+    from collections import defaultdict
+
+    def aggregate(rows):
+        """同一决策分次成交按数量加权，保留实际佣金。"""
+        groups = defaultdict(lambda: [Decimal(0)] * 3)
+        for row in rows:
+            key = (row["signal"], row["symbol"], row["side"])
+            if key[2] not in {"buy", "sell"} or row["quantity"] <= 0:
+                raise ValueError("成交方向或数量无效")
+            group = groups[key]
+            group[0] += row["quantity"]
+            group[1] += row["price"] * row["quantity"]
+            group[2] += row["commission"]
+        return groups
+
+    left, right = aggregate(reference), aggregate(actual)
+    components = dict.fromkeys(COMPONENTS, Decimal(0))
+    differences = []
+    for key in sorted(left.keys() | right.keys()):
+        a, turn_a, fee_a = left[key]
+        b, turn_b, fee_b = right[key]
+        sign = 1 if key[2] == "sell" else -1
+        if not a or not b:
+            return dict(
+                status="undeterminable",
+                reason="unpaired_fill",
+                first_unpaired=key,
+                total_difference=str(total),
+            )
+        price_a, price_b = turn_a / a, turn_b / b
+        components["constraint_and_rounding_drift"] += sign * (b - a) * price_a
+        components["timing_and_slippage_drift"] += sign * b * (price_b - price_a)
+        components["fee_and_financing_drift"] += fee_a - fee_b
+        if left[key] != right[key]:
+            differences.append(
+                dict(
+                    signal=key[0],
+                    symbol=key[1],
+                    side=key[2],
+                    history_price=str(price_a),
+                    paper_price=str(price_b),
+                    history_quantity=str(a),
+                    paper_quantity=str(b),
+                    delta=str(sign * (turn_b - turn_a) + fee_a - fee_b),
+                )
+            )
+    components["unexplained_residual"] = total - sum(components.values())
+    return dict(
+        status="determined"
+        if not components["unexplained_residual"]
+        else "undeterminable",
+        components={k: str(v) for k, v in components.items()},
+        total_difference=str(total),
+        first_difference=differences[0] if differences else None,
+        differences=differences,
+    )

@@ -155,7 +155,7 @@ export const brokerPositionSchema = z.object({
   strategy_price_at: z.string().nullable().optional(),
   strategy_weight_percent: z.number().nullable().optional(),
   ownership: z.string(),
-  average_cost: z.number(),
+  average_cost: z.number().nullable(),
   price: z.number().nullable(),
   price_at: z.string().nullable(),
   market_value: z.number().nullable(),
@@ -277,9 +277,7 @@ const entryInputSchema = z
     revision_sequence: z.number().optional(),
     published_at: z.string().optional(),
     consumed_at: z.string().optional(),
-    failure: z
-      .object({ error_type: z.string(), message: z.string(), observed_at: z.string() })
-      .optional(),
+    failure: z.object({ error_type: z.string(), message: z.string(), observed_at: z.string() }).optional(),
   })
   .passthrough()
 
@@ -457,9 +455,7 @@ export const brokerViewSchema = z.object({
   orders: z.array(brokerOrderSchema),
   history_version: z.string().optional(),
   status_state: deploymentStatusSchema.optional(),
-  extensions: z
-    .custom<DeploymentStatus['extensions']>(Array.isArray, '扩展事实必须为数组')
-    .default([]),
+  extensions: z.custom<DeploymentStatus['extensions']>(Array.isArray, '扩展事实必须为数组').default([]),
   executions: z.array(z.record(z.string(), z.unknown())),
   report: deploymentReportSchema.nullable(),
 })
@@ -716,3 +712,18 @@ export function positionQuantity(row: BrokerPosition, own = false): string {
     ? '待确认'
     : `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: row.sec_type === 'FUT' ? 0 : 6 }).format(value)} ${row.sec_type === 'FUT' ? '手' : '股'}`
 }
+/** 发布权限与后端 ExecutionPolicy 保持同一字段和时间类型。 */
+export const deploymentReleaseSchema = z.object({
+  release_id: z.string(),
+  workspace_commit: z.string().nullable().optional(),
+  plugin_snapshot: z.string().nullable().optional(),
+  source_experiment_id: z.string().nullable(),
+  execution_policy: z.object({
+    allow_order_submission: z.boolean(),
+    require_human_arm: z.boolean(),
+    authorization_expires_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  }),
+  deployment_hook: z.string().nullable(),
+  created_at: z.string(),
+  sha256: z.string(),
+})

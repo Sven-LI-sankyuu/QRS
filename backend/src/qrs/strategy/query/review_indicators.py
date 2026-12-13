@@ -1,5 +1,8 @@
 """只读图层。策略使用值、已发布因子与有界纯计算参考分别读取，失败不污染其他图层。"""
 
+import hashlib
+import json
+
 import pandas as pd
 
 from qrs.data.query.candles import feed_candles
@@ -106,7 +109,11 @@ def reference_lines(settings, source, interval, kind, period, start, end):
         ]
     )
     result = {}
-    for _, part in frame.groupby(grid.diff().ne(1).cumsum()):
+    boundaries = grid.diff().ne(1)
+    if "release_id" in frame:
+        for field in ("release_id", "input_version"):
+            boundaries |= frame[field].ne(frame[field].shift())
+    for _, part in frame.groupby(boundaries.cumsum()):
         for name, values in reference_values(part, kind, period).items():
             line = result.setdefault(
                 name,
@@ -145,9 +152,20 @@ def frozen_lines(records, source, interval, start, end):
             != source["instrument_id"]
         ):
             continue
+        if "evidence" in source:
+            evidence = source["evidence"].get(
+                (source["instrument_id"], pd.Timestamp(r["open_at"]))
+            )
+            if not evidence or evidence[:3] != (
+                r["release_id"],
+                r["input_version"],
+                pd.Timestamp(r["close_at"]),
+            ):
+                continue
+        elif r["input_version"] != f"{source['feed_id']}@{source['feed_revision']}":
+            raise ValueError("指标输入版本与本次复盘不一致")
         if (
-            r["input_version"] != f"{source['feed_id']}@{source['feed_revision']}"
-            or r["source_id"] != source["source_id"]
+            r["source_id"] != source["source_id"]
             or str(r["revision"]) != source["revision"]
             or r["price_adjustment"] != source["price_adjustment"]
         ):
@@ -164,16 +182,47 @@ def frozen_lines(records, source, interval, start, end):
                 raise ValueError("重复的策略指标值冲突")
             continue
         seen[identity] = r
+        definition = [
+            r[k]
+            for k in (
+                "source_id",
+                "revision",
+                "release_id",
+                "input_version",
+                "instrument_id",
+                "interval",
+                "price_adjustment",
+                "key",
+                "unit",
+                "pane",
+            )
+        ]
+        definition.append(r.get("definition", r["name"]))
+        key = (
+            r["key"]
+            + ":"
+            + hashlib.sha256(json.dumps(definition).encode()).hexdigest()[:20]
+        )
         line = lines.setdefault(
-            r["key"],
-            dict(
-                key=r["key"], name=r["name"], unit=r["unit"], pane=r["pane"], points=[]
-            ),
+            key,
+            dict(key=key, name=r["name"], unit=r["unit"], pane=r["pane"], points=[]),
         )
         line["points"].append({**r, "at": r["close_at"]})
     if len(seen) > 20000:
         raise ValueError("策略指标超过两万点，请缩小窗口")
-    return list(lines.values())
+    result = list(lines.values())
+    for line in result:
+        line["points"].sort(
+            key=lambda p: (
+                pd.Timestamp(p["at"]),
+                pd.Timestamp(p["used_at"]),
+                p["decision_id"],
+            )
+        )
+        first = line["points"][0]
+        if first["release_id"]:
+            line["name"] += f" · {first['release_id']} · {first['input_version']}"
+    return result
 
 
 def review_indicators(
@@ -214,6 +263,7 @@ def review_indicators(
         interval=interval,
         source_id=source["source_id"],
         revision=source["revision"],
-        input_version=f"{source['feed_id']}@{source['feed_revision']}",
+        input_version=" · ".join(source.get("input_versions", []))
+        or f"{source['feed_id']}@{source['feed_revision']}",
         lines=lines,
     )

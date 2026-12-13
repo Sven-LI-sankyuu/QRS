@@ -699,7 +699,7 @@ def analyze_run_diagnostics(
             "status": "generated" if trade_summary is not None else "unavailable",
             "reason": None
             if trade_summary is not None
-            else "Run 没有标准交易生命周期工件",
+            else "当前回测未生成完整开平仓回合记录",
         },
         "risk_activity": {
             "status": "generated" if risk_summary is not None else "unavailable",

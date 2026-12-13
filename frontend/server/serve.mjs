@@ -4,7 +4,7 @@
  */
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { Agent, createServer } from 'node:http'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import compression from 'compression'
@@ -175,6 +175,8 @@ async function handlePublicLogin(request, response) {
 
 /** 公网入口只允许现有页面使用的只读查询；新 API 默认不进入公网。 */
 const publicApiPaths = [
+  /^\/api\/lineage\/(?:strategy|deployment|run)\/[A-Za-z0-9_.-]+$/,
+  /^\/api\/(?:experiments|deployments)\/[A-Za-z0-9_.-]+\/(?:activity|market-review|candles|review-equity|review-positions|review-indicators|review-prices)$/,
   /^\/api\/(?:data-health|distribution|ops\/status|runs)$/,
   /^\/api\/(?:overview|sources|universes|datasets|data-catalog|data-jobs|data-feeds|data-pipelines|data-runs|data-ingestions|data-maintenance|trading|strategies|factors|experiments|notifications)$/,
   /^\/api\/data-feeds\/[A-Za-z0-9_.-]+$/,
@@ -182,8 +184,8 @@ const publicApiPaths = [
   /^\/api\/datasets\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/sample)?$/,
   /^\/api\/(?:strategies|factors|experiments)\/[A-Za-z0-9_.-]+$/,
   /^\/api\/results\/compare$/,
-  /^\/api\/runs\/[A-Za-z0-9_.-]+(?:\/(?:logs|equity|diagnostics|benchmarks|factors|weights|optimizer-diagnostics))?$/,
-  /^\/api\/experiments\/[A-Za-z0-9_.-]+\/(?:diagnostics|weights|benchmarks|logs|factors|rehydrate)$/,
+  /^\/api\/runs\/[A-Za-z0-9_.-]+(?:\/(?:equity|diagnostics|benchmarks|factors|weights|optimizer-diagnostics))?$/,
+  /^\/api\/experiments\/[A-Za-z0-9_.-]+\/(?:diagnostics|weights|benchmarks|factors|rehydrate)$/,
   /^\/api\/trading-archive\/runs\/[A-Za-z0-9_.-]+(?:\/owner)?$/,
   /^\/api\/(?:tradings|deployments)(?:\/[A-Za-z0-9_.-]+(?:\/(?:releases|status|performance))?)?$/,
   /^\/api\/deployments\/[A-Za-z0-9_.-]+\/(?:allocations|benchmarks|diagnostics|history|snapshot)$/,
@@ -268,6 +270,8 @@ function publicHistoryQueryAllowed(request, pathname) {
 }
 
 const proxy = createProxyMiddleware({
+  // 避免复用后端已超时关闭的连接，尤其是打开下一页时的首个请求。
+  agent: new Agent({ keepAlive: false }),
   target: `http://${apiHost}:${apiPort}`,
   changeOrigin: true,
   proxyTimeout: 120_000,

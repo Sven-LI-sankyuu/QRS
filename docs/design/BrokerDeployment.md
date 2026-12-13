@@ -48,6 +48,10 @@ flowchart LR
 
 ## 标准协议与事实
 
+Binance 现货接入由 `brokers/adapters/binance/` 实现。按 [现货过滤规则](https://developers.binance.com/en/docs/products/spot/filters) 复核价格、数量、步长与名义金额。场所身份保留在 `BINANCE:spot:BTCUSDT` 等代码中，VN.py 以 LOCAL 承载。数量只向下取整，未达最小数量或金额时记录跳过。现货不借币，卖出未确认前不释放买入额度。
+
+`paper_sim` 使用独立的 USDT 现金账户。现货 [测试网](https://developers.binance.com/docs/binance-spot-api-docs/testnet/general-info) 使用 `paper` 环境和 `BINANCE_SPOT_PAPER_` 前缀的凭据引用，只有部署允许下单且 `testnet_authorized` 为真时支持测试网限价单。授权测试网委托在提交前使用[交易所预检](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints)，预检失败不提交。发送超时按原客户号恢复。实盘仅允许观察，凭据引用使用 `BINANCE_SPOT_LIVE_` 前缀，适配器拒绝写请求。外部账户与真实委托仍待验收。
+
 `brokers/contracts.py` 使用禁止未知字段的 Pydantic 模型定义能力、品种规格、报价、账户、仓位、订单、成交、流水和健康状态。金额和数量使用十进制数；报价、成交和流水要求带时区。交易数量使用券商原生单位，MT5 为手数，乘数由实时规格提供。
 
 `BrokerAdapter` 提供连接、健康、规格、报价、账户、持仓、开放委托、提交、撤单与半开区间流水查询。工厂延迟导入具体实现，未知券商直接失败。能力只声明实际实现的订单类型和账户模式。
@@ -74,6 +78,10 @@ IBKR 原币现金通过精确账户的 `reqAccountUpdatesMulti` 和完成回调�
 本地模拟使用部署专属 SQLite WAL；现金、持仓、委托、逐笔成交和流水在同一事务内更新。滑点计入成交价，手续费另外扣减，限价约束作用于最终成交价。报价时刻与可成交数量持久化，重复报价不补充流动性。DAY 到期按 `session_timezone` 判定，默认 UTC；每日结存由 `save_daily_snapshot()` 在实际采样时刻保存。
 
 ## 单一部署清单
+
+同一部署的每次发布分别记录来源实验与可选的参考运行或固定回放运行。两种运行引用互斥。仅本地模拟账户的显式输入流可用固定回放。持续部署使用已声明的数据更新规则，保持账户实际时钟。版本关联和差异说明不会授予交易权限。
+
+观察发布只为已经完成的行情事件保存原生输入依据。查询以观察代和获知截止为界，在交易标的、发布和输入版本上逐柱核对。同一柱有冲突则留空。账户另有持仓时仍可查看已有证据的交易标的。决策的可选 `indicators` 声明用稳定键引用 `context_metrics` 中的数值，连同名称、参数、单位和位置冻结，查询不执行策略。
 
 `deployment/definition/manifest.py` 读取 `deployment.yaml`，包含 `deployment_id`、`strategy_id`、`release_id`、`environment`、`account_digest`、`broker`、`execution_policy`、`risk_limits`、`observation_only`、`observation` 与可选 `daily_restart_window`。未知顶层字段直接失败。
 

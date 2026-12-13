@@ -18,6 +18,7 @@ class ReviewCapabilities(BaseModel):
     price_adjustment: str | None = None
     default_interval: str | None = None
     through: str | None = None
+    input_versions: list[str] = Field(default_factory=list)
     feed_id: str | None = None
     feed_revision: str | None = None
     native_interval: str | None = None
@@ -28,6 +29,7 @@ class ReviewCapabilities(BaseModel):
     timezone: str | None = None
     currency: str | None = None
     price_currency: str | None = None
+    account_only: bool = False
     has_intraday_equity: bool = False
     intraday_equity_reason: str | None = None
 
@@ -36,6 +38,8 @@ class CandleBar(BaseModel):
     """一根具有明确会话与半开时间区间的真实或严格聚合 K 线。"""
 
     model_config = ConfigDict(allow_inf_nan=False)
+    input_version: str | None = None
+    release_id: str | None = None
     open_at: str
     close_at: str
     session_date: str

@@ -119,6 +119,12 @@ def validate(meta, data, bounds):
         "ending_balance": v.money(meta["initial_capital"], n, "initial_capital")
         + sum(v.money(x, n, "net_pnl") for x in trades.net_pnl),
     }
+    if v.OPEN_LOTS in data:
+        paid = sum(v.money(x, n, "commission") for x in data[v.OPEN_LOTS].commission)
+        floating = v.money(data[v.EQUITY].iloc[-1].unrealized_pnl, n, "unrealized_pnl")
+        totals["net_pnl"] += floating - paid
+        totals["ending_balance"] += floating - paid
+        totals["total_commission"] += paid
     for key, total in totals.items():
         if (
             native.get(key) is not None
@@ -197,7 +203,7 @@ def validate(meta, data, bounds):
     }
     actual = {key: bool(value) for key, value in actual.items()}
     declared = meta.get("capabilities")
-    if meta["schema_version"] == "1.1":
+    if meta["schema_version"] in {"1.1", "1.2"}:
         if (
             not isinstance(declared, dict)
             or set(declared) != CAPABILITIES

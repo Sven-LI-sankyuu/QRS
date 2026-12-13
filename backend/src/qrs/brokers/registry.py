@@ -6,6 +6,7 @@ from qrs.brokers.contracts import BrokerAdapter
 from qrs.optional_dependencies import optional_import_error
 
 ADAPTERS = {
+    "binance": ("adapters.binance.adapter", "BinanceBroker"),
     "paper_sim": ("adapters.simulated.broker", "PaperSimBroker"),
     "alpaca": ("adapters.alpaca.adapter", "AlpacaBroker"),
     "ibkr": ("adapters.ibkr.adapter", "IBKRBrokerAdapter"),

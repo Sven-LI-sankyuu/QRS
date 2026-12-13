@@ -190,7 +190,7 @@ export function LoadingState({ children }: { children: ReactNode }) {
   )
 }
 
-export function QueryError({ error }: { error: Error | null }) {
+export function QueryError({ error, label }: { error: Error | null; label?: string }) {
   const client = useQueryClient()
   const queries = error ? client.getQueryCache().findAll({
     predicate: (query) => query.state.error === error,
@@ -201,7 +201,11 @@ export function QueryError({ error }: { error: Error | null }) {
   return error ? (
     <div className="flex items-start gap-2 border-l-2 border-destructive px-4 py-3 text-sm text-destructive">
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
-      <span>{background ? '刷新失败：' : ''}{error.message}</span>
+      <span title={label ? error.message : undefined}>
+        {background ? '刷新失败：' : ''}
+        {label ?? error.message}
+        {label && error instanceof ApiError && `（HTTP ${error.status}）`}
+      </span>
       {queries.length > 0 && <Button variant="outline" size="sm"
         onClick={() => void client.refetchQueries({ predicate: (query) => queries.includes(query) })}>
         重试

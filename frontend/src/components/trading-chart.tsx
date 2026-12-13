@@ -73,7 +73,7 @@ export function TradingChart({
   showLegend = true,
   correlation = false,
   intraday = false,
-  tradeSequence = false,
+  tradeSequence,
   timezone,
   onPointSelect,
   onSeriesSelect,
@@ -107,7 +107,7 @@ export function TradingChart({
   showLegend?: boolean
   correlation?: boolean
   intraday?: boolean
-  tradeSequence?: boolean
+  tradeSequence?: '交易' | '分片'
   timezone?: string
   onSeriesSelect?: (id: string, day: string) => void
   onPointSelect?: (date: string) => void
@@ -260,7 +260,7 @@ export function TradingChart({
         priceFormatter: percentage ? (value: number) => `${value.toFixed(2)}%` : undefined,
         locale: 'zh-CN',
         timeFormatter: tradeSequence
-          ? (value: Time) => `第 ${String(value)} 笔交易`
+          ? (value: Time) => `第 ${String(value)} ${tradeSequence === '分片' ? '个分片' : '笔交易'}`
           : (value: Time) => formatChartAxisTime(value, timezone),
       },
     })
