@@ -51,7 +51,7 @@ flowchart LR
 | **概览** | [概览](/) | 汇总全局状态、活跃部署与系统告警 |
 | **策略研究** | [策略库](/strategies) · [策略回测实验](/experiments?mode=backtest) | 浏览策略规则、并排对比回测、复盘单次实验明细 |
 | **因子研究** | [因子库](/factors) · [因子统计实验](/experiments?mode=research) | 浏览可复用特征、公开经典因子目录及统计检验结果 |
-| **部署情况** | [模拟交易](/deployments?env=paper) · [实盘交易](/deployments?env=live) | 查看模拟盘与实盘的净值、持仓、成交核对、下单门禁与运行健康 |
+| **策略部署** | [模拟交易](/deployments?env=paper) · [实盘交易](/deployments?env=live) | 查看模拟盘与实盘的净值、持仓、成交核对、下单门禁与运行健康 |
 | **基础设施** | [数据](/data) · [看盘](/market-watch) | 查看数据源覆盖区间与更新状态、跨市场大盘走势 |
 
 ## 五、对话示例

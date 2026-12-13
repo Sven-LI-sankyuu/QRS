@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 手册正文渲染：GFM、稳定锚点、代码复制、站内导航及按需图表。 */
 import { isValidElement, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
@@ -10,15 +11,36 @@ import { remarkCallouts, remarkHeadingIds } from '@/lib/docs-headings'
 import { cn } from '@/lib/utils'
 
 const callouts = {
-  NOTE: { title: '注意', icon: Info },
-  TIP: { title: '提示', icon: Lightbulb },
-  IMPORTANT: { title: '重要', icon: Info },
-  WARNING: { title: '警告', icon: TriangleAlert },
+  NOTE: {
+    get title() {
+      return msg('manual.note')
+    },
+    icon: Info,
+  },
+  TIP: {
+    get title() {
+      return msg('manual.tip')
+    },
+    icon: Lightbulb,
+  },
+  IMPORTANT: {
+    get title() {
+      return msg('manual.important')
+    },
+    icon: Info,
+  },
+  WARNING: {
+    get title() {
+      return msg('common.warning')
+    },
+    icon: TriangleAlert,
+  },
 }
 
 /** 代码正文保留原始换行；复制失败显示真实原因。 */
 function CodeBlock({ children }: { children: ReactNode }) {
-  const [copyState, setCopyState] = useState('')
+  useLocale()
+  const [copyState, setCopyState] = useState<true | Error | null>(null)
   const codeElement = isValidElement<{ className?: string; children?: string }>(children) ? children : null
   const source = String(codeElement?.props.children ?? '')
   const language = /language-([^\s]+)/.exec(codeElement?.props.className ?? '')?.[1] ?? 'text'
@@ -31,23 +53,23 @@ function CodeBlock({ children }: { children: ReactNode }) {
         <Button
           size="sm"
           variant="ghost"
-          aria-label="复制代码"
+          aria-label={msg('manual.copyCode')}
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(source)
-              setCopyState('已复制')
+              setCopyState(true)
             } catch (error) {
-              setCopyState(`复制失败：${error instanceof Error ? error.message : String(error)}`)
+              setCopyState(error instanceof Error ? error : new Error(String(error)))
             }
           }}
         >
-          {copyState === '已复制' ? <Check /> : <Copy />}
-          {copyState === '已复制' ? '已复制' : '复制'}
+          {copyState === true ? <Check /> : <Copy />}
+          {copyState === true ? msg('common.copied') : msg('common.copy')}
         </Button>
       </div>
-      {copyState.startsWith('复制失败') && (
+      {copyState instanceof Error && (
         <p role="alert" className="px-4 py-2 text-sm">
-          {copyState}
+          {msg('common.copyFailed', { v0: copyState.message })}
         </p>
       )}
       <pre

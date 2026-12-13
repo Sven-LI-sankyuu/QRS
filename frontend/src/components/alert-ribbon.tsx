@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 将异常放入顶栏下方的零高度宿主，抽屉和收起动作均不改变正文尺寸。 */
 import { useContext, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -6,6 +7,7 @@ import { AlertRibbonPortalContext } from '@/components/page-header-context'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { Overview } from '@/lib/schemas'
+import { issueText } from '@/lib/deployment-labels'
 import { cn } from '@/lib/utils'
 
 export function AlertRibbon({
@@ -17,6 +19,7 @@ export function AlertRibbon({
   collapsed: boolean
   onCollapse: () => void
 }) {
+  useLocale()
   const target = useContext(AlertRibbonPortalContext)
   const [open, setOpen] = useState(false)
   if (!target || !alerts.length || collapsed) return null
@@ -35,49 +38,52 @@ export function AlertRibbon({
       >
         <AlertCircle className="size-4 shrink-0" />
         <span className="shrink-0 font-medium">
-          {errors > 0 && `${errors} 故障`}
+          {errors > 0 && msg('common.errors', { count: errors })}
           {errors > 0 && errors < alerts.length && ' / '}
-          {errors < alerts.length && `${alerts.length - errors} 警告`}
+          {errors < alerts.length && msg('common.warnings', { count: alerts.length - errors })}
         </span>
         <span className="min-w-0 flex-1 truncate">
-          <span className="hidden sm:inline">{alerts[0].title} · </span>{alerts[0].detail}
+          <span className="hidden sm:inline">{alerts[0].title} · </span>
+          {issueText(alerts[0])}
         </span>
         <Button variant="ghost" size="sm" className="h-7 shrink-0" onClick={() => setOpen(true)}>
-          查看全部 ({alerts.length})
+          {msg('common.viewAll', { v0: alerts.length })}
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="收起异常提醒" onClick={onCollapse}>
+        <Button variant="ghost" size="icon-sm" aria-label={msg('common.dismissAlerts')} onClick={onCollapse}>
           <X />
         </Button>
       </div>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="overflow-y-auto" aria-describedby={undefined}>
           <SheetHeader>
-            <SheetTitle>活跃异常 ({alerts.length})</SheetTitle>
+            <SheetTitle>{msg('common.activeAlerts', { v0: alerts.length })}</SheetTitle>
           </SheetHeader>
           <div className="divide-y px-4 pb-4">
             {alerts.map((item) => (
               <div key={item.issue_id} className="space-y-2 py-4">
                 <div className="flex items-start justify-between gap-3">
                   <span className="font-medium">{item.title}</span>
-                  <span
-                    className={item.severity === 'error' ? 'text-destructive' : 'text-amber-600'}
-                  >
-                    {item.severity === 'error' ? '故障' : '警告'}
+                  <span className={item.severity === 'error' ? 'text-destructive' : 'text-amber-600'}>
+                    {item.severity === 'error' ? msg('common.error') : msg('common.warning')}
                   </span>
                 </div>
                 <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
-                  {item.detail}
+                  {issueText(item)}
                 </p>
                 <a
                   href={item.target_path}
                   onClick={() => setOpen(false)}
                   className="inline-flex items-center gap-1 text-xs hover:underline"
                 >
-                  {item.related_path ? '查看作业' : '查看详情'} <ArrowUpRight className="size-3" />
+                  {item.related_path ? msg('common.viewJob') : msg('common.viewDetails')}{' '}
+                  <ArrowUpRight className="size-3" />
                 </a>
                 {item.related_path && (
-                  <a href={item.related_path} className="ml-4 inline-flex items-center gap-1 text-xs hover:underline">
-                    查看行情 <ArrowUpRight className="size-3" />
+                  <a
+                    href={item.related_path}
+                    className="ml-4 inline-flex items-center gap-1 text-xs hover:underline"
+                  >
+                    {msg('common.viewQuotes')} <ArrowUpRight className="size-3" />
                   </a>
                 )}
               </div>

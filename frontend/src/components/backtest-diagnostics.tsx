@@ -1,3 +1,5 @@
+import { diagnosticLabels, type DiagnosticId } from '@/lib/deployment-labels'
+import { msg, useLocale } from '@/lib/i18n'
 /** 在仓位之后按交易员阅读顺序展示现场计算的回测诊断。 */
 import { lazy, Suspense, useState } from 'react'
 import {
@@ -8,17 +10,17 @@ import {
   QueryError,
 } from '@/components/domain'
 import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, experimentResults } from '@/lib/api'
 import { useDeploymentQuery } from '@/lib/deployment-query'
-import { formatBeijingTime, formatMoney, formatNumber, formatPercent, formatScalar, formatTrade } from '@/lib/format'
+import {
+  formatBeijingTime,
+  formatMoney,
+  formatNumber,
+  formatPercent,
+  formatScalar,
+  formatTrade,
+} from '@/lib/format'
 import type { AccountDiagnostics } from '@/lib/schemas'
 import { marketChangeClass } from '@/lib/market-colors'
 
@@ -37,28 +39,40 @@ function LoadPanel({
   onLoad: () => void
   children: React.ReactNode
 }) {
+  useLocale()
   if (!loaded)
     return (
       <Button type="button" variant="outline" onClick={onLoad}>
-        加载{label}
+        {msg('common.load', { v0: label })}
       </Button>
     )
-  if (loading) return <LoadingState>正在计算{label}…</LoadingState>
+  if (loading) return <LoadingState>{msg('review.calculating', { v0: label })}</LoadingState>
   return children
 }
 
 function CapabilityUnavailable({ reason }: { reason: string | null }) {
-  return <EmptyState>{reason ?? '当前 Run 不具备这项诊断所需的事实。'}</EmptyState>
+  useLocale()
+  return <EmptyState>{reason ?? msg('review.thisRunLacksTheRecordsRequiredFor')}</EmptyState>
 }
 
-export type DiagnosticTitle = '收益路径明细' | '交易表现与归因' | '风险与执行' | '逐笔交易复盘'
-
 /** 部署页面已提供外层展开入口，研究页面在此呈现独立的折叠项。 */
-function DiagnosticSection({ selected, title, children, onOpenChange }: {
-  selected?: DiagnosticTitle, title: DiagnosticTitle, children: React.ReactNode, onOpenChange?: (open: boolean) => void
+function DiagnosticSection({
+  selected,
+  title,
+  children,
+  onOpenChange,
+}: {
+  selected?: DiagnosticId
+  title: DiagnosticId
+  children: React.ReactNode
+  onOpenChange?: (open: boolean) => void
 }) {
   if (selected) return selected === title ? children : null
-  return <CollapsibleSection title={title} onOpenChange={onOpenChange}>{children}</CollapsibleSection>
+  return (
+    <CollapsibleSection title={diagnosticLabels[title]} onOpenChange={onOpenChange}>
+      {children}
+    </CollapsibleSection>
+  )
 }
 
 /** 账户部分随首屏数据直接显示；交易、风险和逐笔事实在用户打开后查询。 */
@@ -73,7 +87,7 @@ export function BacktestDiagnostics({
   variant,
   selectedSection,
 }: {
-  selectedSection?: DiagnosticTitle
+  selectedSection?: DiagnosticId
   experimentId?: string
   variant?: string
   runId: string
@@ -83,10 +97,11 @@ export function BacktestDiagnostics({
   revision?: number
   historyVersion?: string | number
 }) {
+  useLocale()
   const [showPeriods, setShowPeriods] = useState(false)
-  const [showTradePerformance, setShowTradePerformance] = useState(selectedSection === '交易表现与归因')
-  const [showRisk, setShowRisk] = useState(selectedSection === '风险与执行')
-  const [showTrades, setShowTrades] = useState(selectedSection === '逐笔交易复盘')
+  const [showTradePerformance, setShowTradePerformance] = useState(selectedSection === 'performance')
+  const [showRisk, setShowRisk] = useState(selectedSection === 'risk')
+  const [showTrades, setShowTrades] = useState(selectedSection === 'trades')
   const [tradeOffset, setTradeOffset] = useState(0)
   const scope = ['run-diagnostics', deploymentId ? 'trading' : 'run', deploymentId ?? runId]
   const version = historyVersion ?? 'frozen'
@@ -131,29 +146,31 @@ export function BacktestDiagnostics({
   const slices = summary?.trade_count_basis === 'fifo_closed_slices'
   const reviewSlices = trades.data?.summary?.trade_count_basis === 'fifo_closed_slices'
   const showPrices = account.curve_basis != null || reviewSlices
-  const countLabel = slices ? '闭合分片数' : '完整交易数'
-  const winLabel = slices ? '分片胜率' : '交易胜率'
-  const pnlLabel = slices ? '已闭合部分净损益' : '净损益'
+  const countLabel = slices ? msg('review.closedSlices') : msg('review.completeTrades')
+  const winLabel = slices ? msg('review.sliceWinRate') : msg('review.tradeWinRate')
+  const pnlLabel = slices ? msg('review.netPLOnClosedPortions') : msg('review.netPL')
   const money = (amount?: number | null) => formatMoney(amount, currency ?? null)
 
   return (
     <div className="space-y-8">
-      {selectedSection === '收益路径明细' && account.curve_basis === 'realized_balance' && <EmptyState>已实现余额未提供净值回撤路径。</EmptyState>}
+      {selectedSection === 'account' && account.curve_basis === 'realized_balance' && (
+        <EmptyState>{msg('review.noEquityDrawdownPathIsAvailableFor')}</EmptyState>
+      )}
       {account.curve_basis !== 'realized_balance' && (
-        <DiagnosticSection selected={selectedSection} title="收益路径明细">
+        <DiagnosticSection selected={selectedSection} title="account">
           <div className="space-y-7">
             <div>
-              <h3 className="mb-3 text-sm font-medium">主要回撤事件</h3>
+              <h3 className="mb-3 text-sm font-medium">{msg('review.majorDrawdowns')}</h3>
               {account.drawdown_events.length ? (
                 <div className="overflow-x-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>开始</TableHead>
-                        <TableHead>谷底</TableHead>
-                        <TableHead>恢复</TableHead>
-                        <TableHead className="text-right">深度</TableHead>
-                        <TableHead className="text-right">持续天数</TableHead>
+                        <TableHead>{msg('review.start')}</TableHead>
+                        <TableHead>{msg('review.trough')}</TableHead>
+                        <TableHead>{msg('review.recovery')}</TableHead>
+                        <TableHead className="text-right">{msg('review.depth')}</TableHead>
+                        <TableHead className="text-right">{msg('review.days')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -161,7 +178,7 @@ export function BacktestDiagnostics({
                         <TableRow key={`${row.start}-${index}`}>
                           <TableCell>{row.start}</TableCell>
                           <TableCell>{row.trough}</TableCell>
-                          <TableCell>{row.recovery_date ?? '尚未恢复'}</TableCell>
+                          <TableCell>{row.recovery_date ?? msg('review.unrecovered')}</TableCell>
                           <TableCell
                             className={`text-right font-mono tabular-nums ${marketChangeClass(row.depth_percent)}`}
                           >
@@ -177,12 +194,12 @@ export function BacktestDiagnostics({
                 </div>
               ) : (
                 <EmptyState>
-                  {account.capabilities.drawdown_events?.reason ?? '已保存期间没有形成回撤事件。'}
+                  {account.capabilities.drawdown_events?.reason ?? msg('review.noDrawdownsInTheSavedPeriod')}
                 </EmptyState>
               )}
             </div>
             <div>
-              <h3 className="mb-3 text-sm font-medium">月度结果</h3>
+              <h3 className="mb-3 text-sm font-medium">{msg('review.monthlyResults')}</h3>
               {account.capabilities.monthly_results?.status === 'unavailable' && (
                 <CapabilityUnavailable reason={account.capabilities.monthly_results.reason} />
               )}
@@ -190,25 +207,29 @@ export function BacktestDiagnostics({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>月份</TableHead>
-                      <TableHead className="text-right">毛损益</TableHead>
-                      <TableHead className="text-right">交易成本</TableHead>
-                      <TableHead className="text-right">净损益</TableHead>
-                      <TableHead className="text-right">成交额</TableHead>
-                      <TableHead className="text-right">成交笔数</TableHead>
+                      <TableHead>{msg('review.month')}</TableHead>
+                      <TableHead className="text-right">{msg('review.grossPL')}</TableHead>
+                      <TableHead className="text-right">{msg('terms.transactionCosts')}</TableHead>
+                      <TableHead className="text-right">{msg('review.netPL')}</TableHead>
+                      <TableHead className="text-right">{msg('terms.tradedValue')}</TableHead>
+                      <TableHead className="text-right">{msg('terms.fillCount')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {account.monthly_results.map((row) => (
                       <TableRow key={row.month}>
                         <TableCell>{row.month}</TableCell>
-                        <TableCell className={`text-right font-mono tabular-nums ${marketChangeClass(row.gross_pnl)}`}>
+                        <TableCell
+                          className={`text-right font-mono tabular-nums ${marketChangeClass(row.gross_pnl)}`}
+                        >
                           {money(row.gross_pnl)}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">
                           {money(row.transaction_cost)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono tabular-nums ${marketChangeClass(row.net_pnl)}`}>
+                        <TableCell
+                          className={`text-right font-mono tabular-nums ${marketChangeClass(row.net_pnl)}`}
+                        >
                           {money(row.net_pnl)}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">
@@ -232,24 +253,24 @@ export function BacktestDiagnostics({
                   aria-expanded={showPeriods}
                   onClick={() => setShowPeriods((value) => !value)}
                 >
-                  {showPeriods ? '收起历史时间切片' : '查看历史时间切片'}
+                  {showPeriods ? msg('review.hideHistoricalPeriods') : msg('review.showHistoricalPeriods')}
                 </Button>
                 {showPeriods && (
                   <div className="mt-3 space-y-2">
                     <p className="text-xs text-muted-foreground">
-                      这些名称来自历史冻结合同，只表示日期切片，不表示数据未参与策略开发。
+                      {msg('review.theseNamesIdentifyFrozenDateRangesThe')}
                     </p>
                     <div className="overflow-x-auto">
                       <Table>
                         <TableHeader>
                           <TableRow>
-                            <TableHead>原始切片</TableHead>
-                            <TableHead>开始</TableHead>
-                            <TableHead>结束（不含）</TableHead>
-                            <TableHead className="text-right">交易日</TableHead>
-                            <TableHead className="text-right">累计收益率</TableHead>
-                            <TableHead className="text-right">最大回撤</TableHead>
-                            <TableHead className="text-right">夏普比率</TableHead>
+                            <TableHead>{msg('review.originalPeriod')}</TableHead>
+                            <TableHead>{msg('review.start')}</TableHead>
+                            <TableHead>{msg('review.endExclusive')}</TableHead>
+                            <TableHead className="text-right">{msg('terms.tradingDay')}</TableHead>
+                            <TableHead className="text-right">{msg('terms.cumulativeReturn')}</TableHead>
+                            <TableHead className="text-right">{msg('terms.maximumDrawdown')}</TableHead>
+                            <TableHead className="text-right">{msg('terms.sharpeRatio')}</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -287,27 +308,31 @@ export function BacktestDiagnostics({
         </DiagnosticSection>
       )}
 
-      <DiagnosticSection selected={selectedSection} title="交易表现与归因" onOpenChange={setShowTradePerformance}>
+      <DiagnosticSection
+        selected={selectedSection}
+        title="performance"
+        onOpenChange={setShowTradePerformance}
+      >
         <LoadPanel
-          label="交易表现"
+          label={msg('review.tradePerformance')}
           loaded={showTradePerformance}
           loading={tradePerformance.isPending}
           onLoad={() => setShowTradePerformance(true)}
         >
           {tradePerformance.data ? (
             tradePerformance.data.capabilities.trade_edge?.status === 'unavailable' ? (
-              <CapabilityUnavailable
-                reason={tradePerformance.data.capabilities.trade_edge.reason}
-              />
+              <CapabilityUnavailable reason={tradePerformance.data.capabilities.trade_edge.reason} />
             ) : (
               <div className="space-y-7">
                 <DescriptionTable
                   columns={2}
                   rows={[
-                    ...(slices ? [
-                      ['实际成交笔数', formatScalar(summary?.fill_count)],
-                      ['盈利分片数', formatScalar(summary?.profitable_slice_count)],
-                    ] as [string, string][] : []),
+                    ...(slices
+                      ? ([
+                          [msg('review.actualFills2'), formatScalar(summary?.fill_count)],
+                          [msg('review.winningSlices'), formatScalar(summary?.profitable_slice_count)],
+                        ] as [string, string][])
+                      : []),
                     [countLabel, formatScalar(summary?.completed_trade_count)],
                     [
                       winLabel,
@@ -318,19 +343,17 @@ export function BacktestDiagnostics({
                       ),
                     ],
                     [
-                      '平均净 R',
+                      msg('review.meanNetR'),
                       <span className={marketChangeClass(tradePerformance.data.summary?.mean_net_r)}>
                         {formatNumber(tradePerformance.data.summary?.mean_net_r as number | undefined)}
                       </span>,
                     ],
                     [
-                      '盈利因子',
-                      formatNumber(
-                        tradePerformance.data.summary?.profit_factor as number | undefined,
-                      ),
+                      msg('review.profitFactor'),
+                      formatNumber(tradePerformance.data.summary?.profit_factor as number | undefined),
                     ],
                     [
-                      slices ? '最长连续亏损分片数' : '最长连续亏损',
+                      slices ? msg('review.longestLosingStreakSlices') : msg('review.longestLosingStreak'),
                       formatScalar(tradePerformance.data.summary?.longest_net_loss_streak),
                     ],
                     [
@@ -341,7 +364,7 @@ export function BacktestDiagnostics({
                     ],
                   ]}
                 />
-                <Suspense fallback={<LoadingState>正在加载交易图表…</LoadingState>}>
+                <Suspense fallback={<LoadingState>{msg('review.loadingTradeCharts')}</LoadingState>}>
                   <TradePerformanceCharts diagnostics={tradePerformance.data} />
                 </Suspense>
                 {tradePerformance.data.distribution_status.status === 'unavailable' && (
@@ -356,14 +379,14 @@ export function BacktestDiagnostics({
                 )}
                 <div className="grid gap-8 xl:grid-cols-2">
                   <div>
-                    <h3 className="mb-3 text-sm font-medium">退出原因</h3>
+                    <h3 className="mb-3 text-sm font-medium">{msg('review.exitReason')}</h3>
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>原因</TableHead>
+                          <TableHead>{msg('common.reason')}</TableHead>
                           <TableHead className="text-right">{countLabel}</TableHead>
                           <TableHead className="text-right">{pnlLabel}</TableHead>
-                          <TableHead className="text-right">平均净 R</TableHead>
+                          <TableHead className="text-right">{msg('review.meanNetR')}</TableHead>
                           <TableHead className="text-right">{winLabel}</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -371,13 +394,13 @@ export function BacktestDiagnostics({
                         {tradePerformance.data.exit_reasons.map((row) => (
                           <TableRow key={row.exit_reason}>
                             <TableCell>{row.exit_reason}</TableCell>
-                            <TableCell className="text-right font-mono">
-                              {row.trade_count}
-                            </TableCell>
+                            <TableCell className="text-right font-mono">{row.trade_count}</TableCell>
                             <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
                               {money(row.net_pnl)}
                             </TableCell>
-                            <TableCell className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}>
+                            <TableCell
+                              className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}
+                            >
                               {formatNumber(row.mean_net_r)}
                             </TableCell>
                             <TableCell className="text-right font-mono">
@@ -389,15 +412,15 @@ export function BacktestDiagnostics({
                     </Table>
                   </div>
                   <div>
-                    <h3 className="mb-3 text-sm font-medium">标的贡献</h3>
+                    <h3 className="mb-3 text-sm font-medium">{msg('review.contributionByInstrument')}</h3>
                     <div className="max-h-96 overflow-auto">
                       <Table>
                         <TableHeader className="sticky top-0 bg-background">
                           <TableRow>
-                            <TableHead>标的</TableHead>
+                            <TableHead>{msg('terms.instrument')}</TableHead>
                             <TableHead className="text-right">{countLabel}</TableHead>
                             <TableHead className="text-right">{pnlLabel}</TableHead>
-                            <TableHead className="text-right">平均净 R</TableHead>
+                            <TableHead className="text-right">{msg('review.meanNetR')}</TableHead>
                             <TableHead className="text-right">{winLabel}</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -405,13 +428,13 @@ export function BacktestDiagnostics({
                           {tradePerformance.data.symbol_contributions.map((row) => (
                             <TableRow key={row.vt_symbol}>
                               <TableCell>{row.vt_symbol}</TableCell>
-                              <TableCell className="text-right font-mono">
-                                {row.trade_count}
-                              </TableCell>
+                              <TableCell className="text-right font-mono">{row.trade_count}</TableCell>
                               <TableCell className={`text-right font-mono ${marketChangeClass(row.net_pnl)}`}>
                                 {money(row.net_pnl)}
                               </TableCell>
-                              <TableCell className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}>
+                              <TableCell
+                                className={`text-right font-mono ${marketChangeClass(row.mean_net_r)}`}
+                              >
                                 {formatNumber(row.mean_net_r)}
                               </TableCell>
                               <TableCell className="text-right font-mono">
@@ -431,9 +454,9 @@ export function BacktestDiagnostics({
         </LoadPanel>
       </DiagnosticSection>
 
-      <DiagnosticSection selected={selectedSection} title="风险与执行" onOpenChange={setShowRisk}>
+      <DiagnosticSection selected={selectedSection} title="risk" onOpenChange={setShowRisk}>
         <LoadPanel
-          label="风险与执行"
+          label={msg('review.riskAndExecution')}
           loaded={showRisk}
           loading={risk.isPending}
           onLoad={() => setShowRisk(true)}
@@ -447,38 +470,35 @@ export function BacktestDiagnostics({
                   columns={2}
                   rows={[
                     [
-                      '最大总敞口',
-                      formatPercent(
-                        risk.data.summary?.maximum_gross_exposure_percent as number | undefined,
-                      ),
-                    ],
-                    ['最大持仓数', formatScalar(risk.data.summary?.maximum_active_positions)],
-                    [
-                      '最大单一仓位',
-                      formatPercent(
-                        risk.data.summary?.maximum_single_position_percent as number | undefined,
-                      ),
+                      msg('review.peakGrossExposure'),
+                      formatPercent(risk.data.summary?.maximum_gross_exposure_percent as number | undefined),
                     ],
                     [
-                      '日均双边换手率',
-                      formatPercent(
-                        risk.data.summary?.average_daily_turnover_percent as number | undefined,
-                      ),
+                      msg('review.peakPositionCount'),
+                      formatScalar(risk.data.summary?.maximum_active_positions),
+                    ],
+                    [
+                      msg('review.largestPosition'),
+                      formatPercent(risk.data.summary?.maximum_single_position_percent as number | undefined),
+                    ],
+                    [
+                      msg('common.averageDailyTwoWayTurnover'),
+                      formatPercent(risk.data.summary?.average_daily_turnover_percent as number | undefined),
                     ],
                   ]}
                 />
                 <div>
-                  <h3 className="mb-3 text-sm font-medium">高风险活动日期</h3>
+                  <h3 className="mb-3 text-sm font-medium">{msg('review.highRiskDates')}</h3>
                   <div className="overflow-x-auto">
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>日期</TableHead>
-                          <TableHead className="text-right">总敞口</TableHead>
-                          <TableHead className="text-right">净敞口</TableHead>
-                          <TableHead className="text-right">持仓数</TableHead>
-                          <TableHead className="text-right">最大单仓</TableHead>
-                          <TableHead className="text-right">双边换手率</TableHead>
+                          <TableHead>{msg('common.date')}</TableHead>
+                          <TableHead className="text-right">{msg('terms.grossExposure')}</TableHead>
+                          <TableHead className="text-right">{msg('terms.netExposure')}</TableHead>
+                          <TableHead className="text-right">{msg('review.positions')}</TableHead>
+                          <TableHead className="text-right">{msg('review.largestPosition2')}</TableHead>
+                          <TableHead className="text-right">{msg('terms.twoWayTurnover')}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -508,25 +528,25 @@ export function BacktestDiagnostics({
                 </div>
                 <div className="grid gap-5 xl:grid-cols-3">
                   <div>
-                    <h3 className="mb-2 text-sm font-medium">成交质量</h3>
+                    <h3 className="mb-2 text-sm font-medium">{msg('review.executionQuality')}</h3>
                     <CapabilityUnavailable reason={risk.data.execution_quality.reason} />
                   </div>
                   <div>
-                    <h3 className="mb-2 text-sm font-medium">成交容量</h3>
+                    <h3 className="mb-2 text-sm font-medium">{msg('review.tradingCapacity')}</h3>
                     <CapabilityUnavailable reason={risk.data.liquidity_capacity.reason} />
                   </div>
                   <div>
-                    <h3 className="mb-2 text-sm font-medium">行业风险</h3>
+                    <h3 className="mb-2 text-sm font-medium">{msg('review.sectorRisk')}</h3>
                     {risk.data.sector_status.status === 'generated' ? (
                       <div className="overflow-x-auto">
                         <Table>
                           <TableHeader>
                             <TableRow>
-                              <TableHead>日期</TableHead>
-                              <TableHead>行业</TableHead>
-                              <TableHead className="text-right">持仓数</TableHead>
-                              <TableHead className="text-right">市值占比</TableHead>
-                              <TableHead className="text-right">开放风险占比</TableHead>
+                              <TableHead>{msg('common.date')}</TableHead>
+                              <TableHead>{msg('review.sector')}</TableHead>
+                              <TableHead className="text-right">{msg('review.positions')}</TableHead>
+                              <TableHead className="text-right">{msg('review.shareOfMarketValue')}</TableHead>
+                              <TableHead className="text-right">{msg('review.shareOfOpenRisk')}</TableHead>
                             </TableRow>
                           </TableHeader>
                           <TableBody>
@@ -535,9 +555,7 @@ export function BacktestDiagnostics({
                                 key={`${row.date ?? ''}-${row.risk_sector ?? row.sector ?? row.industry ?? index}`}
                               >
                                 <TableCell>{row.date?.slice(0, 10) ?? '—'}</TableCell>
-                                <TableCell>
-                                  {row.risk_sector ?? row.sector ?? row.industry ?? '—'}
-                                </TableCell>
+                                <TableCell>{row.risk_sector ?? row.sector ?? row.industry ?? '—'}</TableCell>
                                 <TableCell className="text-right font-mono">
                                   {formatNumber(row.position_count, 0)}
                                 </TableCell>
@@ -568,9 +586,9 @@ export function BacktestDiagnostics({
         </LoadPanel>
       </DiagnosticSection>
 
-      <DiagnosticSection selected={selectedSection} title="逐笔交易复盘" onOpenChange={setShowTrades}>
+      <DiagnosticSection selected={selectedSection} title="trades" onOpenChange={setShowTrades}>
         <LoadPanel
-          label="交易复盘"
+          label={msg('review.tradeReview2')}
           loaded={showTrades}
           loading={trades.isPending}
           onLoad={() => setShowTrades(true)}
@@ -580,8 +598,13 @@ export function BacktestDiagnostics({
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <span className="text-muted-foreground">
-                    第 {tradeOffset + 1} 至 {tradeOffset + trades.data.items.length} 条，共{' '}
-                    {trades.data.total} {reviewSlices ? '个闭合分片（先进先出）' : '笔完整交易'}
+                    {msg('review.rowsToOf', {
+                      v0: tradeOffset + 1,
+                      v1: tradeOffset + trades.data.items.length,
+                      v2: ' ',
+                      v3: trades.data.total,
+                      v4: reviewSlices ? msg('review.closedSlicesFifo') : msg('review.completeTrades2'),
+                    })}
                   </span>
                   {!deploymentId && (
                     <>
@@ -591,7 +614,7 @@ export function BacktestDiagnostics({
                         disabled={tradeOffset === 0}
                         onClick={() => setTradeOffset(Math.max(0, tradeOffset - 100))}
                       >
-                        上一页
+                        {msg('common.previousPage')}
                       </Button>
                       <Button
                         size="sm"
@@ -599,7 +622,7 @@ export function BacktestDiagnostics({
                         disabled={tradeOffset + trades.data.items.length >= trades.data.total}
                         onClick={() => setTradeOffset(tradeOffset + 100)}
                       >
-                        下一页
+                        {msg('common.nextPage')}
                       </Button>
                     </>
                   )}
@@ -608,20 +631,22 @@ export function BacktestDiagnostics({
                   <Table>
                     <TableHeader className="sticky top-0 bg-background">
                       <TableRow>
-                        <TableHead>标的</TableHead>
-                        <TableHead>入场（北京时间）</TableHead>
-                        <TableHead>退出（北京时间）</TableHead>
-                        <TableHead>原因</TableHead>
+                        <TableHead>{msg('terms.instrument')}</TableHead>
+                        <TableHead>{msg('review.entryBeijing')}</TableHead>
+                        <TableHead>{msg('review.exitBeijing')}</TableHead>
+                        <TableHead>{msg('common.reason')}</TableHead>
                         {showPrices && (
                           <>
-                            <TableHead>方向／数量</TableHead>
-                            <TableHead className="text-right">入场／退出价</TableHead>
-                            <TableHead className="text-right">初始止损</TableHead>
+                            <TableHead>{msg('review.sideQuantity')}</TableHead>
+                            <TableHead className="text-right">{msg('review.entryExitPrice')}</TableHead>
+                            <TableHead className="text-right">{msg('review.initialStop')}</TableHead>
                           </>
                         )}
-                        <TableHead className="text-right">{reviewSlices ? '分片净损益' : '净损益'}</TableHead>
-                        <TableHead className="text-right">净 R</TableHead>
-                        <TableHead className="text-right">持有小时</TableHead>
+                        <TableHead className="text-right">
+                          {reviewSlices ? msg('review.netPLBySlice') : msg('review.netPL')}
+                        </TableHead>
+                        <TableHead className="text-right">{msg('review.netR')}</TableHead>
+                        <TableHead className="text-right">{msg('review.hoursHeld')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -634,13 +659,21 @@ export function BacktestDiagnostics({
                           {showPrices && (
                             <>
                               <TableCell>
-                                {row.side === 'long' ? '多' : row.side === 'short' ? '空' : '—'}{' '}
+                                {row.side === 'long'
+                                  ? msg('review.long2')
+                                  : row.side === 'short'
+                                    ? msg('review.short2')
+                                    : '—'}{' '}
                                 {formatTrade(row.volume)}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                <span title={String(row.entry_price ?? '—')}>{formatScalar(row.entry_price)}</span>
+                                <span title={String(row.entry_price ?? '—')}>
+                                  {formatScalar(row.entry_price)}
+                                </span>
                                 {' / '}
-                                <span title={String(row.exit_price ?? '—')}>{formatScalar(row.exit_price)}</span>
+                                <span title={String(row.exit_price ?? '—')}>
+                                  {formatScalar(row.exit_price)}
+                                </span>
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 {formatNumber(row.initial_stop)}
@@ -662,7 +695,7 @@ export function BacktestDiagnostics({
                   </Table>
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  单笔行情：{trades.data.price_context.reason}
+                  {msg('review.tradeQuotes', { v0: trades.data.price_context.reason })}
                 </p>
               </div>
             ) : (

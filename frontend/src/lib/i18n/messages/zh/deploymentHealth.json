@@ -1,0 +1,6 @@
+{
+  "deploymentHealth.monitoringHealthy": "观察正常",
+  "deploymentHealth.degraded": "存在故障",
+  "deploymentHealth.monitoringDataStale": "观察滞后",
+  "deploymentHealth.monitoringOffline": "观察离线"
+}

@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 统一实验列表与关联实验的绩效列、统计预览及浏览条件，复用冻结结果查询。 */
 import { formatMetric, formatNumber, humanLabel, metricDefinitions, type MetricKey } from '@/lib/format'
 import { researchMetricSchema, type ExperimentSummary } from '@/lib/schemas'
@@ -25,15 +26,17 @@ export function BacktestMetric({
 
 /** 中性展示历史选择状态与浏览默认，附带冻结合同的兼容警告。 */
 export function ExperimentSelection({ experiment }: { experiment: ExperimentSummary }) {
+  useLocale()
   const variant = experiment.representative_variant ?? experiment.browser_variant
-  if (experiment.variant_count === 1) return <span className="text-xs text-muted-foreground">单方案</span>
+  if (experiment.variant_count === 1)
+    return <span className="text-xs text-muted-foreground">{msg('common.singleConfiguration')}</span>
   return (
     <div className="min-w-36 max-w-60 whitespace-normal text-xs">
       <div>{humanLabel(experiment.selection_status)}</div>
       {variant && (
         <div className="mt-1 text-muted-foreground">
           {variant.variant_key}
-          {!experiment.representative_variant && ' · 浏览默认'}
+          {!experiment.representative_variant && msg('experiment.defaultView')}
         </div>
       )}
       {experiment.compatibility_warnings.map((warning) => (
@@ -55,9 +58,10 @@ export function ResearchStatistics({
   outputKeys?: string[]
   view?: 'metrics' | 'context'
 }) {
+  useLocale()
   const variant = experiment.representative_variant ?? experiment.browser_variant
   const runId = variant?.result_run_id
-  if (!runId) return <span className="text-muted-foreground">暂无成功结果</span>
+  if (!runId) return <span className="text-muted-foreground">{msg('experiment.noSuccessfulResults')}</span>
   if (experiment.research_preview_error)
     return (
       <span role="alert" className="text-destructive">
@@ -68,13 +72,16 @@ export function ResearchStatistics({
   if (!parsed.success)
     return (
       <span role="alert" className="text-destructive">
-        统计投影格式无效
+        {msg('experiment.invalidStatisticsFormat')}
       </span>
     )
   const metrics = outputKeys
     ? parsed.data.filter((item) => outputKeys.includes(item.output_key))
     : parsed.data
-  if (!metrics.length) return <span className="text-muted-foreground">统计见实验详情</span>
+  if (!metrics.length)
+    return (
+      <span className="text-muted-foreground">{msg('experiment.seeExperimentDetailsForStatistics')}</span>
+    )
   const first = metrics[0]
   if (view === 'context')
     return (
@@ -83,16 +90,20 @@ export function ResearchStatistics({
           {first.output_key} · {humanLabel(first.stage)}
         </div>
         <div>
-          {first.label_key ?? '无预测标签'} · {humanLabel(first.segment)}
+          {first.label_key ?? msg('experiment.noPredictionLabel')} · {humanLabel(first.segment)}
         </div>
         <div>
           {humanLabel(first.method)}
           {experiment.variant_count > 1 && ` · ${variant?.variant_key}`}
         </div>
-        {experiment.variant_count > 1 && !experiment.representative_variant && <div>浏览默认，未经评优</div>}
+        {experiment.variant_count > 1 && !experiment.representative_variant && (
+          <div>{msg('experiment.defaultViewUnranked')}</div>
+        )}
         {outputKeys &&
           experiment.selection &&
-          !outputKeys.includes(String(experiment.selection.output_key)) && <div>当前因子浏览条件</div>}
+          !outputKeys.includes(String(experiment.selection.output_key)) && (
+            <div>{msg('experiment.currentFactorFilters')}</div>
+          )}
       </div>
     )
   const preferred = [
@@ -116,12 +127,14 @@ export function ResearchStatistics({
                 ? item.unit === 'ratio' || item.unit === 'decimal_return'
                   ? formatMetric(item.value == null ? null : item.value * 100, 'percent')
                   : formatNumber(item.value, 4)
-                : '无定义'}
+                : msg('common.undefined')}
             </span>
           </div>
           <div className="text-muted-foreground">
             {formatNumber(item.sample_count, 0)}/{formatNumber(item.sample_total, 0)}{' '}
-            {item.sample_unit === 'periods' ? '有效期' : '有效资产时点'}
+            {item.sample_unit === 'periods'
+              ? msg('common.validPeriods')
+              : msg('common.validInstrumentObservations')}
             {item.reason && ` · ${humanLabel(item.reason)}`}
           </div>
         </div>

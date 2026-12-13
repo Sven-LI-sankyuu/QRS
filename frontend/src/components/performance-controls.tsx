@@ -1,10 +1,11 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 回测和持续交易共用扣费前路径、基准选择及可用性说明。 */
 import { ChartChoice } from '@/components/chart-choice'
 import type { BenchmarkOverlay } from '@/lib/schemas'
 import { benchmarkColors, strategyColor } from '@/lib/deployment-schemas'
 
 export function PerformanceControls({
-  strategyLabel = '策略',
+  strategyLabel = msg('terms.strategy'),
   showGross,
   toggleGross,
   grossUnavailableReason,
@@ -28,6 +29,7 @@ export function PerformanceControls({
   toggle: (item: BenchmarkOverlay) => void
   refreshing?: boolean
 }) {
+  useLocale()
   return (
     <>
       <div className="flex min-w-0 flex-1 items-center gap-1" data-testid="performance-controls">
@@ -41,15 +43,19 @@ export function PerformanceControls({
             selected={showGross}
             disabled={!!grossUnavailableReason}
             title={grossUnavailableReason}
-            aria-label={grossUnavailableReason ? `扣费前路径不可用：${grossUnavailableReason}` : '扣费前路径'}
+            aria-label={
+              grossUnavailableReason
+                ? msg('review.grossPathUnavailable', { v0: grossUnavailableReason })
+                : msg('review.beforeCosts')
+            }
             onClick={toggleGross}
           >
-            扣费前路径
+            {msg('review.beforeCosts')}
           </ChartChoice>
-          <span className="mr-1 text-xs text-muted-foreground">对照基准</span>
+          <span className="mr-1 text-xs text-muted-foreground">{msg('review.benchmark')}</span>
           {!loaded && (
             <ChartChoice type="button" onClick={load}>
-              选择对照基准
+              {msg('review.selectBenchmark')}
             </ChartChoice>
           )}
           {benchmarks.map((item) => {
@@ -62,7 +68,11 @@ export function PerformanceControls({
                 disabled={!item.available}
                 title={
                   item.available
-                    ? `${item.instrument_name} · 截至 ${item.points.at(-1)?.date ?? '未知'} · 版本 ${item.revision}`
+                    ? msg('review.throughVersion', {
+                        v0: item.instrument_name,
+                        v1: item.points.at(-1)?.date ?? msg('review.unknown'),
+                        v2: item.revision,
+                      })
                     : (item.unavailable_reason ?? undefined)
                 }
                 style={selected ? { color: benchmarkColors[item.benchmark_id] ?? '#71717a' } : undefined}
@@ -80,7 +90,7 @@ export function PerformanceControls({
           aria-live="polite"
           className="shrink-0 text-xs text-muted-foreground empty:hidden"
         >
-          {loading ? '读取基准库…' : refreshing ? '更新绩效…' : ''}
+          {loading ? msg('review.loadingBenchmarks') : refreshing ? msg('review.updatingPerformance') : ''}
         </span>
       </div>
     </>

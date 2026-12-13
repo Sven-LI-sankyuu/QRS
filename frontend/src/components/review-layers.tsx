@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 /** 冻结图层只读原记录；参考图层由用户显式添加，按窗口和来源隔离缓存。 */
 import { useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
@@ -13,13 +14,27 @@ import type { MarketReviewSource, CandleBar, IndicatorLine } from '@/lib/market-
 import { quantity, reviewTime } from '@/lib/review-comparison'
 
 const options = {
-  MA: '移动平均',
-  EMA: '指数移动平均',
-  BOLL: '布林带',
-  RSI: '相对强弱指数',
-  MACD: '异同移动平均',
-  VOL: '成交量均线',
-  factor: '已发布因子',
+  get MA() {
+    return msg('review.movingAverage')
+  },
+  get EMA() {
+    return msg('review.exponentialMovingAverage')
+  },
+  get BOLL() {
+    return msg('review.bollingerBands')
+  },
+  get RSI() {
+    return msg('review.relativeStrengthIndex')
+  },
+  get MACD() {
+    return msg('review.movingAverageConvergenceDivergence')
+  },
+  get VOL() {
+    return msg('review.volumeMovingAverage')
+  },
+  get factor() {
+    return msg('review.publishedFactors')
+  },
 }
 const colors = ['#8b5cf6', '#0891b2', '#ec4899', '#64748b', '#c084fc', '#0284c7']
 export type PlotLine = IndicatorLine & { color: string; id: string; group: string }
@@ -80,7 +95,7 @@ export function useReviewLayers(
   const control = (
     <Popover>
       <PopoverTrigger render={<ChartChoice />}>
-        指标 {visible.length || ''}
+        {msg('review.indicator', { v0: visible.length || '' })}
         <ChevronDown className="size-3" />
       </PopoverTrigger>
       <PopoverContent
@@ -88,21 +103,21 @@ export function useReviewLayers(
         className="max-h-[min(26rem,var(--available-height))] w-[min(19rem,90vw)] overflow-y-auto p-3 text-xs"
       >
         <div className="flex items-center justify-between">
-          <PopoverTitle>策略实际使用</PopoverTitle>
+          <PopoverTitle>{msg('review.usedByStrategy')}</PopoverTitle>
           <Label className="gap-1.5 text-xs">
             <Checkbox checked={panes} onCheckedChange={setPanes} />
-            显示附图
+            {msg('review.showSubplot')}
           </Label>
         </div>
         {types.map((t, i) => (
           <div key={t} className="space-y-1.5">
             {i > 0 && (
               <div className="flex items-center justify-between border-t pt-1 font-medium">
-                临时参考 · {t.replace(':', ' ')}
+                {msg('review.temporaryReference', { v0: t.replace(':', ' ') })}
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label={'移除 ' + t}
+                  aria-label={msg('review.remove') + t}
                   className="size-6 p-0"
                   onClick={() => setAdded(added.filter((a) => a !== t))}
                 >
@@ -110,9 +125,11 @@ export function useReviewLayers(
                 </Button>
               </div>
             )}
-            {results[i]?.isFetching && <div role="status">读取中…</div>}
+            {results[i]?.isFetching && <div role="status">{msg('review.loading')}</div>}
             {results[i]?.data?.lines.length === 0 && (
-              <div className="text-muted-foreground">{i ? '该窗口无可用读数' : '该窗口无冻结指标'}</div>
+              <div className="text-muted-foreground">
+                {i ? msg('review.noReadingsForThisWindow') : msg('review.noFrozenIndicatorsInThisWindow')}
+              </div>
             )}
             {results[i]?.error && <div role="status">{results[i].error.message}</div>}
             {lines
@@ -126,7 +143,7 @@ export function useReviewLayers(
               ))}
           </div>
         ))}
-        <div className="border-t pt-2 font-medium">临时参考</div>
+        <div className="border-t pt-2 font-medium">{msg('review.temporaryReference2')}</div>
         <Select
           value={kind}
           onValueChange={(v) => {
@@ -135,7 +152,7 @@ export function useReviewLayers(
             setPeriod(v === 'MACD' ? '9' : v === 'RSI' ? '14' : '20')
           }}
         >
-          <SelectTrigger size="sm" aria-label="参考指标" className="w-full text-xs">
+          <SelectTrigger size="sm" aria-label={msg('review.referenceIndicator')} className="w-full text-xs">
             <SelectValue>{options[kind as keyof typeof options]}</SelectValue>
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
@@ -150,10 +167,10 @@ export function useReviewLayers(
         <div className="flex items-center justify-between gap-2">
           {kind !== 'factor' && (
             <Label className="text-xs">
-              {kind === 'MACD' ? '12 / 26 · 信号周期' : '周期'}
+              {kind === 'MACD' ? msg('review.1226SignalPeriod') : msg('review.period')}
               <Input
                 className="h-7 w-16 px-2"
-                aria-label="指标周期"
+                aria-label={msg('review.indicatorPeriod')}
                 type="number"
                 min={2}
                 max={500}
@@ -170,11 +187,11 @@ export function useReviewLayers(
             onClick={() => setAdded([...added, code])}
           >
             <Plus className="size-3" />
-            {added.includes(code) ? '已添加' : '添加'}
+            {added.includes(code) ? msg('review.added') : msg('review.add')}
           </Button>
         </div>
-        {!valid && <div role="alert">周期须为 2 至 500 的整数</div>}
-        {added.length >= 5 && <div role="status">临时参考已达 5 组上限</div>}
+        {!valid && <div role="alert">{msg('review.useAnIntegerFrom2To500')}</div>}
+        {added.length >= 5 && <div role="status">{msg('review.limitOf5ReferenceSetsReached')}</div>}
       </PopoverContent>
     </Popover>
   )
@@ -190,15 +207,23 @@ export function useReviewLayers(
       )}
       {visible.length > 0 && (
         <details>
-          <summary>指标读数与来源</summary>
+          <summary>{msg('review.indicatorReadingsAndSources')}</summary>
           {visible.map((l) => (
             <div key={l.id}>
               <i className="mr-1 inline-block size-2 rounded-full" style={{ background: l.color }} />
-              {l.group === 'strategy' ? '策略实际使用' : '临时参考'} · {l.name} {l.version}
+              {l.group === 'strategy'
+                ? msg('review.usedByStrategy')
+                : msg('review.temporaryReference2')} · {l.name} {l.version}
               {current(l).map((p, i) => (
                 <div key={i} className="font-mono">
-                  {quantity(p.value)} · 可知 {reviewTime(p.available_at, zone, true)}{' '}
-                  {p.used_at && ' · 使用 ' + reviewTime(p.used_at, zone, true)} {p.decision_id} {p.release_id}
+                  {msg('review.available', {
+                    v0: quantity(p.value),
+                    v1: reviewTime(p.available_at, zone, true),
+                    v2: ' ',
+                    v3: p.used_at && msg('review.used') + reviewTime(p.used_at, zone, true),
+                    v4: p.decision_id,
+                    v5: p.release_id,
+                  })}
                 </div>
               ))}
             </div>

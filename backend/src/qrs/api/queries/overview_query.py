@@ -272,6 +272,8 @@ class OverviewQuery:
                             else "error"
                         ),
                         "scope": issue["code"],
+                        "code": issue["code"],
+                        "pending_count": issue.get("pending_count"),
                         "episode": [issue.get("episode"), issue.get("pending_ids", [])],
                         "priority": 0
                         if issue["source"] in {"account", "risk", "runtime"}
@@ -296,6 +298,7 @@ class OverviewQuery:
                         dict(
                             severity="warning",
                             source="ops:notification_sender",
+                            code="sender_unhealthy",
                             title="通知发送服务",
                             detail="发送器心跳缺失或异常",
                             target_path="/",

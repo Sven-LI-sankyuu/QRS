@@ -1,15 +1,9 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 冻结明细按服务器页读取，显式保留错误、空样本及分页范围。 */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { EmptyState, LoadingState, QueryError } from '@/components/domain'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { formatNumber, formatBeijingTime, humanLabel } from '@/lib/format'
@@ -31,6 +25,7 @@ export function FactorDetailTable({
   options: Options
   columns: Array<[string, string]>
 }) {
+  useLocale()
   const [offset, setOffset] = useState(0)
   const filters = { ...options, offset, limit: 100 }
   const query = useQuery({
@@ -44,7 +39,7 @@ export function FactorDetailTable({
     return (
       <>
         <QueryError error={query.error as Error | null} />
-        {query.isPending && <LoadingState>正在读取明细…</LoadingState>}
+        {query.isPending && <LoadingState>{msg('factor.loadingDetails')}</LoadingState>}
       </>
     )
   const rows = page[view] as Array<Record<string, unknown>>
@@ -54,7 +49,7 @@ export function FactorDetailTable({
         <div
           className="max-h-96 overflow-auto [&>[data-slot=table-container]]:overflow-visible"
           role="region"
-          aria-label={`${humanLabel(view)}明细表`}
+          aria-label={msg('factor.details', { v0: humanLabel(view) })}
           tabIndex={0}
         >
           <Table>
@@ -63,12 +58,10 @@ export function FactorDetailTable({
                 {columns.map(([key, label]) => (
                   <TableHead
                     key={key}
-                    className={
-                      rows.some((row) => typeof row[key] === 'number') ? 'text-right' : undefined
-                    }
+                    className={rows.some((row) => typeof row[key] === 'number') ? 'text-right' : undefined}
                   >
                     {label}
-                    {key.endsWith('_at') || key === 'fit_cutoff' ? '（北京时间）' : ''}
+                    {key.endsWith('_at') || key === 'fit_cutoff' ? msg('factor.beijingTime') : ''}
                   </TableHead>
                 ))}
               </TableRow>
@@ -95,7 +88,7 @@ export function FactorDetailTable({
           </Table>
         </div>
       ) : (
-        <EmptyState>当前切片没有明细。</EmptyState>
+        <EmptyState>{msg('factor.noDetailsForThisSegment')}</EmptyState>
       )}
       <PageControls page={page} onChange={setOffset} />
     </div>
@@ -110,18 +103,13 @@ function display(key: string, value: unknown): string {
   return humanLabel(String(value))
 }
 
-function PageControls({
-  page,
-  onChange,
-}: {
-  page: FactorRunView
-  onChange: (offset: number) => void
-}) {
+function PageControls({ page, onChange }: { page: FactorRunView; onChange: (offset: number) => void }) {
+  useLocale()
   const end = page.offset + page.returned_rows
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
       <span>
-        第 {page.total_rows ? page.offset + 1 : 0}–{end} 行，共 {page.total_rows} 行
+        {msg('factor.rowsOf', { v0: page.total_rows ? page.offset + 1 : 0, v1: end, v2: page.total_rows })}
       </span>
       <div className="flex gap-2">
         <Button
@@ -130,7 +118,7 @@ function PageControls({
           disabled={page.offset === 0}
           onClick={() => onChange(Math.max(0, page.offset - 100))}
         >
-          上一页
+          {msg('common.previousPage')}
         </Button>
         <Button
           size="sm"
@@ -138,7 +126,7 @@ function PageControls({
           disabled={end >= page.total_rows}
           onClick={() => onChange(page.offset + 100)}
         >
-          下一页
+          {msg('common.nextPage')}
         </Button>
         <Button
           size="sm"
@@ -146,7 +134,7 @@ function PageControls({
           disabled={end >= page.total_rows}
           onClick={() => onChange(Math.floor((page.total_rows - 1) / 100) * 100)}
         >
-          末页
+          {msg('factor.lastPage')}
         </Button>
       </div>
     </div>

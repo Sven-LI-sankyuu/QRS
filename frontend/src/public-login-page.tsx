@@ -1,3 +1,5 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { LanguageSelect } from '@/components/language-select'
 /** 公网交易页的共享账号登录表单，认证结果由本机页面入口判定。 */
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
@@ -8,14 +10,25 @@ import { publicReturnPath } from '@/lib/public-return'
 
 /** 用现有组件库展示登录，页面不保存或校验密码。 */
 export function PublicLoginPage() {
+  useLocale()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [status, setStatus] = useState<number | null>(null)
+  const error =
+    status == null
+      ? ''
+      : status === 401
+        ? msg('common.incorrectUsernameOrPassword')
+        : status === 429
+          ? msg('common.tooManyAttemptsTryAgainLater')
+          : status === 0
+            ? msg('common.connectionFailedTryAgainLater')
+            : msg('common.signInServiceUnavailableTryAgainLater', { v0: status })
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError('')
+    setStatus(null)
     setLoading(true)
     try {
       const response = await fetch('/api/auth/login', {
@@ -29,15 +42,9 @@ export function PublicLoginPage() {
         )
         return
       }
-      setError(
-        response.status === 401
-          ? '账号或密码错误。'
-          : response.status === 429
-            ? '尝试次数过多，请稍后再试。'
-            : `登录服务暂时不可用（${response.status}），请稍后再试。`,
-      )
+      setStatus(response.status)
     } catch {
-      setError('连接失败，请稍后再试。')
+      setStatus(0)
     } finally {
       setLoading(false)
       setPassword('')
@@ -48,13 +55,16 @@ export function PublicLoginPage() {
     <main className="flex min-h-svh items-center justify-center bg-background px-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>QRS</CardTitle>
-          <CardDescription>输入共享账号以访问只读观察工作区</CardDescription>
+          <div className="flex items-center justify-between">
+            <CardTitle>QRS</CardTitle>
+            <LanguageSelect compact />
+          </div>
+          <CardDescription>{msg('common.signInWithTheSharedAccountTo')}</CardDescription>
         </CardHeader>
         <CardContent>
           <form className="space-y-4" onSubmit={submit}>
             <div className="space-y-2">
-              <Label htmlFor="public-username">账号</Label>
+              <Label htmlFor="public-username">{msg('common.username')}</Label>
               <Input
                 id="public-username"
                 name="username"
@@ -67,7 +77,7 @@ export function PublicLoginPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="public-password">密码</Label>
+              <Label htmlFor="public-password">{msg('common.password')}</Label>
               <Input
                 id="public-password"
                 name="password"
@@ -86,7 +96,7 @@ export function PublicLoginPage() {
               </p>
             )}
             <Button className="w-full" type="submit" disabled={loading}>
-              {loading ? '正在登录…' : '登录'}
+              {loading ? msg('common.signingIn') : msg('common.signIn')}
             </Button>
           </form>
         </CardContent>

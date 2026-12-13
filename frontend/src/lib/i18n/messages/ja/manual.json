@@ -1,0 +1,20 @@
+{
+  "manual.manualIndex": "総目次",
+  "manual.searchManual": "全文検索",
+  "manual.searching": "検索中…",
+  "manual.searchFailed": "検索に失敗しました：{{v0}}",
+  "manual.noResults": "該当なし",
+  "manual.introduction": "序章",
+  "manual.copyCode": "コードをコピー",
+  "manual.onThisPage": "このページの目次",
+  "manual.previousChapter": "前の章",
+  "manual.nextChapter": "次の章",
+  "manual.chapterNotFound": "章が見つかりません",
+  "manual.qrsDocumentation": "{{v0}} · QRS ドキュメント",
+  "manual.contents": "目次",
+  "manual.manualContents": "ドキュメント目次",
+  "manual.manualFailedToLoad": "マニュアルを読み込めません：{{v0}}",
+  "manual.loadingChapter": "章を読み込み中…",
+  "manual.continueReading": "続けて読む",
+  "manual.backToTop": "先頭へ"
+}

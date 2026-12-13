@@ -53,6 +53,8 @@ class OverviewAlert(QueryModel):
     title: str
     detail: str
     target_path: str
+    code: str | None = None
+    pending_count: int | None = None
     issue_id: str
     occurrence: str
     related_path: str | None = None

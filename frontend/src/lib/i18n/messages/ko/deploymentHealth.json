@@ -1,0 +1,6 @@
+{
+  "deploymentHealth.monitoringHealthy": "모니터링 정상",
+  "deploymentHealth.degraded": "장애 발생",
+  "deploymentHealth.monitoringDataStale": "모니터링 데이터 만료",
+  "deploymentHealth.monitoringOffline": "모니터링 오프라인"
+}

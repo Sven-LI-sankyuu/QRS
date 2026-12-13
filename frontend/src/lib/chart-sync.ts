@@ -1,3 +1,4 @@
+import { zonedTime } from '@/lib/format'
 /** 共用图表联动：同步真实时间区间与十字线，重建图表时保留当前视口。 */
 import { useCallback, useEffect, useRef } from 'react'
 import type {
@@ -97,33 +98,16 @@ export function formatChartTime(time: Time | undefined): string | null {
 }
 
 /** 联动图共用同一交易时区。每次切换时区或周期时创建格式器，避免逐个刻度重复初始化。 */
-export function intradayTicks(timeZone?: string) {
-  if (!timeZone) return undefined
-  const day = new Intl.DateTimeFormat('zh-CN', { timeZone, month: '2-digit', day: '2-digit' })
-  const clock = new Intl.DateTimeFormat('zh-CN', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-  return (value: Time, type: number) =>
-    typeof value === 'number'
-      ? (type >= 3 ? clock : day).format(value * 1000)
-      : (formatChartTime(value) ?? '')
+export function intradayTicks(timeZone = 'UTC') {
+  return (value: Time, type: number) => {
+    if (typeof value !== 'number') return formatChartTime(value) ?? ''
+    const stamp = zonedTime(value * 1000, timeZone)
+    return type >= 3 ? stamp.slice(11, type === 4 ? 19 : 16) : stamp.slice(0, 10)
+  }
 }
 
-/** 所有金融图表共用十字线日期格式；日内时刻使用已声明时区，未声明时按 UTC。 */
 export function formatChartAxisTime(time: Time, timezone = 'UTC'): string {
-  if (typeof time !== 'number') return formatChartTime(time) ?? ''
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(time * 1000))
+  return typeof time === 'number' ? zonedTime(time * 1000, timezone) : (formatChartTime(time) ?? '')
 }
 
 /** 按时间边界比较区间，阻止各图之间的重复回传。 */

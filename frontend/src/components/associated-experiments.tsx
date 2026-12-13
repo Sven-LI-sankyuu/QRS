@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 策略和因子共用关联实验目录与原地对比。 */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -18,8 +19,20 @@ import { formatDate, humanLabel } from '@/lib/format'
 import type { ExperimentSummary } from '@/lib/schemas'
 
 const periodDateFields = [
-  { id: 'backtest_start', key: 'start', title: '回测区间开始时间' },
-  { id: 'backtest_end', key: 'end_exclusive', title: '回测区间结束时间' },
+  {
+    id: 'backtest_start',
+    key: 'start',
+    get title() {
+      return msg('common.backtestStart')
+    },
+  },
+  {
+    id: 'backtest_end',
+    key: 'end_exclusive',
+    get title() {
+      return msg('common.backtestEnd')
+    },
+  },
 ] as const
 
 /** 按实验模式组合关联表，保持身份、状态、表现与参数的阅读顺序。 */
@@ -30,7 +43,7 @@ function experimentColumns(
   return [
     {
       accessorKey: 'name',
-      header: ({ column }) => <DataTableColumnHeader column={column} title="实验" />,
+      header: ({ column }) => <DataTableColumnHeader column={column} title={msg('terms.experiment')} />,
       cell: ({ row }) => (
         <div className="min-w-56 max-w-xl whitespace-normal">
           <Link
@@ -40,33 +53,32 @@ function experimentColumns(
           >
             {row.original.name}
           </Link>
-          <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-            {row.original.hypothesis}
-          </div>
+          <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">{row.original.hypothesis}</div>
         </div>
       ),
     },
     {
       accessorKey: 'status',
-      header: '状态',
+      header: msg('common.status'),
       cell: ({ row }) => <StatusBadge status={row.original.status} />,
       filterFn: (row, id, values: string[]) => values.includes(row.getValue<string>(id)),
     },
     ...(mode === 'backtest' ? backtestMetricColumns : researchMetricColumns),
     ...experimentContextColumns(true),
-    ...periodDateFields.map(({ id, key, title }): ColumnDef<ExperimentSummary> => ({
-      id,
-      accessorFn: (row) => row[key],
-      header: ({ column }) => <DataTableColumnHeader column={column} title={title} />,
-      cell: ({ row }) => <span className="font-mono tabular-nums">{row.original[key]}</span>,
-      filterFn: (row, columnId, values: string[]) =>
-        values.includes(row.getValue<string>(columnId)),
-    })),
+    ...periodDateFields.map(
+      ({ id, key, title }): ColumnDef<ExperimentSummary> => ({
+        id,
+        accessorFn: (row) => row[key],
+        header: ({ column }) => <DataTableColumnHeader column={column} title={title} />,
+        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original[key]}</span>,
+        filterFn: (row, columnId, values: string[]) => values.includes(row.getValue<string>(columnId)),
+      }),
+    ),
     ...(historical
       ? [
           {
             id: 'selection',
-            header: '选择状态',
+            header: msg('experiment.selectStatus'),
             cell: ({ row }: { row: { original: ExperimentSummary } }) => (
               <ExperimentSelection experiment={row.original} />
             ),
@@ -75,12 +87,12 @@ function experimentColumns(
       : []),
     {
       accessorKey: 'variant_count',
-      header: '参数方案',
+      header: msg('experiment.parameterSet'),
       cell: ({ row }) => `${row.original.completed_variant_count}/${row.original.variant_count}`,
     },
     {
       accessorKey: 'created_at',
-      header: ({ column }) => <DataTableColumnHeader column={column} title="创建日期" />,
+      header: ({ column }) => <DataTableColumnHeader column={column} title={msg('experiment.created')} />,
       cell: ({ row }) => formatDate(row.original.created_at),
     },
   ]
@@ -94,6 +106,7 @@ export function AssociatedExperiments({
   mode: 'backtest' | 'research'
   experiments: ExperimentSummary[]
 }) {
+  useLocale()
   const [selection, setSelection] = useState<RowSelectionState>({})
   const selected = Object.keys(selection).filter((id) => selection[id])
   const comparison = useQuery({
@@ -116,7 +129,7 @@ export function AssociatedExperiments({
         filters={[
           {
             columnId: 'status',
-            title: '状态',
+            title: msg('common.status'),
             options: [...new Set(experiments.map((row) => row.status))]
               .sort()
               .map((value) => ({ value, label: humanLabel(value) })),
@@ -130,25 +143,24 @@ export function AssociatedExperiments({
           })),
         ]}
         initialColumnVisibility={{ backtest_start: false, backtest_end: false }}
-        searchPlaceholder="搜索关联实验…"
+        searchPlaceholder={msg('experiment.searchRelatedExperiments')}
         getRowId={(row) => row.experiment_id}
         rowSelection={selection}
-        onRowSelectionChange={(next) =>
-          setSelection(Object.fromEntries(Object.entries(next).slice(-8)))
-        }
+        onRowSelectionChange={(next) => setSelection(Object.fromEntries(Object.entries(next).slice(-8)))}
         canSelectRow={(row) =>
-          row.integrity_status === 'ok' &&
-          Boolean(row.representative_variant ?? row.browser_variant)
+          row.integrity_status === 'ok' && Boolean(row.representative_variant ?? row.browser_variant)
         }
         initialSorting={[{ id: 'created_at', desc: true }]}
       />
       {selected.length > 0 && (
         <div className="space-y-4">
-          <h3 className="text-sm font-medium">结果比较 · {selected.length}/8</h3>
+          <h3 className="text-sm font-medium">
+            {msg('experiment.compareResults8', { v0: selected.length })}
+          </h3>
           {comparison.data ? (
             <ComparisonView comparison={comparison.data} />
           ) : (
-            <LoadingState>正在读取比较结果…</LoadingState>
+            <LoadingState>{msg('experiment.loadingComparison')}</LoadingState>
           )}
           <QueryError error={comparison.error as Error | null} />
         </div>

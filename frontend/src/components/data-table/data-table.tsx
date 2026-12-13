@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 import { useState, type ReactNode } from 'react'
 import {
   type ColumnDef,
@@ -69,11 +70,11 @@ export function DataTable<TData>({
   filters = [],
   toolbarFilters,
   onResetToolbarFilters,
-  searchPlaceholder = '搜索…',
+  searchPlaceholder = msg('data.search'),
   showPagination = true,
   showSearch = true,
   showViewOptions = true,
-  emptyText = '没有符合条件的数据。',
+  emptyText = msg('data.noMatchingData'),
   getRowId,
   rowSelection,
   onRowSelectionChange,
@@ -85,6 +86,7 @@ export function DataTable<TData>({
   server,
   focusedRowId,
 }: DataTableProps<TData>) {
+  useLocale()
   const [sorting, setSorting] = useState<SortingState>(initialSorting)
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(initialColumnVisibility)
   const [globalFilter, setGlobalFilter] = useState('')
@@ -154,13 +156,22 @@ export function DataTable<TData>({
           onResetExtraFilters={onResetToolbarFilters}
         />
       )}
-      {focusedRowId && !table.getFilteredRowModel().rows.some((row) => row.id === focusedRowId) && <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
-        当前项已不在筛选结果中
-        <Button variant="outline" size="sm" disabled={!table.getSortedRowModel().rows.length} onClick={() => {
-          const first = table.getSortedRowModel().rows[0]
-          if (first) onRowClick?.(first.original)
-        }}>切至首行</Button>
-      </div>}
+      {focusedRowId && !table.getFilteredRowModel().rows.some((row) => row.id === focusedRowId) && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
+          {msg('data.currentItemIsOutsideTheFilter')}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!table.getSortedRowModel().rows.length}
+            onClick={() => {
+              const first = table.getSortedRowModel().rows[0]
+              if (first) onRowClick?.(first.original)
+            }}
+          >
+            {msg('data.goToFirstRow')}
+          </Button>
+        </div>
+      )}
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader>

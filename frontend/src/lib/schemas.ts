@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 import type { components } from '@/lib/api-types.generated'
 import { deploymentSummarySchema } from '@/lib/deployment-schemas'
 import { z } from 'zod'
@@ -24,7 +25,7 @@ export const researchMetricSchema = z.object({
 
 export const metricSummarySchema = z.custom<components['schemas']['MetricSummary']>(
   (value) => !!value && typeof value === 'object' && !Array.isArray(value),
-  '绩效指标必须为对象',
+  msg('common.expectedPerformanceMetricsObject'),
 )
 
 export const executionSummarySchema = z.object({
@@ -226,6 +227,8 @@ export const overviewSchema = z.object({
       title: z.string(),
       detail: z.string(),
       target_path: z.string(),
+      code: z.string().nullish(),
+      pending_count: z.number().int().nonnegative().nullish(),
       issue_id: z.string(),
       occurrence: z.string(),
       related_path: z.string().nullable(),
@@ -718,198 +721,220 @@ const factorEventSummarySchema = z.object({
     }),
   ),
 })
-export const factorRunViewSchema = z.object({
-  schema_version: z.enum(['2.0', '3.0']),
-  run_id: z.string(),
-  view: z.enum(['summary', 'values', 'periods', 'quantiles', 'relations', 'combination', 'events', 'plots']),
-  total_rows: z.number(),
-  returned_rows: z.number(),
-  offset: z.number(),
-  limit: z.number(),
-  statistics_scope: z.string(),
-  sampling_rule: z.string(),
-  summary: z.record(z.string(), z.unknown()).nullable().optional(),
-  default_selection: z
-    .object({
-      output_key: z.string(),
-      stage: z.string(),
-      label_key: z.string().nullable(),
-      segment: z.string(),
-      method: z.string(),
-    })
-    .nullable()
-    .optional(),
-  scoreboard: z
-    .array(
-      z.object({
+export const factorRunViewSchema = z
+  .object({
+    schema_version: z.enum(['2.0', '3.0']),
+    run_id: z.string(),
+    view: z.enum([
+      'summary',
+      'values',
+      'periods',
+      'quantiles',
+      'relations',
+      'combination',
+      'events',
+      'plots',
+    ]),
+    total_rows: z.number(),
+    returned_rows: z.number(),
+    offset: z.number(),
+    limit: z.number(),
+    statistics_scope: z.string(),
+    sampling_rule: z.string(),
+    summary: z.record(z.string(), z.unknown()).nullable().optional(),
+    default_selection: z
+      .object({
         output_key: z.string(),
         stage: z.string(),
         label_key: z.string().nullable(),
         segment: z.string(),
         method: z.string(),
-        mean_rank_ic: z.number().nullable(),
-        rank_icir: z.number().nullable(),
-        mean_ic: z.number().nullable(),
-        icir: z.number().nullable(),
-        rank_ic_win_rate: z.number().nullable(),
-        ic_win_rate: z.number().nullable(),
-        top_minus_bottom_return: z.number().nullable(),
-        value_coverage: z.number().nullable(),
-        period_count: z.number().nullable(),
-        period_total: z.number().nullable(),
-        event_count: z.number().nullable().optional(),
-        trigger_count: z.number().nullable().optional(),
-        mean_forward_return: z.number().nullable().optional(),
-        median_forward_return: z.number().nullable().optional(),
-        mean_excess_return: z.number().nullable().optional(),
-        positive_return_fraction: z.number().nullable().optional(),
-        baseline_mean_return: z.number().nullable().optional(),
-        reasons: z.record(z.string(), z.string()),
-      }),
-    )
-    .default([]),
-  plots: z
-    .object({
-      kind: z.string(),
-      context: z.record(z.string(), z.unknown()),
-      dates: z.array(z.string()),
-      assets: z.array(z.string()),
-      series: z.array(
-        z
-          .object({
-            date: z.string(),
-            value: z.number().nullable().optional(),
-            value_coverage: z.number().optional(),
-            valid_count: z.number().optional(),
-            sample_total: z.number().optional(),
-            ic: z.number().nullable().optional(),
-            rank_ic: z.number().nullable().optional(),
-            cumulative_rank_ic: z.number().nullable().optional(),
-            cumulative_ic: z.number().nullable().optional(),
-            rolling_20_rank_ic: z.number().nullable().optional(),
-            evaluable_count: z.number().optional(),
-          })
-          .passthrough(),
-      ),
-      groups: z.array(
+      })
+      .nullable()
+      .optional(),
+    scoreboard: z
+      .array(
         z.object({
-          quantile: z.number(),
-          mean_return: z.number(),
-          sample_count: z.number(),
-          period_count: z.number(),
+          output_key: z.string(),
+          stage: z.string(),
+          label_key: z.string().nullable(),
+          segment: z.string(),
+          method: z.string(),
+          mean_rank_ic: z.number().nullable(),
+          rank_icir: z.number().nullable(),
+          mean_ic: z.number().nullable(),
+          icir: z.number().nullable(),
+          rank_ic_win_rate: z.number().nullable(),
+          ic_win_rate: z.number().nullable(),
+          top_minus_bottom_return: z.number().nullable(),
+          value_coverage: z.number().nullable(),
+          period_count: z.number().nullable(),
+          period_total: z.number().nullable(),
+          event_count: z.number().nullable().optional(),
+          trigger_count: z.number().nullable().optional(),
+          mean_forward_return: z.number().nullable().optional(),
+          median_forward_return: z.number().nullable().optional(),
+          mean_excess_return: z.number().nullable().optional(),
+          positive_return_fraction: z.number().nullable().optional(),
+          baseline_mean_return: z.number().nullable().optional(),
+          reasons: z.record(z.string(), z.string()),
         }),
-      ),
-      matrix: z.array(
-        z.object({
-          left: z.string(),
-          right: z.string(),
-          pearson: z.number().nullable(),
-          spearman: z.number().nullable(),
-          period_count: z.number(),
-          period_total: z.number(),
-          overlap_count: z.number(),
-        }),
-      ),
-      histogram: z.array(z.object({ lower: z.number(), upper: z.number(), count: z.number() })),
-      quality: z.array(z.record(z.string(), z.unknown())).optional(),
-      distribution_count: z.number().optional(),
-      distribution_total: z.number().optional(),
-      persistence: z
-        .array(
-          z.object({
-            lag: z.number(),
-            mean: z.number().nullable(),
-            overlap_count: z.number(),
-            valid_periods: z.number(),
-            period_total: z.number(),
-          }),
-        )
-        .optional(),
-      screening: z
-        .object({
-          tests: z.number(),
-          candidates: z.number(),
-          qvalue: z.number().nullable(),
-          pvalue: z.number().nullable(),
-          decay: z.array(
-            z.object({
-              horizon: z.number(),
-              mean_ic: z.number().nullable(),
-              mean_rank_ic: z.number().nullable(),
-              ic_half_life_days: z.number().nullable(),
-              ic_half_life_bars: z.number().nullable(),
-            }),
-          ),
-          ablation: z.array(
-            z.object({
-              name: z.string(),
-              common_period_count: z.number(),
-              orthogonal_mean_ic: z.number().nullable(),
-              exclusions: z.record(z.string(), z.number()).optional(),
-              baseline_mean_ic: z.number().nullable(),
-              augmented_mean_ic: z.number().nullable(),
-              mean_ic_delta: z.number().nullable(),
-              net_sharpe_delta: z.number().nullable(),
-            }),
-          ),
-        })
-        .optional(),
-      direction: z.string().optional(),
-      portfolio: z
-        .object({
-          stride: z.number(),
-          mean_turnover: z.number().nullable(),
-          commission_bps: z.number().nullable(),
-          slippage_bps: z.number().nullable(),
-          missing_dates: z.array(z.string()),
-          paths: z.array(
-            z.object({
+      )
+      .default([]),
+    plots: z
+      .object({
+        kind: z.string(),
+        context: z.record(z.string(), z.unknown()),
+        dates: z.array(z.string()),
+        assets: z.array(z.string()),
+        series: z.array(
+          z
+            .object({
               date: z.string(),
-              group: z.string(),
-              gross: z.number().nullable(),
-              net: z.number().nullable(),
-              turnover: z.number().nullable(),
-              commission: z.number().nullable(),
-              slippage: z.number().nullable(),
-            }),
-          ),
-        })
-        .optional(),
-      calendar: z
-        .array(
+              value: z.number().nullable().optional(),
+              value_coverage: z.number().optional(),
+              valid_count: z.number().optional(),
+              sample_total: z.number().optional(),
+              ic: z.number().nullable().optional(),
+              rank_ic: z.number().nullable().optional(),
+              cumulative_rank_ic: z.number().nullable().optional(),
+              cumulative_ic: z.number().nullable().optional(),
+              rolling_20_rank_ic: z.number().nullable().optional(),
+              evaluable_count: z.number().optional(),
+            })
+            .passthrough(),
+        ),
+        groups: z.array(
           z.object({
-            period: z.string(),
-            count: z.number(),
-            total: z.number(),
-            rank_ic: z.number().nullable(),
-            ic: z.number().nullable(),
-            win_rate: z.number().nullable(),
-            spread: z.number().nullable(),
-            partial: z.boolean(),
+            quantile: z.number(),
+            mean_return: z.number(),
+            sample_count: z.number(),
+            period_count: z.number(),
           }),
-        )
-        .optional(),
-      monotonicity: z.number().nullable().optional(),
-      long_group_mean: z.number().nullable().optional(),
-      short_group_mean: z.number().nullable().optional(),
-      reasons: z.record(z.string(), z.string()).optional(),
-    })
-    .nullable()
-    .optional(),
-  event_summary: factorEventSummarySchema.nullable().optional(),
-  values: z.array(factorValueRowSchema).default([]),
-  periods: z.array(factorPeriodRowSchema).default([]),
-  quantiles: z.array(factorQuantileRowSchema).default([]),
-  relations: z.array(factorRelationRowSchema).default([]),
-  combination: z.array(factorCombinationRowSchema).default([]),
-  events: z.array(factorEventRowSchema).default([]),
-}).refine((view) => {
-  if (view.view !== 'events' || view.schema_version !== '3.0') return true
-  const summary = view.event_summary
-  if (!summary) return false
-  if (summary.event_count === 0) return view.total_rows === 0 && !summary.timeline.length && !summary.path.length
-  return summary.path.length > 0 && summary.timeline.at(-1)?.cumulative_event_count === summary.event_count
-}, { message: '事件路径、触发日期或样本数不完整', path: ['event_summary'] })
+        ),
+        matrix: z.array(
+          z.object({
+            left: z.string(),
+            right: z.string(),
+            pearson: z.number().nullable(),
+            spearman: z.number().nullable(),
+            period_count: z.number(),
+            period_total: z.number(),
+            overlap_count: z.number(),
+          }),
+        ),
+        histogram: z.array(z.object({ lower: z.number(), upper: z.number(), count: z.number() })),
+        quality: z.array(z.record(z.string(), z.unknown())).optional(),
+        distribution_count: z.number().optional(),
+        distribution_total: z.number().optional(),
+        persistence: z
+          .array(
+            z.object({
+              lag: z.number(),
+              mean: z.number().nullable(),
+              overlap_count: z.number(),
+              valid_periods: z.number(),
+              period_total: z.number(),
+            }),
+          )
+          .optional(),
+        screening: z
+          .object({
+            tests: z.number(),
+            candidates: z.number(),
+            qvalue: z.number().nullable(),
+            pvalue: z.number().nullable(),
+            decay: z.array(
+              z.object({
+                horizon: z.number(),
+                mean_ic: z.number().nullable(),
+                mean_rank_ic: z.number().nullable(),
+                ic_half_life_days: z.number().nullable(),
+                ic_half_life_bars: z.number().nullable(),
+              }),
+            ),
+            ablation: z.array(
+              z.object({
+                name: z.string(),
+                common_period_count: z.number(),
+                orthogonal_mean_ic: z.number().nullable(),
+                exclusions: z.record(z.string(), z.number()).optional(),
+                baseline_mean_ic: z.number().nullable(),
+                augmented_mean_ic: z.number().nullable(),
+                mean_ic_delta: z.number().nullable(),
+                net_sharpe_delta: z.number().nullable(),
+              }),
+            ),
+          })
+          .optional(),
+        direction: z.string().optional(),
+        portfolio: z
+          .object({
+            stride: z.number(),
+            mean_turnover: z.number().nullable(),
+            commission_bps: z.number().nullable(),
+            slippage_bps: z.number().nullable(),
+            missing_dates: z.array(z.string()),
+            paths: z.array(
+              z.object({
+                date: z.string(),
+                group: z.string(),
+                gross: z.number().nullable(),
+                net: z.number().nullable(),
+                turnover: z.number().nullable(),
+                commission: z.number().nullable(),
+                slippage: z.number().nullable(),
+              }),
+            ),
+          })
+          .optional(),
+        calendar: z
+          .array(
+            z.object({
+              period: z.string(),
+              count: z.number(),
+              total: z.number(),
+              rank_ic: z.number().nullable(),
+              ic: z.number().nullable(),
+              win_rate: z.number().nullable(),
+              spread: z.number().nullable(),
+              partial: z.boolean(),
+            }),
+          )
+          .optional(),
+        monotonicity: z.number().nullable().optional(),
+        long_group_mean: z.number().nullable().optional(),
+        short_group_mean: z.number().nullable().optional(),
+        reasons: z.record(z.string(), z.string()).optional(),
+      })
+      .nullable()
+      .optional(),
+    event_summary: factorEventSummarySchema.nullable().optional(),
+    values: z.array(factorValueRowSchema).default([]),
+    periods: z.array(factorPeriodRowSchema).default([]),
+    quantiles: z.array(factorQuantileRowSchema).default([]),
+    relations: z.array(factorRelationRowSchema).default([]),
+    combination: z.array(factorCombinationRowSchema).default([]),
+    events: z.array(factorEventRowSchema).default([]),
+  })
+  .refine(
+    (view) => {
+      if (view.view !== 'events' || view.schema_version !== '3.0') return true
+      const summary = view.event_summary
+      if (!summary) return false
+      if (summary.event_count === 0)
+        return view.total_rows === 0 && !summary.timeline.length && !summary.path.length
+      return (
+        summary.path.length > 0 && summary.timeline.at(-1)?.cumulative_event_count === summary.event_count
+      )
+    },
+    {
+      get message() {
+        return msg('common.incompleteEventPathsDatesOrSamples')
+      },
+      path: ['event_summary'],
+    },
+  )
 export const diagnosticsSchema = z.array(z.record(z.string(), z.unknown()))
 
 const diagnosticCapabilitySchema = z.object({

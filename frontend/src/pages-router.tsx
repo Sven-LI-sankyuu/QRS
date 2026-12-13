@@ -1,13 +1,22 @@
+import { msg } from '@/lib/i18n'
 /** 静态站只注册官网和手册，不读取主应用的运行时权限配置。 */
-import { Link, Outlet, createRootRoute, createRoute, createRouter, lazyRouteComponent, redirect } from '@tanstack/react-router'
+import {
+  Link,
+  Outlet,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  redirect,
+} from '@tanstack/react-router'
 import { RouteError, RoutePending } from '@/components/route-feedback'
 
 const rootRoute = createRootRoute({
   component: Outlet,
   notFoundComponent: () => (
     <main className="mx-auto max-w-3xl space-y-6 p-8">
-      <h1 className="text-2xl font-semibold">页面不存在</h1>
-      <Link to="/">返回官网首页</Link>
+      <h1 className="text-2xl font-semibold">{msg('common.pageNotFound')}</h1>
+      <Link to="/">{msg('common.backToHome')}</Link>
     </main>
   ),
 })

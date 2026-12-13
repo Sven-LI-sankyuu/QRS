@@ -1,9 +1,11 @@
+import { checkMessages } from '../scripts/check-messages.mjs'
 /** 核对网页打包实际读取的源码、静态资源、手册与许可目录。 */
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export function checkBuildInputs() {
+  checkMessages()
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const configured = process.env.QRS_WORKSPACE && resolve(process.env.QRS_WORKSPACE)
   const inspected = new Set()

@@ -1569,11 +1569,17 @@ export interface components {
             chart?: {
                 [key: string]: unknown;
             }[];
+            /** Chart Measure */
+            chart_measure?: ("equity_percent" | "market_value") | null;
+            /** Chart Missing Reason */
+            chart_missing_reason?: string | null;
             /**
              * Chart Title
              * @default 同币种证券市值构成
              */
             chart_title: string;
+            /** Chart Unit */
+            chart_unit?: string | null;
             /**
              * Completeness
              * @enum {string}
@@ -2077,10 +2083,27 @@ export interface components {
             trigger_timing?: ("bar_open" | "intrabar" | "bar_close" | "scheduled") | null;
         };
         /**
+         * DecisionScoreColumn
+         * @description 打分列以类型和原始因子名区分同名字段。
+         */
+        DecisionScoreColumn: {
+            /** Factor */
+            factor: string | null;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "score" | "raw" | "rank" | "contribution" | "weight" | "target" | "gross_target";
+        };
+        /**
          * DecisionScores
          * @description 同一决策的完整候选及关联成交，成交可以发生在之后的交易日。
          */
         DecisionScores: {
+            /** Columns */
+            columns: components["schemas"]["DecisionScoreColumn"][];
             /** Decision At */
             decision_at: string;
             /** Decision Id */
@@ -2222,6 +2245,8 @@ export interface components {
             message: string;
             /** Observed At */
             observed_at?: string | null;
+            /** Pending Count */
+            pending_count?: number | null;
             /** Recovery Phase */
             recovery_phase?: string | null;
             /** Source */
@@ -2693,8 +2718,12 @@ export interface components {
          * @description 以名称和值表达部署适配器提供的事实。
          */
         ExtensionField: {
+            /** Key */
+            key?: string | null;
             /** Label */
             label: string;
+            /** Status */
+            status?: string | null;
             /** Value */
             value: unknown;
         };
@@ -3101,12 +3130,16 @@ export interface components {
          * @description 统一首页提醒与跳转目标，来源保留真实故障身份。
          */
         OverviewAlert: {
+            /** Code */
+            code?: string | null;
             /** Detail */
             detail: string;
             /** Issue Id */
             issue_id: string;
             /** Occurrence */
             occurrence: string;
+            /** Pending Count */
+            pending_count?: number | null;
             /** Related Path */
             related_path?: string | null;
             /**
@@ -3426,11 +3459,17 @@ export interface components {
             chart?: {
                 [key: string]: unknown;
             }[];
+            /** Chart Measure */
+            chart_measure?: ("equity_percent" | "market_value") | null;
+            /** Chart Missing Reason */
+            chart_missing_reason?: string | null;
             /**
              * Chart Title
              * @default 同币种证券市值构成
              */
             chart_title: string;
+            /** Chart Unit */
+            chart_unit?: string | null;
             /**
              * Completeness
              * @enum {string}

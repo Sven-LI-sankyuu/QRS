@@ -1,3 +1,5 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { LanguageSelect } from '@/components/language-select'
 /** QRS 全屏品牌官网：无侧边栏沉浸式版式、滚动渐显叙事、Coding Agent TUI 流式动画与实时回测推演。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useRouter } from '@tanstack/react-router'
@@ -11,14 +13,7 @@ import {
   type ISeriesApi,
   type Time,
 } from 'lightweight-charts'
-import {
-  ArrowRight,
-  BookOpen,
-  Check,
-  Copy,
-  ExternalLink,
-  RotateCcw,
-} from 'lucide-react'
+import { ArrowRight, BookOpen, Check, Copy, ExternalLink, RotateCcw } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
 import { useTheme } from '@/components/themes/appearance'
 import { SiteFooter, StaticSiteHeader } from '@/components/site-chrome'
@@ -29,13 +24,14 @@ const ASCII_COLS = 92
 const ASCII_ROWS = 13
 const ASCII_RAMP = '  .:-=+/\\#'
 
-const TUI_PROMPT =
-  '帮我测一下 SPY、TLT、GLD、DBC 的趋势轮动，强的多配、弱的转现金，看看三年表现和主要回撤。'
+const TUI_PROMPT = () => msg('brand.backtestTrendRotationAcrossSpyTltGld')
 
 const TUI_STEPS = [
   {
     tag: 'skill',
-    text: 'loaded qrs-workflow · 策略与冻结合同约束已生效',
+    get text() {
+      return msg('brand.loadedQrsWorkflowStrategyAndExperimentConstraints')
+    },
     elapsed: '0.2s',
   },
   {
@@ -45,82 +41,142 @@ const TUI_STEPS = [
   },
   {
     tag: 'code',
-    text: 'registered strategy multi_asset_trend_vol · 参数模型校验通过',
+    get text() {
+      return msg('brand.registeredStrategyMultiAssetTrendVolParameters')
+    },
     elapsed: '1.5s',
   },
   {
     tag: 'run',
-    text: 'executed exp_20261205_matv · VN.py 3Y 组合回放 (10bps 成本)',
+    get text() {
+      return msg('brand.executedExp20261205MatvVnPy3Y')
+    },
     elapsed: '3.6s',
   },
   {
     tag: 'audit',
-    text: '4-layer ledger reconciled · weights + equity + trades 对平',
+    get text() {
+      return msg('brand.4LayerLedgerReconciledWeightsEquityAnd')
+    },
     elapsed: '3.9s',
   },
 ]
 
-const TUI_REPLY =
-  '回测已入库。三年年化 +10.7%，夏普 0.99，最大回撤 -7.2%（60/40 基准最大回撤 -12.9%）。弱势期转入现金和黄金有效压低了回撤，但在 2024 末权益单边拉升段略微落后基准；下一轮可测试缩短动量回看周期做对照。'
+const TUI_REPLY = () => msg('brand.backtestSavedThreeYearAnnualizedReturn10')
 
-const DEPLOY_PROMPT =
-  '帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地，跑通自带的案例并启动网页，确认我能打开页面查看实验结果。'
+const DEPLOY_PROMPT = () => msg('brand.installHttpsGithubComSvenLiSankyuu')
 
 const SYSTEM_OBJECTS = [
   {
     index: '01',
     name: 'Strategy',
-    label: '策略',
-    summary: '完整的交易规则、仓位管理与多因子组合逻辑，处于整个研究和运行链条的中心。',
+    get label() {
+      return msg('terms.strategy')
+    },
+    get summary() {
+      return msg('brand.tradingRulesPositionManagementAndFactorCombinations')
+    },
   },
   {
     index: '02',
     name: 'Factor',
-    label: '因子',
-    summary: '可重复使用的市场特征，记录最早可用时间，检验预测能力并防止研究用到未来数据。',
+    get label() {
+      return msg('terms.factor')
+    },
+    get summary() {
+      return msg('brand.reusableMarketFeaturesRecordWhenEachValue')
+    },
   },
   {
     index: '03',
     name: 'Experiment',
-    label: '实验',
-    summary: '封存当时的代码、数据、区间、参数与成本，让每条曲线都能追溯和重现。',
+    get label() {
+      return msg('terms.experiment')
+    },
+    get summary() {
+      return msg('brand.freezeCodeDataDatesParametersAndCosts')
+    },
   },
   {
     index: '04',
     name: 'Deployment',
-    label: '部署',
-    summary: '在具体模拟或实盘账户上持续运行，按账户独立管理参数、风控和下单权限。',
+    get label() {
+      return msg('terms.deployment')
+    },
+    get summary() {
+      return msg('brand.runContinuouslyOnAPaperOrLive')
+    },
   },
 ]
 
 const CORE_CHOICES = [
   {
     index: '01',
-    title: '停用语义混杂的 Alpha 架构层',
-    body: '行业中的 Alpha 常同时指代特征、打分、超额收益截距与整套策略。系统只保留策略、因子、实验与部署四个正交对象，让代码边界与评价口径清晰明确。',
+    get title() {
+      return msg('brand.fourDistinctResearchObjects')
+    },
+    get body() {
+      return msg('brand.alphaCanMeanAFeatureAScore')
+    },
   },
   {
     index: '02',
-    title: '给 Agent 配齐约束，研究员专注研究',
-    body: '状态变更收归带严格校验的命令行与仓库内置技能，coding agent 独立完成数据合并、实验登记与异常排查；网页保持轻量只读，研究员专注策略与判断。',
+    get title() {
+      return msg('brand.giveAgentsConstraintsSoResearchersCanFocus')
+    },
+    get body() {
+      return msg('brand.validatedCommandsAndRepositorySkillsLetA')
+    },
   },
   {
     index: '03',
-    title: 'VN.py 主框架双端复用，多引擎统一验账',
-    body: '历史回测与持续交易默认复用 VN.py 的完整策略规则。MT5 等外部引擎通过标准回测包核对成交、费用和账户权益，再进入统一复盘界面。',
+    get title() {
+      return msg('brand.sharedVnPyRulesAndConsistentReconciliation')
+    },
+    get body() {
+      return msg('brand.backtestsAndContinuousTradingShareVnPy')
+    },
   },
   {
     index: '04',
-    title: '研究留在独立工作区，出错直接暴露',
-    body: '策略、因子和账户配置由工作区自己的 Git 管理。实验封存当时的研究条件，缺失数据、口径冲突和运行错误直接呈现，方便核查和修正。',
+    get title() {
+      return msg('brand.independentWorkspacesAndVisibleFailures')
+    },
+    get body() {
+      return msg('brand.eachWorkspaceTracksStrategiesFactorsAndAccount')
+    },
   },
 ]
 
 const PORTFOLIO_ASSETS = [
-  { symbol: 'SPY', label: '美股', color: '#5475a3' },
-  { symbol: 'TLT', label: '长债', color: '#528a80' },
-  { symbol: 'GLD', label: '黄金', color: '#9b7a56' },
-  { symbol: 'DBC', label: '商品', color: '#8271a4' },
+  {
+    symbol: 'SPY',
+    get label() {
+      return msg('common.usEquities')
+    },
+    color: '#5475a3',
+  },
+  {
+    symbol: 'TLT',
+    get label() {
+      return msg('brand.longTermBonds')
+    },
+    color: '#528a80',
+  },
+  {
+    symbol: 'GLD',
+    get label() {
+      return msg('brand.gold')
+    },
+    color: '#9b7a56',
+  },
+  {
+    symbol: 'DBC',
+    get label() {
+      return msg('brand.commodities')
+    },
+    color: '#8271a4',
+  },
 ] as const
 
 type YearSummary = {
@@ -168,8 +224,7 @@ function mulberry32(seed: number) {
  */
 function buildBacktestSeries(): BacktestPoint[] {
   const rand = mulberry32(20261203)
-  const randn = () =>
-    Math.sqrt(-2 * Math.log(Math.max(1e-6, rand()))) * Math.cos(2 * Math.PI * rand())
+  const randn = () => Math.sqrt(-2 * Math.log(Math.max(1e-6, rand()))) * Math.cos(2 * Math.PI * rand())
 
   const totalWeeks = 150
   const assetRets: number[][] = [[], [], [], []]
@@ -267,9 +322,10 @@ function buildBacktestSeries(): BacktestPoint[] {
 
     const dt = new Date(startMs + i * 7 * 86_400_000)
     const year = dt.getUTCFullYear()
-    const date = `${year}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(
-      dt.getUTCDate(),
-    ).padStart(2, '0')}`
+    const date = `${year}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(
+      2,
+      '0',
+    )}`
 
     if (yearStartNav[year] === undefined) {
       yearStartNav[year] = nav / (1 + weekRet)
@@ -298,8 +354,7 @@ function buildBacktestSeries(): BacktestPoint[] {
     let sharpe: number | null = null
     if (i >= 7) {
       const mean = portRets.reduce((acc, v) => acc + v, 0) / portRets.length
-      const variance =
-        portRets.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / portRets.length
+      const variance = portRets.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / portRets.length
       const std = Math.sqrt(variance)
       sharpe = std > 1e-6 ? ((mean - rfWeek) / std) * Math.sqrt(52) : null
     }
@@ -307,21 +362,26 @@ function buildBacktestSeries(): BacktestPoint[] {
 
     const regime =
       cashWeight >= 0.35
-        ? '防守降仓期'
+        ? msg('brand.defensiveReduction')
         : dd < -0.045
-          ? '震荡回撤期'
+          ? msg('brand.rangeBoundDrawdown')
           : weights[0] >= 0.35 && weights[2] >= 0.2
-            ? '股金共振期'
-            : '跨资产轮动期'
+            ? msg('brand.goldAndEquityRally')
+            : msg('brand.crossAssetRotation')
 
     const insight =
       cashWeight >= 0.35
-        ? `多资产动量转弱，现金权重自动升至 ${(cashWeight * 100).toFixed(0)}%，回撤控制在 ${(dd * 100).toFixed(1)}%。`
+        ? msg('brand.momentumWeakenedAcrossAssetsCashRoseAutomatically', {
+            v0: (cashWeight * 100).toFixed(0),
+            v1: (dd * 100).toFixed(1),
+          })
         : dd < -0.045
-          ? `组合处于回撤段（${(dd * 100).toFixed(1)}%），趋势反转初期存在滞后，可与缩短动量窗口的实验做对照。`
+          ? msg('brand.thePortfolioIsInDrawdownCompareThe', { v0: (dd * 100).toFixed(1) })
           : weights[2] >= 0.25
-            ? `黄金与权益同步走强，波动率倒数加权平衡单资产风险贡献，组合波动率低于 60/40 基准。`
-            : `全样本夏普稳定在 ${sharpe === null ? '--' : sharpe.toFixed(2)}，以更低回撤换取稳健复利，但单边牛市尾段略滞后基准。`
+            ? msg('brand.goldAndEquitiesRoseTogetherInverseVolatility')
+            : msg('brand.fullSampleSharpeRatioHeldAtLower', {
+                v0: sharpe === null ? '--' : sharpe.toFixed(2),
+              })
 
     points.push({
       date,
@@ -375,15 +435,7 @@ function useInView(threshold = 0.22) {
 }
 
 /** 通用滚动渐显容器：下滑进入视口时安静浮现。 */
-function ScrollReveal({
-  children,
-  className,
-  id,
-}: {
-  children: ReactNode
-  className?: string
-  id?: string
-}) {
+function ScrollReveal({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
   const { ref, visible } = useInView(0.14)
   return (
     <div
@@ -447,19 +499,20 @@ function AsciiSignalField() {
 
 /** Coding Agent TUI 流式输出动画：进入视口后自动逐字输出对话、工具调用树与分析结论。 */
 function AgentTuiSection() {
+  useLocale()
   const { ref, visible } = useInView(0.25)
   const [tick, setTick] = useState(0)
 
-  const promptLen = TUI_PROMPT.length
+  const promptLen = TUI_PROMPT().length
   const stepsStart = promptLen + 8
   const stepStride = 11
   const replyStart = stepsStart + TUI_STEPS.length * stepStride + 6
-  const totalTicks = replyStart + TUI_REPLY.length + 52
+  const totalTicks = replyStart + TUI_REPLY().length + 52
 
   useEffect(() => {
     if (!visible) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const id = window.setTimeout(() => setTick(replyStart + TUI_REPLY.length), 0)
+      const id = window.setTimeout(() => setTick(replyStart + TUI_REPLY().length), 0)
       return () => window.clearTimeout(id)
     }
     const timer = window.setInterval(() => {
@@ -470,13 +523,11 @@ function AgentTuiSection() {
 
   const promptChars = Math.min(promptLen, tick)
   const shownSteps =
-    tick < stepsStart
-      ? 0
-      : Math.min(TUI_STEPS.length, Math.floor((tick - stepsStart) / stepStride) + 1)
-  const replyChars = tick < replyStart ? 0 : Math.min(TUI_REPLY.length, tick - replyStart)
+    tick < stepsStart ? 0 : Math.min(TUI_STEPS.length, Math.floor((tick - stepsStart) / stepStride) + 1)
+  const replyChars = tick < replyStart ? 0 : Math.min(TUI_REPLY().length, tick - replyStart)
   const isTypingPrompt = tick < promptLen
   const isRunningSteps = tick >= stepsStart && tick < replyStart
-  const isTypingReply = tick >= replyStart && replyChars < TUI_REPLY.length
+  const isTypingReply = tick >= replyStart && replyChars < TUI_REPLY().length
   const statusLabel = isTypingPrompt
     ? 'INPUT'
     : isRunningSteps
@@ -497,12 +548,12 @@ function AgentTuiSection() {
             01 / CODING AGENT TUI
           </div>
           <h2 className="text-3xl font-semibold leading-[1.18] tracking-tight text-foreground sm:text-4xl">
-            说清研究想法，
+            {msg('brand.describeYourResearchIdea')}
             <br />
-            其余交给 Agent
+            {msg('brand.letYourAgentHandleTheRest')}
           </h2>
           <p className="text-sm leading-7 text-muted-foreground">
-            仓库已经为 coding agent 配齐研究规范、数据校验和技能约束。研究员只需专注市场假设与交易判断，像跟同事讨论一样描述目标，agent 会自主完成数据锁定、代码实现、冻结实验与账本核对。
+            {msg('brand.theRepositoryGivesCodingAgentsResearchGuidelines')}
           </p>
         </div>
 
@@ -517,9 +568,7 @@ function AgentTuiSection() {
                 </span>
                 <span className="text-zinc-600">~/QRS</span>
               </div>
-              <span className="tracking-wider text-zinc-400">
-                SYNTHETIC DEMO · {statusLabel}
-              </span>
+              <span className="tracking-wider text-zinc-400">SYNTHETIC DEMO · {statusLabel}</span>
             </div>
 
             {/* TUI 主体流式区域 */}
@@ -529,7 +578,7 @@ function AgentTuiSection() {
                 <div className="text-[10px] uppercase tracking-wider text-zinc-500">USER</div>
                 <div className="rounded-md border border-zinc-800 bg-zinc-900/60 px-3.5 py-2.5 font-sans text-sm leading-6 text-zinc-100">
                   <span className="mr-2 font-mono text-zinc-500">&gt;</span>
-                  {TUI_PROMPT.slice(0, promptChars)}
+                  {TUI_PROMPT().slice(0, promptChars)}
                   {isTypingPrompt && (
                     <span
                       aria-hidden="true"
@@ -541,9 +590,7 @@ function AgentTuiSection() {
 
               {/* Agent 工具调用树 */}
               <div className="space-y-1.5">
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                  HARNESS TRACE
-                </div>
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500">HARNESS TRACE</div>
                 <div className="space-y-1 text-[11px] sm:text-xs">
                   {TUI_STEPS.map((step, idx) => {
                     const active = idx < shownSteps
@@ -584,7 +631,7 @@ function AgentTuiSection() {
               >
                 <div className="text-[10px] uppercase tracking-wider text-zinc-500">SUMMARY</div>
                 <p className="font-sans text-sm leading-7 text-zinc-300">
-                  {TUI_REPLY.slice(0, replyChars)}
+                  {TUI_REPLY().slice(0, replyChars)}
                   {isTypingReply && (
                     <span
                       aria-hidden="true"
@@ -597,14 +644,16 @@ function AgentTuiSection() {
 
             {/* TUI 底部状态条 */}
             <div className="flex items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-900/50 px-4 py-2 font-mono text-[10px] text-zinc-500">
-              <span className="truncate">skills: qrs-workflow · qrs-data · qrs-deployment · research-factor</span>
+              <span className="truncate">
+                skills: qrs-workflow · qrs-data · qrs-deployment · research-factor
+              </span>
               <div className="flex shrink-0 items-center gap-2.5">
                 <span>{statusLabel === 'COMPLETED' ? 'READY · 3.9s' : 'STREAMING'}</span>
                 {statusLabel === 'COMPLETED' && (
                   <button
                     type="button"
                     onClick={() => setTick(0)}
-                    aria-label="重播演示"
+                    aria-label={msg('brand.replayDemo')}
                     className="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-zinc-100"
                   >
                     <RotateCcw className="size-3" />
@@ -640,6 +689,7 @@ function useDarkClass() {
 
 /** TradingView Lightweight Charts 实时回测演示区：净值、回撤、多资产堆积权重与全实时指标。 */
 function LiveBacktestSection() {
+  useLocale()
   const { ref, visible } = useInView(0.2)
   const dark = useDarkClass()
   const points = useMemo(() => buildBacktestSeries(), [])
@@ -656,8 +706,7 @@ function LiveBacktestSection() {
   const drawdownSeriesRef = useRef<ISeriesApi<'Area'> | null>(null)
   const weightSeriesRef = useRef<ReturnType<typeof createStackedAreaSeries<Time>> | null>(null)
 
-  const percentFormatter = (value: number) =>
-    `${value > 0 ? '+' : ''}${value.toFixed(1)}%`
+  const percentFormatter = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)}%`
   const weightFormatter = (value: number) => `${value.toFixed(0)}%`
 
   // 初始化三联 TradingView Lightweight Charts（净值 + 回撤 + 多资产阶梯堆积权重）
@@ -866,14 +915,14 @@ function LiveBacktestSection() {
             02 / VISUALIZATION &amp; CO-ANALYSIS
           </div>
           <h2 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-            净值、权重与归因，人机共同复盘
+            {msg('brand.reviewPerformanceWeightsAndAttributionTogether')}
           </h2>
           <div className="font-mono text-[10px] tracking-wider text-muted-foreground">
             SYNTHETIC DEMO · 4-ASSET MOMENTUM
           </div>
         </div>
         <p className="max-w-md text-sm leading-7 text-muted-foreground">
-          全屏对照市场、账户和实仓，自由调整图表比例。点击成交，查看策略当时记录的指标线和决策依据。把 TradingView Pine 公式交给 Coding Agent 转写为 Python 因子，核对数据可知时间后，可用于叠图、统计、回测与部署。
+          {msg('brand.compareMarketsEquityAndPositionsInFull')}
         </p>
       </div>
 
@@ -881,27 +930,25 @@ function LiveBacktestSection() {
         {/* 顶部全实时滚动绩效条（全部由当前时间步真实账本计算） */}
         <div className="grid grid-cols-2 divide-x divide-y border-b bg-muted/25 font-mono tabular-nums sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0">
           {[
-            { label: '日期', value: current.date },
+            { label: msg('common.date'), value: current.date },
             {
-              label: '累计收益',
+              label: msg('common.cumulativeReturn'),
               value: `${current.cumReturn >= 0 ? '+' : ''}${current.cumReturn.toFixed(1)}%`,
             },
             {
-              label: '年化收益',
+              label: msg('brand.annualizedReturn'),
               value: `${current.cagr >= 0 ? '+' : ''}${current.cagr.toFixed(1)}%`,
             },
             {
-              label: '夏普比率',
+              label: msg('terms.sharpeRatio'),
               value: current.sharpe === null ? '--' : current.sharpe.toFixed(2),
             },
-            { label: '最大回撤', value: `${current.maxDd.toFixed(1)}%` },
-            { label: '周胜率', value: `${current.winRate.toFixed(1)}%` },
+            { label: msg('terms.maximumDrawdown'), value: `${current.maxDd.toFixed(1)}%` },
+            { label: msg('brand.weeklyWinRate'), value: `${current.winRate.toFixed(1)}%` },
           ].map((metric) => (
             <div key={metric.label} className="space-y-1 px-4 py-3.5">
               <div className="font-sans text-[11px] text-muted-foreground">{metric.label}</div>
-              <div className="text-base font-semibold tracking-tight text-foreground">
-                {metric.value}
-              </div>
+              <div className="text-base font-semibold tracking-tight text-foreground">{metric.value}</div>
             </div>
           ))}
         </div>
@@ -917,7 +964,7 @@ function LiveBacktestSection() {
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-mono">
                   <span className="inline-block h-0.5 w-4 border-t border-dashed border-muted-foreground" />
-                  60/40 基准
+                  {msg('brand.6040Benchmark')}
                 </span>
               </div>
               <span className="rounded border px-2 py-0.5 font-mono text-[10px] text-foreground">
@@ -948,9 +995,7 @@ function LiveBacktestSection() {
                       {asset.symbol} {(current.weights[idx] * 100).toFixed(0)}%
                     </span>
                   ))}
-                  <span className="text-muted-foreground">
-                    CASH {(current.cashWeight * 100).toFixed(0)}%
-                  </span>
+                  <span className="text-muted-foreground">CASH {(current.cashWeight * 100).toFixed(0)}%</span>
                 </div>
               </div>
               <div ref={weightHostRef} className="w-full" />
@@ -969,9 +1014,9 @@ function LiveBacktestSection() {
               </div>
               <div className="divide-y overflow-hidden rounded-md border bg-background/80 font-mono text-xs tabular-nums">
                 <div className="grid grid-cols-3 bg-muted/40 px-3 py-1.5 font-sans text-[11px] text-muted-foreground">
-                  <span>年度</span>
-                  <span className="text-right">区间收益</span>
-                  <span className="text-right">年内回撤</span>
+                  <span>{msg('brand.year')}</span>
+                  <span className="text-right">{msg('brand.periodReturn')}</span>
+                  <span className="text-right">{msg('brand.drawdownDuringYear')}</span>
                 </div>
                 {current.yearly.map((row) => (
                   <div
@@ -998,13 +1043,16 @@ function LiveBacktestSection() {
               <div className="font-mono text-[11px] text-muted-foreground">EXECUTION METRICS</div>
               <dl className="space-y-2.5 text-xs">
                 {[
-                  { k: '累计调仓笔数', v: `${current.trades} 笔` },
+                  { k: msg('brand.rebalancesToDate'), v: msg('brand.trades', { count: current.trades }) },
                   {
-                    k: '当前风险敞口 / 现金',
+                    k: msg('brand.currentExposureCash'),
                     v: `${grossExposure.toFixed(0)}% / ${(current.cashWeight * 100).toFixed(0)}%`,
                   },
-                  { k: '年化单边换手', v: `${current.turnoverAnnualized.toFixed(1)}×` },
-                  { k: '累计费用拖累', v: `-${current.cumCostDrag.toFixed(2)}%` },
+                  {
+                    k: msg('brand.annualizedOneWayTurnover'),
+                    v: `${current.turnoverAnnualized.toFixed(1)}×`,
+                  },
+                  { k: msg('brand.cumulativeFeeDrag'), v: `-${current.cumCostDrag.toFixed(2)}%` },
                 ].map((item) => (
                   <div key={item.k} className="flex items-center justify-between">
                     <dt className="text-muted-foreground">{item.k}</dt>
@@ -1031,6 +1079,7 @@ function LiveBacktestSection() {
 
 /** Dual-Weight Weave 反色建筑剖面与四大正交对象（自主呼吸节律，无需点击）。 */
 function WeaveMonolithSection() {
+  useLocale()
   const [focus, setFocus] = useState<'all' | 'strategy' | 'factor'>('all')
   const [hovered, setHovered] = useState(false)
 
@@ -1071,7 +1120,7 @@ function WeaveMonolithSection() {
               viewBox="0 0 260 220"
               className="h-56 w-full max-w-[270px] text-zinc-50"
               role="img"
-              aria-label="QRS Dual-Weight Weave 双轨编织标志结构"
+              aria-label={msg('brand.qrsDualWeightWeaveMark')}
             >
               <g stroke="#27272a" strokeWidth="0.9">
                 <line x1="16" y1="110" x2="244" y2="110" strokeDasharray="3 4" />
@@ -1086,14 +1135,7 @@ function WeaveMonolithSection() {
                   strokeDasharray="2 8"
                   className="qrs-orbit-drift"
                 />
-                <rect
-                  x="92"
-                  y="72"
-                  width="76"
-                  height="76"
-                  fill="none"
-                  transform="rotate(45 130 110)"
-                />
+                <rect x="92" y="72" width="76" height="76" fill="none" transform="rotate(45 130 110)" />
               </g>
               <g
                 transform="translate(52 32) scale(6.5)"
@@ -1132,20 +1174,16 @@ function WeaveMonolithSection() {
 
           <div className="space-y-2 border-t border-zinc-800 pt-5 font-mono text-xs text-zinc-400">
             <div className="flex items-center gap-3 text-[11px]">
-              <span className={focus === 'strategy' ? 'text-zinc-50' : 'text-zinc-500'}>
-                STRATEGY 2.55
-              </span>
+              <span className={focus === 'strategy' ? 'text-zinc-50' : 'text-zinc-500'}>STRATEGY 2.55</span>
               <span className="text-zinc-700">/</span>
-              <span className={focus === 'factor' ? 'text-zinc-50' : 'text-zinc-500'}>
-                FACTOR 1.15
-              </span>
+              <span className={focus === 'factor' ? 'text-zinc-50' : 'text-zinc-500'}>FACTOR 1.15</span>
             </div>
             <p className="font-sans text-xs leading-6 text-zinc-400">
               {focus === 'strategy'
-                ? '粗实主轨表达策略研究与冻结执行主干。'
+                ? msg('brand.theBoldTrackRepresentsStrategyResearchAnd')
                 : focus === 'factor'
-                  ? '精致细轨表达可复用的数值特征与统计检验。'
-                  : '两条正交几何轨道在中心菱形冻结合同处严密咬合。'}
+                  ? msg('brand.theFineTrackRepresentsReusableFeaturesAnd')
+                  : msg('brand.theTwoTracksMeetAtTheCentral')}
             </p>
           </div>
         </div>
@@ -1156,9 +1194,7 @@ function WeaveMonolithSection() {
               <span className="font-mono text-xs text-zinc-500">{obj.index}</span>
               <div className="space-y-1.5">
                 <div className="flex items-baseline gap-3">
-                  <span className="text-xl font-semibold tracking-tight text-zinc-50">
-                    {obj.name}
-                  </span>
+                  <span className="text-xl font-semibold tracking-tight text-zinc-50">{obj.name}</span>
                   <span className="text-xs text-zinc-400">{obj.label}</span>
                 </div>
                 <p className="max-w-lg text-sm leading-7 text-zinc-400">{obj.summary}</p>
@@ -1177,14 +1213,15 @@ export function AboutPage() {
 
 /** 两种入口复用五幕展示，仅导航和主题控制随使用环境变化。 */
 export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
+  const localeChoice = useLocale()
   const router = useRouter()
   const [scrollProgress, setScrollProgress] = useState(0)
   const [copiedDeploy, setCopiedDeploy] = useState(false)
   const [copyError, setCopyError] = useState('')
 
   useEffect(() => {
-    document.title = 'QRS · 为 Coding Agent 而构建的量化研究工作区'
-  }, [])
+    document.title = msg('brand.qrsQuantitativeResearchWorkspaceBuiltForCoding')
+  }, [localeChoice])
 
   useEffect(() => {
     const onScroll = () => {
@@ -1199,7 +1236,12 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
   function handleReturnToWorkspace() {
     try {
       const lastHref = window.sessionStorage.getItem('qrs:last-workspace-href')
-      if (lastHref && lastHref.startsWith('/') && !lastHref.startsWith('/about') && !lastHref.startsWith('/login')) {
+      if (
+        lastHref &&
+        lastHref.startsWith('/') &&
+        !lastHref.startsWith('/about') &&
+        !lastHref.startsWith('/login')
+      ) {
         void router.navigate({ href: lastHref })
         return
       }
@@ -1211,12 +1253,12 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
 
   async function copyDeployPrompt() {
     try {
-      await navigator.clipboard.writeText(DEPLOY_PROMPT)
+      await navigator.clipboard.writeText(DEPLOY_PROMPT())
       setCopyError('')
       setCopiedDeploy(true)
       window.setTimeout(() => setCopiedDeploy(false), 1600)
     } catch (error) {
-      setCopyError(`复制失败：${error instanceof Error ? error.message : String(error)}`)
+      setCopyError(msg('common.copyFailed', { v0: error instanceof Error ? error.message : String(error) }))
       setCopiedDeploy(false)
     }
   }
@@ -1237,20 +1279,20 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
           active="home"
           centerNav={
             <nav
-              aria-label="页面导览"
+              aria-label={msg('brand.pageNavigation')}
               className="hidden items-center gap-7 text-xs text-muted-foreground md:flex"
             >
               <a href="#tui" className="transition-colors hover:text-foreground">
-                协作
+                {msg('brand.collaboration')}
               </a>
               <a href="#backtest" className="transition-colors hover:text-foreground">
-                回测
+                {msg('terms.backtest')}
               </a>
               <a href="#weave" className="transition-colors hover:text-foreground">
-                模型
+                {msg('brand.model')}
               </a>
               <a href="#choices" className="transition-colors hover:text-foreground">
-                取舍
+                {msg('brand.designChoices')}
               </a>
             </nav>
           }
@@ -1261,7 +1303,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
             <button
               type="button"
               onClick={handleReturnToWorkspace}
-              aria-label="去往工作区"
+              aria-label={msg('brand.openWorkspace')}
               className="inline-flex items-center gap-2.5 text-foreground transition-opacity hover:opacity-80"
             >
               <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
@@ -1271,30 +1313,31 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
             </button>
 
             <nav
-              aria-label="页面导览"
+              aria-label={msg('brand.pageNavigation')}
               className="hidden items-center gap-7 text-xs text-muted-foreground md:flex"
             >
               <a href="#tui" className="transition-colors hover:text-foreground">
-                协作
+                {msg('brand.collaboration')}
               </a>
               <a href="#backtest" className="transition-colors hover:text-foreground">
-                回测
+                {msg('terms.backtest')}
               </a>
               <a href="#weave" className="transition-colors hover:text-foreground">
-                模型
+                {msg('brand.model')}
               </a>
               <a href="#choices" className="transition-colors hover:text-foreground">
-                取舍
+                {msg('brand.designChoices')}
               </a>
             </nav>
 
             <div className="flex items-center gap-2 sm:gap-3">
+              <LanguageSelect compact brand />
               <Link
                 to="/docs/$slug"
                 params={{ slug: 'tldr' }}
                 className="rounded-md px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
               >
-                文档
+                {msg('terms.documentation')}
               </Link>
               <a
                 href="https://github.com/Sven-LI-sankyuu/QRS"
@@ -1306,7 +1349,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
                 <ExternalLink className="size-3" />
               </a>
               <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
-                去往工作区
+                {msg('brand.openWorkspace')}
                 <ArrowRight />
               </Button>
             </div>
@@ -1331,11 +1374,11 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
             QUANT RESEARCH SYSTEM · EARLY PREVIEW
           </div>
           <h1 className="rounded-2xl bg-background/60 px-4 py-1 text-4xl font-semibold tracking-[-0.04em] text-foreground backdrop-blur-[1px] sm:text-5xl lg:text-[56px] lg:leading-[1.12]">
-            <span className="inline-block">为 Coding Agent 而构建的</span>{' '}
-            <span className="inline-block">量化研究工作区</span>
+            <span className="inline-block">{msg('brand.aQuantitativeResearchWorkspace')}</span>{' '}
+            <span className="inline-block">{msg('brand.builtForCodingAgents')}</span>
           </h1>
           <p className="mt-5 max-w-2xl text-balance rounded-xl bg-background/85 px-4 py-2 text-sm leading-8 text-muted-foreground backdrop-blur-xs sm:text-base">
-            使用 Claude Code、Codex、DeepSeek Harness、WorkBuddy 或任何 Coding Agent，将市场假设转化为可复现的因子研究、VN.py 策略回测与持续部署，在只读网页复盘曲线与账本。
+            {msg('brand.turnMarketHypothesesIntoReproducibleFactorStudies')}
           </p>
 
           {/* 前置的本地部署对话条：首屏直接可复制发给 coding agent */}
@@ -1344,19 +1387,28 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
               <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
                 START WITH YOUR AGENT
               </span>
-              <Button variant="ghost" size="sm" onClick={copyDeployPrompt} aria-label="复制部署对话">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={copyDeployPrompt}
+                aria-label={msg('brand.copySetupPrompt')}
+              >
                 {copiedDeploy ? <Check /> : <Copy />}
-                {copiedDeploy ? '已复制' : '复制'}
+                {copiedDeploy ? msg('common.copied') : msg('common.copy')}
               </Button>
             </div>
-            <p className="text-xs leading-6 text-foreground sm:text-sm">{DEPLOY_PROMPT}</p>
-            {copyError && <p role="alert" className="mt-2 text-xs">{copyError}</p>}
+            <p className="text-xs leading-6 text-foreground sm:text-sm">{DEPLOY_PROMPT()}</p>
+            {copyError && (
+              <p role="alert" className="mt-2 text-xs">
+                {copyError}
+              </p>
+            )}
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button size="sm" render={<Link to="/docs/$slug" params={{ slug: 'tldr' }} />}>
               <BookOpen />
-              阅读手册
+              {msg('brand.readTheManual')}
               <ArrowRight />
             </Button>
             <Button
@@ -1364,7 +1416,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
               variant="outline"
               render={<a href="https://github.com/Sven-LI-sankyuu/QRS" target="_blank" rel="noreferrer" />}
             >
-              查看源码
+              {msg('brand.viewSource')}
               <ExternalLink />
             </Button>
           </div>
@@ -1410,42 +1462,48 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
                   <span className="font-mono text-2xl font-light text-muted-foreground/70 md:col-span-2">
                     {choice.index}
                   </span>
-                  <h3 className="text-lg font-semibold tracking-tight md:col-span-4">
-                    {choice.title}
-                  </h3>
-                  <p className="text-sm leading-7 text-muted-foreground md:col-span-6">
-                    {choice.body}
-                  </p>
+                  <h3 className="text-lg font-semibold tracking-tight md:col-span-4">{choice.title}</h3>
+                  <p className="text-sm leading-7 text-muted-foreground md:col-span-6">{choice.body}</p>
                 </div>
               ))}
             </div>
           </div>
 
           <div className="rounded-xl border bg-muted/30 px-5 py-4 text-xs leading-6 text-muted-foreground sm:text-sm">
-            <span className="font-medium text-foreground">不确定怎么上手或想验真某个热门指标？</span>
-            直接把仓库地址{' '}
-            <code className="font-mono text-foreground">github.com/Sven-LI-sankyuu/QRS</code> 与索引页{' '}
-            <a href={`${import.meta.env.BASE_URL}llms.txt`} className="font-mono text-foreground underline underline-offset-4">
+            <span className="font-medium text-foreground">
+              {msg('brand.gettingStartedOrCheckingAPopularIndicator')}
+            </span>
+            {msg('brand.sendTheRepositoryUrl', { v0: ' ' })}
+            <code className="font-mono text-foreground">github.com/Sven-LI-sankyuu/QRS</code>{' '}
+            {msg('brand.andIndex', { v0: ' ' })}
+            <a
+              href={`${import.meta.env.BASE_URL}llms.txt`}
+              className="font-mono text-foreground underline underline-offset-4"
+            >
               llms.txt
-            </a>{' '}
-            发给 ChatGPT、Claude、DeepSeek、WorkBuddy 或任意联网 AI 助手，用大白话直接提问即可。
+            </a>
+            {msg('brand.toChatgptClaudeDeepseekWorkbuddyOrAny', { v0: ' ' })}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-4">
             <div className="flex flex-wrap items-center gap-3">
               <Button size="sm" render={<Link to="/docs/$slug" params={{ slug: 'tldr' }} />}>
                 <BookOpen />
-                阅读完整手册
+                {msg('brand.readTheFullManual')}
                 <ArrowRight />
               </Button>
               {mode === 'static' ? (
-                <Button size="sm" variant="outline" render={<Link to="/docs/$slug" params={{ slug: 'system-architecture' }} />}>
-                  开发者架构文档
+                <Button
+                  size="sm"
+                  variant="outline"
+                  render={<Link to="/docs/$slug" params={{ slug: 'system-architecture' }} />}
+                >
+                  {msg('brand.developerArchitectureGuide')}
                   <ArrowRight />
                 </Button>
               ) : (
                 <Button size="sm" variant="outline" onClick={handleReturnToWorkspace}>
-                  去往工作区
+                  {msg('brand.openWorkspace')}
                   <ArrowRight />
                 </Button>
               )}

@@ -1,3 +1,5 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { localeTag } from '@/lib/i18n'
 import { tradeColor } from '@/lib/activity'
 /** 基于 TradingView Lightweight Charts 的金融时序折线/面积图，支持多图时间轴与十字线联动。 */
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -109,7 +111,7 @@ export function TradingChart({
   showLegend?: boolean
   correlation?: boolean
   intraday?: boolean
-  tradeSequence?: '交易' | '分片'
+  tradeSequence?: 'trade' | 'slice'
   timezone?: string
   onSeriesSelect?: (id: string, day: string) => void
   onPointSelect?: (date: string) => void
@@ -136,6 +138,7 @@ export function TradingChart({
   showVisibleEndLabel?: boolean
   window?: ChartWindow | null
 }) {
+  const localeChoice = useLocale()
   // 调用方可重建等值数组；交互只更新十字线，不重新配置或重连数据层。
   const seriesSignature = JSON.stringify(inputSeries)
   const series = useMemo<ChartSeries[]>(() => JSON.parse(seriesSignature), [seriesSignature])
@@ -257,18 +260,22 @@ export function TradingChart({
           ? (value: Time) => String(value)
           : effectiveResolution !== 'day'
             ? intradayTicks(timezone)
-            : undefined,
+            : intradayTicks(),
       },
       ...UNIFIED_CHART_INTERACTION,
       localization: {
         priceFormatter: percentage ? (value: number) => `${value.toFixed(2)}%` : undefined,
-        locale: 'zh-CN',
+        locale: localeTag(),
         timeFormatter: tradeSequence
-          ? (value: Time) => `第 ${String(value)} ${tradeSequence === '分片' ? '个分片' : '笔交易'}`
+          ? (value: Time) =>
+              tradeSequence === 'slice'
+                ? msg('review.slice', { v0: String(value) })
+                : msg('review.trade', { v0: String(value) })
           : (value: Time) => formatChartAxisTime(value, timezone),
       },
     })
   }, [
+    localeChoice,
     height,
     percentage,
     effectiveResolution,
@@ -735,7 +742,7 @@ export function TradingChart({
                   hidden.includes(index) ? hidden.filter((value) => value !== index) : [...hidden, index],
                 )
               }
-              key={item.id ?? `${item.name}-${index}`}
+              key={item.id ?? index}
             >
               <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
               {item.name}

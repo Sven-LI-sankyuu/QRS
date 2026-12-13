@@ -1,3 +1,5 @@
+import { issueText, statementStatus } from '@/lib/deployment-labels'
+import { msg, useLocale } from '@/lib/i18n'
 import { Lineage } from '@/components/lineage'
 import { useState } from 'react'
 /** 部署详情按概况、表现、图表、仓位、诊断、活动与审计纵向排列。 */
@@ -25,6 +27,7 @@ import { lifecycleLabels, gateLabels, healthLabels } from '@/lib/deployment-labe
 import type { BrokerView, DeploymentStatus } from '@/lib/deployment-schemas'
 
 function ReleaseAudit({ view }: { view: BrokerView }) {
+  useLocale()
   const id = view.deployment_id!
   const releases = useQuery({
     queryKey: ['deployment-releases', id, view.view_id],
@@ -35,9 +38,9 @@ function ReleaseAudit({ view }: { view: BrokerView }) {
     <div className="space-y-5">
       <DescriptionTable
         rows={[
-          ['部署身份', id],
+          [msg('deployment.deploymentId'), id],
           [
-            '来源实验',
+            msg('deployment.sourceExperiment'),
             typeof view.instance?.source_experiment_id === 'string' && view.instance.source_experiment_id ? (
               <Link
                 className="text-primary underline"
@@ -50,12 +53,15 @@ function ReleaseAudit({ view }: { view: BrokerView }) {
               '—'
             ),
           ],
-          ['观察版本', view.view_id],
-          ['账户事实时间（北京）', view.as_of ? formatBeijingTime(view.as_of) : '尚无'],
+          [msg('deployment.observationVersion'), view.view_id],
+          [
+            msg('deployment.accountTimeBeijing'),
+            view.as_of ? formatBeijingTime(view.as_of) : msg('deployment.noneYet'),
+          ],
         ]}
       />
       <QueryError error={releases.error} />
-      {releases.isPending && <LoadingState>正在读取发布记录…</LoadingState>}
+      {releases.isPending && <LoadingState>{msg('deployment.loadingReleases')}</LoadingState>}
       {releases.data && !releases.error && (
         <DataTable
           columns={[
@@ -66,7 +72,7 @@ function ReleaseAudit({ view }: { view: BrokerView }) {
             },
             {
               accessorKey: 'source_experiment_id',
-              header: '来源实验',
+              header: msg('deployment.sourceExperiment'),
               cell: ({ row }) =>
                 row.original.source_experiment_id ? (
                   <Link
@@ -82,43 +88,61 @@ function ReleaseAudit({ view }: { view: BrokerView }) {
             },
             {
               accessorKey: 'deployment_hook',
-              header: '部署钩子',
+              header: msg('deployment.deploymentHooks'),
               cell: ({ row }) => row.original.deployment_hook ?? '—',
             },
             {
               id: 'policy',
-              header: '执行权限',
+              header: msg('deployment.executionPermissions'),
               cell: ({ row }) => {
                 const policy = row.original.execution_policy
                 return [
-                  `订单${policy.allow_order_submission ? '允许' : '关闭'}`,
-                  `人工启用${policy.require_human_arm ? '要求' : '免除'}`,
+                  msg('deployment.orders', {
+                    v0: policy.allow_order_submission ? msg('deployment.allowed') : msg('deployment.off'),
+                  }),
+                  msg('deployment.manualActivation', {
+                    v0: policy.require_human_arm ? msg('deployment.required') : msg('deployment.waived'),
+                  }),
                 ].join('；')
               },
             },
             {
               accessorKey: 'created_at',
-              header: '创建时间（北京）',
+              header: msg('deployment.createdBeijing'),
               cell: ({ row }) => formatBeijingTime(row.original.created_at),
             },
             {
               accessorKey: 'workspace_commit',
-              header: '工作区提交',
-              cell: ({ row }) => row.original.workspace_commit?.slice(0, 12) ?? '未记录',
+              header: msg('deployment.workspaceCommit'),
+              cell: ({ row }) => row.original.workspace_commit?.slice(0, 12) ?? msg('common.notRecorded'),
             },
-            { accessorKey: 'sha256', header: '冻结发布摘要' },
+            { accessorKey: 'sha256', header: msg('deployment.releaseDigest') },
           ]}
           data={releases.data ?? []}
         />
       )}
       <details className="border-t pt-3">
-        <summary className="cursor-pointer text-sm font-medium">部署登记参数</summary>
+        <summary className="cursor-pointer text-sm font-medium">
+          {msg('deployment.registeredDeploymentParameters')}
+        </summary>
         <RecordTable value={view.instance ?? {}} />
       </details>
       {view.extensions.map((extension) => (
-        <CollapsibleSection title={extension.title} key={extension.key}>
+        <CollapsibleSection
+          title={
+            extension.key === 'account_statement_sync' ? msg('deployment.accountStatements') : extension.title
+          }
+          key={extension.key}
+        >
           <DescriptionTable
-            rows={extension.fields.map((field) => [field.label, formatScalar(field.value)])}
+            rows={extension.fields.map((field) => [
+              extension.key === 'account_statement_sync'
+                ? statementField(field.key, field.label)
+                : field.label,
+              extension.key === 'account_statement_sync' && field.status
+                ? statementStatus(field.status)
+                : formatScalar(field.value),
+            ])}
           />
         </CollapsibleSection>
       ))}
@@ -128,6 +152,7 @@ function ReleaseAudit({ view }: { view: BrokerView }) {
 
 /** 公开分区只读取服务端声明的材料，不启动账户控制或工作区历史查询。 */
 function PublishedDeployment({ status }: { status: DeploymentStatus }) {
+  useLocale()
   const id = status.deployment_id
   const sections = status.capabilities.public_sections ?? []
   const observation = useQuery({
@@ -151,54 +176,62 @@ function PublishedDeployment({ status }: { status: DeploymentStatus }) {
   return (
     <div className="space-y-6">
       <QueryError error={observation.error ?? performance.error} />
-      {!sections.length && <EmptyState>尚无已公开的账户观察或绩效。</EmptyState>}
+      {!sections.length && (
+        <EmptyState>{msg('deployment.noAccountObservationsOrPerformancePublished')}</EmptyState>
+      )}
       {facts && (
-        <Section title="整账户表现">
+        <Section title={msg('deployment.entireAccount')}>
           <DescriptionTable
             rows={[
               [
-                '期初权益',
+                msg('deployment.openingEquity'),
                 facts.initial_equity == null
                   ? '—'
                   : `${formatNumber(facts.initial_equity)} ${facts.currency}`,
               ],
-              ['最新权益', facts.equity == null ? '—' : `${formatNumber(facts.equity)} ${facts.currency}`],
               [
-                '累计收益率',
+                msg('deployment.latestEquity'),
+                facts.equity == null ? '—' : `${formatNumber(facts.equity)} ${facts.currency}`,
+              ],
+              [
+                msg('terms.cumulativeReturn'),
                 (!facts.return_verified && facts.return_status !== 'partial') || facts.change_percent == null
                   ? '—'
                   : `${formatNumber(facts.change_percent)}%`,
               ],
-              ['收益核验截至', facts.return_session_date ?? '待核验'],
-              ['账户事实时间', formatScalar(facts.as_of)],
+              [
+                msg('deployment.returnsVerifiedThrough'),
+                facts.return_session_date ?? msg('deployment.pendingVerification'),
+              ],
+              [msg('deployment.accountTime'), formatScalar(facts.as_of)],
             ]}
           />
         </Section>
       )}
       {view && (
-        <Section title="部署观察">
+        <Section title={msg('deployment.deploymentMonitoring')}>
           <DescriptionTable
             rows={[
-              ['观察版本', view.view_id],
-              ['交易日', formatScalar(view.session_date)],
-              ['账户事实时间', formatScalar(view.as_of)],
-              ['生成时间', view.generated_at],
+              [msg('deployment.observationVersion'), view.view_id],
+              [msg('terms.tradingDay'), formatScalar(view.session_date)],
+              [msg('deployment.accountTime'), formatScalar(view.as_of)],
+              [msg('deployment.generated'), view.generated_at],
             ]}
           />
         </Section>
       )}
       {sections.includes('releases') && (
-        <CollapsibleSection title="发布记录" onOpenChange={setShowReleases}>
+        <CollapsibleSection title={msg('deployment.releaseHistory')} onOpenChange={setShowReleases}>
           <QueryError error={releases.error} />
           <DataTable
             columns={[
               { accessorKey: 'release_id', header: 'Release' },
               {
                 accessorKey: 'created_at',
-                header: '创建时间（北京）',
+                header: msg('deployment.createdBeijing'),
                 cell: ({ row }) => formatBeijingTime(row.original.created_at),
               },
-              { accessorKey: 'sha256', header: '冻结发布摘要' },
+              { accessorKey: 'sha256', header: msg('deployment.releaseDigest') },
             ]}
             data={releases.data ?? []}
           />
@@ -209,6 +242,7 @@ function PublishedDeployment({ status }: { status: DeploymentStatus }) {
 }
 
 export function DeploymentDetailPage() {
+  useLocale()
   const { deploymentId: id } = useParams({ from: '/deployments/$deploymentId' })
   const status = useQuery({
     queryKey: ['deployment-status', id],
@@ -225,7 +259,11 @@ export function DeploymentDetailPage() {
     queryKey: ['deployment-view', id, 'review'],
     queryFn: async ({ signal }) => {
       const view = await api.deploymentView(id, signal)
-      return { ...view, observation_source: status.data!.observation_source, extensions: status.data!.extensions }
+      return {
+        ...view,
+        observation_source: status.data!.observation_source,
+        extensions: status.data!.extensions,
+      }
     },
     enabled: !!status.data && !published && status.data.revision > 0,
     gcTime: 30 * 60_000,
@@ -245,12 +283,12 @@ export function DeploymentDetailPage() {
   return (
     <>
       <PageHeader
-        title={state?.name ?? '部署详情'}
+        title={state?.name ?? msg('deployment.deploymentDetails')}
         breadcrumbs={
           state
             ? [
                 {
-                  label: state.environment === 'live' ? '实盘交易' : '模拟交易',
+                  label: state.environment === 'live' ? msg('terms.liveTrading') : msg('terms.paperTrading'),
                   href: '/deployments?env=' + state.environment,
                 },
                 ...(state.strategy_id && (!published || state.capabilities.strategy_detail)
@@ -263,7 +301,7 @@ export function DeploymentDetailPage() {
                   : []),
                 { label: state.name },
               ]
-            : [{ label: '部署详情' }]
+            : [{ label: msg('deployment.deploymentDetails') }]
         }
         actions={<div className="hidden flex-wrap gap-2 sm:flex">{badges}</div>}
       />
@@ -277,9 +315,7 @@ export function DeploymentDetailPage() {
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
         <div className="border-l-2 border-amber-600 px-3 py-1 text-sm" data-testid="deployment-alerts">
           <p role="status">
-            {[...state.health.active_issues.map((issue) => issue.message), ...state.health.warnings]
-              .slice(0, 2)
-              .join(' · ')}
+            {[...state.health.active_issues.map(issueText), ...state.health.warnings].slice(0, 2).join(' · ')}
           </p>
           <a
             className="underline"
@@ -289,51 +325,70 @@ export function DeploymentDetailPage() {
               if (details instanceof HTMLDetailsElement) details.open = true
             }}
           >
-            查看全部 {state.health.active_issues.length + state.health.warnings.length} 项
+            {msg('deployment.viewAll', {
+              v0: state.health.active_issues.length + state.health.warnings.length,
+            })}
           </a>
         </div>
       )}
       {state && published && <PublishedDeployment key={id} status={state} />}
-      {state && !published && state.revision === 0 && <EmptyState>尚无已发布的账户观察。</EmptyState>}
+      {state && !published && state.revision === 0 && (
+        <EmptyState>{msg('deployment.noPublishedAccountObservations')}</EmptyState>
+      )}
 
       {state && !published && view && (
         <div className="space-y-6" key={id}>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Lineage kind="deployment" identity={id} />
-            <span>观察 {view.source_sequence} · {formatBeijingTime(view.generated_at)}</span>
-            <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
-              {state.revision > view.source_sequence ? '查看新观察' : '刷新观察'}
+            <span>
+              {msg('deployment.observation', {
+                v0: view.source_sequence,
+                v1: formatBeijingTime(view.generated_at),
+              })}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              {state.revision > view.source_sequence
+                ? msg('deployment.viewNewObservation')
+                : msg('deployment.refreshObservation')}
             </Button>
           </div>
           <DeploymentResult key={view.source_sequence} view={view} />
           <CollapsibleSection
             title={
               state.observation_source !== 'statement' && view.strategy_id
-                ? '策略决策与订单成交流水'
-                : '订单与成交流水'
+                ? msg('deployment.strategyDecisionsOrdersAndFills')
+                : msg('deployment.ordersAndFills')
             }
           >
             <Events view={view} />
           </CollapsibleSection>
           {state.capabilities.candidates && (
-            <CollapsibleSection title="市场状态与候选标的">
+            <CollapsibleSection title={msg('deployment.marketStateAndCandidates')}>
               <Candidates view={view} />
             </CollapsibleSection>
           )}
           <DeploymentDiagnostics view={view} />
           {state.observation_source !== 'statement' && view.strategy_id && (
-            <CollapsibleSection title="执行偏差分析">
+            <CollapsibleSection title={msg('deployment.executionDeviation')}>
               <ExecutionDiff state={state} />
             </CollapsibleSection>
           )}
         </div>
       )}
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
-        <CollapsibleSection id="deployment-issues" title="当前异常记录">
+        <CollapsibleSection id="deployment-issues" title={msg('deployment.currentIssues')}>
           {state.health.active_issues.map((issue) => {
             const visible = Object.fromEntries(
-              Object.entries(issue)
-                .filter(([key, value]) => value != null && !['pending_ids', 'episode'].includes(key))
+              Object.entries({ ...issue, message: issueText(issue) })
+                .filter(
+                  ([key, value]) =>
+                    value != null && !['pending_ids', 'episode', 'pending_count'].includes(key),
+                )
                 .map(([key, value]) => [
                   key,
                   typeof value === 'string' && ['halted_at', 'checked_at', 'observed_at'].includes(key)
@@ -346,17 +401,17 @@ export function DeploymentDetailPage() {
                 key={issue.source + issue.code}
                 value={visible}
                 labels={{
-                  halted_at: '停单时间（北京）',
-                  checked_at: '最近账本核对（北京）',
-                  evidence_gap: '缺失证据',
-                  verification_interrupted: '核验中断',
-                  source: '来源',
-                  code: '问题代码',
-                  message: '当前问题',
-                  severity: '级别',
-                  scope: '范围',
-                  observed_at: '观察时间（北京）',
-                  recovery_phase: '恢复阶段',
+                  halted_at: msg('deployment.orderHaltBeijing'),
+                  checked_at: msg('deployment.lastReconciliationBeijing'),
+                  evidence_gap: msg('deployment.missingEvidence'),
+                  verification_interrupted: msg('deployment.verificationInterrupted'),
+                  source: msg('common.source'),
+                  code: msg('deployment.issueCode'),
+                  message: msg('deployment.currentIssue'),
+                  severity: msg('deployment.severity'),
+                  scope: msg('deployment.scope2'),
+                  observed_at: msg('deployment.observedBeijing'),
+                  recovery_phase: msg('deployment.recoveryPhase'),
                 }}
               />
             )
@@ -367,23 +422,40 @@ export function DeploymentDetailPage() {
         </CollapsibleSection>
       )}
       {state && !published && (
-        <CollapsibleSection title="账户下单限制与停单记录">
+        <CollapsibleSection title={msg('deployment.accountOrderLimitsAndHalts')}>
           <AccountRestrictions state={state} />
         </CollapsibleSection>
       )}
       {state && !published && view && (
         <div className="space-y-6">
-          <CollapsibleSection title="账户快照与合同">
+          <CollapsibleSection title={msg('deployment.accountSnapshotAndContract')}>
             <DeploymentContract view={view} />
           </CollapsibleSection>
-          <CollapsibleSection title="报告与投递">
+          <CollapsibleSection title={msg('deployment.reportsAndDelivery')}>
             <Reports view={view} />
           </CollapsibleSection>
-          <CollapsibleSection title="运行与发布">
+          <CollapsibleSection title={msg('deployment.executionAndReleases')}>
             <ReleaseAudit view={{ ...view, extensions: state.extensions }} />
           </CollapsibleSection>
         </div>
       )}
     </>
   )
+}
+
+function statementField(key: string | null | undefined, original: string) {
+  switch (key) {
+    case 'report_through':
+      return msg('deployment.statementThrough')
+    case 'status':
+      return msg('deployment.updateState')
+    case 'last_download_at':
+      return msg('deployment.lastFetch')
+    case 'last_success_at':
+      return msg('deployment.lastPublish')
+    case 'next_attempt_at':
+      return msg('deployment.nextUpdate')
+    default:
+      return original
+  }
 }

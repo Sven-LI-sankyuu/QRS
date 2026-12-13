@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 /** 因子报告共用的冻结维度、只读解析与查询上下文。 */
 import { z } from 'zod'
 import { researchMetricSchema, type FactorRunView } from '@/lib/schemas'
@@ -67,26 +68,38 @@ export function factorName(report: DeclaredFactorReport, output: string): string
     | { name?: string; factor_id?: string }
     | undefined
   const duplicates = definition?.factor_id
-    ? Object.values(report.definitions).filter((item) =>
-        (item.definition as { factor_id?: string } | undefined)?.factor_id === definition.factor_id,
+    ? Object.values(report.definitions).filter(
+        (item) => (item.definition as { factor_id?: string } | undefined)?.factor_id === definition.factor_id,
       ).length
     : 0
-  return definition?.name
-    ? `${definition.name}${duplicates > 1 ? ` · ${output}` : ''}`
-    : output
+  return definition?.name ? `${definition.name}${duplicates > 1 ? ` · ${output}` : ''}` : output
 }
 
 export const segmentLabels: Record<string, string> = {
-  training: '训练',
-  validation: '验证',
-  final_observation: '终审',
-  all: '全部',
+  get training() {
+    return msg('factor.training2')
+  },
+  get validation() {
+    return msg('factor.validation')
+  },
+  get final_observation() {
+    return msg('factor.finalReview')
+  },
+  get all() {
+    return msg('common.all')
+  },
 }
 
 export const stageLabels: Record<string, string> = {
-  raw: '原值',
-  processed: '处理后',
-  combined: '组合',
+  get raw() {
+    return msg('common.rawValue')
+  },
+  get processed() {
+    return msg('factor.processed')
+  },
+  get combined() {
+    return msg('common.portfolio')
+  },
 }
 
 /** 将包含当天的日期范围转换为明细查询使用的右开边界。 */
@@ -105,7 +118,7 @@ export function predictionOptions(keys: string[]) {
     .map(({ value, horizon, entry }) => {
       if (horizon == null) return { value, label: value }
       const multiple = parsed.filter((item) => item.horizon === horizon).length > 1
-      const prefix = multiple ? (entry === 'next_open' ? '次开盘 · ' : '远期 · ') : ''
-      return { value, label: prefix + horizon + '日' }
+      const prefix = multiple ? (entry === 'next_open' ? msg('factor.nextOpen') : msg('factor.forward')) : ''
+      return { value, label: prefix + horizon + msg('factor.d') }
     })
 }

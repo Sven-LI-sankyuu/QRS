@@ -1,3 +1,5 @@
+import { factorKind } from '@/lib/format'
+import { msg, useMessages } from '@/lib/i18n'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useMemo } from 'react'
@@ -13,12 +15,19 @@ import { formatDate, humanLabel } from '@/lib/format'
 import type { FactorSummary } from '@/lib/schemas'
 
 function sourceCategory(row: FactorSummary): string {
-  if (row.factor_id === 'expression') return '自定义表达式'
-  if (row.source_metadata.catalog === 'classic20') return '经典 20 项'
-  return row.source_library ?? 'QRS 自有'
+  if (row.factor_id === 'expression') return 'expression'
+  if (row.source_metadata.catalog === 'classic20') return 'classic20'
+  return row.source_library ?? 'qrs'
 }
 
-function tagColumn(key: 'theme' | 'source' | 'method', label: string): ColumnDef<FactorSummary> {
+function sourceName(code: string) {
+  if (code === 'expression') return msg('factor.customExpression')
+  if (code === 'classic20') return msg('factor.classic20')
+  if (code === 'qrs') return msg('factor.qrsNative')
+  return code
+}
+
+function tagColumn(key: 'theme' | 'source' | 'method', label: () => string): ColumnDef<FactorSummary> {
   return {
     id: key,
     accessorFn: (row) => row.tags[key].join('、'),
@@ -32,7 +41,7 @@ function tagColumn(key: 'theme' | 'source' | 'method', label: string): ColumnDef
 const columns: ColumnDef<FactorSummary>[] = [
   {
     accessorKey: 'name',
-    header: '因子',
+    header: () => msg('terms.factor'),
     cell: ({ row }) => (
       <div className="max-w-xl whitespace-normal">
         <Link
@@ -49,26 +58,26 @@ const columns: ColumnDef<FactorSummary>[] = [
   },
   {
     accessorKey: 'primary_kind',
-    header: '主类',
-    cell: ({ row }) => <Badge variant="secondary">{humanLabel(row.original.primary_kind)}</Badge>,
+    header: () => msg('common.category'),
+    cell: ({ row }) => <Badge variant="secondary">{factorKind(row.original.primary_kind)}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
-  tagColumn('theme', '主题'),
+  tagColumn('theme', () => msg('common.theme')),
   {
     id: 'source_library',
     accessorFn: sourceCategory,
-    header: '原公式出处',
+    header: () => msg('factor.originalFormulaSource'),
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
-    cell: ({ row }) => <Badge variant="outline">{sourceCategory(row.original)}</Badge>,
+    cell: ({ row }) => <Badge variant="outline">{sourceName(sourceCategory(row.original))}</Badge>,
   },
   {
     id: 'implementation',
-    header: '本地实现',
+    header: () => msg('factor.localImplementation'),
     cell: ({ row }) => (
       <Badge variant="secondary">
         {String(
           row.original.source_metadata.language ??
-            (row.original.factor_id === 'expression' ? 'QRS 表达式' : 'Python'),
+            (row.original.factor_id === 'expression' ? msg('factor.qrsExpression') : 'Python'),
         )}
       </Badge>
     ),
@@ -77,29 +86,32 @@ const columns: ColumnDef<FactorSummary>[] = [
     id: 'researchStatus',
     accessorFn: (row) =>
       row.completed_run_count > 0 ? 'completed' : row.research_count > 0 ? 'registered' : 'unresearched',
-    header: '实验状态',
+    header: () => msg('factor.experimentStatus'),
     cell: ({ row }) => <StatusBadge status={row.getValue('researchStatus')} />,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     accessorKey: 'research_count',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="关联实验数" />,
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title={msg('common.relatedExperiments')} />
+    ),
   },
   {
     id: 'frequency',
     accessorFn: (row) => `${row.input_frequency} → ${row.output_frequency}`,
-    header: '输入 → 输出频率',
+    header: () => msg('factor.inputOutputFrequency'),
   },
   {
     accessorKey: 'latest_research_at',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="最近实验" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} title={msg('common.latestExperiment')} />,
     cell: ({ row }) => formatDate(row.original.latest_research_at),
   },
-  tagColumn('source', '来源'),
-  tagColumn('method', '方法'),
+  tagColumn('source', () => msg('common.source')),
+  tagColumn('method', () => msg('factor.method')),
 ]
 
 export function FactorsPage() {
+  const msg = useMessages()
   const navigate = useNavigate()
   const query = useQuery({
     queryKey: ['factors'],
@@ -110,7 +122,7 @@ export function FactorsPage() {
   const filters = useMemo(() => {
     const tagFilters = (['source', 'theme', 'method'] as const).map((key) => ({
       columnId: key,
-      title: { source: '来源', theme: '主题', method: '方法' }[key],
+      title: { source: msg('common.source'), theme: msg('common.theme'), method: msg('factor.method') }[key],
       options: [...new Set(data.flatMap((row) => row.tags[key]))]
         .sort()
         .map((value) => ({ value, label: humanLabel(value) })),
@@ -118,28 +130,30 @@ export function FactorsPage() {
     return [
       {
         columnId: 'source_library',
-        title: '公式来源',
-        options: [...new Set(data.map(sourceCategory))].sort().map((value) => ({ value, label: value })),
+        title: msg('factor.formulaSource'),
+        options: [...new Set(data.map(sourceCategory))]
+          .sort()
+          .map((value) => ({ value, label: sourceName(value) })),
       },
       {
         columnId: 'primary_kind',
-        title: '主类',
+        title: msg('common.category'),
         options: [...new Set(data.map((row) => row.primary_kind))]
           .sort()
-          .map((value) => ({ value, label: humanLabel(value) })),
+          .map((value) => ({ value, label: factorKind(value) })),
       },
       ...tagFilters,
     ]
-  }, [data])
+  }, [msg, data])
   return (
     <>
       <PageHeader
-        title="因子库"
+        title={msg('terms.factorLibrary')}
         actions={
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="刷新因子目录"
+            aria-label={msg('factor.refreshFactorCatalog')}
             disabled={query.isFetching}
             onClick={() => void query.refetch()}
           >
@@ -149,14 +163,14 @@ export function FactorsPage() {
       />
       <QueryError error={query.error} />
       {query.isPending ? (
-        <LoadingState>正在读取因子定义…</LoadingState>
+        <LoadingState>{msg('factor.loadingFactorDefinition')}</LoadingState>
       ) : query.isError && !query.data ? null : (
         <DataTable
           columns={columns}
           data={data}
           filters={filters}
           getRowId={(row) => row.factor_id}
-          searchPlaceholder="按名称、说明或 ID 搜索…"
+          searchPlaceholder={msg('factor.searchNameDescriptionOrId')}
           initialSorting={[{ id: 'latest_research_at', desc: true }]}
           initialColumnVisibility={{ execution: false }}
           onRowClick={(row) => {

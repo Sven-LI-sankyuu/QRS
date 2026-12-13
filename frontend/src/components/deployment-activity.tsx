@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 部署活动、候选与报告在用户展开后读取，同一观察版本贯穿明细。 */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -14,26 +15,16 @@ import { ViewTabs } from '@/components/view-tabs'
 import { DataTable } from '@/components/data-table'
 import { TradingReportContent } from '@/components/trading-report'
 import { TradingChart } from '@/components/trading-chart'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { useDeploymentQuery } from '@/lib/deployment-query'
 import { formatBeijingTime, formatNumber, formatScalar, humanLabel } from '@/lib/format'
-import type {
-  BrokerCandidate,
-  BrokerEvent,
-  BrokerView,
-  NotificationDelivery,
-} from '@/lib/deployment-schemas'
+import type { BrokerCandidate, BrokerEvent, BrokerView, NotificationDelivery } from '@/lib/deployment-schemas'
 export function Events({ view }: { view: BrokerView }) {
+  useLocale()
   const [cursor, setCursor] = useState(0)
   const [activeTab, setActiveTab] = useState('decisions')
   const [pinned, setPinned] = useState<number>()
@@ -45,12 +36,12 @@ export function Events({ view }: { view: BrokerView }) {
     (signal) => api.tradingEvents(view.deployment_id!, undefined, cursor, revision, signal),
   )
   const columns: ColumnDef<BrokerEvent>[] = [
-    { accessorKey: 'recorded_at', header: '时间' },
-    { accessorKey: 'symbol', header: '标的' },
-    { accessorKey: 'kind', header: '事件类型' },
-    { accessorKey: 'reason', header: '原因或结果' },
-    { accessorKey: 'source_run_id', header: 'Release 来源' },
-    { accessorKey: 'source_sequence', header: '事件序号' },
+    { accessorKey: 'recorded_at', header: msg('deployment.time') },
+    { accessorKey: 'symbol', header: msg('terms.instrument') },
+    { accessorKey: 'kind', header: msg('deployment.eventType') },
+    { accessorKey: 'reason', header: msg('deployment.reasonOrOutcome') },
+    { accessorKey: 'source_run_id', header: msg('deployment.releaseSource') },
+    { accessorKey: 'source_sequence', header: msg('deployment.eventNumber') },
   ]
   return (
     <>
@@ -58,11 +49,11 @@ export function Events({ view }: { view: BrokerView }) {
         <ViewTabs
           value={activeTab}
           onChange={setActiveTab}
-          label="策略活动"
+          label={msg('deployment.strategyActivity')}
           options={[
-            { value: 'decisions', label: '决策事件' },
-            { value: 'orders', label: '订单记录' },
-            { value: 'executions', label: '券商成交' },
+            { value: 'decisions', label: msg('deployment.decisionEvents') },
+            { value: 'orders', label: msg('deployment.orderRecords') },
+            { value: 'executions', label: msg('deployment.brokerFills') },
           ]}
         />
       )}
@@ -71,7 +62,7 @@ export function Events({ view }: { view: BrokerView }) {
           <DataTable columns={columns} data={query.data?.rows ?? []} onRowClick={setSelected} />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
             <span className="text-xs text-muted-foreground">
-              共 {query.data?.total ?? 0} 条 · 第 {Math.floor(cursor / 100) + 1} 页
+              {msg('deployment.totalPage', { v0: query.data?.total ?? 0, v1: Math.floor(cursor / 100) + 1 })}
             </span>
             <div className="flex gap-2">
               <Button
@@ -79,7 +70,7 @@ export function Events({ view }: { view: BrokerView }) {
                 disabled={!cursor}
                 onClick={() => setCursor(Math.max(0, cursor - 100))}
               >
-                上一页
+                {msg('common.previousPage')}
               </Button>
               <Button
                 variant="outline"
@@ -89,7 +80,7 @@ export function Events({ view }: { view: BrokerView }) {
                   setCursor(query.data!.next_cursor!)
                 }}
               >
-                下一页
+                {msg('common.nextPage')}
               </Button>
               <Button
                 variant="ghost"
@@ -99,7 +90,7 @@ export function Events({ view }: { view: BrokerView }) {
                   setCursor(0)
                 }}
               >
-                查看最新
+                {msg('deployment.viewLatest')}
               </Button>
             </div>
           </div>
@@ -111,12 +102,12 @@ export function Events({ view }: { view: BrokerView }) {
           {activeTab === 'orders' && (
             <DataTable
               columns={[
-                { accessorKey: 'instrument_id', header: '标的' },
-                { accessorKey: 'purpose', header: '用途' },
-                { accessorKey: 'side', header: '方向' },
-                { accessorKey: 'quantity', header: '数量' },
-                { accessorKey: 'submitted', header: '已提交' },
-                { accessorKey: 'status', header: '券商状态' },
+                { accessorKey: 'instrument_id', header: msg('terms.instrument') },
+                { accessorKey: 'purpose', header: msg('deployment.purpose') },
+                { accessorKey: 'side', header: msg('common.side') },
+                { accessorKey: 'quantity', header: msg('common.quantity') },
+                { accessorKey: 'submitted', header: msg('deployment.submitted') },
+                { accessorKey: 'status', header: msg('deployment.brokerStatus') },
               ]}
               data={query.data.execution.orders}
             />
@@ -124,12 +115,12 @@ export function Events({ view }: { view: BrokerView }) {
           {activeTab === 'executions' && (
             <DataTable
               columns={[
-                { accessorKey: 'broker_at', header: '成交时间' },
-                { accessorKey: 'con_id', header: '合约身份' },
-                { accessorKey: 'side', header: '方向' },
-                { accessorKey: 'quantity', header: '成交数量' },
-                { accessorKey: 'price', header: '成交价' },
-                { accessorKey: 'currency', header: '币种' },
+                { accessorKey: 'broker_at', header: msg('deployment.fillTime') },
+                { accessorKey: 'con_id', header: msg('deployment.contractId') },
+                { accessorKey: 'side', header: msg('common.side') },
+                { accessorKey: 'quantity', header: msg('deployment.filledQuantity') },
+                { accessorKey: 'price', header: msg('deployment.fillPrice') },
+                { accessorKey: 'currency', header: msg('common.currency') },
               ]}
               data={query.data.execution.executions}
             />
@@ -144,33 +135,30 @@ export function Events({ view }: { view: BrokerView }) {
       >
         <SheetContent className="overflow-auto sm:max-w-2xl">
           <SheetHeader>
-            <SheetTitle>事件依据</SheetTitle>
+            <SheetTitle>{msg('deployment.eventEvidence')}</SheetTitle>
           </SheetHeader>
           {selected && (
             <div className="p-5">
               <DescriptionTable
                 rows={Object.entries({
-                  recorded_at: '记录时间',
-                  decision_at: '决策时间',
-                  symbol: '标的',
-                  kind: '事件类型',
-                  reason: '原因',
-                  source_run_id: '执行来源',
-                  source_sequence: '事件序号',
-                  instrument_id: '标的身份',
-                  session_date: '交易日',
-                  rank: '排名',
-                  price: '价格',
-                  previous_close: '前收盘',
-                  change_percent: '涨跌（%）',
-                  observed: '实际观察',
-                  price_at: '报价时间',
+                  recorded_at: msg('deployment.recordedAt'),
+                  decision_at: msg('deployment.decisionTime'),
+                  symbol: msg('terms.instrument'),
+                  kind: msg('deployment.eventType'),
+                  reason: msg('common.reason'),
+                  source_run_id: msg('common.executionSource'),
+                  source_sequence: msg('deployment.eventNumber'),
+                  instrument_id: msg('deployment.instrumentId'),
+                  session_date: msg('terms.tradingDay'),
+                  rank: msg('common.rank'),
+                  price: msg('common.price'),
+                  previous_close: msg('common.previousClose'),
+                  change_percent: msg('deployment.change'),
+                  observed: msg('deployment.actualObservation'),
+                  price_at: msg('deployment.quoteTime'),
                 })
                   .filter(([key]) => selected[key as keyof typeof selected] !== undefined)
-                  .map(([key, label]) => [
-                    label,
-                    formatScalar(selected[key as keyof typeof selected]),
-                  ])}
+                  .map(([key, label]) => [label, formatScalar(selected[key as keyof typeof selected])])}
               />
             </div>
           )}
@@ -181,15 +169,12 @@ export function Events({ view }: { view: BrokerView }) {
 }
 
 export function Candidates({ view }: { view: BrokerView }) {
+  useLocale()
   const candidates = useDeploymentQuery(
     ['deployment-candidates', view.deployment_id!],
     view.history_version ?? view.source_sequence,
     (signal) =>
-      api.deploymentCandidates(
-        view.deployment_id!,
-        view.history_version ?? view.source_sequence,
-        signal,
-      ),
+      api.deploymentCandidates(view.deployment_id!, view.history_version ?? view.source_sequence, signal),
   )
   const market = candidates.data?.market
   const [selected, setSelected] = useState<BrokerCandidate>()
@@ -207,29 +192,27 @@ export function Candidates({ view }: { view: BrokerView }) {
     !!selected,
   )
   const columns: ColumnDef<BrokerCandidate>[] = [
-    { accessorKey: 'symbol', header: '标的' },
+    { accessorKey: 'symbol', header: msg('terms.instrument') },
     {
       accessorKey: 'rank',
-      header: () => <div className="text-right">排名</div>,
-      cell: ({ row }) => (
-        <div className="text-right font-mono tabular-nums">{row.original.rank ?? '—'}</div>
-      ),
+      header: () => <div className="text-right">{msg('common.rank')}</div>,
+      cell: ({ row }) => <div className="text-right font-mono tabular-nums">{row.original.rank ?? '—'}</div>,
     },
     {
       accessorKey: 'observed',
-      header: '实际观察',
-      cell: ({ row }) => (row.original.observed ? '是' : '否'),
+      header: msg('deployment.actualObservation'),
+      cell: ({ row }) => (row.original.observed ? msg('common.yes') : msg('common.no')),
     },
     {
       accessorKey: 'price',
-      header: () => <div className="text-right">价格</div>,
+      header: () => <div className="text-right">{msg('common.price')}</div>,
       cell: ({ row }) => (
         <div className="text-right font-mono tabular-nums">{formatNumber(row.original.price)}</div>
       ),
     },
     {
       accessorKey: 'change_percent',
-      header: () => <div className="text-right">相对前收涨跌（%）</div>,
+      header: () => <div className="text-right">{msg('deployment.changeVsPreviousClose')}</div>,
       cell: ({ row }) => {
         const value = row.original.change_percent
         return (
@@ -248,7 +231,7 @@ export function Candidates({ view }: { view: BrokerView }) {
         )
       },
     },
-    { accessorKey: 'price_at', header: '报价时刻' },
+    { accessorKey: 'price_at', header: msg('deployment.quotedAt') },
   ]
   const series = useMemo(
     () => [
@@ -265,19 +248,22 @@ export function Candidates({ view }: { view: BrokerView }) {
       {market && (
         <MetricStrip
           items={[
-            { label: '市场事实日期', value: market.session_date },
+            { label: msg('deployment.marketDate'), value: market.session_date },
             {
-              label: '强势比例',
+              label: msg('deployment.shareShowingStrength'),
               value: formatNumber(market.strong_breadth * 100) + '%',
             },
             {
-              label: '强势／有效标的',
+              label: msg('deployment.strongValidInstruments'),
               value: `${market.strong_count} / ${market.eligible_count}`,
             },
-            { label: '开仓许可', value: market.allow_new_entries ? '允许' : '禁止' },
-            { label: '风险倍率', value: market.risk_multiplier },
             {
-              label: '市场定义',
+              label: msg('deployment.openingPositions'),
+              value: market.allow_new_entries ? msg('deployment.allowed') : msg('deployment.prohibited'),
+            },
+            { label: msg('deployment.riskMultiplier'), value: market.risk_multiplier },
+            {
+              label: msg('deployment.marketDefinition'),
               value: <span className="text-xs font-normal">{market.definition}</span>,
             },
           ]}
@@ -300,32 +286,29 @@ export function Candidates({ view }: { view: BrokerView }) {
             {query.data?.rows.length ? (
               <TradingChart intraday series={series} />
             ) : (
-              <EmptyState>暂无对应的本地分钟记录。</EmptyState>
+              <EmptyState>{msg('deployment.noMatchingLocalMinuteRecords')}</EmptyState>
             )}
             {selected && (
               <DescriptionTable
                 rows={Object.entries({
-                  recorded_at: '记录时间',
-                  decision_at: '决策时间',
-                  symbol: '标的',
-                  kind: '事件类型',
-                  reason: '原因',
-                  source_run_id: '执行来源',
-                  source_sequence: '事件序号',
-                  instrument_id: '标的身份',
-                  session_date: '交易日',
-                  rank: '排名',
-                  price: '价格',
-                  previous_close: '前收盘',
-                  change_percent: '涨跌（%）',
-                  observed: '实际观察',
-                  price_at: '报价时间',
+                  recorded_at: msg('deployment.recordedAt'),
+                  decision_at: msg('deployment.decisionTime'),
+                  symbol: msg('terms.instrument'),
+                  kind: msg('deployment.eventType'),
+                  reason: msg('common.reason'),
+                  source_run_id: msg('common.executionSource'),
+                  source_sequence: msg('deployment.eventNumber'),
+                  instrument_id: msg('deployment.instrumentId'),
+                  session_date: msg('terms.tradingDay'),
+                  rank: msg('common.rank'),
+                  price: msg('common.price'),
+                  previous_close: msg('common.previousClose'),
+                  change_percent: msg('deployment.change'),
+                  observed: msg('deployment.actualObservation'),
+                  price_at: msg('deployment.quoteTime'),
                 })
                   .filter(([key]) => selected[key as keyof typeof selected] !== undefined)
-                  .map(([key, label]) => [
-                    label,
-                    formatScalar(selected[key as keyof typeof selected]),
-                  ])}
+                  .map(([key, label]) => [label, formatScalar(selected[key as keyof typeof selected])])}
               />
             )}
           </div>
@@ -339,6 +322,7 @@ const currentReportValue = '__default__'
 
 /** 人工核对入口生成明确的命令；网页保持只读，不直接确认或重新发送消息。 */
 function DeliveryReview({ delivery }: { delivery: NotificationDelivery }) {
+  useLocale()
   const [reviewer, setReviewer] = useState('')
   const [error, setError] = useState<Error | null>(null)
   const quotedReviewer = `'${reviewer.trim().replaceAll("'", "'\\''")}'`
@@ -356,16 +340,16 @@ function DeliveryReview({ delivery }: { delivery: NotificationDelivery }) {
     <div className="space-y-4 p-5">
       <DescriptionTable
         rows={[
-          ['发送结果', humanLabel(delivery.state)],
-          ['内容', delivery.summary],
-          ['投递编号', delivery.delivery_id],
-          ['传输记录', delivery.error_type ?? '—'],
-          ['自动重发', '已禁止'],
+          [msg('deployment.deliveryResult'), humanLabel(delivery.state)],
+          [msg('common.content'), delivery.summary],
+          [msg('deployment.deliveryId'), delivery.delivery_id],
+          [msg('deployment.transferHistory'), delivery.error_type ?? '—'],
+          [msg('deployment.automaticResend'), msg('deployment.disabled')],
         ]}
       />
       <Input
-        aria-label="核对人"
-        placeholder="核对人"
+        aria-label={msg('deployment.reviewer')}
+        placeholder={msg('deployment.reviewer')}
         value={reviewer}
         onChange={(event) => setReviewer(event.target.value)}
       />
@@ -373,13 +357,11 @@ function DeliveryReview({ delivery }: { delivery: NotificationDelivery }) {
         {acknowledge}
       </code>
       <Button disabled={!reviewer.trim()} onClick={() => void copy(acknowledge)}>
-        复制人工确认命令
+        {msg('deployment.copyManualConfirmationCommand')}
       </Button>
-      <code className="block break-all rounded border bg-muted/40 px-3 py-2 font-mono text-xs">
-        {retry}
-      </code>
+      <code className="block break-all rounded border bg-muted/40 px-3 py-2 font-mono text-xs">{retry}</code>
       <Button variant="outline" onClick={() => void copy(retry)}>
-        复制手动重发命令
+        {msg('deployment.copyManualResendCommand')}
       </Button>
       <QueryError error={error} />
     </div>
@@ -387,6 +369,7 @@ function DeliveryReview({ delivery }: { delivery: NotificationDelivery }) {
 }
 
 export function Reports({ view }: { view: BrokerView }) {
+  useLocale()
   const [selected, setSelected] = useState('')
   const [cursor, setCursor] = useState(0)
   const [review, setReview] = useState<NotificationDelivery>()
@@ -409,7 +392,7 @@ export function Reports({ view }: { view: BrokerView }) {
   const pipeline = deliveries.data?.pipeline
   const report = selected ? reports.data?.find((row) => row.report_id === selected) : preview.data
   const reportOptions = [
-    { value: currentReportValue, label: '当前摘要' },
+    { value: currentReportValue, label: msg('deployment.currentSummary') },
     ...(reports.data ?? []).map((row) => ({ value: row.report_id, label: row.title })),
   ]
   return (
@@ -418,12 +401,10 @@ export function Reports({ view }: { view: BrokerView }) {
         <Select
           value={selected || currentReportValue}
           items={reportOptions}
-          onValueChange={(value) =>
-            setSelected(value === currentReportValue ? '' : String(value ?? ''))
-          }
+          onValueChange={(value) => setSelected(value === currentReportValue ? '' : String(value ?? ''))}
         >
-          <SelectTrigger aria-label="报告" className="min-w-40 max-w-full">
-            <SelectValue placeholder="当前摘要" />
+          <SelectTrigger aria-label={msg('deployment.report')} className="min-w-40 max-w-full">
+            <SelectValue placeholder={msg('deployment.currentSummary')} />
           </SelectTrigger>
           <SelectContent>
             {reportOptions.map((option) => (
@@ -440,39 +421,59 @@ export function Reports({ view }: { view: BrokerView }) {
           </details>
         )}
       </div>
-      <Section title="提醒投递">
+      <Section title={msg('deployment.alertDelivery')}>
         {pipeline && (
           <DescriptionTable
             columns={2}
             rows={[
-              ['通知订阅', pipeline.enabled ? '已启用' : '已关闭'],
-              ['通知状态', humanLabel(pipeline.status)],
-              ['事实生产', humanLabel(String(pipeline.source?.state ?? '尚无首次心跳'))],
-              ['发送服务', humanLabel(String(pipeline.sender?.state ?? '尚无首次心跳'))],
               [
-                '来源更新时间（北京）',
+                msg('deployment.notificationSubscriptions'),
+                pipeline.enabled ? msg('terms.active') : msg('common.disabled'),
+              ],
+              [msg('deployment.notificationStatus'), humanLabel(pipeline.status)],
+              [
+                msg('deployment.eventProduction'),
+                humanLabel(String(pipeline.source?.state ?? msg('deployment.noHeartbeatYet'))),
+              ],
+              [
+                msg('deployment.deliveryService'),
+                humanLabel(String(pipeline.sender?.state ?? msg('deployment.noHeartbeatYet'))),
+              ],
+              [
+                msg('deployment.sourceUpdatedBeijing'),
                 typeof pipeline.source?.updated_at === 'string'
                   ? formatBeijingTime(pipeline.source.updated_at)
                   : '—',
               ],
               [
-                '发送更新时间（北京）',
+                msg('deployment.senderUpdatedBeijing'),
                 typeof pipeline.sender?.updated_at === 'string'
                   ? formatBeijingTime(pipeline.sender.updated_at)
                   : '—',
               ],
-              ['当前待发', formatNumber(pipeline.current_counts?.pending ?? 0, 0)],
+              [msg('deployment.pendingDelivery'), formatNumber(pipeline.current_counts?.pending ?? 0, 0)],
               [
-                '当前失败 / 未知',
+                msg('deployment.failedUnknown'),
                 `${pipeline.current_counts?.failed ?? 0} / ${pipeline.current_counts?.unknown ?? 0}`,
               ],
-              ['历史未知回执', formatNumber(pipeline.historical_counts?.unknown ?? 0, 0)],
-              ['未匹配渠道', formatNumber(pipeline.disposition_counts?.unmatched ?? 0, 0)],
+              [
+                msg('deployment.pastUnknownReceipts'),
+                formatNumber(pipeline.historical_counts?.unknown ?? 0, 0),
+              ],
+              [
+                msg('deployment.unmatchedChannels'),
+                formatNumber(pipeline.disposition_counts?.unmatched ?? 0, 0),
+              ],
               ...(pipeline.source?.extension && typeof pipeline.source.extension === 'object'
-                ? [['工作区摘要', formatScalar(pipeline.source.extension)] as [string, string]]
+                ? [
+                    [msg('deployment.workspaceSummary'), formatScalar(pipeline.source.extension)] as [
+                      string,
+                      string,
+                    ],
+                  ]
                 : []),
               ...(pipeline.configuration_error
-                ? [['配置错误', pipeline.configuration_error] as [string, string]]
+                ? [[msg('deployment.configurationError'), pipeline.configuration_error] as [string, string]]
                 : []),
             ]}
           />
@@ -482,7 +483,7 @@ export function Reports({ view }: { view: BrokerView }) {
           columns={[
             {
               accessorKey: 'title',
-              header: '事件',
+              header: msg('common.event'),
               cell: ({ row }) => (
                 <div className="max-w-md whitespace-normal">
                   <div>{row.original.title}</div>
@@ -492,32 +493,30 @@ export function Reports({ view }: { view: BrokerView }) {
             },
             {
               accessorKey: 'category',
-              header: '类型',
+              header: msg('common.type'),
               cell: ({ row }) => humanLabel(row.original.category),
             },
             {
               accessorKey: 'state',
-              header: '发送结果',
+              header: msg('deployment.deliveryResult'),
               cell: ({ row }) => <StatusBadge status={row.original.outcome ?? row.original.state} />,
             },
             {
               accessorKey: 'attempt_count',
-              header: '尝试次数',
-              cell: ({ row }) => (
-                <span className="font-mono tabular-nums">{row.original.attempt_count}</span>
-              ),
+              header: msg('deployment.attempts'),
+              cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.attempt_count}</span>,
             },
-            { accessorKey: 'updated_at', header: '更新时间' },
-            { accessorKey: 'error_type', header: '失败说明' },
+            { accessorKey: 'updated_at', header: msg('deployment.updated') },
+            { accessorKey: 'error_type', header: msg('deployment.failureDetails') },
             {
               id: 'review',
-              header: '核对',
+              header: msg('deployment.reconcile'),
               cell: ({ row }) =>
                 row.original.legacy ? (
-                  '历史归档'
+                  msg('deployment.archive')
                 ) : row.original.state === 'unknown' ? (
                   <Button variant="outline" size="sm" onClick={() => setReview(row.original)}>
-                    人工核对
+                    {msg('deployment.manualReview')}
                   </Button>
                 ) : (
                   (row.original.ack_by ?? '—')
@@ -527,19 +526,15 @@ export function Reports({ view }: { view: BrokerView }) {
           data={deliveries.data?.rows ?? []}
         />
         <div className="mt-3 flex gap-3">
-          <Button
-            variant="outline"
-            disabled={!cursor}
-            onClick={() => setCursor(Math.max(0, cursor - 50))}
-          >
-            上一页
+          <Button variant="outline" disabled={!cursor} onClick={() => setCursor(Math.max(0, cursor - 50))}>
+            {msg('common.previousPage')}
           </Button>
           <Button
             variant="outline"
             disabled={deliveries.data?.next_cursor == null}
             onClick={() => setCursor(deliveries.data!.next_cursor!)}
           >
-            下一页
+            {msg('common.nextPage')}
           </Button>
         </div>
       </Section>

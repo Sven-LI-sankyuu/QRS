@@ -1,3 +1,5 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { LanguageSelect } from '@/components/language-select'
 /** 用正交导航组织工作区，内容顶栏只承载当前页面的身份与动作。 */
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -52,36 +54,114 @@ type NavigationItem = {
   mode?: 'backtest' | 'research'
   env?: 'paper' | 'live'
 }
-const overview: NavigationItem = { to: '/', label: '概览', icon: Gauge }
-const settings: NavigationItem = { to: '/settings', label: '设置', icon: Settings2 }
-const documentation: NavigationItem = { to: '/docs', label: '文档', icon: BookOpen }
+const overview: NavigationItem = {
+  to: '/',
+  get label() {
+    return msg('terms.overview')
+  },
+  icon: Gauge,
+}
+const settings: NavigationItem = {
+  to: '/settings',
+  get label() {
+    return msg('terms.settings')
+  },
+  icon: Settings2,
+}
+const documentation: NavigationItem = {
+  to: '/docs',
+  get label() {
+    return msg('terms.documentation')
+  },
+  icon: BookOpen,
+}
 const groups: Array<{ label: string; items: NavigationItem[] }> = [
   {
-    label: '策略研究',
+    get label() {
+      return msg('terms.strategyResearch')
+    },
     items: [
-      { to: '/strategies', label: '策略库', icon: Library },
-      { to: '/experiments', label: '策略回测实验', mode: 'backtest', icon: ChartNoAxesCombined },
+      {
+        to: '/strategies',
+        get label() {
+          return msg('terms.strategyLibrary')
+        },
+        icon: Library,
+      },
+      {
+        to: '/experiments',
+        get label() {
+          return msg('terms.strategyBacktests')
+        },
+        mode: 'backtest',
+        icon: ChartNoAxesCombined,
+      },
     ],
   },
   {
-    label: '因子研究',
+    get label() {
+      return msg('terms.factorResearch')
+    },
     items: [
-      { to: '/factors', label: '因子库', icon: Sigma },
-      { to: '/experiments', label: '因子统计实验', mode: 'research', icon: FlaskConical },
+      {
+        to: '/factors',
+        get label() {
+          return msg('terms.factorLibrary')
+        },
+        icon: Sigma,
+      },
+      {
+        to: '/experiments',
+        get label() {
+          return msg('terms.factorExperiments')
+        },
+        mode: 'research',
+        icon: FlaskConical,
+      },
     ],
   },
   {
-    label: '部署情况',
+    get label() {
+      return msg('terms.deployments')
+    },
     items: [
-      { to: '/deployments', label: '模拟交易', env: 'paper', icon: MonitorPlay },
-      { to: '/deployments', label: '实盘交易', env: 'live', icon: Landmark },
+      {
+        to: '/deployments',
+        get label() {
+          return msg('terms.paperTrading')
+        },
+        env: 'paper',
+        icon: MonitorPlay,
+      },
+      {
+        to: '/deployments',
+        get label() {
+          return msg('terms.liveTrading')
+        },
+        env: 'live',
+        icon: Landmark,
+      },
     ],
   },
   {
-    label: '基础设施',
+    get label() {
+      return msg('terms.infrastructure')
+    },
     items: [
-      { to: '/data', label: '数据', icon: Database },
-      { to: '/market-watch', label: '看盘', icon: ChartCandlestick },
+      {
+        to: '/data',
+        get label() {
+          return msg('terms.data')
+        },
+        icon: Database,
+      },
+      {
+        to: '/market-watch',
+        get label() {
+          return msg('terms.marketWatch')
+        },
+        icon: ChartCandlestick,
+      },
     ],
   },
 ]
@@ -89,7 +169,11 @@ const groups: Array<{ label: string; items: NavigationItem[] }> = [
 function NavigationLink({ item, active }: { item: NavigationItem; active: boolean }) {
   const Icon = item.icon
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem
+      className={
+        item === settings ? 'flex items-center gap-1 group-data-[collapsible=icon]:flex-col' : undefined
+      }
+    >
       <SidebarMenuButton
         tooltip={item.label}
         isActive={active}
@@ -103,11 +187,13 @@ function NavigationLink({ item, active }: { item: NavigationItem; active: boolea
         <Icon />
         <span>{item.label}</span>
       </SidebarMenuButton>
+      {item === settings && <LanguageSelect compact />}
     </SidebarMenuItem>
   )
 }
 
 function AppSidebar() {
+  useLocale()
   const location = useRouterState({ select: (state) => state.location })
   const search = location.search as { mode?: string; env?: string }
   const experimentId = location.pathname.startsWith('/experiments/')
@@ -153,12 +239,12 @@ function AppSidebar() {
           </SidebarMenu>
         </SidebarGroup>
         {groups.map((group) => (
-          <SidebarGroup key={group.label}>
+          <SidebarGroup key={group.items[0].to}>
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {group.items.map((item) => (
-                  <NavigationLink key={item.label} item={item} active={active(item)} />
+                  <NavigationLink key={item.mode ?? item.env ?? item.to} item={item} active={active(item)} />
                 ))}
               </SidebarMenu>
             </SidebarGroupContent>
@@ -186,6 +272,7 @@ function AppHeader({ onTargetChange }: { onTargetChange: (node: HTMLDivElement |
 }
 
 export function Layout() {
+  useLocale()
   const location = useRouterState({ select: (state) => state.location })
   const readingDocs = location.pathname.startsWith('/docs')
   const [pageHeaderTarget, setPageHeaderTarget] = useState<HTMLDivElement | null>(null)

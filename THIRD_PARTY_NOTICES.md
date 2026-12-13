@@ -41,6 +41,8 @@ QRS 的研究、数据处理、交易接入和网页能力建立在下列项目�
 
 | 项目与作者或团队 | 核对版本 | 为 QRS 提供的能力 | 许可依据摘要 |
 |---|---|---|---|
+| [i18next](https://github.com/i18next/i18next) 与 [react-i18next](https://github.com/i18next/react-i18next)，i18next 团队 | 27.2.12 / 18.0.3 | 界面消息、复数与语言订阅 | MIT |
+| [html-parse-stringify](https://github.com/HenrikJoreteg/html-parse-stringify)，Henrik Joreteg 与 i18next | 4.0.1 | react-i18next 的间接依赖 | MIT |
 | [React / React DOM](https://react.dev/)，React 团队与贡献者 | 19.3.0 | 界面组件与渲染 | MIT |
 | [Base UI](https://github.com/mui/base-ui)，MUI 团队 | 1.8.0 | 基础交互组件 | MIT |
 | [TanStack Query](https://github.com/TanStack/query)、[Router](https://github.com/TanStack/router)、[Table](https://github.com/TanStack/table)，Tanner Linsley 与贡献者 | 5.104.0 / 1.170.40 / 8.21.3 | 查询、路由与数据表格 | MIT |

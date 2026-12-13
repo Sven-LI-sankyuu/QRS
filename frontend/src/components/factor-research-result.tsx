@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 编排因子成绩单、切片、核心表现、预测图、按需诊断和冻结定义。 */
 import { useState, type ReactNode } from 'react'
 import { Lineage } from '@/components/lineage'
@@ -46,6 +47,7 @@ export type FactorResearchResultProps = {
 }
 
 export function FactorResearchResult(props: FactorResearchResultProps) {
+  useLocale()
   const scope = { experimentId: props.experimentId, variant: props.variant }
   const query = useQuery({
     queryKey: ['factor-view', props.runId, 'summary'],
@@ -63,7 +65,7 @@ export function FactorResearchResult(props: FactorResearchResultProps) {
     return legacy(
       <>
         <QueryError error={query.error as Error | null} />
-        {query.isPending && <LoadingState>正在读取因子统计…</LoadingState>}
+        {query.isPending && <LoadingState>{msg('factor.loadingFactorStatistics')}</LoadingState>}
       </>,
     )
   if (query.data.schema_version === '2.0' && query.data.summary.deep_research)
@@ -72,9 +74,9 @@ export function FactorResearchResult(props: FactorResearchResultProps) {
     return legacy(<LegacyFactorResult {...props} summary={query.data.summary} />)
   const parsed = declaredFactorReportSchema.safeParse(query.data.summary)
   if (!parsed.success)
-    return legacy(<QueryError error={new Error('冻结因子报告格式无效，请检查报告版本与必需字段。')} />)
+    return legacy(<QueryError error={new Error(msg('factor.invalidFrozenFactorReportCheckVersionAnd'))} />)
   const defaults = query.data.default_selection
-  if (!defaults) return legacy(<EmptyState>冻结报告没有可供浏览的评价切片。</EmptyState>)
+  if (!defaults) return legacy(<EmptyState>{msg('factor.noEvaluationSegmentsInTheFrozenReport')}</EmptyState>)
   const candidates = query.data.scoreboard.filter(
     (row) =>
       row.output_key === (props.outputKey ?? defaults.output_key) &&
@@ -132,6 +134,7 @@ function DeclaredFactorResult(
     selection: FactorSelection
   },
 ) {
+  useLocale()
   const { selection, report, rows } = props
   const [selectedTab, setTab] = useState<string>()
   const [view, setView] = useState('ranking')
@@ -173,7 +176,7 @@ function DeclaredFactorResult(
         context.scope,
       )
       if (score?.event_count != null && result.event_summary?.event_count !== score.event_count) {
-        throw new Error('全段事件图与摘要的到期事件数不一致')
+        throw new Error(msg('factor.maturedEventCountsDifferBetweenChartAnd'))
       }
       return result
     },
@@ -225,13 +228,13 @@ function DeclaredFactorResult(
       />
       {score && (hasRelations || comparison.length > 0) && (
         <ViewTabs
-          label="候选比较"
+          label={msg('factor.compareCandidates')}
           value={activeView}
           onChange={setView}
           options={[
-            { value: 'ranking', label: '排行榜' },
-            ...(hasRelations ? [{ value: 'matrix', label: '相关性' }] : []),
-            ...(comparison.length ? [{ value: 'extra', label: '加入前后' }] : []),
+            { value: 'ranking', label: msg('factor.ranking') },
+            ...(hasRelations ? [{ value: 'matrix', label: msg('factor.correlation') }] : []),
+            ...(comparison.length ? [{ value: 'extra', label: msg('factor.beforeAfter') }] : []),
           ]}
         />
       )}
@@ -253,7 +256,11 @@ function DeclaredFactorResult(
           getRowId={(row) => row.name}
           onRowClick={(row) => change({ output_key: row.name })}
           columns={[
-            { accessorKey: 'name', header: '候选', cell: ({ row }) => factorName(report, row.original.name) },
+            {
+              accessorKey: 'name',
+              header: msg('factor.candidate'),
+              cell: ({ row }) => factorName(report, row.original.name),
+            },
             ...(
               [
                 'baseline_mean_ic',
@@ -265,18 +272,25 @@ function DeclaredFactorResult(
               ] as const
             ).map((key, index) => ({
               accessorKey: key,
-              header: ['基线 IC', '加入后 IC', '组合 IC 差', '正交残差 IC', '净夏普差', '共同期数'][index],
+              header: [
+                msg('factor.baselineIc'),
+                msg('factor.icAfterAddition'),
+                msg('factor.compositeIcDifference'),
+                msg('factor.orthogonalResidualIc'),
+                msg('factor.netSharpeDifference'),
+                msg('factor.sharedPeriods'),
+              ][index],
               cell: ({ row }: { row: { original: (typeof comparison)[number] } }) =>
                 formatNumber(row.original[key], index === 5 ? 0 : 4),
             })),
             {
               id: 'excluded',
-              header: '残差不可用期数',
+              header: msg('factor.periodsWithoutResiduals'),
               cell: ({ row }) => {
                 const reasons: Record<string, string> = {
-                  insufficient_or_constant_signal: '样本不足或常数',
-                  no_residual_degrees_of_freedom: '自由度不足',
-                  redundant_candidate: '与基线重复',
+                  insufficient_or_constant_signal: msg('factor.insufficientOrConstantSample'),
+                  no_residual_degrees_of_freedom: msg('factor.insufficientDegreesOfFreedom'),
+                  redundant_candidate: msg('factor.duplicatesBaseline'),
                 }
                 return (
                   Object.entries(row.original.exclusions ?? {})
@@ -299,10 +313,13 @@ function DeclaredFactorResult(
       </div>
       {!score && (
         <EmptyState>
-          当前阶段未评估所选期限（
-          {predictionOptions(labels).find((o) => o.value === selection.label_key)?.label ?? '未声明'}）
+          {msg('factor.selectedHorizonNotEvaluatedAtThisStage', {
+            v0:
+              predictionOptions(labels).find((o) => o.value === selection.label_key)?.label ??
+              msg('factor.undeclared'),
+          })}
           <Button variant="outline" size="sm" className="ml-3" onClick={() => change({ stage: 'raw' })}>
-            返回原值
+            {msg('factor.backToRawValues')}
           </Button>
         </EmptyState>
       )}
@@ -348,57 +365,62 @@ function DeclaredFactorResult(
         </>
       )}
       <section className="factor-advanced rounded-lg border p-3">
-        <h3 className="mb-2 text-sm font-semibold">进阶诊断与明细</h3>
+        <h3 className="mb-2 text-sm font-semibold">{msg('factor.advancedDiagnosticsAndDetails')}</h3>
         <ViewTabs
           value={tab}
-          label="进阶诊断"
+          label={msg('factor.advancedDiagnostics')}
           onChange={setTab}
           options={[
-            { value: 'tests', label: '衰减与检验' },
-            { value: 'distribution', label: '分布与明细' },
-            { value: 'audit', label: '定义与血缘审计' },
+            { value: 'tests', label: msg('factor.decayAndTests') },
+            { value: 'distribution', label: msg('factor.distributionAndDetails') },
+            { value: 'audit', label: msg('factor.definitionsAndLineageAudit') },
           ]}
         />
         <div className="mt-3 min-w-0 space-y-4">
           {tab === 'tests' && (
             <>
               {plots.isPending && score?.method === 'cross_sectional' ? (
-                <LoadingState>读取检验结果…</LoadingState>
+                <LoadingState>{msg('factor.loadingTests')}</LoadingState>
               ) : (
                 !plots.error &&
                 !diagnostic &&
                 !plots.data?.plots?.persistence?.length && (
-                  <EmptyState>当前切片未提供衰减与检验结果。</EmptyState>
+                  <EmptyState>{msg('factor.noDecayOrTestResultsForThis')}</EmptyState>
                 )
               )}
               {!!plots.data?.plots?.persistence?.length && (
                 <section className="space-y-2 text-sm">
-                  <h4 className="font-medium">因子自身相关性</h4>
+                  <h4 className="font-medium">{msg('factor.factorAutocorrelation')}</h4>
                   <DataTable
                     data={plots.data.plots.persistence}
                     showSearch={false}
                     showPagination={plots.data.plots.persistence.length > 10}
                     showViewOptions={false}
                     columns={[
-                      { accessorKey: 'lag', header: '滞后期' },
+                      { accessorKey: 'lag', header: msg('factor.lag') },
                       {
                         accessorKey: 'mean',
-                        header: '截面相关均值',
+                        header: msg('factor.meanCrossSectionalCorrelation'),
                         cell: ({ row }) => formatNumber(row.original.mean, 4),
                       },
-                      { accessorKey: 'overlap_count', header: '共同标的累计数' },
-                      { accessorKey: 'valid_periods', header: '有效期数' },
-                      { accessorKey: 'period_total', header: '网格期数' },
+                      { accessorKey: 'overlap_count', header: msg('factor.cumulativeSharedInstruments') },
+                      { accessorKey: 'valid_periods', header: msg('factor.validPeriods') },
+                      { accessorKey: 'period_total', header: msg('factor.gridPeriods') },
                     ]}
                   />
                 </section>
               )}
               {diagnostic && (
                 <section className="space-y-2 text-sm">
-                  <h4 className="font-medium">持有期衰减与多重检验</h4>
+                  <h4 className="font-medium">{msg('factor.holdingPeriodDecayAndMultipleTesting')}</h4>
                   <p className="text-xs text-muted-foreground">
-                    完整候选 {diagnostic.candidates} · 检验 {diagnostic.tests} · 稳健 p 值{' '}
-                    {formatNumber(diagnostic.pvalue, 4)} · 校正后 {formatNumber(diagnostic.qvalue, 4)}
+                    {msg('factor.completeCandidatesTestsRobustPValueAdjusted', {
+                      v0: diagnostic.candidates,
+                      v1: diagnostic.tests,
+                      v2: ' ',
+                      v3: formatNumber(diagnostic.pvalue, 4),
+                      v4: formatNumber(diagnostic.qvalue, 4),
+                    })}
                   </p>
                   <DataTable
                     data={diagnostic.decay}
@@ -406,7 +428,7 @@ function DeclaredFactorResult(
                     showPagination={diagnostic.decay.length > 10}
                     showViewOptions={false}
                     columns={[
-                      { accessorKey: 'horizon', header: '持有期' },
+                      { accessorKey: 'horizon', header: msg('factor.holdingPeriod') },
                       {
                         accessorKey: 'mean_ic',
                         header: 'IC',
@@ -419,7 +441,7 @@ function DeclaredFactorResult(
                       },
                       {
                         id: 'half',
-                        header: 'IC 半衰期',
+                        header: msg('factor.icHalfLife'),
                         cell: ({ row }) =>
                           formatNumber(row.original.ic_half_life_days ?? row.original.ic_half_life_bars),
                       },

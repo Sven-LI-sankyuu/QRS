@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 网页与飞书采用相同报告合同，页面提供可展开的完整摘要预览。 */
 import { BrokerPositionChart } from '@/components/broker-position-chart'
 import { TradingChart } from '@/components/trading-chart'
@@ -7,31 +8,32 @@ import type { DeploymentReport } from '@/lib/deployment-schemas'
 import { marketMetricClass } from '@/lib/market-colors'
 
 export function TradingReportContent({ report }: { report: DeploymentReport }) {
+  useLocale()
   const issues = report.source_refs.filter((row) => row.scope === 'notification-health-gate' && row.module)
   return (
     <div className="space-y-5">
       <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-        {report.summary} · 数据截至 {report.as_of}
+        {msg('deployment.dataThrough', { v0: report.summary, v1: report.as_of })}
       </p>
       <DescriptionTable
         columns={2}
         rows={report.metrics.map((row) => [
           row.label,
-          <span className={marketMetricClass(row.label, row.value)}>
+          <span className={marketMetricClass(row.key ?? '', row.raw_value)}>
             {`${row.value ?? '—'} ${row.unit ?? ''}`}
           </span>,
         ])}
       />
       {issues.length > 0 && (
         <div>
-          <h3 className="mb-2 text-sm font-medium">全部异常明细 · {issues.length} 项</h3>
+          <h3 className="mb-2 text-sm font-medium">{msg('deployment.allIssues', { v0: issues.length })}</h3>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>模块</TableHead>
-                <TableHead>原因</TableHead>
-                <TableHead>发生时间</TableHead>
-                <TableHead>影响</TableHead>
+                <TableHead>{msg('deployment.module')}</TableHead>
+                <TableHead>{msg('common.reason')}</TableHead>
+                <TableHead>{msg('deployment.occurredAt')}</TableHead>
+                <TableHead>{msg('deployment.impact')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -53,7 +55,11 @@ export function TradingReportContent({ report }: { report: DeploymentReport }) {
             {chart.title}（{chart.unit}）
           </h3>
           <p className="mb-3 text-xs text-muted-foreground">
-            {chart.description} · 原始 {chart.source_count} 点，图中 {chart.points.length} 点
+            {msg('deployment.sourcePointsDisplayed', {
+              v0: chart.description,
+              v1: chart.source_count,
+              v2: chart.points.length,
+            })}
           </p>
           <TradingChart
             intraday
@@ -72,21 +78,18 @@ export function TradingReportContent({ report }: { report: DeploymentReport }) {
       {report.chart.length > 0 && (
         <div>
           <h3 className="mb-2 text-sm font-medium">{report.chart_title}</h3>
-          <BrokerPositionChart
-            rows={report.chart}
-            currency={
-              report.chart_title.includes('占账户权益')
-                ? '%'
-                : (report.metrics.find((row) => row.unit)?.unit ?? '')
-            }
-          />
+          {report.chart_measure && report.chart_unit ? (
+            <BrokerPositionChart rows={report.chart} currency={report.chart_unit} />
+          ) : (
+            <EmptyState>{msg('deployment.chartMeasureOrUnitMissingFromOriginal')}</EmptyState>
+          )}
         </div>
       )}
       {report.tables.map((table) => (
         <div key={table.title}>
           <h3 className="mb-2 text-sm font-medium">{table.title}</h3>
           {!table.rows.length ? (
-            <EmptyState>无记录。</EmptyState>
+            <EmptyState>{msg('deployment.noRecords')}</EmptyState>
           ) : (
             <Table>
               <TableHeader>
@@ -101,7 +104,7 @@ export function TradingReportContent({ report }: { report: DeploymentReport }) {
                   <TableRow key={index}>
                     {row.map((value, column) => (
                       <TableCell
-                        className={`whitespace-normal ${marketMetricClass(table.columns[column], value)}`}
+                        className={`whitespace-normal ${marketMetricClass(table.column_keys?.[column] ?? '', table.raw_rows?.[index]?.[column])}`}
                         key={column}
                       >
                         {value}

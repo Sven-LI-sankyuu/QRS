@@ -37,22 +37,33 @@ export default function FactorEChart({
   fillHeight?: boolean
   minHeight?: number
 }) {
+  const instance = useRef<ReturnType<typeof init> | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const { resolvedTheme } = useAppearance()
   useEffect(() => {
     if (!container.current) return
     const chart = init(container.current, resolvedTheme)
-    chart.setOption({ animation: false, backgroundColor: 'transparent', ...option })
-    if (onClick)
-      chart.on('click', (event) => {
-        if (event.dataIndex != null) onClick(event.dataIndex)
-      })
+    instance.current = chart
     const observer = new ResizeObserver(() => chart.resize())
     observer.observe(container.current)
     return () => {
       observer.disconnect()
+      instance.current = null
       chart.dispose()
     }
+  }, [resolvedTheme])
+  useEffect(() => {
+    const chart = instance.current
+    if (!chart) return
+    chart.setOption(
+      { animation: false, backgroundColor: 'transparent', ...option },
+      { replaceMerge: ['series'] },
+    )
+    chart.off('click')
+    if (onClick)
+      chart.on('click', (event) => {
+        if (event.dataIndex != null) onClick(event.dataIndex)
+      })
   }, [option, resolvedTheme, onClick])
   return (
     <div

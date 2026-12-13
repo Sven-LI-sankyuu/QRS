@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 /** 环境无关的明暗主题状态；仅访问浏览器存储和系统配色偏好。 */
 import { createContext, useCallback, useContext, useState } from 'react'
 
@@ -18,10 +19,18 @@ function applyAppearance(theme: Appearance) {
 /** 工作区与静态站共用本地偏好，不涉及账户配色或网络请求。 */
 export function useThemeState(): ThemeState {
   const [resolvedTheme, updateTheme] = useState<Appearance>(() => {
-    const stored = window.localStorage.getItem('theme')
-    const theme = stored === 'light' || stored === 'dark'
-      ? stored
-      : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    let stored: string | null = null
+    try {
+      stored = window.localStorage.getItem('theme')
+    } catch {
+      // 隐私模式仍允许读取系统配色。
+    }
+    const theme =
+      stored === 'light' || stored === 'dark'
+        ? stored
+        : window.matchMedia('(prefers-color-scheme: dark)').matches
+          ? 'dark'
+          : 'light'
     applyAppearance(theme)
     return theme
   })
@@ -36,6 +45,6 @@ export function useThemeState(): ThemeState {
 /** 读取所在入口提供的明暗主题。 */
 export function useTheme(): ThemeState {
   const context = useContext(ThemeContext)
-  if (!context) throw new Error('useTheme 必须在主题 Provider 内使用')
+  if (!context) throw new Error(msg('common.usethemeRequiresAThemeProvider'))
   return context
 }

@@ -1,3 +1,5 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { useEffect } from 'react'
 import { Fragment, useContext, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
@@ -16,14 +18,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 import {
   descriptionSummary,
@@ -51,11 +46,12 @@ export function MetricStrip({
     tone?: 'positive' | 'negative' | 'neutral'
   }>
 }) {
+  useLocale()
   if (compact)
     return (
       <div
         className="grid grid-cols-2 border-y border-border sm:grid-cols-3 xl:grid-cols-6"
-        aria-label="核心绩效摘要"
+        aria-label={msg('common.keyPerformanceMetrics')}
       >
         {items.map((item, index) => (
           <div
@@ -143,6 +139,10 @@ export function PageHeader({
   actions?: ReactNode
   breadcrumbs?: PageBreadcrumb[]
 }) {
+  const localeChoice = useLocale()
+  useEffect(() => {
+    document.title = title + ' · QRS'
+  }, [localeChoice, title])
   const target = useContext(PageHeaderPortalContext)
   if (!target) return null
   const path = breadcrumbs?.length ? breadcrumbs : [{ label: title }]
@@ -153,7 +153,7 @@ export function PageHeader({
         <Breadcrumb>
           <BreadcrumbList className="flex-nowrap overflow-hidden">
             {items.map((item, index) => (
-              <Fragment key={`${item.label}-${index}`}>
+              <Fragment key={item.href ?? index}>
                 {index > 0 && <BreadcrumbSeparator />}
                 {
                   <BreadcrumbItem className="min-w-0">
@@ -171,9 +171,7 @@ export function PageHeader({
           </BreadcrumbList>
         </Breadcrumb>
         {description && (
-          <p className="hidden truncate text-xs leading-4 text-muted-foreground sm:block">
-            {description}
-          </p>
+          <p className="hidden truncate text-xs leading-4 text-muted-foreground sm:block">{description}</p>
         )}
       </div>
       {actions && <div className="shrink-0">{actions}</div>}
@@ -222,10 +220,13 @@ export function LoadingState({ children }: { children: ReactNode }) {
 }
 
 export function QueryError({ error, label }: { error: Error | null; label?: string }) {
+  useLocale()
   const client = useQueryClient()
-  const queries = error ? client.getQueryCache().findAll({
-    predicate: (query) => query.state.error === error,
-  }) : []
+  const queries = error
+    ? client.getQueryCache().findAll({
+        predicate: (query) => query.state.error === error,
+      })
+    : []
   const background = queries.some((query) => query.state.data !== undefined)
   if (error instanceof ApiError && error.warmArtifact)
     return <ArtifactRecovery runId={error.warmArtifact.run_id} />
@@ -233,14 +234,19 @@ export function QueryError({ error, label }: { error: Error | null; label?: stri
     <div className="flex items-start gap-2 border-l-2 border-destructive px-4 py-3 text-sm text-destructive">
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
       <span title={label ? error.message : undefined}>
-        {background ? '刷新失败：' : ''}
+        {background ? msg('common.refreshFailed') : ''}
         {label ?? error.message}
         {label && error instanceof ApiError && `（HTTP ${error.status}）`}
       </span>
-      {queries.length > 0 && <Button variant="outline" size="sm"
-        onClick={() => void client.refetchQueries({ predicate: (query) => queries.includes(query) })}>
-        重试
-      </Button>}
+      {queries.length > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void client.refetchQueries({ predicate: (query) => queries.includes(query) })}
+        >
+          {msg('common.retry')}
+        </Button>
+      )}
     </div>
   ) : null
 }
@@ -287,6 +293,7 @@ export function TagList({ values }: { values: string[] }) {
 
 /** 在详情表中保留说明的段落和换行；长文按需展开，窄屏允许长链接换行。 */
 export function DescriptionText({ text }: { text: string }) {
+  useLocale()
   const [expanded, setExpanded] = useState(false)
   const long = text.trim().length > 400
   const first = descriptionSummary(text)
@@ -304,7 +311,7 @@ export function DescriptionText({ text }: { text: string }) {
           aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}
         >
-          {expanded ? '收起' : '展开全文'}
+          {expanded ? msg('common.collapse') : msg('common.showFullText')}
         </Button>
       )}
     </div>
@@ -313,13 +320,14 @@ export function DescriptionText({ text }: { text: string }) {
 
 /** 按需查看复合参数的子字段说明，与顶层参数使用同一份正式定义。 */
 export function ParameterSchemaDetails({ schema }: { schema: Record<string, unknown> }) {
+  useLocale()
   const definitions = Object.entries(
     (schema.$defs as Record<string, Record<string, unknown>> | undefined) ?? {},
   ).filter(([, value]) => value.properties)
   if (!definitions.length) return null
   return (
     <details className="mt-5 min-w-0">
-      <summary className="cursor-pointer text-sm font-medium">嵌套参数说明</summary>
+      <summary className="cursor-pointer text-sm font-medium">{msg('common.nestedParameters')}</summary>
       <div className="mt-4 space-y-5">
         {definitions.map(([name, definition]) => (
           <div key={name}>
@@ -330,25 +338,25 @@ export function ParameterSchemaDetails({ schema }: { schema: Record<string, unkn
               <Table className="min-w-[640px]">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>参数</TableHead>
-                    <TableHead>说明</TableHead>
-                    <TableHead>默认值</TableHead>
+                    <TableHead>{msg('common.parameter')}</TableHead>
+                    <TableHead>{msg('common.description')}</TableHead>
+                    <TableHead>{msg('common.default')}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {Object.entries(
-                    definition.properties as Record<string, Record<string, unknown>>,
-                  ).map(([fieldName, field]) => (
-                    <TableRow key={fieldName}>
-                      <TableCell>
-                        <code>{fieldName}</code>
-                      </TableCell>
-                      <TableCell className="min-w-64 max-w-xl whitespace-normal">
-                        {formatScalar(field.description)}
-                      </TableCell>
-                      <TableCell>{formatScalar(field.default)}</TableCell>
-                    </TableRow>
-                  ))}
+                  {Object.entries(definition.properties as Record<string, Record<string, unknown>>).map(
+                    ([fieldName, field]) => (
+                      <TableRow key={fieldName}>
+                        <TableCell>
+                          <code>{fieldName}</code>
+                        </TableCell>
+                        <TableCell className="min-w-64 max-w-xl whitespace-normal">
+                          {formatScalar(field.description)}
+                        </TableCell>
+                        <TableCell>{formatScalar(field.default)}</TableCell>
+                      </TableRow>
+                    ),
+                  )}
                 </TableBody>
               </Table>
             </div>
@@ -372,7 +380,8 @@ export function MetricTable({
   labelOverrides?: Partial<Record<MetricKey, string>>
   availableOnly?: boolean
 }) {
-  if (!metrics) return <EmptyState>暂无绩效指标。</EmptyState>
+  useLocale()
+  if (!metrics) return <EmptyState>{msg('common.noPerformanceMetrics')}</EmptyState>
   const definitions = metricDefinitions.filter(({ group, key }) => {
     const value = metrics[key]
     return (
@@ -446,7 +455,7 @@ export function DescriptionTable({
               'grid min-h-11 grid-cols-[7rem_minmax(0,1fr)] items-center gap-3 border-b px-2 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]',
               index % 2 === 0 && 'md:border-r',
             )}
-            key={label}
+            key={index}
           >
             <dt className="text-sm text-muted-foreground">{label}</dt>
             <dd className="min-w-0 break-all text-sm">{value ?? '—'}</dd>
@@ -458,11 +467,9 @@ export function DescriptionTable({
   return (
     <Table>
       <TableBody>
-        {rows.map(([label, value]) => (
-          <TableRow key={label}>
-            <TableCell className="w-32 whitespace-normal text-muted-foreground sm:w-52">
-              {label}
-            </TableCell>
+        {rows.map(([label, value], index) => (
+          <TableRow key={index}>
+            <TableCell className="w-32 whitespace-normal text-muted-foreground sm:w-52">{label}</TableCell>
             <TableCell className="whitespace-normal break-all">{value ?? '—'}</TableCell>
           </TableRow>
         ))}
@@ -478,28 +485,23 @@ export function RecordTable({
   value: Record<string, unknown>
   labels?: Record<string, string>
 }) {
+  useLocale()
   const rows = Object.entries(value)
-  if (!rows.length) return <EmptyState>暂无数据。</EmptyState>
+  if (!rows.length) return <EmptyState>{msg('common.noData')}</EmptyState>
   return (
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>字段</TableHead>
-          <TableHead>值</TableHead>
+          <TableHead>{msg('common.field')}</TableHead>
+          <TableHead>{msg('common.value')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {rows.map(([key, item]) => (
           <TableRow key={key}>
-            <TableCell className="font-mono text-xs text-muted-foreground">
-              {labels[key] ?? key}
-            </TableCell>
+            <TableCell className="font-mono text-xs text-muted-foreground">{labels[key] ?? key}</TableCell>
             <TableCell className="max-w-2xl whitespace-normal">
-              {typeof item === 'object' && item !== null ? (
-                <NestedValue value={item} />
-              ) : (
-                formatScalar(item)
-              )}
+              {typeof item === 'object' && item !== null ? <NestedValue value={item} /> : formatScalar(item)}
             </TableCell>
           </TableRow>
         ))}
@@ -514,11 +516,7 @@ function NestedValue({ value }: { value: object }) {
       <div className="space-y-1">
         {value.map((item, index) => (
           <span className="mr-2 inline-block" key={index}>
-            {typeof item === 'object' && item !== null ? (
-              <NestedValue value={item} />
-            ) : (
-              formatScalar(item)
-            )}
+            {typeof item === 'object' && item !== null ? <NestedValue value={item} /> : formatScalar(item)}
           </span>
         ))}
       </div>
@@ -529,11 +527,7 @@ function NestedValue({ value }: { value: object }) {
         <div className="grid grid-cols-[minmax(8rem,auto)_1fr] gap-3 text-xs" key={key}>
           <span className="font-mono text-muted-foreground">{key}</span>
           <span>
-            {typeof item === 'object' && item !== null ? (
-              <NestedValue value={item} />
-            ) : (
-              formatScalar(item)
-            )}
+            {typeof item === 'object' && item !== null ? <NestedValue value={item} /> : formatScalar(item)}
           </span>
         </div>
       ))}
@@ -555,7 +549,8 @@ export function CollapsibleSection({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <details id={id}
+    <details
+      id={id}
       className="min-w-0 border-t pt-5"
       onToggle={(event) => {
         const value = event.currentTarget.open

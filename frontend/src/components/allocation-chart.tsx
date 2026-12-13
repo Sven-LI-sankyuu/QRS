@@ -1,3 +1,6 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { localeTag } from '@/lib/i18n'
+import { numberFormat } from '@/lib/format'
 /** 回测目标与交易实际持仓共用逐标的堆积、日期选择与统一持仓明细表。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -52,8 +55,18 @@ import {
 } from '@/lib/allocation'
 
 const colors = ['#5475a3', '#528a80', '#9b7a56', '#8271a4', '#5b8da2', '#a36e78', '#7b8c53', '#6879a3']
-const directionLabels: Record<string, string> = { active: '全部方向', long: '多头', short: '空头' }
-const lotFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 })
+const directionLabels: Record<string, string> = {
+  get active() {
+    return msg('review.bothSides')
+  },
+  get long() {
+    return msg('terms.long')
+  },
+  get short() {
+    return msg('terms.short')
+  },
+}
+const lotFormatter = () => numberFormat({ maximumFractionDigits: 6 })
 type PreparedAllocation =
   | ReturnType<typeof allocationHistory>
   | ReturnType<typeof prepareObservedAllocation>
@@ -127,12 +140,13 @@ function AssetLabel({
   focused: boolean
   onSelect: (symbol: string) => void
 }) {
+  useLocale()
   return (
     <Button
       variant="ghost"
       size="sm"
       className="h-auto max-w-full select-text justify-start gap-1.5 px-0 py-0.5 font-mono text-xs font-normal"
-      aria-label={`定位 ${symbol}`}
+      aria-label={msg('review.locate', { v0: symbol })}
       aria-pressed={focused}
       onClick={() => onSelect(symbol)}
     >
@@ -178,6 +192,7 @@ export function AllocationChart({
   timezone,
   resolution: declaredResolution,
 }: AllocationInput) {
+  const localeChoice = useLocale()
   const chartHeight = height ?? (embedded ? 180 : 520)
   const container = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -218,7 +233,7 @@ export function AllocationChart({
   const result = useMemo(() => {
     try {
       if (snapshots) return { prepared: prepareObservedAllocation(snapshots), error: null }
-      if (!points || !account) throw new Error('仓位展示缺少账户或权重事实。')
+      if (!points || !account) throw new Error(msg('review.accountOrWeightDataIsMissing'))
       return { prepared: allocationHistory(prepareAllocation(points), account), error: null }
     } catch (error) {
       return { prepared: null, error: (error as Error).message }
@@ -340,9 +355,12 @@ export function AllocationChart({
       timeScale: {
         timeVisible: resolution !== 'day',
         secondsVisible: resolution === 'second',
-        tickMarkFormatter: resolution !== 'day' ? intradayTicks(timezone) : undefined,
+        tickMarkFormatter: resolution !== 'day' ? intradayTicks(timezone) : intradayTicks(),
       },
-      localization: { locale: 'zh-CN', timeFormatter: (value: Time) => formatChartAxisTime(value, timezone) },
+      localization: {
+        locale: localeTag(),
+        timeFormatter: (value: Time) => formatChartAxisTime(value, timezone),
+      },
     })
     const bandColors = prepared.symbols.map((_, index) => ({
       line: colors[index % colors.length],
@@ -457,7 +475,7 @@ export function AllocationChart({
           (point) => point.value == null || Number(point.value.toFixed(precision)) === point.value,
         ),
       ) ?? 6
-    const scaleLotFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: lotPrecision })
+    const scaleLotFormatter = numberFormat({ maximumFractionDigits: lotPrecision })
     for (const point of netPosition?.points ?? []) {
       if (!inChartWindow(point.date, window)) continue
       if (point.value === null) {
@@ -476,7 +494,8 @@ export function AllocationChart({
         priceFormat: {
           type: 'custom',
           minMove: 10 ** -lotPrecision,
-          formatter: (value: number) => `${scaleLotFormatter.format(value)} 手`,
+          formatter: (value: number) =>
+            msg('review.lots', { count: value, amount: scaleLotFormatter.format(value) }),
         },
       })
       line.setData(
@@ -575,6 +594,7 @@ export function AllocationChart({
     cleanupDataRef.current = cleanup
     return cleanup
   }, [
+    localeChoice,
     chartHeight,
     prepared,
     resolvedTheme,
@@ -629,13 +649,15 @@ export function AllocationChart({
   if (!prepared || !snapshot) {
     return (
       <p className="text-sm text-muted-foreground">
-        {chosenDate ? `${chosenDate} 没有已保存的仓位快照。` : '没有仓位权重快照。'}
+        {chosenDate
+          ? msg('review.noSavedPositionSnapshotFor', { v0: chosenDate })
+          : msg('review.noPositionWeightSnapshots')}
       </p>
     )
   }
 
   const observed = snapshots !== undefined
-  const assetLabel = scope === 'notional' ? '合约／标的' : '标的'
+  const assetLabel = scope === 'notional' ? msg('review.contractInstrument') : msg('terms.instrument')
   const activeRows = [...(detailSnapshot?.rows ?? [])]
     .filter((row) => Math.abs(row.weight) >= activeWeightThreshold)
     .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
@@ -656,33 +678,42 @@ export function AllocationChart({
     if (!snapshot) {
       if (compact) {
         return (
-          <div className="flex min-h-0 flex-1 flex-col" aria-label="选定日持仓明细">
+          <div
+            className="flex min-h-0 flex-1 flex-col"
+            aria-label={msg('review.positionDetailsForSelectedDay')}
+          >
             <div className="cockpit-pane-header">
-              <h4 className="text-xs font-medium tracking-wide text-muted-foreground">选定日持仓</h4>
+              <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
+                {msg('review.positionsOnSelectedDay')}
+              </h4>
               <span className="font-mono text-xs tabular-nums">{detailDate}</span>
             </div>
             <p className="px-3 py-3 text-xs text-muted-foreground" role="status">
-              {detailDate} 没有已保存的仓位快照。
+              {msg('review.noSavedPositionSnapshotFor', { v0: detailDate })}
             </p>
           </div>
         )
       }
       return (
-        <div className="px-4 py-3 text-xs text-muted-foreground" role="status" aria-label="选定日持仓明细">
-          {detailDate} 没有已保存的仓位快照。
+        <div
+          className="px-4 py-3 text-xs text-muted-foreground"
+          role="status"
+          aria-label={msg('review.positionDetailsForSelectedDay')}
+        >
+          {msg('review.noSavedPositionSnapshotFor', { v0: detailDate })}
         </div>
       )
     }
     return (
       <div
         className={compact ? 'flex h-full min-h-0 flex-1 flex-col' : 'space-y-3 border-t pt-4'}
-        aria-label="选定日持仓明细"
+        aria-label={msg('review.positionDetailsForSelectedDay')}
       >
         {compact ? (
           <>
             <div className="cockpit-pane-header">
               <h4 className="min-w-0 truncate text-xs font-medium tracking-wide text-muted-foreground">
-                选定日持仓（{filtered.length}/{activeRows.length}）
+                {msg('review.positionsOnSelectedDay2', { v0: filtered.length, v1: activeRows.length })}
               </h4>
               <div className="flex shrink-0 items-center gap-1.5">
                 <span className="whitespace-nowrap font-mono text-xs font-medium tabular-nums">
@@ -694,11 +725,11 @@ export function AllocationChart({
             <div
               className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground"
               role="status"
-              aria-label="仓位敞口"
+              aria-label={msg('review.positionExposure')}
             >
               {prepared.signed && (
                 <span>
-                  多头{' '}
+                  {msg('review.long', { v0: ' ' })}
                   <strong className="font-mono font-medium text-foreground">
                     {percent(snapshot.complete ? snapshot.long : null)}
                   </strong>
@@ -706,21 +737,21 @@ export function AllocationChart({
               )}
               {prepared.signed && (
                 <span>
-                  空头{' '}
+                  {msg('review.short', { v0: ' ' })}
                   <strong className="font-mono font-medium text-foreground">
                     {percent(snapshot.complete ? snapshot.short : null)}
                   </strong>
                 </span>
               )}
               <span>
-                净敞口{' '}
+                {msg('review.netExposure', { v0: ' ' })}
                 <strong className="font-mono font-medium text-foreground">
                   {percent(snapshot.complete ? snapshot.net : null)}
                 </strong>
               </span>
               {selectedTurnover != null && (
                 <span>
-                  当日换手{' '}
+                  {msg('review.dailyTurnover', { v0: ' ' })}
                   <strong className="font-mono font-medium text-foreground">
                     {percent(selectedTurnover)}
                   </strong>
@@ -730,7 +761,7 @@ export function AllocationChart({
             <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1">
               <Input
                 className="h-7 flex-1 text-xs"
-                placeholder={`搜索${assetLabel}代码…`}
+                placeholder={msg('review.searchCode', { v0: assetLabel })}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -741,7 +772,7 @@ export function AllocationChart({
                     if (value) setDirection(value)
                   }}
                 >
-                  <SelectTrigger aria-label="仓位方向" className="h-7 w-24 text-xs">
+                  <SelectTrigger aria-label={msg('review.positionSide')} className="h-7 w-24 text-xs">
                     <SelectValue>{directionLabels[direction]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -759,9 +790,13 @@ export function AllocationChart({
                 <TableHeader className="sticky top-0 z-10 bg-background">
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="h-8 px-2 text-xs">{assetLabel}</TableHead>
-                    {prepared.signed && <TableHead className="h-8 px-2 text-xs">方向</TableHead>}
-                    <TableHead className="h-8 px-2 text-right text-xs">权重</TableHead>
-                    <TableHead className="h-8 px-2 text-right text-xs">占敞口</TableHead>
+                    {prepared.signed && (
+                      <TableHead className="h-8 px-2 text-xs">{msg('common.side')}</TableHead>
+                    )}
+                    <TableHead className="h-8 px-2 text-right text-xs">{msg('common.weight')}</TableHead>
+                    <TableHead className="h-8 px-2 text-right text-xs">
+                      {msg('review.shareOfExposure')}
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -776,13 +811,13 @@ export function AllocationChart({
                             className="h-5 px-1 text-xs"
                             onClick={() => onInstrumentSelect(row.symbol)}
                           >
-                            流水
+                            {msg('review.activity')}
                           </Button>
                         )}
                       </TableCell>
                       {prepared.signed && (
                         <TableCell className="py-1.5 px-2 text-xs text-muted-foreground">
-                          {row.weight > 0 ? '多头' : '空头'}
+                          {row.weight > 0 ? msg('terms.long') : msg('terms.short')}
                         </TableCell>
                       )}
                       <TableCell className="py-1.5 px-2 text-right font-mono text-xs tabular-nums">
@@ -800,10 +835,10 @@ export function AllocationChart({
                         className="py-6 text-center text-xs text-muted-foreground"
                       >
                         {activeRows.length
-                          ? '没有符合筛选条件的持仓。'
+                          ? msg('review.noPositionsMatchTheseFilters')
                           : snapshot.complete
-                            ? '该日期日末为空仓。'
-                            : '该日期仓位待确认。'}
+                            ? msg('review.noOpenPositionsAtDayEnd')
+                            : msg('review.positionsOnThisDateAreUnconfirmed')}
                       </TableCell>
                     </TableRow>
                   )}
@@ -814,10 +849,10 @@ export function AllocationChart({
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <h3 className="text-sm font-medium">当日持仓明细 · {snapshot.date}</h3>
+              <h3 className="text-sm font-medium">{msg('review.dailyPositions', { v0: snapshot.date })}</h3>
               <Input
                 className="h-8 w-44"
-                placeholder={`搜索${assetLabel}代码…`}
+                placeholder={msg('review.searchCode', { v0: assetLabel })}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -828,7 +863,7 @@ export function AllocationChart({
                     if (value) setDirection(value)
                   }}
                 >
-                  <SelectTrigger aria-label="仓位方向">
+                  <SelectTrigger aria-label={msg('review.positionSide')}>
                     <SelectValue>{directionLabels[direction]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -841,7 +876,7 @@ export function AllocationChart({
                 </Select>
               )}
               <span className="text-xs text-muted-foreground">
-                {filtered.length} / {activeRows.length} 个当日持仓
+                {msg('review.ofPositions', { v0: filtered.length, v1: activeRows.length })}
               </span>
             </div>
             <div className="max-h-80 overflow-auto">
@@ -849,9 +884,9 @@ export function AllocationChart({
                 <TableHeader className="sticky top-0 bg-background">
                   <TableRow>
                     <TableHead>{assetLabel}</TableHead>
-                    {prepared.signed && <TableHead>方向</TableHead>}
-                    <TableHead className="text-right">仓位权重</TableHead>
-                    <TableHead className="text-right">占总敞口</TableHead>
+                    {prepared.signed && <TableHead>{msg('common.side')}</TableHead>}
+                    <TableHead className="text-right">{msg('review.positionWeight')}</TableHead>
+                    <TableHead className="text-right">{msg('review.shareOfGrossExposure')}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -866,11 +901,13 @@ export function AllocationChart({
                             className="h-5 px-1 text-xs"
                             onClick={() => onInstrumentSelect(row.symbol)}
                           >
-                            流水
+                            {msg('review.activity')}
                           </Button>
                         )}
                       </TableCell>
-                      {prepared.signed && <TableCell>{row.weight > 0 ? '多头' : '空头'}</TableCell>}
+                      {prepared.signed && (
+                        <TableCell>{row.weight > 0 ? msg('terms.long') : msg('terms.short')}</TableCell>
+                      )}
                       <TableCell className="text-right font-mono tabular-nums">
                         {percent(row.weight, true)}
                       </TableCell>
@@ -883,10 +920,10 @@ export function AllocationChart({
                     <TableRow>
                       <TableCell colSpan={prepared.signed ? 4 : 3} className="text-muted-foreground">
                         {activeRows.length
-                          ? '没有符合筛选条件的持仓。'
+                          ? msg('review.noPositionsMatchTheseFilters')
                           : snapshot.complete
-                            ? '该日期日末为空仓。'
-                            : '该日期仓位待确认。'}
+                            ? msg('review.noOpenPositionsAtDayEnd')
+                            : msg('review.positionsOnThisDateAreUnconfirmed')}
                       </TableCell>
                     </TableRow>
                   )}
@@ -905,12 +942,12 @@ export function AllocationChart({
       <>
         {focusSymbol && (
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setFocusSymbol(null)}>
-            取消定位
+            {msg('review.clearFocus')}
           </Button>
         )}
         {chosenDate !== latestDate && (
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => selectDate(null)}>
-            回到最新
+            {msg('review.backToLatest')}
           </Button>
         )}
         {snapshot?.complete && snapshot.gross < activeWeightThreshold && latestActiveDate && (
@@ -920,7 +957,7 @@ export function AllocationChart({
             className="h-7 px-2 text-xs"
             onClick={() => selectDate(latestActiveDate)}
           >
-            有仓位日
+            {msg('review.daysWithPositions')}
           </Button>
         )}
       </>
@@ -931,10 +968,10 @@ export function AllocationChart({
     <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
       {(
         [
-          ['bands', '组合仓位'],
-          ['net', '净敞口'],
-          ['turnover', '双边换手'],
-          ...(netPosition ? [['lots', '净手数']] : []),
+          ['bands', msg('review.portfolioPositions')],
+          ['net', msg('terms.netExposure')],
+          ['turnover', msg('review.twoWayTurnover')],
+          ...(netPosition ? [['lots', msg('review.netLots')]] : []),
         ] as Array<[keyof typeof layers, string]>
       ).map(([key, label]) => (
         <ChartChoice
@@ -959,12 +996,17 @@ export function AllocationChart({
             role="status"
             className="mx-2 border-l-2 border-amber-500 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
           >
-            {snapshot.date}：{snapshot.reason ?? '实际仓位估值待确认'}，仓位指标暂不计算。
+            {msg('review.positionMetricsAreUnavailable', {
+              v0: snapshot.date,
+              v1: snapshot.reason ?? msg('review.positionValuationUnconfirmed'),
+            })}
           </p>
         )}
         {observed &&
           !prepared.data.some((point, index) => point.complete && prepared.data[index + 1]?.complete) && (
-            <p className="px-2 text-xs text-muted-foreground">连续完整快照不足，暂无堆积走势。</p>
+            <p className="px-2 text-xs text-muted-foreground">
+              {msg('review.insufficientConsecutiveSnapshotsForStackedChart')}
+            </p>
           )}
         <ChartContextMenu
           chartRef={chartRef}
@@ -975,17 +1017,27 @@ export function AllocationChart({
           <div
             ref={container}
             className="absolute inset-0"
-            aria-label={scope === 'notional' ? '逐合约名义敞口堆积图' : '逐标的仓位堆积图'}
+            aria-label={
+              scope === 'notional'
+                ? msg('review.stackedNotionalExposureByContract')
+                : msg('review.stackedPositionsByInstrument')
+            }
           />
           {netPosition && (
             <div
               className="pointer-events-none absolute top-1 z-10 flex flex-wrap gap-x-3 bg-background/85 px-1 text-[11px]"
               style={{ left: syncLeftPriceScaleWidth || SYNC_LEFT_PRICE_SCALE_WIDTH }}
-              aria-label="名义敞口与净手数"
+              aria-label={msg('review.notionalExposureAndNetLots')}
             >
-              <span>名义敞口 {percent(displayPoint?.complete ? displayPoint.net : null)}</span>
+              <span>
+                {msg('review.notionalExposure', {
+                  v0: percent(displayPoint?.complete ? displayPoint.net : null),
+                })}
+              </span>
               <span className="text-amber-700 dark:text-amber-400">
-                净手数 {displayPosition == null ? '—' : lotFormatter.format(displayPosition)} 手
+                {msg('review.netLots2', {
+                  v0: displayPosition == null ? '—' : lotFormatter().format(displayPosition),
+                })}
               </span>
             </div>
           )}
@@ -1008,8 +1060,11 @@ export function AllocationChart({
     <div className="space-y-5" data-testid="allocation-dashboard">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          {displayPoint?.date ?? '—'} · 净敞口 {percent(displayPoint?.complete ? displayPoint.net : null)} ·
-          换手 {percent(displayPoint?.dailyTurnover)}
+          {msg('review.netExposureTurnover', {
+            v0: displayPoint?.date ?? '—',
+            v1: percent(displayPoint?.complete ? displayPoint.net : null),
+            v2: percent(displayPoint?.dailyTurnover),
+          })}
         </p>
         <div className="flex flex-wrap items-center gap-2">{renderDateActions()}</div>
       </div>
@@ -1018,69 +1073,99 @@ export function AllocationChart({
           role="status"
           className="border-l-2 border-amber-500 px-4 py-3 text-sm text-amber-700 dark:text-amber-400"
         >
-          {snapshot.date}：{snapshot.reason ?? '实际仓位估值待确认'}，仓位指标暂不计算。
+          {msg('review.positionMetricsAreUnavailable', {
+            v0: snapshot.date,
+            v1: snapshot.reason ?? msg('review.positionValuationUnconfirmed'),
+          })}
         </p>
       )}
-      <div className="grid gap-x-10 gap-y-4 lg:grid-cols-3" role="status" aria-label="仓位敞口">
+      <div
+        className="grid gap-x-10 gap-y-4 lg:grid-cols-3"
+        role="status"
+        aria-label={msg('review.positionExposure')}
+      >
         <SummaryTable
           rows={[
-            ['多头敞口', percent(snapshot.complete ? snapshot.long : null)],
-            ['空头敞口', percent(snapshot.complete ? snapshot.short : null)],
-            ['净敞口', percent(snapshot.complete ? snapshot.net : null)],
-            ['总敞口', percent(snapshot.complete ? snapshot.gross : null)],
+            [msg('review.longExposure'), percent(snapshot.complete ? snapshot.long : null)],
+            [msg('review.shortExposure'), percent(snapshot.complete ? snapshot.short : null)],
+            [msg('terms.netExposure'), percent(snapshot.complete ? snapshot.net : null)],
+            [msg('terms.grossExposure'), percent(snapshot.complete ? snapshot.gross : null)],
           ]}
         />
         <SummaryTable
           rows={[
-            ['查看日期', snapshot.date],
+            [msg('review.viewDate'), snapshot.date],
             [
-              estimated ? '估算时间（UTC）' : observed ? '快照时间（UTC）' : '最近调仓日',
+              estimated
+                ? msg('review.estimatedAtUtc')
+                : observed
+                  ? msg('review.snapshotTimeUtc')
+                  : msg('review.lastRebalance'),
               observed
-                ? (snapshots?.find((item) => item.date === snapshot.date)?.at ?? '尚无快照')
-                : (snapshot.targetDate ?? '尚无调仓'),
+                ? (snapshots?.find((item) => item.date === snapshot.date)?.at ?? msg('review.noSnapshotsYet'))
+                : (snapshot.targetDate ?? msg('review.noRebalancesYet')),
             ],
-            [`多头${assetLabel}数`, snapshot.complete ? snapshot.longs.length : '—'],
-            [`空头${assetLabel}数`, snapshot.complete ? snapshot.shorts.length : '—'],
-            [`持仓${assetLabel}数`, snapshot.complete ? snapshot.longs.length + snapshot.shorts.length : '—'],
+            [msg('review.longCount', { v0: assetLabel }), snapshot.complete ? snapshot.longs.length : '—'],
+            [msg('review.shortCount', { v0: assetLabel }), snapshot.complete ? snapshot.shorts.length : '—'],
+            [
+              msg('review.heldCount', { v0: assetLabel }),
+              snapshot.complete ? snapshot.longs.length + snapshot.shorts.length : '—',
+            ],
           ]}
         />
         <SummaryTable
           rows={[
             [
-              '最大多头',
+              msg('review.largestLong'),
               snapshot.longs[0] ? `${snapshot.longs[0].symbol} · ${percent(snapshot.longs[0].weight)}` : '—',
             ],
             [
-              '最大空头',
+              msg('review.largestShort'),
               snapshot.shorts[0]
                 ? `${snapshot.shorts[0].symbol} · ${percent(snapshot.shorts[0].weight)}`
                 : '—',
             ],
-            ['前十项占总敞口', percent(snapshot.complete ? snapshot.topTenShare : null)],
-            [estimated ? '当日估算双边换手率' : '当日实际双边换手率', percent(selectedTurnover)],
+            [
+              msg('review.topTenShareOfGrossExposure'),
+              percent(snapshot.complete ? snapshot.topTenShare : null),
+            ],
+            [
+              estimated
+                ? msg('review.estimatedDailyTwoWayTurnover')
+                : msg('review.actualDailyTwoWayTurnover'),
+              percent(selectedTurnover),
+            ],
           ]}
         />
       </div>
       <div className="min-w-0 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium">
-            {scope === 'notional' ? '逐合约名义敞口历史' : '逐标的仓位历史'}
+            {scope === 'notional'
+              ? msg('review.notionalExposureHistoryByContract')
+              : msg('review.positionHistoryByInstrument')}
           </h3>
           {focusSymbol && (
             <Button variant="ghost" size="sm" onClick={() => setFocusSymbol(null)}>
-              取消定位
+              {msg('review.clearFocus')}
             </Button>
           )}
         </div>
         {observed &&
           !prepared.data.some((point, index) => point.complete && prepared.data[index + 1]?.complete) && (
-            <p className="text-xs text-muted-foreground">连续完整快照不足，暂无堆积走势。</p>
+            <p className="text-xs text-muted-foreground">
+              {msg('review.insufficientConsecutiveSnapshotsForStackedChart')}
+            </p>
           )}
         <ChartContextMenu chartRef={chartRef}>
           <div
             ref={container}
             style={{ height: chartHeight }}
-            aria-label={scope === 'notional' ? '逐合约名义敞口堆积图' : '逐标的仓位堆积图'}
+            aria-label={
+              scope === 'notional'
+                ? msg('review.stackedNotionalExposureByContract')
+                : msg('review.stackedPositionsByInstrument')
+            }
           />
         </ChartContextMenu>
       </div>

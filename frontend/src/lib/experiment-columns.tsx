@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 /** 为实验列表和策略关联表提供同一组指标列及数值排序规则。 */
 import { Checkbox } from '@/components/ui/checkbox'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -18,7 +19,13 @@ export const backtestMetricColumns: Array<ColumnDef<ExperimentSummary>> = [
     accessorFn: (row) =>
       (row.representative_variant ?? row.browser_variant)?.metrics?.[metric.key] ?? undefined,
     sortUndefined: 'last',
-    header: ({ column }) => <DataTableColumnHeader column={column} title={metric.label.split('（')[0]} />,
+    header: ({ column }) => (
+      <DataTableColumnHeader
+        column={column}
+        title={metric.short ?? metric.label}
+        description={metric.label}
+      />
+    ),
     cell: ({ row }) => <BacktestMetric experiment={row.original} metricKey={metric.key} />,
   }
 })
@@ -26,48 +33,47 @@ export const backtestMetricColumns: Array<ColumnDef<ExperimentSummary>> = [
 export const researchMetricColumns: Array<ColumnDef<ExperimentSummary>> = [
   {
     id: 'researchMetric',
-    header: '统计表现 / 有效样本',
+    header: () => msg('experiment.statisticsValidSamples'),
     cell: ({ row }) => <ResearchStatistics experiment={row.original} />,
   },
   {
     id: 'researchContext',
-    header: '评价口径',
+    header: () => msg('experiment.evaluationBasis'),
     cell: ({ row }) => <ResearchStatistics experiment={row.original} view="context" />,
   },
 ]
 
 /** 在目录中直接区分冻结区间、标的、来源和参数；关联表可按区间年数排序。 */
-export function experimentContextColumns(
-  sortablePeriod = false,
-): Array<ColumnDef<ExperimentSummary>> {
+export function experimentContextColumns(sortablePeriod = false): Array<ColumnDef<ExperimentSummary>> {
   return [
     {
       id: 'period',
-      accessorFn: (row) =>
-        (Date.parse(row.end_exclusive) - Date.parse(row.start)) / (86_400_000 * 365.25),
+      accessorFn: (row) => (Date.parse(row.end_exclusive) - Date.parse(row.start)) / (86_400_000 * 365.25),
       enableSorting: sortablePeriod,
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title="回测区间" className="justify-end" />
+        <DataTableColumnHeader column={column} title={msg('common.backtestPeriod')} className="justify-end" />
       ),
       cell: ({ row }) => (
         <span className="block min-w-44 text-xs text-right">
           <span className="font-mono tabular-nums">
-            {row.getValue<number>('period').toFixed(2)} 年
+            {row.getValue<number>('period').toFixed(2)} {msg('experiment.yr')}
           </span>
           <span className="block text-muted-foreground">
-            {row.original.start} 至 {row.original.end_exclusive}
+            {msg('experiment.to', { v0: row.original.start, v1: row.original.end_exclusive })}
           </span>
           <span className="block text-muted-foreground">
-            结束日不含 · {row.original.symbol_count} 个标的
-            {row.original.symbols.length > 0 ? ` · ${row.original.symbols.join('、')}` : ''}
+            {msg('experiment.endExclusiveInstruments', {
+              v0: row.original.symbol_count,
+              v1: row.original.symbols.length > 0 ? ` · ${row.original.symbols.join('、')}` : '',
+            })}
           </span>
         </span>
       ),
     },
-    { accessorKey: 'source_id', header: '数据来源' },
+    { accessorKey: 'source_id', header: msg('experiment.dataSource') },
     {
       id: 'parameters',
-      header: '参数摘要',
+      header: msg('experiment.parameterSummary'),
       cell: ({ row }) => {
         const parameters = Object.keys(row.original.parameters_summary).length
           ? row.original.parameters_summary
@@ -82,7 +88,7 @@ export function experimentContextColumns(
                   .slice(0, 4)
                   .map(([key, value]) => `${key}=${formatScalar(value)}`)
                   .join(' · ')
-              : '尚无结果，参数见冻结合同'}
+              : msg('experiment.noResultSeeFrozenParameters')}
           </span>
         )
       },
@@ -95,7 +101,7 @@ export const experimentCompareColumn: ColumnDef<ExperimentSummary> = {
   id: 'select',
   header: ({ table }) => (
     <Checkbox
-      aria-label="选择当前页"
+      aria-label={msg('experiment.selectPage')}
       checked={table.getIsAllPageRowsSelected()}
       indeterminate={table.getIsSomePageRowsSelected()}
       onCheckedChange={(checked) => table.toggleAllPageRowsSelected(Boolean(checked))}
@@ -103,7 +109,7 @@ export const experimentCompareColumn: ColumnDef<ExperimentSummary> = {
   ),
   cell: ({ row }) => (
     <Checkbox
-      aria-label={`选择 ${row.original.name}`}
+      aria-label={msg('experiment.select', { v0: row.original.name })}
       disabled={
         row.original.integrity_status !== 'ok' ||
         !(row.original.representative_variant ?? row.original.browser_variant)

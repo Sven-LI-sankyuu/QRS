@@ -1,0 +1,6 @@
+{
+  "deploymentHealth.monitoringHealthy": "監視正常",
+  "deploymentHealth.degraded": "障害あり",
+  "deploymentHealth.monitoringDataStale": "監視データの期限切れ",
+  "deploymentHealth.monitoringOffline": "監視オフライン"
+}

@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 /** 统一图表时间语义、窗口切片与重定基；仅计算已观测点，保留缺口和真实分辨率。 */
 export type TimeResolution = 'second' | 'minute' | 'day'
 export type ChartWindow = {
@@ -35,33 +36,27 @@ function lastMatching<T>(values: readonly T[], predicate: (value: T) => boolean)
 /** 日期按 UTC 零点解释，日内时间必须显式携带时区；数字已经是 Unix 秒。 */
 export function toEpochSec(value: string | number): number {
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('图表时间必须为有限秒数')
+    if (!Number.isFinite(value)) throw new Error(msg('review.chartTimeMustBeFiniteSeconds'))
     return value
   }
   const daily = /^\d{4}-\d{2}-\d{2}$/.test(value)
   if (!daily && !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
-    throw new Error(`图表时刻缺少时区：${value}`)
+    throw new Error(msg('review.timeZoneMissing', { v0: value }))
   }
   const result = Date.parse(daily ? value + 'T00:00:00Z' : value) / 1000
-  if (
-    !Number.isFinite(result) ||
-    (daily && new Date(result * 1000).toISOString().slice(0, 10) !== value)
-  ) {
-    throw new Error(`图表日期无效：${value}`)
+  if (!Number.isFinite(result) || (daily && new Date(result * 1000).toISOString().slice(0, 10) !== value)) {
+    throw new Error(msg('review.invalidChartDate', { v0: value }))
   }
   return result
 }
 
 /** 使用最小相邻观测间隔，区分日、分钟与秒；单点由调用方显式声明或保持日频。 */
-export function inferResolution(
-  dates: readonly string[],
-  declared?: TimeResolution,
-): TimeResolution {
+export function inferResolution(dates: readonly string[], declared?: TimeResolution): TimeResolution {
   if (declared) return declared
   let interval = Infinity
   for (let index = 1; index < dates.length; index++) {
     const difference = toEpochSec(dates[index]) - toEpochSec(dates[index - 1])
-    if (difference <= 0) throw new Error('图表时间必须严格递增且无重复')
+    if (difference <= 0) throw new Error(msg('review.chartTimesMustStrictlyIncrease'))
     interval = Math.min(interval, difference)
   }
   return interval < 60 ? 'second' : interval < 86400 ? 'minute' : 'day'
@@ -77,7 +72,7 @@ export function seriesBounds(dates: readonly string[]) {
   if (!dates.length) return null
   const values = dates.map(toEpochSec)
   if (values.some((value, index) => index > 0 && value <= values[index - 1])) {
-    throw new Error('图表时间必须严格递增且无重复')
+    throw new Error(msg('review.chartTimesMustStrictlyIncrease'))
   }
   return { startSec: values[0], endSec: values.at(-1)! }
 }
@@ -96,7 +91,7 @@ export function resolveChartWindow(
   if (selected?.preset === 'custom') return { ...selected, resolution }
   const options = rangePresets(bounds, context, mode, resolution, nowSec)
   const preset = options.find((item) => item.id === (selected?.preset ?? 'all'))
-  if (!preset) throw new Error('所选图表时间预设不存在')
+  if (!preset) throw new Error(msg('review.unknownTimePreset'))
   return { preset: preset.id, startSec: preset.startSec, endSec: preset.endSec, resolution }
 }
 
@@ -107,10 +102,7 @@ export function inChartWindow(date: string, window: ChartWindow | null): boolean
 }
 
 /** 空白边界只固定各图的时间跨度，不生成报价、收益或仓位事实。 */
-export function withWindowBounds(
-  data: readonly TimeValue[],
-  window?: ChartWindow | null,
-): TimeValue[] {
+export function withWindowBounds(data: readonly TimeValue[], window?: ChartWindow | null): TimeValue[] {
   if (!window) return [...data]
   const boundary = (second: number) =>
     new Date(second * 1000).toISOString().slice(0, window.resolution === 'day' ? 10 : undefined)
@@ -130,10 +122,10 @@ export function sliceAndRebaseSeries(inputs: readonly WindowSeries[], window: Ch
     !Number.isFinite(window.endSec) ||
     window.endSec < window.startSec
   ) {
-    throw new Error('图表起止区间无效')
+    throw new Error(msg('review.invalidChartRange'))
   }
   if (new Set(inputs.map((input) => input.id)).size !== inputs.length)
-    throw new Error('图表序列身份重复')
+    throw new Error(msg('review.duplicateSeriesId'))
   const series = inputs.map((input) => {
     const bounds = seriesBounds(input.data.map((point) => point.date))
     const resolution = inferResolution(
@@ -142,7 +134,7 @@ export function sliceAndRebaseSeries(inputs: readonly WindowSeries[], window: Ch
     )
     const points = input.data.map((point) => {
       if (point.value !== null && !Number.isFinite(point.value))
-        throw new Error('图表数值必须有限或明确缺失')
+        throw new Error(msg('review.chartValuesMustBeFiniteOrExplicitly'))
       const value =
         point.value === null
           ? null
@@ -150,23 +142,20 @@ export function sliceAndRebaseSeries(inputs: readonly WindowSeries[], window: Ch
             ? 1 + point.value / 100
             : point.value
       if (value !== null && input.valueKind !== 'additive' && value < 0)
-        throw new Error('净值不可为负')
+        throw new Error(msg('review.navCannotBeNegative'))
       return { ...point, epochSec: toEpochSec(point.date), value }
     })
     const visible = points.filter(
       (point) => point.epochSec >= window.startSec && point.epochSec <= window.endSec,
     )
-    const previous = lastMatching(
-      points,
-      (point) => point.epochSec < window.startSec && point.value !== null,
-    )
+    const previous = lastMatching(points, (point) => point.epochSec < window.startSec && point.value !== null)
     const first = visible.find((point) => point.value !== null)
     const frozenBase =
       input.initialBase !== undefined && bounds !== null && window.startSec <= bounds.startSec
     const base = frozenBase ? input.initialBase! : (previous?.value ?? first?.value ?? null)
-    if (base !== null && !Number.isFinite(base)) throw new Error('区间基点必须为有限数值')
+    if (base !== null && !Number.isFinite(base)) throw new Error(msg('review.baselineMustBeFinite'))
     if (base !== null && input.valueKind !== 'additive' && base <= 0)
-      throw new Error('区间基点净值必须为正')
+      throw new Error(msg('review.startingNavMustBePositive'))
     let peak = frozenBase && input.valueKind !== 'additive' ? base! : -Infinity
     let maximumDrawdown: number | null = null
     const drawdowns: TimeValue[] = []
@@ -228,8 +217,7 @@ export function sliceAndRebaseSeries(inputs: readonly WindowSeries[], window: Ch
           id: benchmark.id,
           data,
           totalReturnPercent: endpoint
-            ? (data.find((point) => toEpochSec(point.date) === toEpochSec(endpoint.date))?.value ??
-              null)
+            ? (data.find((point) => toEpochSec(point.date) === toEpochSec(endpoint.date))?.value ?? null)
             : null,
         }
       })
@@ -243,9 +231,7 @@ function monthsBefore(second: number, months: number) {
   const day = value.getUTCDate()
   value.setUTCDate(1)
   value.setUTCMonth(value.getUTCMonth() - months)
-  const lastDay = new Date(
-    Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + 1, 0),
-  ).getUTCDate()
+  const lastDay = new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + 1, 0)).getUTCDate()
   value.setUTCDate(Math.min(day, lastDay))
   return value.getTime() / 1000
 }
@@ -267,8 +253,7 @@ export function rangePresets(
   const startOfYear = Date.UTC(year, 0, 1) / 1000
   const startOfMonth = Date.UTC(year, month, 1) / 1000
   const startOfWeek = day - ((date.getUTCDay() + 6) % 7) * 86400
-  const earliest =
-    resolution === 'day' ? Math.floor(bounds.startSec / 86400) * 86400 : bounds.startSec
+  const earliest = resolution === 'day' ? Math.floor(bounds.startSec / 86400) * 86400 : bounds.startSec
   const result: RangePreset[] = []
   const add = (id: string, label: string, startSec: number, end = endSec) => {
     result.push({
@@ -280,13 +265,17 @@ export function rangePresets(
     })
   }
   if (resolution !== 'day' && context === 'research') {
-    add('15m', '近15分', anchor - 900)
-    add('1h', '近1小时', anchor - 3600)
-    add('day', '当日', day)
-    add('5d', '近5日', day - 4 * 86400)
+    add('15m', msg('review.15m'), anchor - 900)
+    add('1h', msg('review.1h'), anchor - 3600)
+    add('day', msg('review.today'), day)
+    add('5d', msg('review.5d'), day - 4 * 86400)
   } else if (context === 'research') {
     for (const months of [1, 3, 6, 12]) {
-      add(`${months}mo`, months === 12 ? '末1年' : `末${months}月`, monthsBefore(day, months))
+      add(
+        `${months}mo`,
+        months === 12 ? msg('review.finalYear') : msg('review.finalMo', { v0: months }),
+        monthsBefore(day, months),
+      )
     }
     const firstYear = new Date(bounds.startSec * 1000).getUTCFullYear()
     const lastYear = new Date(bounds.endSec * 1000).getUTCFullYear()
@@ -303,18 +292,18 @@ export function rangePresets(
   } else {
     if (context === 'deployment') {
       if (resolution !== 'day') {
-        add('1h', '近1小时', anchor - 3600)
-        add('day', '当日', day)
+        add('1h', msg('review.1h'), anchor - 3600)
+        add('day', msg('review.today'), day)
       }
-      add('week', '本周', startOfWeek)
-      add('month', '本月', startOfMonth)
-    } else add('1w', '近1周', day - 6 * 86400)
-    add('1mo', '近1月', monthsBefore(day, 1))
-    add('3mo', '近3月', monthsBefore(day, 3))
-    add('ytd', '今年以来', startOfYear)
-    if (context === 'market') add('1y', '近1年', monthsBefore(day, 12))
+      add('week', msg('review.thisWeek'), startOfWeek)
+      add('month', msg('review.thisMonth'), startOfMonth)
+    } else add('1w', msg('review.1w'), day - 6 * 86400)
+    add('1mo', msg('review.1mo'), monthsBefore(day, 1))
+    add('3mo', msg('review.3mo'), monthsBefore(day, 3))
+    add('ytd', msg('review.ytd'), startOfYear)
+    if (context === 'market') add('1y', msg('review.1y'), monthsBefore(day, 12))
   }
-  result.push({ id: 'all', label: '全部', ...bounds, disabled: false })
+  result.push({ id: 'all', label: msg('common.all'), ...bounds, disabled: false })
   return result
 }
 
@@ -326,13 +315,10 @@ export function customChartWindow(
   bounds: { startSec: number; endSec: number },
 ): ChartWindow {
   const startSec = toEpochSec(resolution === 'day' ? start : start + 'Z')
-  const endSec =
-    toEpochSec(resolution === 'day' ? end : end + 'Z') + (resolution === 'day' ? 86399 : 0)
-  const minimum =
-    resolution === 'day' ? Math.floor(bounds.startSec / 86400) * 86400 : bounds.startSec
-  const maximum =
-    resolution === 'day' ? Math.floor(bounds.endSec / 86400) * 86400 + 86399 : bounds.endSec
-  if (endSec < startSec) throw new Error('结束时间不能早于开始时间')
-  if (startSec < minimum || endSec > maximum) throw new Error('自定义时间超出已有数据范围')
+  const endSec = toEpochSec(resolution === 'day' ? end : end + 'Z') + (resolution === 'day' ? 86399 : 0)
+  const minimum = resolution === 'day' ? Math.floor(bounds.startSec / 86400) * 86400 : bounds.startSec
+  const maximum = resolution === 'day' ? Math.floor(bounds.endSec / 86400) * 86400 + 86399 : bounds.endSec
+  if (endSec < startSec) throw new Error(msg('review.endMustBeOnOrAfterStart'))
+  if (startSec < minimum || endSec > maximum) throw new Error(msg('review.customRangeExceedsAvailableData'))
   return { preset: 'custom', startSec, endSec, resolution }
 }

@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 import { predictionOptions } from '@/lib/factor-report'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Lineage } from '@/components/lineage'
@@ -44,6 +45,7 @@ function ResultOverview({
   variant: ParameterVariant
   engine: ExperimentDetail['engine']
 }) {
+  useLocale()
   const results = experimentResults(experimentId, variant.variant_key)
   const runId = variant.result_run_id
   const activity = useMemo<ActivitySource>(
@@ -78,7 +80,7 @@ function ResultOverview({
     enabled: Boolean(runId) && loadBenchmarks,
     staleTime: 5 * 60_000,
   })
-  if (!runId) return <EmptyState>这个参数方案还没有成功结果。</EmptyState>
+  if (!runId) return <EmptyState>{msg('experiment.noSuccessfulResultsForTheseParameters')}</EmptyState>
   const curves = account.data?.points ?? []
   const realized = account.data?.realized_balance ?? []
   const sampledAccount = account.data?.curve_basis === 'daily_equity'
@@ -113,12 +115,12 @@ function ResultOverview({
     )
   }
   const returnSeries = [
-    { id: 'strategy', name: '策略', color: strategyColor, data: cumulativeReturn },
+    { id: 'strategy', name: msg('terms.strategy'), color: strategyColor, data: cumulativeReturn },
     ...(showGross
       ? [
           {
             id: 'strategy-gross',
-            name: '策略扣费前',
+            name: msg('experiment.strategyBeforeCosts'),
             color: '#0f9f75',
             dashed: true,
             data: curves.map((point) => ({
@@ -141,7 +143,7 @@ function ResultOverview({
   const drawdownSeries = [
     {
       id: 'strategy',
-      name: '策略',
+      name: msg('terms.strategy'),
       color: strategyColor,
       data: realizedOnly
         ? realized.map((point) => ({
@@ -157,7 +159,7 @@ function ResultOverview({
       ? [
           {
             id: 'strategy-gross',
-            name: '策略扣费前',
+            name: msg('experiment.strategyBeforeCosts'),
             color: '#0f9f75',
             dashed: true,
             data: curves.map((point) => ({
@@ -182,7 +184,7 @@ function ResultOverview({
     ? [
         {
           key: 'total_return',
-          label: '累计收益率',
+          label: msg('terms.cumulativeReturn'),
           value: formatMetric(variant.metrics?.total_return, 'percent', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.total_return != null
@@ -195,7 +197,7 @@ function ResultOverview({
         },
         {
           key: 'annual_return',
-          label: '年化收益率',
+          label: msg('terms.annualizedReturn'),
           value: formatMetric(variant.metrics?.annual_return, 'percent', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.annual_return != null
@@ -208,7 +210,7 @@ function ResultOverview({
         },
         {
           key: 'total_net_pnl',
-          label: '净盈亏',
+          label: msg('terms.netProfitAndLoss'),
           value: formatMetric(variant.metrics?.total_net_pnl, 'money', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.total_net_pnl != null
@@ -221,7 +223,7 @@ function ResultOverview({
         },
         {
           key: 'max_ddpercent',
-          label: sampledAccount ? '最大日终净值回撤' : '最大回撤',
+          label: sampledAccount ? msg('experiment.endOfDayMaxDrawdown') : msg('terms.maximumDrawdown'),
           value: formatMetric(variant.metrics?.max_ddpercent, 'percent', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.max_ddpercent != null && variant.metrics.max_ddpercent < 0
@@ -230,7 +232,10 @@ function ResultOverview({
         },
         {
           key: variant.metrics?.total_trade_count != null ? 'total_trade_count' : 'completed_trade_count',
-          label: variant.metrics?.total_trade_count != null ? '总成交笔数' : '闭仓记录数',
+          label:
+            variant.metrics?.total_trade_count != null
+              ? msg('common.totalFills')
+              : msg('experiment.closedTradeCount'),
           value: formatMetric(
             variant.metrics?.total_trade_count ?? variant.metrics?.completed_trade_count,
             'integer',
@@ -239,7 +244,9 @@ function ResultOverview({
         },
         {
           key: 'total_transaction_cost',
-          label: sampledAccount ? '已知交易成本' : '总交易成本',
+          label: sampledAccount
+            ? msg('experiment.knownTransactionCosts')
+            : msg('common.totalTransactionCosts'),
           value: formatMetric(
             variant.metrics?.total_transaction_cost,
             'money',
@@ -268,7 +275,10 @@ function ResultOverview({
         availableOnlyMetrics={externalCosts}
         metricLabelOverrides={
           sampledAccount
-            ? { total_transaction_cost: '已知交易成本', max_ddpercent: '最大日终净值回撤' }
+            ? {
+                total_transaction_cost: msg('experiment.knownTransactionCosts'),
+                max_ddpercent: msg('experiment.endOfDayMaxDrawdown'),
+              }
             : undefined
         }
         extraReturnRows={nativeMetrics.length > 0 ? nativeMetrics : undefined}
@@ -279,12 +289,22 @@ function ResultOverview({
         returnsError={account.error as Error | null}
         drawdownsError={account.error as Error | null}
         returnLabel={
-          sampledAccount ? '日终净值累计收益率' : realizedOnly ? '已实现余额累计收益率' : undefined
+          sampledAccount
+            ? msg('experiment.cumulativeEndOfDayEquityReturn')
+            : realizedOnly
+              ? msg('experiment.cumulativeRealizedBalanceReturn')
+              : undefined
         }
-        drawdownLabel={sampledAccount ? '日终净值回撤' : realizedOnly ? '已实现余额回撤' : '水下回撤'}
+        drawdownLabel={
+          sampledAccount
+            ? msg('experiment.endOfDayEquityDrawdown')
+            : realizedOnly
+              ? msg('experiment.realizedBalanceDrawdown')
+              : msg('common.underwaterDrawdown')
+        }
         notes={
           account.data?.curve_basis === 'realized_balance' ? (
-            <p>该运行缺少已对账的日终权益与仓位，曲线按已实现余额展示。</p>
+            <p>{msg('experiment.reconciledClosingEquityAndPositionsAreMissing')}</p>
           ) : undefined
         }
         controls={
@@ -293,7 +313,7 @@ function ResultOverview({
               grossUnavailableReason={
                 account.data?.cost_breakdown_unavailable_reason ??
                 (engine.capabilities.has_daily_cost_breakdown === false
-                  ? '日终未提供完整逐日费用拆分。'
+                  ? msg('experiment.dailyFeeBreakdownIsIncomplete')
                   : undefined)
               }
               showGross={showGross}
@@ -308,7 +328,9 @@ function ResultOverview({
           )
         }
         allocation={{
-          title: hasObservedAllocations ? '仓位与合约敞口' : '仓位堆积图',
+          title: hasObservedAllocations
+            ? msg('experiment.positionsAndContractExposure')
+            : msg('common.stackedPositions'),
           dates: hasObservedAllocations
             ? [
                 ...observedPositions.map((point) => point.date),
@@ -320,7 +342,7 @@ function ResultOverview({
           loading: curvesLoading,
           error: account.error,
 
-          emptyMessage: '这个历史结果没有可用仓位工件。',
+          emptyMessage: msg('experiment.noPositionArtifactForThisHistoricalResult'),
           render: hasObservedAllocations
             ? (sync) => (
                 <AllocationChart
@@ -365,6 +387,7 @@ function ResultOverview({
 }
 
 export function ExperimentDetailPage() {
+  useLocale()
   const { experimentId } = useParams({ from: '/experiments/$experimentId' })
   const [showHypothesis, setShowHypothesis] = useState(false)
   const [showContract, setShowContract] = useState(false)
@@ -395,7 +418,7 @@ export function ExperimentDetailPage() {
     if (historical && execution && (!search.variant || search.variant === historical.variant_key)) {
       return (
         <div className="space-y-4">
-          <h1>{experiment.name} · 历史运行</h1>
+          <h1>{msg('experiment.historicalRun', { v0: experiment.name })}</h1>
           <Lineage kind="run" identity={execution.run_id} />
           <ExecutionAudit
             execution={execution}
@@ -407,16 +430,16 @@ export function ExperimentDetailPage() {
     }
   }
   if (experiment && search.run && (!selected || (search.variant && search.variant !== selected.variant_key)))
-    return <QueryError error={new Error('所选运行与当前实验结果不匹配')} />
+    return <QueryError error={new Error(msg('experiment.selectedRunDoesNotMatchThisExperiment'))} />
   if (experiment && search.variant && !selected)
-    return <QueryError error={new Error(`无效参数方案：${search.variant}`)} />
+    return <QueryError error={new Error(msg('experiment.invalidParameterSet', { v0: search.variant }))} />
   if (
     experiment &&
     search.output &&
     researchOutputOptions.length > 0 &&
     !researchOutputOptions.includes(search.output)
   )
-    return <QueryError error={new Error(`无效输出：${search.output}`)} />
+    return <QueryError error={new Error(msg('experiment.invalidOutput', { v0: search.output }))} />
 
   const isBacktest = experiment?.mode === 'backtest'
   const predictionLabels =
@@ -440,7 +463,7 @@ export function ExperimentDetailPage() {
         ...(experiment.description
           ? [
               [
-                '研究思路',
+                msg('experiment.researchRationale'),
                 <DescriptionText
                   key={`${experiment.experiment_id}:${experiment.description}`}
                   text={experiment.description}
@@ -449,38 +472,47 @@ export function ExperimentDetailPage() {
             ]
           : []),
         [
-          '研究范围',
-          `${experiment.start} 至 ${experiment.end_exclusive}（结束日不含），${experiment.symbol_count} 个标的`,
+          msg('experiment.researchScope'),
+          msg('experiment.toEndExclusiveInstruments', {
+            v0: experiment.start,
+            v1: experiment.end_exclusive,
+            v2: experiment.symbol_count,
+          }),
         ],
         [
-          '数据版本',
+          msg('terms.dataRevision'),
           <span>
             {experiment.source_id} / {experiment.dataset_id} /{' '}
-            <code>{experiment.dataset_revision ?? '暂缺'}</code>
+            <code>{experiment.dataset_revision ?? msg('experiment.missing')}</code>
           </span>,
         ],
-        ['标的池版本', experiment.universe_revision ? <code>{experiment.universe_revision}</code> : '—'],
         [
-          '参数方案',
+          msg('common.universeVersion'),
+          experiment.universe_revision ? <code>{experiment.universe_revision}</code> : '—',
+        ],
+        [
+          msg('experiment.parameterSet'),
           [
-            `${experiment.completed_variant_count}/${experiment.variant_count} 个完成`,
-            experiment.variant_count > 1 ? '，历史结果仅供切换浏览' : '',
+            msg('experiment.completed', {
+              v0: experiment.completed_variant_count,
+              v1: experiment.variant_count,
+            }),
+            experiment.variant_count > 1 ? msg('experiment.historicalResultsForBrowsingOnly') : '',
           ].join(''),
         ],
         ...(experiment.plugin_snapshot
-          ? ([['冻结插件版本', <code>{experiment.plugin_snapshot.slice(0, 12)}</code>]] as [
-              string,
-              React.ReactNode,
-            ][])
+          ? ([
+              [msg('experiment.frozenPluginVersion'), <code>{experiment.plugin_snapshot.slice(0, 12)}</code>],
+            ] as [string, React.ReactNode][])
           : []),
-        ['代码版本', <code>{experiment.code_revision}</code>],
-        ['运行模式', humanLabel(experiment.mode)],
+        [msg('experiment.codeVersion'), <code>{experiment.code_revision}</code>],
+        [msg('experiment.runMode'), humanLabel(experiment.mode)],
         ...(experiment.strategy_id === 'binance_spot_rank' && selected
           ? [
               [
-                '决策周期',
+                msg('experiment.decisionInterval'),
                 selected.parameters.frequency === '4h'
-                  ? '4h（1h 聚合）'
+                  ? msg('common.4hFrom1HBars')
                   : String(selected.parameters.frequency),
               ] as [string, string],
             ]
@@ -491,45 +523,58 @@ export function ExperimentDetailPage() {
         ...(isBacktest
           ? ([
               [
-                '年化无风险收益率',
+                msg('common.annualRiskFreeRate'),
                 experiment.performance
                   ? formatPercent(experiment.performance.annual_risk_free_rate * 100)
                   : '—',
               ],
               [
-                '年化周期',
-                experiment.performance ? `${experiment.performance.periods_per_year} 个观测期/年` : '—',
+                msg('common.annualizationPeriod'),
+                experiment.performance
+                  ? msg('experiment.observationsPerYear', { v0: experiment.performance.periods_per_year })
+                  : '—',
               ],
             ] as Array<[string, string]>)
           : ([
-              ['声明目标', predictionLabels || '无标签或旧评价合同'],
               [
-                '样本切分（结束日不含）',
+                msg('experiment.declaredObjective'),
+                predictionLabels || msg('experiment.noLabelOrLegacyEvaluationContract'),
+              ],
+              [
+                msg('experiment.sampleSplitEndExclusive'),
                 experiment.evaluation
                   ? [
-                      `训练：${experiment.start} 至 ${String(experiment.evaluation.training_end_exclusive)}`,
-                      '验证：' +
+                      msg('experiment.trainingTo', {
+                        v0: experiment.start,
+                        v1: String(experiment.evaluation.training_end_exclusive),
+                      }),
+                      msg('experiment.validation') +
                         [
                           experiment.evaluation.training_end_exclusive,
                           experiment.evaluation.validation_end_exclusive,
-                        ].join(' 至 '),
-                      `终审：${String(experiment.evaluation.validation_end_exclusive)} 至 ${experiment.end_exclusive}`,
+                        ].join(msg('common.to')),
+                      msg('experiment.finalReviewTo', {
+                        v0: String(experiment.evaluation.validation_end_exclusive),
+                        v1: experiment.end_exclusive,
+                      }),
                     ].join('；')
-                  : '完整研究区间',
+                  : msg('experiment.fullResearchPeriod'),
               ],
               ...(experiment.variant_count > 1
                 ? [
                     [
-                      '历史选择规则',
+                      msg('experiment.historicalSelectionRule'),
                       experiment.selection
                         ? [
                             humanLabel(String(experiment.selection.metric)),
-                            String(experiment.selection.stage ?? '旧路径'),
-                            String(experiment.selection.label_key ?? '旧标签'),
-                            '历史日期切片',
-                            `至少 ${experiment.selection.min_samples} 有效期`,
+                            String(experiment.selection.stage ?? msg('experiment.legacyPath')),
+                            String(experiment.selection.label_key ?? msg('experiment.legacyLabel')),
+                            msg('experiment.historicalDateRange'),
+                            msg('experiment.atLeastValidPeriods', {
+                              v0: String(experiment.selection.min_samples),
+                            }),
                           ].join(' / ')
-                        : '未经评优，仅浏览默认',
+                        : msg('common.defaultViewOnlyUnranked'),
                     ],
                   ]
                 : []),
@@ -538,7 +583,7 @@ export function ExperimentDetailPage() {
     : []
 
   const audit = selected && (
-    <CollapsibleSection title="执行审计">
+    <CollapsibleSection title={msg('experiment.runAudit')}>
       {selectedExecutions.length ? (
         selectedExecutions.map((execution) => (
           <ExecutionAudit
@@ -549,20 +594,20 @@ export function ExperimentDetailPage() {
           />
         ))
       ) : (
-        <EmptyState>该方案没有执行记录。</EmptyState>
+        <EmptyState>{msg('experiment.noRunsForThisConfiguration')}</EmptyState>
       )}
     </CollapsibleSection>
   )
   return (
     <>
       <PageHeader
-        title={experiment?.name ?? '实验结果详情'}
+        title={experiment?.name ?? msg('experiment.experimentResultDetails')}
         breadcrumbs={
           experiment
             ? experimentBreadcrumbs(experiment)
             : [
-                { label: '策略回测实验', href: '/experiments?mode=backtest' },
-                { label: query.isError ? '实验详情' : '正在读取…' },
+                { label: msg('terms.strategyBacktests'), href: '/experiments?mode=backtest' },
+                { label: query.isError ? msg('experiment.experimentDetails') : msg('experiment.loading') },
               ]
         }
         actions={experiment && <StatusBadge status={experiment.status} />}
@@ -583,7 +628,7 @@ export function ExperimentDetailPage() {
                     </Link>
                   ) : experiment.strategy_id ? (
                     <Link className="font-medium hover:underline" to="/strategies">
-                      策略库
+                      {msg('terms.strategyLibrary')}
                     </Link>
                   ) : experiment.factors.length ? (
                     experiment.factors.length > 3 ? (
@@ -592,7 +637,7 @@ export function ExperimentDetailPage() {
                           className="font-medium hover:underline"
                           title={experiment.factors.map((factor) => factor.name).join('、')}
                         >
-                          {experiment.factors.length} 项因子
+                          {msg('experiment.factors', { v0: experiment.factors.length })}
                         </PopoverTrigger>
                         <PopoverContent align="start" className="grid max-h-80 gap-2 overflow-auto text-sm">
                           {factorLinks}
@@ -603,23 +648,23 @@ export function ExperimentDetailPage() {
                     )
                   ) : (
                     <Link className="font-medium hover:underline" to="/factors">
-                      因子库
+                      {msg('terms.factorLibrary')}
                     </Link>
                   )}
                   <span className="text-muted-foreground">·</span>
                   <span className="font-mono text-xs text-muted-foreground">
-                    {experiment.start} 至 {experiment.end_exclusive}（结束日不含）
+                    {msg('experiment.toEndExclusive', { v0: experiment.start, v1: experiment.end_exclusive })}
                   </span>
                   <span className="text-muted-foreground">·</span>
                   <span className="text-xs text-muted-foreground">
-                    {formatNumber(experiment.symbol_count, 0)} 个标的
+                    {msg('common.instruments2', { count: experiment.symbol_count })}
                   </span>
                   <span className="text-muted-foreground">·</span>
                   <span className="text-xs text-muted-foreground">
                     {isBacktest ? experiment.engine.name : predictionLabels}
                     {experiment.strategy_id === 'binance_spot_rank' &&
                       selected?.parameters.frequency === '4h' &&
-                      ' · 4h（1h 聚合）'}
+                      msg('experiment.4hFrom1HBars')}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -635,11 +680,11 @@ export function ExperimentDetailPage() {
                     {showContract ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                     {isBacktest
                       ? showContract
-                        ? '收起合同与研究思路'
-                        : '合同与研究思路'
+                        ? msg('experiment.hideContractAndRationale')
+                        : msg('experiment.contractAndRationale')
                       : showContract
-                        ? '收起实验设置与样本区间'
-                        : '实验设置与样本区间'}
+                        ? msg('experiment.hideExperimentSettingsAndSamplePeriod')
+                        : msg('experiment.experimentSettingsAndSamplePeriod')}
                   </Button>
                 </div>
               </div>
@@ -664,20 +709,27 @@ export function ExperimentDetailPage() {
                   {experiment.evaluation ? (
                     <>
                       <span>
-                        训练 {experiment.start}–{String(experiment.evaluation.training_end_exclusive)}
+                        {msg('experiment.training', {
+                          v0: experiment.start,
+                          v1: String(experiment.evaluation.training_end_exclusive),
+                        })}
                       </span>
                       <span>
-                        验证 {String(experiment.evaluation.training_end_exclusive)}–
-                        {String(experiment.evaluation.validation_end_exclusive)}
+                        {msg('experiment.validation2', {
+                          v0: String(experiment.evaluation.training_end_exclusive),
+                          v1: String(experiment.evaluation.validation_end_exclusive),
+                        })}
                       </span>
                       <span>
-                        终审 {String(experiment.evaluation.validation_end_exclusive)}–
-                        {experiment.end_exclusive}
+                        {msg('experiment.finalReview', {
+                          v0: String(experiment.evaluation.validation_end_exclusive),
+                          v1: experiment.end_exclusive,
+                        })}
                       </span>
                     </>
                   ) : (
                     <span>
-                      完整区间 {experiment.start}–{experiment.end_exclusive}
+                      {msg('experiment.fullPeriod', { v0: experiment.start, v1: experiment.end_exclusive })}
                     </span>
                   )}
                 </div>
@@ -691,7 +743,9 @@ export function ExperimentDetailPage() {
             </p>
           ))}
           {experiment.variant_count > 1 && selected?.selection_reason && (
-            <p className="text-sm text-muted-foreground">历史浏览说明：{selected.selection_reason}</p>
+            <p className="text-sm text-muted-foreground">
+              {msg('experiment.historicalBrowsingNote', { v0: selected.selection_reason })}
+            </p>
           )}
           {isBacktest ? (
             <div className="space-y-4">
@@ -715,7 +769,7 @@ export function ExperimentDetailPage() {
                   experimentId={experimentId}
                 />
               ) : (
-                <EmptyState>暂无成功结果。</EmptyState>
+                <EmptyState>{msg('experiment.noSuccessfulResults2')}</EmptyState>
               )}
             </div>
           ) : (
@@ -763,15 +817,19 @@ export function ExperimentDetailPage() {
                     }}
                   />
                 ) : (
-                  <EmptyState>该方案尚无成功统计结果，请查看执行详情与失败日志。</EmptyState>
+                  <EmptyState>{msg('experiment.noSuccessfulStatisticsForThisConfigurationCheck')}</EmptyState>
                 )
               ) : (
-                <EmptyState>暂无成功结果。</EmptyState>
+                <EmptyState>{msg('experiment.noSuccessfulResults2')}</EmptyState>
               )}
             </>
           )}
           {selected && isBacktest && (
-            <CollapsibleSection title={`冻结策略参数（${Object.keys(selected.parameters).length} 项）`}>
+            <CollapsibleSection
+              title={msg('experiment.frozenStrategyParameters', {
+                v0: Object.keys(selected.parameters).length,
+              })}
+            >
               <RecordTable value={selected.parameters} />
             </CollapsibleSection>
           )}
@@ -793,6 +851,7 @@ function RunRestoreButton({
   experimentId: string
   variant: string
 }) {
+  useLocale()
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: () => experimentResults(experimentId, variant).rehydrate(),
@@ -805,7 +864,7 @@ function RunRestoreButton({
   return (
     <div>
       <Button type="button" size="sm" variant="outline" disabled={running} onClick={() => mutation.mutate()}>
-        {running ? '正在重算…' : '重新计算'}
+        {running ? msg('experiment.recalculating') : msg('experiment.recalculate')}
       </Button>
       {mutation.error && (
         <div className="mt-1 max-w-72 text-xs text-destructive">{mutation.error.message}</div>
@@ -824,6 +883,7 @@ function ExecutionAudit({
   experimentId: string
   variant: string
 }) {
+  useLocale()
   const [open, setOpen] = useState(false)
   const runId = execution.run_id
   const run = useQuery({
@@ -842,16 +902,19 @@ function ExecutionAudit({
   return (
     <details className="border-b py-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm">
-        执行日志、配置与工件 · {humanLabel(execution.status)} ·{' '}
-        {formatDate(execution.finished_at ?? execution.created_at)}
+        {msg('experiment.logsConfigurationAndArtifacts', {
+          v0: humanLabel(execution.status),
+          v1: ' ',
+          v2: formatDate(execution.finished_at ?? execution.created_at),
+        })}
       </summary>
       {open && (
         <div className="space-y-6 pt-4">
           <DescriptionTable
             rows={[
-              ['执行标识', <code>{runId}</code>],
-              ['错误', execution.rehydrate_error ?? execution.error ?? '—'],
-              ['重试来源', execution.retry_of ?? '—'],
+              [msg('experiment.runId'), <code>{runId}</code>],
+              [msg('experiment.error'), execution.rehydrate_error ?? execution.error ?? '—'],
+              [msg('experiment.retryOf'), execution.retry_of ?? '—'],
             ]}
           />
           {execution.artifact_state && (
@@ -866,37 +929,39 @@ function ExecutionAudit({
             </div>
           )}
           <div>
-            <h3 className="mb-2 text-sm font-medium">执行日志</h3>
+            <h3 className="mb-2 text-sm font-medium">{msg('experiment.runLog')}</h3>
             {logs.data ? (
               <>
                 <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">
                   {logs.data.text}
                 </pre>
                 {logs.data.truncated && (
-                  <p className="text-xs text-muted-foreground">当前显示前 100,000 字符。</p>
+                  <p className="text-xs text-muted-foreground">
+                    {msg('experiment.first100000CharactersShown')}
+                  </p>
                 )}
               </>
             ) : (
-              <LoadingState>正在读取日志…</LoadingState>
+              <LoadingState>{msg('experiment.loadingLog')}</LoadingState>
             )}
           </div>
           {run.data && (
             <>
               <div>
-                <h3 className="mb-2 text-sm font-medium">解析后的配置</h3>
+                <h3 className="mb-2 text-sm font-medium">{msg('experiment.resolvedConfiguration')}</h3>
                 <RecordTable value={run.data.resolved_config} />
               </div>
               <div>
-                <h3 className="mb-2 text-sm font-medium">结果工件</h3>
+                <h3 className="mb-2 text-sm font-medium">{msg('experiment.resultArtifacts')}</h3>
                 {run.data.manifest?.files.length ? (
                   <div className="overflow-x-auto">
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>文件</TableHead>
-                          <TableHead>行数</TableHead>
-                          <TableHead>大小</TableHead>
-                          <TableHead>内容摘要</TableHead>
+                          <TableHead>{msg('experiment.file')}</TableHead>
+                          <TableHead>{msg('experiment.rows')}</TableHead>
+                          <TableHead>{msg('experiment.size')}</TableHead>
+                          <TableHead>{msg('experiment.contentDigest')}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -914,7 +979,7 @@ function ExecutionAudit({
                     </Table>
                   </div>
                 ) : (
-                  <EmptyState>该执行没有工件清单。</EmptyState>
+                  <EmptyState>{msg('experiment.noArtifactManifestForThisRun')}</EmptyState>
                 )}
               </div>
             </>

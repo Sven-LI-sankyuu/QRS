@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 交易分布使用按需 ECharts，滚动交易优势复用标准 TradingView 图表。 */
 import { useEffect, useRef } from 'react'
 import { BarChart } from 'echarts/charts'
@@ -33,22 +34,31 @@ export default function TradePerformanceCharts({
 }: {
   diagnostics: TradePerformanceDiagnostics
 }) {
+  useLocale()
   const slices = diagnostics.summary?.trade_count_basis === 'fifo_closed_slices'
-  const countLabel = slices ? '分片数' : '交易数'
-  const winLabel = slices ? '分片胜率' : '交易胜率'
+  const countLabel = slices ? msg('review.slices') : msg('review.trades')
+  const winLabel = slices ? msg('review.sliceWinRate') : msg('review.tradeWinRate')
   const textColor = '#71717a'
   const gridColor = '#d4d4d833'
   return (
     <div className="grid gap-8 xl:grid-cols-2">
       {diagnostics.distribution_status.status === 'generated' && (
         <div className="min-w-0">
-          <h3 className="mb-2 text-sm font-medium">净 R 分布</h3>
+          <h3 className="mb-2 text-sm font-medium">{msg('review.netRDistribution')}</h3>
           <EChart
-            label={slices ? '闭合分片净 R 分布直方图' : '完整交易净 R 分布直方图'}
+            label={
+              slices
+                ? msg('review.netRHistogramForClosedSlices')
+                : msg('review.netRHistogramForCompleteTrades')
+            }
             option={{
               animation: false,
               grid: { left: 54, right: 18, top: 18, bottom: 42 },
-              tooltip: { trigger: 'axis', valueFormatter: (value: number) => `${value} ${slices ? '个分片' : '笔交易'}` },
+              tooltip: {
+                trigger: 'axis',
+                valueFormatter: (value: number) =>
+                  `${value} ${slices ? msg('review.slices2') : msg('review.trades2')}`,
+              },
               xAxis: {
                 type: 'category',
                 axisLabel: { color: textColor, rotate: 25 },
@@ -78,20 +88,26 @@ export default function TradePerformanceCharts({
       {diagnostics.rolling_status.status === 'generated' && (
         <div className="min-w-0">
           <h3 className="mb-2 text-sm font-medium">
-            {slices ? '滚动统计 · 每 20 个闭合分片' : '滚动统计 · 每 20 笔完整交易'}
+            {slices
+              ? msg('review.rollingStatistics20ClosedSlices')
+              : msg('review.rollingStatistics20CompleteTrades')}
           </h3>
           <TradingChart
-            tradeSequence={slices ? '分片' : '交易'}
+            tradeSequence={slices ? 'slice' : 'trade'}
             series={[
-              ...(diagnostics.rolling_edge.some((row) => row.rolling_mean_net_r != null) ? [{
-                name: '平均净 R',
-                color: '#2563eb',
-                unit: 'R' as const,
-                data: diagnostics.rolling_edge.map((row, index) => ({
-                  date: String(index + 20),
-                  value: row.rolling_mean_net_r,
-                })),
-              }] : []),
+              ...(diagnostics.rolling_edge.some((row) => row.rolling_mean_net_r != null)
+                ? [
+                    {
+                      name: msg('review.meanNetR'),
+                      color: '#2563eb',
+                      unit: 'R' as const,
+                      data: diagnostics.rolling_edge.map((row, index) => ({
+                        date: String(index + 20),
+                        value: row.rolling_mean_net_r,
+                      })),
+                    },
+                  ]
+                : []),
               {
                 name: winLabel,
                 color: '#0f9f75',

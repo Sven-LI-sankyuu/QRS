@@ -1,11 +1,7 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { localeTag } from '@/lib/i18n'
 import { ViewTabs } from '@/components/view-tabs'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 /** 读取已发布的收盘行情，市场切换与历史查询共用同一张表和走势。 */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -19,14 +15,7 @@ import {
   QueryError,
   Section,
 } from '@/components/domain'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { TradingChart } from '@/components/trading-chart'
 import { TimeRangeBar, type ChartScaleMode } from '@/components/time-range-bar'
 import {
@@ -42,12 +31,21 @@ import { formatBeijingTime, formatNumber } from '@/lib/format'
 import type { MarketWatch, WatchMarket } from '@/lib/market-watch-schemas'
 
 const route = getRouteApi('/market-watch')
-const markets = { cn: 'A 股', us: '美股', commodities: '大宗商品' } as const
+const markets = {
+  get cn() {
+    return msg('common.chinaAShares')
+  },
+  get us() {
+    return msg('common.usEquities')
+  },
+  get commodities() {
+    return msg('common.commodities')
+  },
+} as const
 const defaultSessionValue = '__default__'
 const colors = ['#3b82f6', '#d97706', '#0d9488', '#8b5cf6', '#ef4444', '#6366f1']
 type Quote = MarketWatch['items'][number]
-const name = (item: Quote) =>
-  item.relationship === 'investable_proxy' ? item.name + ' ETF' : item.name
+const name = (item: Quote) => (item.relationship === 'investable_proxy' ? item.name + ' ETF' : item.name)
 const percent = (value: number) => `${value > 0 ? '+' : ''}${formatNumber(value, 2)}%`
 function Change({ value }: { value: number }) {
   return (
@@ -57,13 +55,14 @@ function Change({ value }: { value: number }) {
   )
 }
 function price(value: number, item: Quote) {
-  return value.toLocaleString('zh-CN', {
+  return value.toLocaleString(localeTag(), {
     minimumFractionDigits: item.price_precision,
     maximumFractionDigits: item.price_precision,
   })
 }
 
 function ClosingQuotes({ view }: { view: MarketWatch }) {
+  useLocale()
   const [selectedWindow, setSelectedWindow] = useState<ChartWindow | null>(null)
   const [scaleMode, setScaleMode] = useState<ChartScaleMode>('linear')
   const [visibleTimeRange, setVisibleTimeRange] = useState<ChartTimeRange | null>(null)
@@ -128,18 +127,20 @@ function ClosingQuotes({ view }: { view: MarketWatch }) {
           setFitTrigger((value) => value + 1)
         }}
       />
-      <Table aria-label="收盘行情">
+      <Table aria-label={msg('data.closingQuotes')}>
         <TableHeader>
           <TableRow>
             <TableHead>{view.presentation.quote_label}</TableHead>
-            <TableHead className="text-right">收盘</TableHead>
-            <TableHead className="text-right">日涨跌</TableHead>
-            <TableHead className="text-right">区间涨跌</TableHead>
+            <TableHead className="text-right">{msg('data.close')}</TableHead>
+            <TableHead className="text-right">{msg('data.dailyChange')}</TableHead>
+            <TableHead className="text-right">{msg('common.periodChange')}</TableHead>
             <TableHead className="hidden text-right sm:table-cell" title={view.previous_session}>
-              前收盘
+              {msg('common.previousClose')}
             </TableHead>
             {view.presentation.show_adjusted_return && (
-              <TableHead className="hidden text-right sm:table-cell">复权日收益</TableHead>
+              <TableHead className="hidden text-right sm:table-cell">
+                {msg('data.adjustedDailyReturn')}
+              </TableHead>
             )}
           </TableRow>
         </TableHeader>
@@ -155,26 +156,25 @@ function ClosingQuotes({ view }: { view: MarketWatch }) {
               <TableCell className="text-right tabular-nums">
                 {price(item.close, item)}
                 <div className="text-xs text-muted-foreground sm:hidden">
-                  前收 {price(item.previous_close, item)}
+                  {msg('data.prevClose', { v0: price(item.previous_close, item) })}
                 </div>
               </TableCell>
               <TableCell className="text-right font-mono font-medium tabular-nums">
                 <Change value={item.price_change_percent} />
                 {item.relationship === 'investable_proxy' && (
                   <div className="text-xs font-normal text-muted-foreground sm:hidden">
-                    复权 <Change value={item.change_percent} />
+                    {msg('data.adjusted')} <Change value={item.change_percent} />
                   </div>
                 )}
               </TableCell>
               <TableCell className="text-right font-mono tabular-nums">
-                {windowed?.series.find((line) => line.id === item.benchmark_id)
-                  ?.totalReturnPercent == null ? (
+                {windowed?.series.find((line) => line.id === item.benchmark_id)?.totalReturnPercent ==
+                null ? (
                   '—'
                 ) : (
                   <Change
                     value={
-                      windowed!.series.find((line) => line.id === item.benchmark_id)!
-                        .totalReturnPercent!
+                      windowed!.series.find((line) => line.id === item.benchmark_id)!.totalReturnPercent!
                     }
                   />
                 )}
@@ -209,6 +209,7 @@ function ClosingQuotes({ view }: { view: MarketWatch }) {
 }
 
 function MarketPanel({ market }: { market: WatchMarket }) {
+  useLocale()
   const navigate = useNavigate({ from: '/market-watch' })
   const [chosen, setChosen] = useState('')
   const sessions = useQuery({
@@ -221,7 +222,9 @@ function MarketPanel({ market }: { market: WatchMarket }) {
   const sessionOptions = [
     {
       value: defaultSessionValue,
-      label: latest ? '默认 · ' + (sessions.data?.default_session ?? '暂无发布') : '收盘交易日',
+      label: latest
+        ? msg('data.default') + (sessions.data?.default_session ?? msg('common.unpublished'))
+        : msg('data.closingDate'),
     },
     ...(sessions.data?.sessions ?? []).map((value) => ({ value, label: value })),
   ]
@@ -238,11 +241,11 @@ function MarketPanel({ market }: { market: WatchMarket }) {
   const view = available ? quote.data : undefined
   const lastPublished = sessions.data?.last_published_session
   const readError = sessions.error ?? quote.error
-  const label = readError ? '网页读取失败' : fetching ? '网页正在读取' : '网页读取完成'
+  const label = readError ? msg('data.pageLoadFailed') : fetching ? msg('data.loading') : msg('data.loaded')
   return (
     <>
       <PageHeader
-        title="看盘"
+        title={msg('terms.marketWatch')}
         actions={
           <span
             role="status"
@@ -253,9 +256,7 @@ function MarketPanel({ market }: { market: WatchMarket }) {
             {readError ? (
               <CircleAlert className="size-4 text-destructive" />
             ) : (
-              <RefreshCw
-                className={`size-4 text-muted-foreground ${fetching ? 'animate-spin' : ''}`}
-              />
+              <RefreshCw className={`size-4 text-muted-foreground ${fetching ? 'animate-spin' : ''}`} />
             )}
           </span>
         }
@@ -263,7 +264,7 @@ function MarketPanel({ market }: { market: WatchMarket }) {
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <ViewTabs
           value={market}
-          label="市场"
+          label={msg('common.market')}
           onChange={(value) => {
             void navigate({ search: { market: value as WatchMarket } })
           }}
@@ -278,7 +279,7 @@ function MarketPanel({ market }: { market: WatchMarket }) {
           }}
         >
           <SelectTrigger
-            aria-label="收盘交易日"
+            aria-label={msg('data.closingDate')}
             className="h-8 min-w-40 rounded-md border bg-background px-2 text-sm tabular-nums"
           >
             <SelectValue />
@@ -298,34 +299,36 @@ function MarketPanel({ market }: { market: WatchMarket }) {
       ) : (
         !readError && (
           <EmptyState>
-            {sessions.isPending || quote.isFetching ? '正在读取收盘行情…' : `${day} 收盘行情未发布`}
+            {sessions.isPending || quote.isFetching
+              ? msg('data.loadingClosingQuotes')
+              : msg('data.closingQuotesForNotPublished', { v0: day })}
           </EmptyState>
         )
       )}
       {sessions.data && (
         <div data-slot="market-details" className="mt-7">
-          <CollapsibleSection title="行情详情">
+          <CollapsibleSection title={msg('data.quoteDetails')}>
             <div className="space-y-6">
               {view && (
-                <Section title="行情来源" className="border-t-0 pt-0">
+                <Section title={msg('data.quoteSource')} className="border-t-0 pt-0">
                   <DescriptionTable
                     columns={2}
                     rows={[
                       [
-                        '供应商',
+                        msg('data.provider'),
                         view.source.upstream_source_id === 'yahoo_finance'
                           ? 'Yahoo Finance'
                           : view.source.upstream_source_id,
                       ],
-                      ['数据版本', view.source.revision],
-                      ['采集时间（北京）', formatBeijingTime(view.source.collected_at)],
-                      ['前一交易日', view.previous_session],
+                      [msg('terms.dataRevision'), view.source.revision],
+                      [msg('data.collectedBeijing'), formatBeijingTime(view.source.collected_at)],
+                      [msg('data.previousTradingDay'), view.previous_session],
                     ]}
                   />
                 </Section>
               )}
               {view && (view.summary || view.coverage.length > 0) && (
-                <Section title="收盘摘要">
+                <Section title={msg('data.closingSummary')}>
                   <div className="space-y-2 text-sm">
                     {view.summary && <p>{view.summary}</p>}
                     {view.coverage.map((text) => (
@@ -336,54 +339,52 @@ function MarketPanel({ market }: { market: WatchMarket }) {
                   </div>
                 </Section>
               )}
-              <Section title="数据更新状态" className={view ? undefined : 'border-t-0 pt-0'}>
+              <Section title={msg('data.dataUpdateStatus')} className={view ? undefined : 'border-t-0 pt-0'}>
                 <DescriptionTable
                   columns={2}
                   rows={[
-                    ['数据截至', lastPublished ?? '暂无'],
-                    ['目标交易日', latest],
+                    [msg('data.dataThrough'), lastPublished ?? msg('data.noneYet')],
+                    [msg('data.targetTradingDay'), latest],
                     [
-                      '滞后交易日',
+                      msg('data.tradingDaysBehind'),
                       <span
                         className={
-                          pipeline?.freshness === 'lagging'
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : undefined
+                          pipeline?.freshness === 'lagging' ? 'text-amber-700 dark:text-amber-400' : undefined
                         }
                       >
                         {pipeline?.lag_sessions == null
-                          ? '未核验'
-                          : `${pipeline.lag_sessions} 个交易日`}
+                          ? msg('data.unverified2')
+                          : msg('data.tradingDays', { count: pipeline.lag_sessions })}
                       </span>,
                     ],
                     [
-                      '调度器状态',
+                      msg('data.schedulerStatus'),
                       pipeline
                         ? pipeline.scheduler_status === 'running'
-                          ? '运行中'
-                          : '已停止'
-                        : '暂无调度记录',
+                          ? msg('common.running')
+                          : msg('data.stopped')
+                        : msg('data.noSchedulerRecords'),
                     ],
                     [
-                      '最近尝试（北京）',
+                      msg('data.lastAttemptBeijing'),
                       lastRun
                         ? formatBeijingTime(lastRun.finished_at ?? lastRun.started_at)
-                        : '暂无尝试',
+                        : msg('data.noAttempts'),
                     ],
                     [
-                      '运行结果',
+                      msg('data.outcome'),
                       lastRun
                         ? (lastRun.error_summary ??
                           {
-                            running: '运行中',
-                            succeeded: '成功',
-                            failed: '失败',
-                            superseded: '已替代',
+                            running: msg('common.running'),
+                            succeeded: msg('data.succeeded'),
+                            failed: msg('common.failed'),
+                            superseded: msg('data.superseded'),
                           }[lastRun.state])
-                        : '暂无尝试',
+                        : msg('data.noAttempts'),
                     ],
                     [
-                      '下次重试（北京）',
+                      msg('data.nextRetryBeijing'),
                       lastRun?.next_retry_at ? formatBeijingTime(lastRun.next_retry_at) : '—',
                     ],
                   ]}

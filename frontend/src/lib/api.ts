@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 import { runtimeConfig } from '@/lib/runtime-config'
 import type { MarketColorConvention } from '@/lib/market-colors'
 import { dataPipelinesSchema, dataRunsSchema } from '@/lib/data-operations-schemas'
@@ -104,7 +105,11 @@ async function responseError(response: Response, path: string): Promise<ApiError
     .safeParse(payload)
   return new ApiError(
     response.status,
-    typeof detail === 'string' && detail.trim() ? detail : `请求失败：${response.status} ${path}`,
+    runtimeConfig().access_mode === 'public_readonly'
+      ? `HTTP ${response.status}`
+      : typeof detail === 'string' && detail.trim()
+        ? detail
+        : msg('common.requestFailed', { v0: response.status, v1: path }),
     response.status === 409 && warm.success ? warm.data : undefined,
   )
 }
@@ -121,7 +126,8 @@ async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSign
       missing_artifacts: z.array(z.string()),
     })
     .safeParse(payload)
-  if (warm.success) throw new ApiError(response.status, '重明细已归档为温态', warm.data)
+  if (warm.success)
+    throw new ApiError(response.status, msg('common.detailedRecordsArchivedInWarmStorage'), warm.data)
   return parseResponse(path, schema, payload)
 }
 
@@ -129,6 +135,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSign
 function parseResponse<T>(path: string, schema: z.ZodType<T>, payload: unknown): T {
   const parsed = schema.safeParse(payload)
   if (parsed.success) return parsed.data
+  if (runtimeConfig().access_mode === 'public_readonly') throw new Error(msg('common.invalidServerResponse'))
   const issue = parsed.error.issues[0]
   const value = issue.path.reduce<unknown>(
     (current, key) =>
@@ -139,10 +146,15 @@ function parseResponse<T>(path: string, schema: z.ZodType<T>, payload: unknown):
   )
   const raw =
     issue.code === 'invalid_value' && typeof value === 'string'
-      ? `，原值 ${JSON.stringify(value.slice(0, 100))}`
+      ? msg('common.originalValue', { v0: JSON.stringify(value.slice(0, 100)) })
       : ''
   throw new Error(
-    `接口合同错误 ${path.split('?')[0]} · ${issue.path.join('.') || '响应正文'} · ${issue.message}${raw}`,
+    msg('common.apiContractError', {
+      v0: path.split('?')[0],
+      v1: issue.path.join('.') || msg('common.responseBody'),
+      v2: issue.message,
+      v3: raw,
+    }),
   )
 }
 
@@ -501,10 +513,21 @@ export const api = {
       `/api/lineage/${kind}/${encodeURIComponent(identity)}`,
       z.array(
         z.object({
-          releases: z.array(z.object({
-            release:z.string(),deployment:z.string(),fixed:z.boolean(),
-            comparison:z.object({ difference_keys:z.array(z.string()),declared_differences:z.record(z.string(),z.string()) }).nullish()
-          })).optional(),
+          releases: z
+            .array(
+              z.object({
+                release: z.string(),
+                deployment: z.string(),
+                fixed: z.boolean(),
+                comparison: z
+                  .object({
+                    difference_keys: z.array(z.string()),
+                    declared_differences: z.record(z.string(), z.string()),
+                  })
+                  .nullish(),
+              }),
+            )
+            .optional(),
           frequency: z.string().nullable().optional(),
           source_name: z.string().nullish(),
           experiment_name: z.string().nullish(),

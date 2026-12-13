@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 相关矩阵、组件对下钻、共同样本对照和组合贡献按需读取。 */
 import { lazy, Suspense, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -29,6 +30,7 @@ export function FactorRelationsDiagnostic({
   combined: boolean
   related: boolean
 }) {
+  useLocale()
   const [pair, setPair] = useState<[string, string]>()
   const options = {
     ...factorOptions({ ...context, selection: relationSelection }),
@@ -66,14 +68,14 @@ export function FactorRelationsDiagnostic({
   return (
     <div className="space-y-5">
       <QueryError error={query.error as Error | null} />
-      {query.isFetching && <LoadingState>正在读取相关矩阵…</LoadingState>}
+      {query.isFetching && <LoadingState>{msg('factor.readingCorrelationMatrix')}</LoadingState>}
       {matrix.length > 0 && (
         <div className="overflow-x-auto">
           <div style={{ minWidth: Math.max(360, outputs.length * 90 + 160) }}>
-            <Suspense fallback={<LoadingState>正在加载相关矩阵…</LoadingState>}>
+            <Suspense fallback={<LoadingState>{msg('factor.loadingCorrelationMatrix')}</LoadingState>}>
               <FactorEChart
                 minHeight={Math.max(320, outputs.length * 48 + 120)}
-                label="因子排序相关矩阵"
+                label={msg('factor.factorRankCorrelationMatrix')}
                 onClick={(index) => {
                   const match = matrix[index]
                   const row = 'source' in match ? match.source : match
@@ -108,7 +110,11 @@ export function FactorRelationsDiagnostic({
                         }: {
                           value: [number, number, number | null]
                           dataIndex: number
-                        }) => `${formatNumber(value[2], 3)}\n共同 ${matrix[dataIndex].overlap_count}`,
+                        }) =>
+                          msg('factor.shared', {
+                            v0: formatNumber(value[2], 3),
+                            v1: matrix[dataIndex].overlap_count,
+                          }),
                       },
                     },
                   ],
@@ -130,11 +136,11 @@ export function FactorRelationsDiagnostic({
             rightOutputKey: pair[1],
           }}
           columns={[
-            ['decision_at', '时刻'],
+            ['decision_at', msg('factor.time')],
             ['pearson', 'Pearson'],
             ['spearman', 'Spearman'],
-            ['overlap_count', '共同资产数'],
-            ['status', '状态'],
+            ['overlap_count', msg('factor.sharedAssets')],
+            ['status', msg('common.status')],
           ]}
         />
       )}
@@ -142,18 +148,22 @@ export function FactorRelationsDiagnostic({
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>输出</TableHead>
-              <TableHead>样本口径</TableHead>
-              <TableHead>指标</TableHead>
-              <TableHead className="text-right">数值</TableHead>
-              <TableHead className="text-right">有效期数</TableHead>
+              <TableHead>{msg('factor.output')}</TableHead>
+              <TableHead>{msg('factor.sampleBasis')}</TableHead>
+              <TableHead>{msg('common.metric')}</TableHead>
+              <TableHead className="text-right">{msg('factor.value')}</TableHead>
+              <TableHead className="text-right">{msg('factor.validPeriods')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {comparisons.map((row) => (
               <TableRow key={`${row.output_key}:${row.method}:${row.metric}`}>
                 <TableCell>{row.output_key}</TableCell>
-                <TableCell>{row.method === 'static_comparison_own' ? '自身样本' : '共同样本'}</TableCell>
+                <TableCell>
+                  {row.method === 'static_comparison_own'
+                    ? msg('factor.ownSample')
+                    : msg('factor.sharedSample')}
+                </TableCell>
                 <TableCell>{row.metric === 'mean_rank_ic' ? 'Rank IC' : 'IC'}</TableCell>
                 <TableCell
                   title={row.reason ?? undefined}
@@ -177,14 +187,14 @@ export function FactorRelationsDiagnostic({
             end: dates.length ? nextFactorDate(dates[dates.length - 1]) : undefined,
           }}
           columns={[
-            ['date', '日期'],
-            ['instrument_id', '资产'],
-            ['output_key', '组合'],
-            ['component_key', '组件'],
-            ['component_value', '组件值'],
-            ['weight', '权重'],
-            ['contribution', '贡献'],
-            ['fit_cutoff', '拟合截止'],
+            ['date', msg('common.date')],
+            ['instrument_id', msg('factor.asset')],
+            ['output_key', msg('common.portfolio')],
+            ['component_key', msg('factor.component')],
+            ['component_value', msg('factor.componentValue')],
+            ['weight', msg('common.weight')],
+            ['contribution', msg('factor.contribution')],
+            ['fit_cutoff', msg('factor.fitThrough')],
           ]}
         />
       )}

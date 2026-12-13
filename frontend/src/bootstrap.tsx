@@ -1,3 +1,5 @@
+import { msg } from '@/lib/i18n'
+import '@/lib/i18n'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -29,10 +31,21 @@ for (const key of ['experiments', 'experiment', 'datasets', 'data-feeds']) {
     staleTime: 60_000,
     refetchInterval: (query) => {
       const data = query.state.data
-      const rows = Array.isArray(data) ? data :
-        data && typeof data === 'object' && 'items' in data ? data.items : [data]
-      return Array.isArray(rows) && rows.some((item) => item && typeof item === 'object' &&
-        'status' in item && ['pending', 'running'].includes(String(item.status))) ? 5000 : false
+      const rows = Array.isArray(data)
+        ? data
+        : data && typeof data === 'object' && 'items' in data
+          ? data.items
+          : [data]
+      return Array.isArray(rows) &&
+        rows.some(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            'status' in item &&
+            ['pending', 'running'].includes(String(item.status)),
+        )
+        ? 5000
+        : false
     },
   })
 }
@@ -40,7 +53,7 @@ for (const key of ['overview', 'deployments']) {
   queryClient.setQueryDefaults([key], { staleTime: 30_000, refetchInterval: 30_000 })
 }
 const root = document.getElementById('root')
-if (!root) throw new Error('缺少 #root 挂载节点')
+if (!root) throw new Error(msg('common.missingRootMountPoint'))
 
 createRoot(root).render(
   <StrictMode>

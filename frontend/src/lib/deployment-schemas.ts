@@ -1,3 +1,5 @@
+import { msg } from '@/lib/i18n'
+import { numberFormat } from '@/lib/format'
 /** 部署身份、统一状态和目录摘要共用的读取合同。 */
 import { z } from 'zod'
 import type { components } from '@/lib/api-types.generated'
@@ -20,7 +22,7 @@ export const deploymentStatusSchema = z.custom<DeploymentStatus>(
     typeof value.health === 'object' &&
     'status' in value.health &&
     ['ok', 'degraded', 'stale', 'offline'].includes(String(value.health.status)),
-  '部署状态缺少身份、版本或健康边界',
+  msg('deployment.deploymentIdVersionOrHealthMissing'),
 )
 
 export const deploymentSummarySchema = z.custom<DeploymentSummary>(
@@ -31,7 +33,7 @@ export const deploymentSummarySchema = z.custom<DeploymentSummary>(
     typeof value.deployment_id === 'string' &&
     'status' in value &&
     deploymentStatusSchema.safeParse(value.status).success,
-  '部署目录缺少部署身份或状态',
+  msg('deployment.deploymentIdOrStatusMissing'),
 )
 
 /** 券商观察与共用报告的网络边界，缺失值保持明确。 */
@@ -88,7 +90,11 @@ export const brokerPerformanceSchema = z
       result.capital_basis === 'account_equity'
         ? result.allocated_capital === null && result.return_verified !== undefined
         : result.allocated_capital !== null && result.allocated_capital > 0,
-    { message: '账户权益或策略资金口径缺少对应的真实基数。' },
+    {
+      get message() {
+        return msg('deployment.accountEquityOrStrategyCapitalBaseMissing')
+      },
+    },
   )
 
 export const reportLineChartSchema = z.object({
@@ -115,6 +121,10 @@ export const deploymentReportSchema = z.object({
   completeness: z.enum(['complete', 'incomplete']),
   metrics: z.array(
     z.object({
+      key: z.string().optional(),
+      raw_value: z.number().nullish(),
+      raw_unit: z.string().nullish(),
+      missing_reason: z.string().nullish(),
       label: z.string(),
       value: z.union([z.string(), z.number(), z.null()]),
       unit: z.string().nullable().optional(),
@@ -123,13 +133,18 @@ export const deploymentReportSchema = z.object({
   tables: z.array(
     z.object({
       title: z.string(),
+      column_keys: z.array(z.string()).optional(),
+      raw_rows: z.array(z.array(z.union([z.number(), z.string(), z.null()]))).optional(),
       columns: z.array(z.string()),
       rows: z.array(z.array(z.string())),
     }),
   ),
   line_charts: z.array(reportLineChartSchema).default([]),
   source_refs: z.array(z.record(z.string(), z.unknown())).default([]),
-  chart_title: z.string().default('同币种证券市值构成'),
+  chart_measure: z.enum(['equity_percent', 'market_value']).nullish(),
+  chart_unit: z.string().nullish(),
+  chart_missing_reason: z.string().nullish(),
+  chart_title: z.string().default(msg('deployment.marketValueInASingleCurrency')),
   chart: z.array(z.object({ label: z.string(), value: z.number() })),
   source_sequence: z.number(),
   source_digest: z.string().nullable(),
@@ -455,7 +470,22 @@ export const brokerViewSchema = z.object({
   orders: z.array(brokerOrderSchema),
   history_version: z.string().optional(),
   status_state: deploymentStatusSchema.optional(),
-  extensions: z.custom<DeploymentStatus['extensions']>(Array.isArray, '扩展事实必须为数组').default([]),
+  extensions: z
+    .array(
+      z.object({
+        key: z.string(),
+        title: z.string(),
+        fields: z.array(
+          z.object({
+            key: z.string().nullish(),
+            status: z.string().nullish(),
+            label: z.string(),
+            value: z.unknown(),
+          }),
+        ),
+      }),
+    )
+    .default([]),
   executions: z.array(z.record(z.string(), z.unknown())),
   report: deploymentReportSchema.nullable(),
 })
@@ -685,7 +715,7 @@ export const benchmarkColors: Record<string, string> = {
 /** 服务端交易日包含跨夜归属；旧股票投影按其冻结时区读取。 */
 export function viewSessionDay(view: BrokerView): string {
   if (view.session_date) return view.session_date
-  if (view.calendar !== 'XNYS') throw new Error('该市场缺少服务端交易日归属。')
+  if (view.calendar !== 'XNYS') throw new Error(msg('deployment.serverTradingDayMissingForThisMarket'))
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: view.instance?.timezone ?? view.timezone,
     year: 'numeric',
@@ -709,8 +739,8 @@ export function positionAmount(row: BrokerPosition, own = false): number | null 
 export function positionQuantity(row: BrokerPosition, own = false): string {
   const value = own ? row.strategy_quantity : row.quantity
   return value == null
-    ? '待确认'
-    : `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: row.sec_type === 'FUT' ? 0 : 6 }).format(value)} ${row.sec_type === 'FUT' ? '手' : '股'}`
+    ? msg('deployment.unconfirmed')
+    : `${numberFormat({ maximumFractionDigits: row.sec_type === 'FUT' ? 0 : 6 }).format(value)} ${row.sec_type === 'FUT' ? msg('deployment.lots') : msg('deployment.shares')}`
 }
 /** 发布权限与后端 ExecutionPolicy 保持同一字段和时间类型。 */
 export const deploymentReleaseSchema = z.object({

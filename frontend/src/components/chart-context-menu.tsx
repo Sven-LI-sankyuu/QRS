@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 用参考组件库原生右键菜单统一提供金融图表的视图重置。 */
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import type { IChartApi } from 'lightweight-charts'
@@ -22,6 +23,7 @@ export function ChartContextMenu({
   style?: CSSProperties
   children: ReactNode
 }) {
+  useLocale()
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -32,7 +34,9 @@ export function ChartContextMenu({
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ContextMenuItem onClick={() => resetChartView(chartRef.current)}>重置视图</ContextMenuItem>
+        <ContextMenuItem onClick={() => resetChartView(chartRef.current)}>
+          {msg('review.resetView')}
+        </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   )

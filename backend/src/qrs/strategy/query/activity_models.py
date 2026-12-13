@@ -73,11 +73,22 @@ class ActivityPoint(ActivityDay):
     date: str
 
 
+class DecisionScoreColumn(BaseModel):
+    """打分列以类型和原始因子名区分同名字段。"""
+
+    key: str
+    kind: Literal[
+        "score", "raw", "rank", "contribution", "weight", "target", "gross_target"
+    ]
+    factor: str | None
+
+
 class DecisionScores(BaseModel):
     """同一决策的完整候选及关联成交，成交可以发生在之后的交易日。"""
 
     decision_id: str
     decision_at: str
+    columns: list[DecisionScoreColumn]
     scores: dict[str, dict[str, float | None]]
     fills: dict[str, list[ActivityItem]]
 

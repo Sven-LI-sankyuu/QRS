@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 按冻结身份归组。同一原值可用于多次回测，回放关系始终挂在实际来源运行下。 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -49,16 +50,17 @@ function groupLinks(rows: Row[], kind: Props['kind'], identity: string) {
     }
   }
   const counts = [
-    sources.size && sources.size + ' 个来源',
-    versions.size && versions.size + ' 份原值',
-    kind !== 'strategy' && strategies.size && strategies.size + ' 个策略',
-    runs.size && runs.size + ' 次回测',
-    deployments.size && deployments.size + ' 个部署',
+    sources.size && sources.size + msg('factor.sources'),
+    versions.size && versions.size + msg('factor.rawVersions'),
+    kind !== 'strategy' && strategies.size && strategies.size + msg('factor.strategies'),
+    runs.size && runs.size + msg('factor.backtests'),
+    deployments.size && deployments.size + msg('factor.deployments'),
   ].filter(Boolean)
   return { sources, versions, strategies, summary: counts.join(' · ') }
 }
 
 export function Lineage({ kind, identity, inline = false }: Props) {
+  useLocale()
   const query = useQuery({
     queryKey: ['lineage', kind, identity],
     queryFn: ({ signal }) => api.lineage(kind, identity, signal),
@@ -69,10 +71,13 @@ export function Lineage({ kind, identity, inline = false }: Props) {
   const { sources, versions, strategies, summary } = groupLinks(query.data, kind, identity)
   if (!summary) return null
   const content = (
-    <nav aria-label="运行来源" className="grid gap-3 text-xs leading-5 [overflow-wrap:anywhere]">
+    <nav
+      aria-label={msg('factor.runSource')}
+      className="grid gap-3 text-xs leading-5 [overflow-wrap:anywhere]"
+    >
       {!!sources.size && (
         <section>
-          <h4 className="font-semibold">上游来源</h4>
+          <h4 className="font-semibold">{msg('factor.upstreamSources')}</h4>
           {[...sources].map(([run, row]) => (
             <div key={run}>
               <RunLink id={row.source_experiment!} name={row.source_name} run={run} />
@@ -82,7 +87,7 @@ export function Lineage({ kind, identity, inline = false }: Props) {
       )}
       {!!versions.size && (
         <section>
-          <h4 className="font-semibold">已发布原值</h4>
+          <h4 className="font-semibold">{msg('factor.publishedRawValues')}</h4>
           {[...versions].map((version) => (
             <div key={version} className="flex flex-wrap justify-between gap-x-2" title={version}>
               <span>{version.split('@')[0]}</span>
@@ -97,10 +102,10 @@ export function Lineage({ kind, identity, inline = false }: Props) {
         <section>
           <h4 className="font-semibold">
             {kind === 'deployment'
-              ? '来源策略与运行'
+              ? msg('factor.sourceStrategiesAndRuns')
               : sources.size && kind === 'run'
-                ? '策略与部署'
-                : '下游策略与运行'}
+                ? msg('factor.strategiesAndDeployments')
+                : msg('factor.downstreamStrategiesAndRuns')}
           </h4>
           {[...strategies].map(([strategy, group]) => (
             <div key={strategy} className="mt-1 grid gap-1">
@@ -119,7 +124,11 @@ export function Lineage({ kind, identity, inline = false }: Props) {
                     <RunLink id={row.experiment} name={row.experiment_name} run={row.run} />
                   )}
                   {kind === 'deployment' && row.frequency && (
-                    <span>回放周期 {row.frequency === '4h' ? '4h（1h 聚合）' : row.frequency}</span>
+                    <span>
+                      {msg('factor.replayInterval', {
+                        v0: row.frequency === '4h' ? msg('common.4hFrom1HBars') : row.frequency,
+                      })}
+                    </span>
                   )}
                   {row.deployments.map((id) => (
                     <div key={id}>
@@ -129,16 +138,16 @@ export function Lineage({ kind, identity, inline = false }: Props) {
                           to="/deployments/$deploymentId"
                           params={{ deploymentId: id }}
                         >
-                          部署 {id}
+                          {msg('factor.deployment', { v0: id })}
                         </Link>
                       )}
                       {row.releases
                         ?.filter((item) => item.deployment === id)
                         .map(({ release, fixed, comparison }) => (
                           <div key={release}>
-                            {fixed ? '固定回放' : '参考回测'} · {release}
+                            {fixed ? msg('factor.fixedReplay') : msg('factor.referenceBacktest')} · {release}
                             {!!comparison?.difference_keys.length &&
-                              ' · 待复验 ' + comparison.difference_keys.join('、')}
+                              msg('factor.recheckPending') + comparison.difference_keys.join('、')}
                             {Object.entries(comparison?.declared_differences ?? {}).map(([key, impact]) => (
                               <span key={key}>
                                 {' '}
@@ -164,7 +173,8 @@ export function Lineage({ kind, identity, inline = false }: Props) {
         render={<Button variant="outline" size="sm" className="h-7 max-w-full gap-1 px-2 text-xs" />}
       >
         <GitFork className="size-3.5" />
-        血缘关联<span className="hidden xl:inline">（{summary}）</span>
+        {msg('factor.lineage')}
+        <span className="hidden xl:inline">（{summary}）</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-[75dvh] w-[min(28rem,92vw)] overflow-auto">
         <div className="mb-2 border-b pb-2 text-xs text-muted-foreground">{summary}</div>

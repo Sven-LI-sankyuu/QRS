@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 从完整账户快照定位证券，目标只在已知后展示，保留生效和失效边界。 */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -44,6 +45,7 @@ export function ReviewHoldings({
   highlight: string | null
   enter: (s: string) => void
 }) {
+  useLocale()
   const [search, setSearch] = useState('')
   const [readAt, setReadAt] = useState('')
   const details = useQuery({
@@ -65,31 +67,33 @@ export function ReviewHoldings({
     <>
       {!row?.complete && !hasPosition && (
         <div>
-          {row?.reason ?? '该时点未记录实仓'}
-          {prior && ' · 最近快照 ' + reviewTime(prior.at, zone)}
+          {row?.reason ?? msg('review.noRecordedPositionAtThisTime')}
+          {prior && msg('review.lastSnapshot') + reviewTime(prior.at, zone)}
         </div>
       )}
-      {data.blocked && <div>完整绘制超过预算，可检索标的或缩短区间</div>}
-      {data.grouped && <div>区间平均绝对权重前 15 名 · 其余按多空汇总</div>}
+      {data.blocked && <div>{msg('review.tooManyPointsSearchInstrumentsOrShorten')}</div>}
+      {data.grouped && <div>{msg('review.top15ByMeanAbsoluteWeightRemaining')}</div>}
       {!single && row?.complete && (
         <>
           <div className="flex flex-wrap justify-between gap-1">
             <span>
               {row.short < 0
-                ? '多 ' +
+                ? msg('review.long3') +
                   formatPercent(row.long * 100) +
-                  ' / 空 ' +
+                  msg('review.short3') +
                   formatPercent(row.short * 100) +
-                  ' / 净敞口 '
+                  msg('review.netExposure2')
                 : row.basis === 'notional_exposure'
-                  ? '名义敞口 '
-                  : '总仓位 '}
+                  ? msg('review.notionalExposure2')
+                  : msg('review.grossPosition')}
               {formatPercent(100 * (row.long + row.short))}
             </span>
-            <span>持仓 {row.count}</span>
+            <span>{msg('review.positions2', { v0: row.count })}</span>
           </div>
           {(data.grouped || data.targets_on_demand) && !exact && (
-            <ChartChoice onClick={() => setReadAt(row.at)}>读取完整持仓与目标</ChartChoice>
+            <ChartChoice onClick={() => setReadAt(row.at)}>
+              {msg('review.loadAllPositionsAndTargets')}
+            </ChartChoice>
           )}
           {readingCurrent && details.error && <QueryError error={details.error} />}
           <div className="review-table">
@@ -100,11 +104,11 @@ export function ReviewHoldings({
                 if (data.grouped) setReadAt(row.at)
               }}
               onChange={(e) => setSearch(e.target.value)}
-              aria-label="搜索实际持仓"
-              placeholder="搜索标的"
+              aria-label={msg('review.searchActualPositions')}
+              placeholder={msg('review.searchInstruments')}
             />
-            <span>权重</span>
-            <span>市值</span>
+            <span>{msg('common.weight')}</span>
+            <span>{msg('review.marketValue')}</span>
           </div>
           {visible.map((w) => (
             <div key={w.symbol} className="review-table">
@@ -116,37 +120,56 @@ export function ReviewHoldings({
               </button>
               <span>{formatPercent(w.weight * 100)}</span>
               <button
-                title={'净数量 ' + quantity(w.quantity) + ' · 进入 K 线'}
+                title={msg('review.netQuantity') + quantity(w.quantity) + msg('review.openCandles')}
                 onClick={() => enter(w.symbol)}
               >
                 {formatNumber(w.market_value)}
               </button>
             </div>
           ))}
-          {highlight && <ChartChoice onClick={() => enter(highlight)}>{highlight} · K 线</ChartChoice>}
+          {highlight && (
+            <ChartChoice onClick={() => enter(highlight)}>
+              {msg('review.candles', { v0: highlight })}
+            </ChartChoice>
+          )}
         </>
       )}
       {pending.map((t) => (
         <div key={t.symbol}>
-          待生效目标 {t.symbol} {formatPercent(t.weight * 100)} · {reviewTime(t.effective, zone)}
+          {msg('review.pendingTarget', {
+            v0: t.symbol,
+            v1: formatPercent(t.weight * 100),
+            v2: reviewTime(t.effective, zone),
+          })}
         </div>
       ))}
       <details>
-        <summary>目标仓位与换手对照</summary>
+        <summary>{msg('review.targetPositionsAndTurnover')}</summary>
         <div>
-          最近成交日 {lastTrade?.date ?? '—'} · 双边换手 {formatPercent(row?.turnover_ratio_percent)}
+          {msg('review.lastFillDateTwoWayTurnover', {
+            v0: lastTrade?.date ?? '—',
+            v1: formatPercent(row?.turnover_ratio_percent),
+          })}
         </div>
         {current.map((t) => {
           const w = list.find((v) => v.symbol === t.symbol)
           return (
             <div key={t.symbol}>
-              {t.symbol} · 目标 {formatPercent(t.weight * 100)} · 偏离{' '}
-              {formatPercent(w ? (w.weight - t.weight) * 100 : null)} · {reviewTime(t.effective, zone)} 至{' '}
-              {reviewTime(t.expires, zone)}
+              {msg('review.targetDeviationTo', {
+                v0: t.symbol,
+                v1: formatPercent(t.weight * 100),
+                v2: ' ',
+                v3: formatPercent(w ? (w.weight - t.weight) * 100 : null),
+                v4: reviewTime(t.effective, zone),
+                v5: ' ',
+                v6: reviewTime(t.expires, zone),
+              })}
             </div>
           )
         })}
-        {date && !current.length && (!data.targets_on_demand || exact) && <div>未记录有效目标</div>}
+        {date && !current.length && (!data.targets_on_demand || exact) && (
+          <div>{msg('review.noValidTargetRecorded')}</div>
+        )}
       </details>
     </>
   )

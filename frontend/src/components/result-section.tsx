@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 回测与持续交易共用按需加载分区和仓位图模块。 */
 import { lazy, Suspense, type ComponentProps, type ReactNode } from 'react'
 import type { AllocationChart } from '@/components/allocation-chart'
@@ -25,14 +26,15 @@ export function DeferredResultSection({
   onLoad: () => void
   children: ReactNode
 }) {
+  useLocale()
   return (
     <Section title={title} description={description}>
       {!loaded ? (
         <Button type="button" variant="outline" onClick={onLoad}>
-          加载{title}
+          {msg('common.load', { v0: title })}
         </Button>
       ) : loading ? (
-        <LoadingState>正在读取{title}…</LoadingState>
+        <LoadingState>{msg('common.loading', { v0: title })}</LoadingState>
       ) : error ? (
         <QueryError error={error} />
       ) : (
@@ -43,8 +45,9 @@ export function DeferredResultSection({
 }
 
 export function LazyAllocationChart(props: ComponentProps<typeof AllocationChart>) {
+  useLocale()
   return (
-    <Suspense fallback={<LoadingState>正在加载仓位图表…</LoadingState>}>
+    <Suspense fallback={<LoadingState>{msg('common.loadingPositionChart')}</LoadingState>}>
       <Allocation {...props} />
     </Suspense>
   )

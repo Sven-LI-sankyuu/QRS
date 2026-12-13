@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 import type { ReactNode } from 'react'
 import { Cross2Icon } from '@radix-ui/react-icons'
 import { type Table } from '@tanstack/react-table'
@@ -35,6 +36,7 @@ export function DataTableToolbar<TData>({
   extraFilters,
   onResetExtraFilters,
 }: DataTableToolbarProps<TData>) {
+  useLocale()
   const isFiltered =
     table.getState().columnFilters.length > 0 || table.getState().globalFilter || Boolean(onResetExtraFilters)
 
@@ -81,7 +83,7 @@ export function DataTableToolbar<TData>({
             }}
             className="h-8 px-2 lg:px-3"
           >
-            清除筛选
+            {msg('data.clearFilters')}
             <Cross2Icon className="ms-2 h-4 w-4" />
           </Button>
         )}

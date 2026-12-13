@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
 import { useDeferredValue, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -46,9 +47,15 @@ const comparisonColors = [
   '#4f46e5',
 ]
 const metricGroupLabels = {
-  performance: '绩效指标',
-  activity: '交易活动',
-  cost: '交易成本',
+  get performance() {
+    return msg('experiment.performanceMetrics')
+  },
+  get activity() {
+    return msg('common.tradingActivity')
+  },
+  get cost() {
+    return msg('terms.transactionCosts')
+  },
 } as const
 
 type ComparisonItem = ResultComparison['items'][number]
@@ -57,7 +64,9 @@ type ColoredComparisonItem = { item: ComparisonItem; color: string }
 const experimentFilters = [
   {
     columnId: 'functionalKind',
-    title: '功能类型',
+    get title() {
+      return msg('common.function')
+    },
     options: ['independent', 'composite'].map((value) => ({
       value,
       label: humanLabel(value),
@@ -65,7 +74,9 @@ const experimentFilters = [
   },
   {
     columnId: 'businessFamily',
-    title: '业务标签',
+    get title() {
+      return msg('experiment.businessTags')
+    },
     options: [
       'trend',
       'reversion',
@@ -81,7 +92,9 @@ const experimentFilters = [
   },
   {
     columnId: 'status',
-    title: '状态',
+    get title() {
+      return msg('common.status')
+    },
     options: ['completed', 'partial', 'failed', 'registered', 'running'].map((value) => ({
       value,
       label: humanLabel(value),
@@ -93,7 +106,7 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
   experimentCompareColumn,
   {
     accessorKey: 'name',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="研究" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} title={msg('experiment.research')} />,
     cell: ({ row }) => (
       <div className="min-w-56 max-w-80 whitespace-normal">
         <Link
@@ -112,7 +125,7 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
   },
   {
     accessorKey: 'strategy_name',
-    header: '策略',
+    header: () => msg('terms.strategy'),
     cell: ({ row }) => (
       <div className="min-w-32 max-w-44 whitespace-normal">
         {row.original.strategy_id ? (
@@ -124,7 +137,7 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
             {row.original.strategy_name}
           </Link>
         ) : (
-          <span>因子研究</span>
+          <span>{msg('terms.factorResearch')}</span>
         )}
       </div>
     ),
@@ -132,20 +145,20 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
   {
     id: 'functionalKind',
     accessorFn: (row) => row.strategy_functional_kind,
-    header: '功能类型',
+    header: () => msg('common.function'),
     cell: ({ row }) => <Badge variant="secondary">{humanLabel(row.original.strategy_functional_kind)}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     id: 'businessFamily',
     accessorFn: (row) => row.strategy_business_family ?? 'other',
-    header: '业务标签',
+    header: () => msg('experiment.businessTags'),
     cell: ({ row }) => <Badge variant="outline">{humanLabel(row.original.strategy_business_family)}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     accessorKey: 'status',
-    header: '状态',
+    header: () => msg('common.status'),
     cell: ({ row }) => <StatusBadge status={row.original.status} />,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
@@ -153,7 +166,7 @@ const columns: Array<ColumnDef<ExperimentSummary>> = [
 
 const selectionColumn: ColumnDef<ExperimentSummary> = {
   id: 'selection',
-  header: '选择状态',
+  header: () => msg('experiment.selectStatus'),
   cell: ({ row }) => <ExperimentSelection experiment={row.original} />,
 }
 
@@ -167,10 +180,11 @@ function categoryColumns(
       ? [
           {
             id: 'target',
-            header: '声明目标',
+            header: msg('experiment.declaredObjective'),
             cell: ({ row }: { row: { original: ExperimentSummary } }) => (
               <span className="block max-w-56 whitespace-normal">
-                {row.original.research_targets.join('、') || '无标签或旧评价合同'}
+                {row.original.research_targets.join('、') ||
+                  msg('experiment.noLabelOrLegacyEvaluationContract')}
               </span>
             ),
           },
@@ -183,7 +197,9 @@ function categoryColumns(
                 ? (row.representative_variant?.validation_sharpe_ratio ?? undefined)
                 : undefined,
             sortUndefined: 'last' as const,
-            header: ({ column }) => <DataTableColumnHeader column={column} title="历史选择夏普" />,
+            header: ({ column }) => (
+              <DataTableColumnHeader column={column} title={msg('experiment.historicalSelectionSharpe')} />
+            ),
             cell: ({ getValue }) => (
               <span className="font-mono tabular-nums">{formatNumber(getValue<number | undefined>())}</span>
             ),
@@ -200,7 +216,9 @@ function categoryColumns(
     ...supplementary,
     {
       accessorKey: 'variant_count',
-      header: ({ column }) => <DataTableColumnHeader column={column} title="参数方案" />,
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={msg('experiment.parameterSet')} />
+      ),
       cell: ({ row }) => (
         <span>
           {row.original.completed_variant_count}/{row.original.variant_count}
@@ -209,16 +227,17 @@ function categoryColumns(
     },
     {
       accessorKey: 'created_at',
-      header: ({ column }) => <DataTableColumnHeader column={column} title="创建日期" />,
+      header: ({ column }) => <DataTableColumnHeader column={column} title={msg('experiment.created')} />,
       cell: ({ row }) => formatDate(row.original.created_at),
     },
   ]
 }
 
 function ComparisonHeader({ items }: { items: ColoredComparisonItem[] }) {
+  useLocale()
   return (
     <TableRow>
-      <TableHead className="sticky left-0 z-10 min-w-64 bg-background">指标</TableHead>
+      <TableHead className="sticky left-0 z-10 min-w-64 bg-background">{msg('common.metric')}</TableHead>
       {items.map(({ item, color }) => (
         <TableHead key={item.experiment_id} className="min-w-56 whitespace-normal align-top">
           <div className="flex items-start gap-2">
@@ -293,9 +312,10 @@ function MetricComparisonTable({
 }
 
 function ResearchComparisonTable({ items }: { items: ColoredComparisonItem[] }) {
+  useLocale()
   return (
     <div>
-      <h3 className="mb-2 text-sm font-medium">因子统计指标</h3>
+      <h3 className="mb-2 text-sm font-medium">{msg('experiment.factorStatistics')}</h3>
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>
@@ -304,22 +324,26 @@ function ResearchComparisonTable({ items }: { items: ColoredComparisonItem[] }) 
           <TableBody>
             <TableRow>
               <TableCell className="sticky left-0 z-10 bg-background text-muted-foreground">
-                历史选择口径
+                {msg('experiment.historicalSelectionBasis')}
               </TableCell>
               {items.map(({ item }) => (
                 <TableCell className="whitespace-normal" key={item.experiment_id}>
                   {item.selection_status === 'single'
-                    ? '单方案'
+                    ? msg('common.singleConfiguration')
                     : item.selection
-                      ? `${humanLabel(String(item.selection.metric))} / ${String(item.selection.stage ?? '旧路径')} / ${String(item.selection.label_key ?? '未知标签')} / 历史日期切片`
-                      : '未声明选择规则，仅浏览默认'}
+                      ? msg('experiment.historicalRange', {
+                          v0: humanLabel(String(item.selection.metric)),
+                          v1: String(item.selection.stage ?? msg('experiment.legacyPath')),
+                          v2: String(item.selection.label_key ?? msg('experiment.unknownLabel')),
+                        })
+                      : msg('experiment.noSelectionRuleDefaultViewOnly')}
                   <div>{humanLabel(item.selection_status)}</div>
                 </TableCell>
               ))}
             </TableRow>
             <TableRow>
               <TableCell className="sticky left-0 z-10 bg-background text-muted-foreground">
-                历史选择指标
+                {msg('experiment.historicalSelectionMetric')}
               </TableCell>
               {items.map(({ item }) => (
                 <TableCell className="font-mono font-medium tabular-nums" key={item.experiment_id}>
@@ -329,7 +353,7 @@ function ResearchComparisonTable({ items }: { items: ColoredComparisonItem[] }) 
             </TableRow>
             <TableRow>
               <TableCell className="sticky left-0 z-10 bg-background text-muted-foreground">
-                有效相关期数
+                {msg('experiment.validCorrelationPeriods')}
               </TableCell>
               {items.map(({ item }) => (
                 <TableCell className="font-mono font-medium tabular-nums" key={item.experiment_id}>
@@ -345,6 +369,7 @@ function ResearchComparisonTable({ items }: { items: ColoredComparisonItem[] }) 
 }
 
 export function ComparisonView({ comparison }: { comparison: ResultComparison }) {
+  useLocale()
   const [benchmark, setBenchmark] = useState('')
   const baseline = comparison.items.find((i) => i.experiment_id === benchmark && i.mode === 'backtest')
   const ordered = baseline ? [baseline, ...comparison.items.filter((i) => i !== baseline)] : comparison.items
@@ -360,7 +385,9 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
   const curves = backtests.filter(({ item }) => item.curve.length > 0)
   const ComparisonStatusIcon = comparison.comparable ? CheckCircle2 : CircleAlert
   const curveName = (item: ComparisonItem) =>
-    item.curve_basis === 'realized_balance' ? `${item.experiment_name}（已实现余额）` : item.experiment_name
+    item.curve_basis === 'realized_balance'
+      ? msg('experiment.realizedBalance', { v0: item.experiment_name })
+      : item.experiment_name
   const returnSeries = curves.map(({ item, color }) => ({
     id: item.experiment_id,
     name: curveName(item),
@@ -378,16 +405,16 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
       {backtests.length > 1 && (
         <div className="space-y-3">
           <label className="flex items-center gap-3 text-sm">
-            基准列
+            {msg('experiment.referenceColumn')}
             <select
               className="max-w-64 rounded border bg-background p-1"
               value={baseline?.experiment_id ?? ''}
               onChange={(e) => setBenchmark(e.target.value)}
             >
-              <option value="">按勾选顺序</option>
+              <option value="">{msg('experiment.selectionOrder')}</option>
               {backtests.map(({ item }) => (
                 <option key={item.experiment_id} value={item.experiment_id}>
-                  {item.strategy_id === 'equal_weight_buy_hold' ? '买入持有 · ' : ''}
+                  {item.strategy_id === 'equal_weight_buy_hold' ? msg('experiment.buyAndHold') : ''}
                   {item.experiment_name} · {item.experiment_id}
                 </option>
               ))}
@@ -398,10 +425,12 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr>
-                    <th className="sticky left-0 bg-background py-2 pr-3 whitespace-nowrap">参数差异</th>
+                    <th className="sticky left-0 bg-background py-2 pr-3 whitespace-nowrap">
+                      {msg('experiment.parameterDifferences')}
+                    </th>
                     {ordered.map((i) => (
                       <th className="min-w-36 max-w-64 px-2 py-2 align-top" key={i.experiment_id}>
-                        {i === baseline ? '基准 · ' : ''}
+                        {i === baseline ? msg('experiment.benchmark') : ''}
                         {i.experiment_name}
                       </th>
                     ))}
@@ -422,14 +451,18 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
               </table>
             </div>
           ) : (
-            <div className="text-sm text-muted-foreground">所选方案参数相同</div>
+            <div className="text-sm text-muted-foreground">
+              {msg('experiment.selectedConfigurationsHaveIdenticalParameters')}
+            </div>
           )}
         </div>
       )}
       {comparison.overlap_start && (
         <p className="text-xs text-muted-foreground">
-          共同观察区间：{comparison.overlap_start} 至 {comparison.overlap_end}
-          ，收益按共同区间首个观测点归零定基。
+          {msg('experiment.sharedPeriodToReturnsRebasedAtThe', {
+            v0: comparison.overlap_start,
+            v1: comparison.overlap_end,
+          })}
         </p>
       )}
       <div
@@ -437,9 +470,11 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
       >
         <ComparisonStatusIcon className="mt-0.5 size-4 shrink-0" />
         <div>
-          <div className="font-medium">{comparison.comparable ? '严格可比' : '参考比较'}</div>
+          <div className="font-medium">
+            {comparison.comparable ? msg('experiment.directlyComparable') : msg('experiment.referenceOnly')}
+          </div>
           {comparison.comparable ? (
-            <div>冻结数据、时间、评价目标、阶段、分段及适用成本口径一致。</div>
+            <div>{msg('experiment.frozenDataDatesObjectivesStagesSegmentsAnd')}</div>
           ) : (
             comparison.differences.map((item) => <div key={item}>{item}</div>)
           )}
@@ -453,9 +488,9 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
             engine: String(item.engine.engine_id ?? '—'),
             evidence:
               item.engine.evidence_tier === 'reconciled_daily_equity'
-                ? '已验账日终权益'
+                ? msg('experiment.reconciledClosingEquity')
                 : item.engine.evidence_tier === 'trades_only'
-                  ? '仅成交'
+                  ? msg('experiment.fillsOnly')
                   : '—',
             cost: formatComparisonTerms(
               (item.engine.comparison as Record<string, unknown> | undefined)?.cost_model ?? null,
@@ -465,19 +500,19 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
             ),
           }))}
           columns={[
-            { accessorKey: 'experiment', header: '实验' },
-            { accessorKey: 'engine', header: '引擎' },
-            { accessorKey: 'evidence', header: '证据等级' },
+            { accessorKey: 'experiment', header: msg('terms.experiment') },
+            { accessorKey: 'engine', header: msg('common.engine') },
+            { accessorKey: 'evidence', header: msg('experiment.evidenceLevel') },
             {
               accessorKey: 'cost',
-              header: '费用口径',
+              header: msg('common.feeBasis'),
               cell: ({ getValue }) => (
                 <span className="block max-w-lg whitespace-normal">{String(getValue())}</span>
               ),
             },
             {
               accessorKey: 'performance',
-              header: '年化口径',
+              header: msg('experiment.annualizationBasis'),
               cell: ({ getValue }) => (
                 <span className="block max-w-md whitespace-normal">{String(getValue())}</span>
               ),
@@ -489,7 +524,7 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
       {backtests.length > 0 && (
         <div className="space-y-7">
           <div>
-            <h3 className="text-sm font-medium">回测结果</h3>
+            <h3 className="text-sm font-medium">{msg('experiment.backtestResults')}</h3>
           </div>
           {(['performance', 'activity', 'cost'] as const).map((group) => (
             <MetricComparisonTable key={group} items={backtests} group={group} />
@@ -497,11 +532,11 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
           {curves.length > 0 && (
             <div className="grid gap-8 xl:grid-cols-2">
               <div>
-                <h3 className="mb-3 text-sm font-medium">累计收益率（Cumulative Return）</h3>
+                <h3 className="mb-3 text-sm font-medium">{msg('terms.cumulativeReturn2')}</h3>
                 <TradingChart percentage series={returnSeries} />
               </div>
               <div>
-                <h3 className="mb-3 text-sm font-medium">回撤</h3>
+                <h3 className="mb-3 text-sm font-medium">{msg('terms.drawdown')}</h3>
                 <TradingChart percentage series={drawdownSeries} />
               </div>
             </div>
@@ -520,6 +555,7 @@ export function ExperimentsPage() {
 }
 
 function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
+  useLocale()
   const [selection, setSelection] = useState<RowSelectionState>({})
   const navigate = useNavigate()
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 20 })
@@ -563,12 +599,12 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
     ...experimentFilters,
     {
       columnId: 'strategy_name',
-      title: '策略',
+      title: msg('terms.strategy'),
       options: (facets?.strategies ?? []).map(([value, label]) => ({ value, label })),
     },
     {
       columnId: 'source_id',
-      title: '数据来源',
+      title: msg('experiment.dataSource'),
       options: (facets?.sources ?? []).map((value) => ({ value, label: value })),
     },
   ]
@@ -609,9 +645,9 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
     <>
       <div className="flex items-center gap-3 text-sm">
         <label>
-          区间起点
+          {msg('experiment.start')}
           <Input
-            aria-label="区间起点"
+            aria-label={msg('experiment.start')}
             type="date"
             value={period.start}
             onChange={(event) => {
@@ -621,9 +657,9 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
           />
         </label>
         <label>
-          区间终点（不含）
+          {msg('experiment.endExclusive')}
           <Input
-            aria-label="区间终点"
+            aria-label={msg('experiment.end')}
             type="date"
             value={period.end_exclusive}
             onChange={(event) => {
@@ -632,13 +668,15 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
             }}
           />
         </label>
-        <span className="text-muted-foreground">共 {query.data?.total ?? '…'} 项</span>
+        <span className="text-muted-foreground">
+          {msg('experiment.total', { v0: query.data?.total ?? '…' })}
+        </span>
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm">
-          对照分组
+          {msg('experiment.comparisonGroup')}
           <Input
-            aria-label="对照分组"
+            aria-label={msg('experiment.comparisonGroup')}
             value={group}
             onChange={(event) => {
               setGroup(event.target.value)
@@ -648,9 +686,9 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
           />
         </label>
         <label className="text-sm">
-          标签
+          {msg('common.label')}
           <Input
-            aria-label="实验标签"
+            aria-label={msg('experiment.experimentTags')}
             value={tag}
             onChange={(event) => {
               setTag(event.target.value)
@@ -672,7 +710,7 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
           }
           onClick={() => setSelection(Object.fromEntries(rows.map((row) => [row.experiment_id, true])))}
         >
-          比较本组（最多 8 项）
+          {msg('experiment.compareGroupUpTo8')}
         </Button>
       </div>
     </>
@@ -680,18 +718,22 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
   return (
     <>
       <PageHeader
-        title={mode === 'research' ? '因子统计实验' : '策略回测实验'}
+        title={mode === 'research' ? msg('terms.factorExperiments') : msg('terms.strategyBacktests')}
         actions={
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <GitCompareArrows className="size-4" />
-            已选择 {selected.length}/8
+            {msg('experiment.selected8', { v0: selected.length })}
           </div>
         }
       />
 
-      <Section title={mode === 'research' ? '因子统计实验列表' : '策略回测实验列表'}>
+      <Section
+        title={
+          mode === 'research' ? msg('experiment.factorExperiments') : msg('experiment.strategyBacktests')
+        }
+      >
         {query.isPending ? (
-          <LoadingState>正在读取实验摘要…</LoadingState>
+          <LoadingState>{msg('experiment.loadingExperimentSummaries')}</LoadingState>
         ) : query.isError && !query.data ? null : query.data ? (
           <DataTable
             columns={categoryColumns(
@@ -713,7 +755,7 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
                 : undefined
             }
             filters={serverFilters}
-            searchPlaceholder="按实验、假设或策略搜索…"
+            searchPlaceholder={msg('experiment.searchExperimentsHypothesesOrStrategies')}
             getRowId={(row) => row.experiment_id}
             rowSelection={selection}
             onRowSelectionChange={(next) => setSelection(Object.fromEntries(Object.entries(next).slice(-8)))}
@@ -728,7 +770,7 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
             }
           />
         ) : (
-          <EmptyState>尚无该类别的实验。</EmptyState>
+          <EmptyState>{msg('experiment.noExperimentsInThisCategory')}</EmptyState>
         )}
       </Section>
       {selected.length >= 2 && (
@@ -736,16 +778,16 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
           className="fixed bottom-6 left-1/2 z-30 -translate-x-1/2 shadow-md"
           onClick={() => document.getElementById('selected-comparison')?.scrollIntoView({ block: 'start' })}
         >
-          查看对比 · {selected.length} 项
+          {msg('experiment.compare', { v0: selected.length })}
         </Button>
       )}
       {selected.length > 0 && (
         <div id="selected-comparison" className="scroll-mt-16 pb-20">
-          <Section title="结果比较">
+          <Section title={msg('experiment.compareResults')}>
             {comparison.data ? (
               <ComparisonView comparison={comparison.data} />
             ) : comparison.isPending ? (
-              <LoadingState>正在整理比较结果…</LoadingState>
+              <LoadingState>{msg('experiment.preparingComparison')}</LoadingState>
             ) : null}
             <QueryError error={comparison.error as Error | null} />
           </Section>

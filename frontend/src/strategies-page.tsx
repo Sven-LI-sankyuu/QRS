@@ -1,3 +1,4 @@
+import { msg, useMessages } from '@/lib/i18n'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useMemo } from 'react'
@@ -14,7 +15,9 @@ import type { StrategySummary } from '@/lib/schemas'
 const strategyFilters = [
   {
     columnId: 'functionalKind',
-    title: '功能类型',
+    get title() {
+      return msg('common.function')
+    },
     options: ['independent', 'composite'].map((value) => ({
       value,
       label: humanLabel(value),
@@ -22,7 +25,9 @@ const strategyFilters = [
   },
   {
     columnId: 'businessFamily',
-    title: '业务标签',
+    get title() {
+      return msg('experiment.businessTags')
+    },
     options: [
       'trend',
       'reversion',
@@ -41,7 +46,7 @@ const strategyFilters = [
 const columns: Array<ColumnDef<StrategySummary>> = [
   {
     accessorKey: 'name',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="策略" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} title={msg('terms.strategy')} />,
     cell: ({ row }) => (
       <div className="max-w-xl whitespace-normal">
         <Link
@@ -54,35 +59,29 @@ const columns: Array<ColumnDef<StrategySummary>> = [
         <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">
           {descriptionSummary(row.original.description)}
         </div>
-        <code className="mt-1 block text-[11px] text-muted-foreground">
-          {row.original.strategy_id}
-        </code>
+        <code className="mt-1 block text-[11px] text-muted-foreground">{row.original.strategy_id}</code>
       </div>
     ),
   },
   {
     id: 'functionalKind',
     accessorFn: (row) => row.strategy_functional_kind,
-    header: '功能类型',
-    cell: ({ row }) => (
-      <Badge variant="secondary">{humanLabel(row.original.strategy_functional_kind)}</Badge>
-    ),
+    header: () => msg('common.function'),
+    cell: ({ row }) => <Badge variant="secondary">{humanLabel(row.original.strategy_functional_kind)}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     id: 'businessFamily',
     accessorFn: (row) => row.strategy_business_family ?? 'other',
-    header: '业务标签',
-    cell: ({ row }) => (
-      <Badge variant="outline">{humanLabel(row.original.strategy_business_family)}</Badge>
-    ),
+    header: () => msg('experiment.businessTags'),
+    cell: ({ row }) => <Badge variant="outline">{humanLabel(row.original.strategy_business_family)}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     id: 'market',
     accessorFn: (row) => row.compatibility.markets.join('、'),
     getUniqueValues: (row) => row.compatibility.markets,
-    header: '市场',
+    header: () => msg('common.market'),
     cell: ({ row }) => <TagList values={row.original.compatibility.markets} />,
     filterFn: (row, id, values: string[]) =>
       values.some((value) => String(row.getValue(id)).split('、').includes(value)),
@@ -91,76 +90,88 @@ const columns: Array<ColumnDef<StrategySummary>> = [
     id: 'frequency',
     accessorFn: (row) => row.compatibility.frequencies.join('、'),
     getUniqueValues: (row) => row.compatibility.frequencies,
-    header: '频率',
+    header: () => msg('experiment.frequency'),
     cell: ({ row }) => row.original.compatibility.frequencies.join('、'),
     filterFn: (row, id, values: string[]) =>
       values.some((value) => String(row.getValue(id)).split('、').includes(value)),
   },
   {
     accessorKey: 'backtest_engines',
-    header: '执行来源',
-    cell: ({ row }) => row.original.backtest_engines.map((engine) => humanLabel(engine)).join("、"),
+    header: () => msg('common.executionSource'),
+    cell: ({ row }) => row.original.backtest_engines.map((engine) => humanLabel(engine)).join('、'),
     getUniqueValues: (row) => [...row.backtest_engines],
-    filterFn: "arrIncludesSome",
+    filterFn: 'arrIncludesSome',
   },
   {
     accessorKey: 'experiment_count',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="关联实验数" />,
-    cell: ({ row }) => (
-      <span className="font-mono tabular-nums">{row.original.experiment_count}</span>
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title={msg('common.relatedExperiments')} />
     ),
+    cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.experiment_count}</span>,
   },
   {
     accessorKey: 'last_experiment_at',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="最近实验" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} title={msg('common.latestExperiment')} />,
     cell: ({ row }) => formatDate(row.original.last_experiment_at),
   },
 ]
 
 const dynamicOptions = (values: string[]) =>
-    [...new Set(values)].sort().map((value) => ({ value, label: humanLabel(value) }))
+  [...new Set(values)].sort().map((value) => ({ value, label: humanLabel(value) }))
 
 export function StrategiesPage() {
+  const msg = useMessages()
   const navigate = useNavigate()
   const query = useQuery({
     queryKey: ['strategies'],
     queryFn: ({ signal }) => api.strategies(signal),
     staleTime: 300_000,
   })
-  const filters = useMemo(() => [
-    ...strategyFilters,
-    {
-      columnId: 'market',
-      title: '市场',
-      options: dynamicOptions((query.data ?? []).flatMap((row) => row.compatibility.markets)),
-    },
-    {
-      columnId: 'frequency',
-      title: '频率',
-      options: dynamicOptions((query.data ?? []).flatMap((row) => row.compatibility.frequencies)),
-    },
-    {
-      columnId: 'backtest_engines',
-      title: '执行来源',
-      options: dynamicOptions((query.data ?? []).flatMap((row) => row.backtest_engines)),
-    },
-  ], [query.data])
+  const filters = useMemo(
+    () => [
+      ...strategyFilters,
+      {
+        columnId: 'market',
+        title: msg('common.market'),
+        options: dynamicOptions((query.data ?? []).flatMap((row) => row.compatibility.markets)),
+      },
+      {
+        columnId: 'frequency',
+        title: msg('experiment.frequency'),
+        options: dynamicOptions((query.data ?? []).flatMap((row) => row.compatibility.frequencies)),
+      },
+      {
+        columnId: 'backtest_engines',
+        title: msg('common.executionSource'),
+        options: dynamicOptions((query.data ?? []).flatMap((row) => row.backtest_engines)),
+      },
+    ],
+    [msg, query.data],
+  )
   return (
     <>
-      <PageHeader title="策略库" actions={
-        <Button variant="ghost" size="icon-sm" aria-label="刷新策略目录"
-          disabled={query.isFetching} onClick={() => void query.refetch()}>
-          <RefreshCw className={query.isFetching ? 'animate-spin' : undefined} />
-        </Button>
-      } />
+      <PageHeader
+        title={msg('terms.strategyLibrary')}
+        actions={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={msg('experiment.refreshStrategies')}
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw className={query.isFetching ? 'animate-spin' : undefined} />
+          </Button>
+        }
+      />
       {query.isPending ? (
-        <LoadingState>正在读取策略目录…</LoadingState>
+        <LoadingState>{msg('experiment.loadingStrategies')}</LoadingState>
       ) : query.isError && !query.data ? null : query.data?.length ? (
         <DataTable
           columns={columns}
           data={query.data}
           filters={filters}
-          searchPlaceholder="按名称、ID 或说明搜索…"
+          searchPlaceholder={msg('experiment.searchNameIdOrDescription')}
           getRowId={(row) => row.strategy_id}
           onRowClick={(row) =>
             navigate({ to: '/strategies/$strategyId', params: { strategyId: row.strategy_id } })
@@ -168,7 +179,7 @@ export function StrategiesPage() {
           initialSorting={[{ id: 'last_experiment_at', desc: true }]}
         />
       ) : (
-        <EmptyState>没有策略定义。</EmptyState>
+        <EmptyState>{msg('experiment.noStrategyDefinitions')}</EmptyState>
       )}
       <QueryError error={query.error as Error | null} />
     </>

@@ -1,16 +1,12 @@
+import { factorKind } from '@/lib/format'
+import { msg, useLocale } from '@/lib/i18n'
+import { formatBeijingTime } from '@/lib/format'
 /** 首页有界摘要表，只呈现聚合接口返回的事实，不发起逐行请求。 */
 import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { EmptyState, StatusBadge } from '@/components/domain'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { gateLabels, healthLabels, lifecycleLabels } from '@/lib/deployment-labels'
 import { formatDate, formatMetric, formatNumber, humanLabel } from '@/lib/format'
 import type { Overview } from '@/lib/schemas'
@@ -20,14 +16,10 @@ const numeric = 'text-right font-mono tabular-nums'
 
 /** 多因子实验默认只显示数量，展开后保留每个因子的独立入口。 */
 function FactorTargets({ ids }: { ids: string[] }) {
-  if (!ids.length) return '未记录目标因子'
+  useLocale()
+  if (!ids.length) return msg('common.targetFactorNotRecorded')
   const links = ids.map((id) => (
-    <Link
-      key={id}
-      to="/factors/$factorId"
-      params={{ factorId: id }}
-      className="block hover:underline"
-    >
+    <Link key={id} to="/factors/$factorId" params={{ factorId: id }} className="block hover:underline">
       {id}
     </Link>
   ))
@@ -35,7 +27,7 @@ function FactorTargets({ ids }: { ids: string[] }) {
     links
   ) : (
     <details>
-      <summary className="cursor-pointer">{ids.length} 个因子</summary>
+      <summary className="cursor-pointer">{msg('common.factors', { count: ids.length })}</summary>
       <div className="mt-2 space-y-1">{links}</div>
     </details>
   )
@@ -67,15 +59,16 @@ function SummaryTable({
 }
 
 export function OverviewDeployments({ items }: { items: Overview['deployments'] }) {
+  useLocale()
   return (
     <SummaryTable
       headers={[
-        { title: '部署' },
-        { title: '所属策略' },
-        { title: '三维状态' },
-        { title: '账户权益', numeric: true },
-        { title: '累计收益率', numeric: true },
-        { title: '最新事实' },
+        { title: msg('terms.deployment') },
+        { title: msg('common.strategy') },
+        { title: msg('common.deploymentStatus') },
+        { title: msg('terms.accountEquity'), numeric: true },
+        { title: msg('terms.cumulativeReturn'), numeric: true },
+        { title: msg('common.latestRecord') },
       ]}
     >
       {items.map((item) => (
@@ -89,7 +82,7 @@ export function OverviewDeployments({ items }: { items: Overview['deployments'] 
               {item.name}
             </Link>
             <Badge variant="outline" className="ml-2">
-              {item.environment === 'paper' ? '模拟' : '实盘'}
+              {item.environment === 'paper' ? msg('common.paper') : msg('common.live')}
             </Badge>
             {item.first_issue && (
               <p className="mt-1 truncate text-xs text-destructive" title={item.first_issue}>
@@ -98,13 +91,17 @@ export function OverviewDeployments({ items }: { items: Overview['deployments'] 
             )}
           </TableCell>
           <TableCell className="max-w-36 whitespace-normal">
-            {item.strategy_id ? <Link
-              to="/strategies/$strategyId"
-              params={{ strategyId: item.strategy_id }}
-              className="hover:underline"
-            >
-              {item.strategy_name}
-            </Link> : <span>账户观察</span>}
+            {item.strategy_id ? (
+              <Link
+                to="/strategies/$strategyId"
+                params={{ strategyId: item.strategy_id }}
+                className="hover:underline"
+              >
+                {item.strategy_name}
+              </Link>
+            ) : (
+              <span>{msg('common.accountMonitoring')}</span>
+            )}
           </TableCell>
           <TableCell>
             <div className="flex max-w-56 flex-wrap gap-1">
@@ -116,28 +113,16 @@ export function OverviewDeployments({ items }: { items: Overview['deployments'] 
             </div>
           </TableCell>
           <TableCell className={numeric}>
-            {item.latest_equity == null
-              ? '—'
-              : `${formatNumber(item.latest_equity)} ${item.currency}`}
+            {item.latest_equity == null ? '—' : `${formatNumber(item.latest_equity)} ${item.currency}`}
           </TableCell>
           <TableCell className={`${numeric} ${marketChangeClass(item.change_percent)}`}>
             {formatMetric(item.change_percent, 'percent')}
             <div className="text-xs text-muted-foreground">
-              {item.return_session_date ?? '收益待核验'}
+              {item.return_session_date ?? msg('common.returnsUnverified')}
             </div>
           </TableCell>
-          <TableCell
-            className="font-mono text-xs tabular-nums"
-            title={item.latest_fact_at ?? undefined}
-          >
-            {item.latest_fact_at
-              ? new Intl.DateTimeFormat('zh-CN', {
-                  month: '2-digit',
-                  day: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }).format(new Date(item.latest_fact_at))
-              : '—'}
+          <TableCell className="font-mono text-xs tabular-nums" title={item.latest_fact_at ?? undefined}>
+            {item.latest_fact_at ? formatBeijingTime(item.latest_fact_at).slice(0, 16) : '—'}
           </TableCell>
         </TableRow>
       ))}
@@ -152,19 +137,24 @@ export function OverviewExperiments({
   items: Overview['recent_backtest_experiments']
   research: boolean
 }) {
-  if (!items.length) return <EmptyState>暂无实验。</EmptyState>
+  useLocale()
+  if (!items.length) return <EmptyState>{msg('common.noExperiments')}</EmptyState>
   const headers = research
-    ? [{ title: '实验' }, { title: '目标因子' }, { title: '核心统计摘要' }]
+    ? [
+        { title: msg('terms.experiment') },
+        { title: msg('common.targetFactor') },
+        { title: msg('common.keyStatistics') },
+      ]
     : [
-        { title: '实验' },
-        { title: '所属策略' },
-        { title: '引擎与范围' },
-        { title: '累计收益率', numeric: true },
-        { title: '最大回撤', numeric: true },
-        { title: '夏普比率', numeric: true },
+        { title: msg('terms.experiment') },
+        { title: msg('common.strategy') },
+        { title: msg('common.engineAndScope') },
+        { title: msg('terms.cumulativeReturn'), numeric: true },
+        { title: msg('terms.maximumDrawdown'), numeric: true },
+        { title: msg('terms.sharpeRatio'), numeric: true },
       ]
   return (
-    <SummaryTable headers={[...headers, { title: '状态' }, { title: '日期' }]}>
+    <SummaryTable headers={[...headers, { title: msg('common.status') }, { title: msg('common.date') }]}>
       {items.map((item) => (
         <TableRow key={item.experiment_id}>
           <TableCell className="min-w-48 max-w-72">
@@ -202,21 +192,20 @@ export function OverviewExperiments({
                         >
                           {metric.status === 'defined'
                             ? metric.unit === 'ratio' || metric.unit === 'decimal_return'
-                              ? formatMetric(
-                                  metric.value == null ? null : metric.value * 100,
-                                  'percent',
-                                )
+                              ? formatMetric(metric.value == null ? null : metric.value * 100, 'percent')
                               : formatNumber(metric.value, 4)
-                            : '无定义'}
+                            : msg('common.undefined')}
                         </span>
                         <div className="text-muted-foreground">
                           {metric.sample_count}/{metric.sample_total}{' '}
-                          {metric.sample_unit === 'periods' ? '有效期' : '有效资产时点'}
+                          {metric.sample_unit === 'periods'
+                            ? msg('common.validPeriods')
+                            : msg('common.validInstrumentObservations')}
                           {metric.reason && ` · ${humanLabel(metric.reason)}`}
                         </div>
                       </div>
                     ))
-                  : '暂无统计摘要'}
+                  : msg('common.noSummaryStatistics')}
               </TableCell>
             </>
           ) : (
@@ -237,9 +226,7 @@ export function OverviewExperiments({
           <TableCell>
             <StatusBadge status={item.status} />
           </TableCell>
-          <TableCell className="font-mono text-xs tabular-nums">
-            {formatDate(item.created_at)}
-          </TableCell>
+          <TableCell className="font-mono text-xs tabular-nums">{formatDate(item.created_at)}</TableCell>
         </TableRow>
       ))}
     </SummaryTable>
@@ -247,17 +234,18 @@ export function OverviewExperiments({
 }
 
 export function OverviewResearch({ overview, factors }: { overview: Overview; factors: boolean }) {
+  useLocale()
   const items = factors ? overview.recent_factors : overview.recent_strategies
-  if (!items.length) return <EmptyState>暂无研究。</EmptyState>
+  if (!items.length) return <EmptyState>{msg('common.noResearchYet')}</EmptyState>
   return (
     <SummaryTable
       headers={[
-        { title: factors ? '因子' : '策略' },
-        { title: factors ? '主类' : '功能类型' },
-        { title: factors ? '主题' : '引擎' },
-        { title: '关联实验数', numeric: true },
-        ...(!factors ? [{ title: '关联部署数', numeric: true }] : []),
-        { title: '最近研究' },
+        { title: factors ? msg('terms.factor') : msg('terms.strategy') },
+        { title: factors ? msg('common.category') : msg('common.function') },
+        { title: factors ? msg('common.theme') : msg('common.engine') },
+        { title: msg('common.relatedExperiments'), numeric: true },
+        ...(!factors ? [{ title: msg('common.relatedDeployments'), numeric: true }] : []),
+        { title: msg('common.recentResearch') },
       ]}
     >
       {items.map((item) => (
@@ -285,12 +273,14 @@ export function OverviewResearch({ overview, factors }: { overview: Overview; fa
             </p>
           </TableCell>
           <TableCell>
-            {humanLabel('primary_kind' in item ? item.primary_kind : item.strategy_functional_kind)}
+            {'primary_kind' in item
+              ? factorKind(item.primary_kind)
+              : humanLabel(item.strategy_functional_kind)}
           </TableCell>
           <TableCell>
             {'themes' in item
               ? item.themes.map(humanLabel).join('、')
-              : item.backtest_engines.map((engine) => humanLabel(engine)).join("、")}
+              : item.backtest_engines.map((engine) => humanLabel(engine)).join('、')}
           </TableCell>
           <TableCell className={numeric}>
             {'research_count' in item ? item.research_count : item.experiment_count}
@@ -299,9 +289,7 @@ export function OverviewResearch({ overview, factors }: { overview: Overview; fa
             <TableCell className={numeric}>{item.deployment_count ?? '—'}</TableCell>
           )}
           <TableCell className="font-mono text-xs tabular-nums">
-            {formatDate(
-              'latest_research_at' in item ? item.latest_research_at : item.last_experiment_at,
-            )}
+            {formatDate('latest_research_at' in item ? item.latest_research_at : item.last_experiment_at)}
           </TableCell>
         </TableRow>
       ))}

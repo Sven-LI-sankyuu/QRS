@@ -1,3 +1,4 @@
+import { msg } from '@/lib/i18n'
 /** 只记忆三行和左右栏比例。切换专注模式时保持同一组图表、查询与锁定时点。 */
 import { useEffect, useState, type PointerEvent, type KeyboardEvent, type CSSProperties } from 'react'
 import { ChartChoice } from './chart-choice'
@@ -49,7 +50,10 @@ export function useReviewLayout(identity: string, closeDialog: boolean, accountO
   }, [full, closeDialog])
   function change(index: number, value: number, remember: boolean) {
     const next = ratio.slice()
-    next[index] = Math.min([ratio[1] - 22, 82, 80][index], Math.max(accountOnly && index === 1 ? 22 : [18, ratio[0] + 22, 50][index], value))
+    next[index] = Math.min(
+      [ratio[1] - 22, 82, 80][index],
+      Math.max(accountOnly && index === 1 ? 22 : [18, ratio[0] + 22, 50][index], value),
+    )
     setRatio(next)
     if (remember)
       try {
@@ -85,15 +89,25 @@ export function useReviewLayout(identity: string, closeDialog: boolean, accountO
     full,
     collapsed: full && collapsed,
     style: {
-      '--review-rows': accountOnly ? ratio[1] + '% ' + (100 - ratio[1]) + '%' : ratio[0] + '% ' + (ratio[1] - ratio[0]) + '% ' + (100 - ratio[1]) + '%',
+      '--review-rows': accountOnly
+        ? ratio[1] + '% ' + (100 - ratio[1]) + '%'
+        : ratio[0] + '% ' + (ratio[1] - ratio[0]) + '% ' + (100 - ratio[1]) + '%',
       '--review-width': ratio[2] + '%',
     } as CSSProperties,
     buttons: !full && (
       <div className="flex shrink-0">
-        <ChartChoice title="恢复默认比例" aria-label="恢复默认比例" onClick={reset}>
+        <ChartChoice
+          title={msg('review.resetProportions')}
+          aria-label={msg('review.resetProportions')}
+          onClick={reset}
+        >
           <RotateCcw className="size-3" />
         </ChartChoice>
-        <ChartChoice title="全屏" aria-label="全屏" onClick={() => setFull(true)}>
+        <ChartChoice
+          title={msg('review.fullScreen')}
+          aria-label={msg('review.fullScreen')}
+          onClick={() => setFull(true)}
+        >
           <Maximize2 className="size-3.5" />
         </ChartChoice>
       </div>
@@ -102,10 +116,10 @@ export function useReviewLayout(identity: string, closeDialog: boolean, accountO
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-background px-3 py-1 text-xs">
         <span className="mr-auto break-words">{identity}</span>
         <ChartChoice onClick={() => setCollapsed(!collapsed)}>
-          {collapsed ? '展开右栏' : '收起右栏'}
+          {collapsed ? msg('review.expandSidebar') : msg('review.collapseSidebar')}
         </ChartChoice>
-        <ChartChoice onClick={reset}>恢复默认比例</ChartChoice>
-        <ChartChoice onClick={() => setFull(false)}>退出全屏</ChartChoice>
+        <ChartChoice onClick={reset}>{msg('review.resetProportions')}</ChartChoice>
+        <ChartChoice onClick={() => setFull(false)}>{msg('review.exitFullScreen')}</ChartChoice>
       </div>
     ),
     separators: ratio.map((value, index) =>
@@ -114,7 +128,13 @@ export function useReviewLayout(identity: string, closeDialog: boolean, accountO
           key={index}
           role="separator"
           tabIndex={0}
-          aria-label={['市场与账户比例', '账户与持仓比例', '图表与右栏比例'][index]}
+          aria-label={
+            [
+              msg('review.marketAccountSplit'),
+              msg('review.accountPositionsSplit'),
+              msg('review.chartSidebarSplit'),
+            ][index]
+          }
           aria-valuenow={Math.round(value)}
           aria-orientation={index === 2 ? 'vertical' : 'horizontal'}
           className="review-separator"

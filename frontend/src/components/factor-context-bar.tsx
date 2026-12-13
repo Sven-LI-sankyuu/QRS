@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 以一行选择器切换冻结切片，单选项使用静态标签。 */
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ChartChoice } from '@/components/chart-choice'
@@ -16,11 +17,12 @@ export function FactorSelect({
   options: Option[]
   onChange: (value: string) => void
 }) {
+  useLocale()
   if (options.length < 2) {
     return (
       <div className="flex items-center gap-2 text-xs">
         <span className="text-muted-foreground">{title}</span>
-        <span>{options[0]?.label ?? '未声明'}</span>
+        <span>{options[0]?.label ?? msg('factor.undeclared')}</span>
       </div>
     )
   }
@@ -102,31 +104,40 @@ export function FactorContextBar({
   onVariantChange?: (value: string) => void
   onChange: (patch: Partial<FactorSelection>) => void
 }) {
+  useLocale()
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y py-1.5" aria-label="分析切片">
+    <div
+      className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y py-1.5"
+      aria-label={msg('factor.analysisPeriod')}
+    >
       {variants && variants.length > 1 && onVariantChange && (
-        <FactorSelect title="方案" value={variant ?? ''} options={variants} onChange={onVariantChange} />
+        <FactorSelect
+          title={msg('factor.configuration')}
+          value={variant ?? ''}
+          options={variants}
+          onChange={onVariantChange}
+        />
       )}
       <FactorSelect
-        title="聚焦因子"
+        title={msg('factor.focusFactor')}
         value={selection.output_key}
         options={outputs}
         onChange={(output_key) => onChange({ output_key })}
       />
       <SliceChoices
-        title="预测期"
+        title={msg('factor.forecastHorizon')}
         value={selection.label_key ?? ''}
         options={predictionOptions(labels)}
         onChange={(label_key) => onChange({ label_key })}
       />
       <SliceChoices
-        title="样本段"
+        title={msg('factor.sampleSegment')}
         value={selection.segment}
         options={orderedOptions(segments, segmentLabels)}
         onChange={(segment) => onChange({ segment })}
       />
       <SliceChoices
-        title="阶段"
+        title={msg('factor.stage')}
         value={selection.stage}
         options={orderedOptions(stages, stageLabels)}
         onChange={(stage) => onChange({ stage })}

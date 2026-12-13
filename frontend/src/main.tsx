@@ -1,3 +1,5 @@
+import { msg } from '@/lib/i18n'
+import '@/lib/i18n'
 import { loadRuntimeConfig } from '@/lib/runtime-config'
 
 /** 先取得真实入口权限，再加载路由与业务页面。 */
@@ -8,6 +10,6 @@ async function start() {
 
 void start().catch((error: unknown) => {
   const root = document.getElementById('root')
-  if (root) root.textContent = error instanceof Error ? error.message : '运行配置加载失败'
+  if (root) root.textContent = msg('common.failedToLoadRuntimeConfiguration')
   console.error(error)
 })

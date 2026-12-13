@@ -1,3 +1,5 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { localeTag } from '@/lib/i18n'
 /** 按实际同币种市值展示持仓构成，和报告表格共用数值。 */
 import { useEffect, useRef } from 'react'
 import { init, use as registerECharts } from 'echarts/core'
@@ -15,6 +17,7 @@ export function BrokerPositionChart({
   rows: Array<{ label: string; value: number }>
   currency: string
 }) {
+  useLocale()
   const element = useRef<HTMLDivElement>(null)
   const { resolvedTheme } = useAppearance()
   useEffect(() => {
@@ -26,7 +29,7 @@ export function BrokerPositionChart({
       tooltip: {
         trigger: 'axis',
         valueFormatter: (value: number) =>
-          `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${currency}`,
+          `${value.toLocaleString(localeTag(), { maximumFractionDigits: 2 })} ${currency}`,
       },
       grid: { left: 70, right: 24, top: 18, bottom: 30 },
       xAxis: { type: 'value', name: currency },
@@ -49,7 +52,7 @@ export function BrokerPositionChart({
   }, [rows, currency, resolvedTheme])
   return (
     <div
-      aria-label="实际证券市值构成"
+      aria-label={msg('deployment.actualHoldingsByMarketValue')}
       ref={element}
       style={{ height: Math.max(220, Math.min(rows.length, 12) * 40) }}
     />

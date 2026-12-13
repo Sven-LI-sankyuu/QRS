@@ -1,0 +1,6 @@
+{
+  "deploymentHealth.monitoringHealthy": "Monitoring Healthy",
+  "deploymentHealth.degraded": "Degraded",
+  "deploymentHealth.monitoringDataStale": "Monitoring Data Stale",
+  "deploymentHealth.monitoringOffline": "Monitoring Offline"
+}

@@ -1,3 +1,4 @@
+import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { MetricStrip } from '@/components/domain'
 /** 回测与持续交易共用策略表现工作台：6 列核心指标与 3 行横纵对齐矩阵（市场、账户、实仓与对应分析表）。 */
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
@@ -101,20 +102,20 @@ function buildDefaultHeadlines(
 
   const keys: Array<{ key: MetricKey; shortLabel: string; directional?: boolean }> = performanceOnly
     ? [
-        { key: 'total_return', shortLabel: '累计收益率', directional: true },
-        { key: 'annual_return', shortLabel: '年化收益率', directional: true },
-        { key: 'sharpe_ratio', shortLabel: '夏普比率' },
-        { key: 'max_ddpercent', shortLabel: '最大回撤', directional: true },
-        { key: 'calmar_ratio', shortLabel: '卡玛比率' },
-        { key: 'sortino_ratio', shortLabel: '索提诺比率' },
+        { key: 'total_return', shortLabel: msg('terms.cumulativeReturn'), directional: true },
+        { key: 'annual_return', shortLabel: msg('terms.annualizedReturn'), directional: true },
+        { key: 'sharpe_ratio', shortLabel: msg('terms.sharpeRatio') },
+        { key: 'max_ddpercent', shortLabel: msg('terms.maximumDrawdown'), directional: true },
+        { key: 'calmar_ratio', shortLabel: msg('terms.calmarRatio') },
+        { key: 'sortino_ratio', shortLabel: msg('terms.sortinoRatio') },
       ]
     : [
-        { key: 'total_return', shortLabel: '累计收益率', directional: true },
-        { key: 'annual_return', shortLabel: '年化收益率', directional: true },
-        { key: 'sharpe_ratio', shortLabel: '夏普比率' },
-        { key: 'max_ddpercent', shortLabel: '最大回撤', directional: true },
-        { key: 'total_trade_count', shortLabel: '总成交笔数' },
-        { key: 'transaction_cost_ratio_percent', shortLabel: '交易成本/初始资金' },
+        { key: 'total_return', shortLabel: msg('terms.cumulativeReturn'), directional: true },
+        { key: 'annual_return', shortLabel: msg('terms.annualizedReturn'), directional: true },
+        { key: 'sharpe_ratio', shortLabel: msg('terms.sharpeRatio') },
+        { key: 'max_ddpercent', shortLabel: msg('terms.maximumDrawdown'), directional: true },
+        { key: 'total_trade_count', shortLabel: msg('common.totalFills') },
+        { key: 'transaction_cost_ratio_percent', shortLabel: msg('common.transactionCostsInitialCapital') },
       ]
 
   return keys.map(({ key, shortLabel, directional }) => {
@@ -136,8 +137,9 @@ function buildDefaultHeadlines(
 
 /** 独立面板骨架占位，防止三图分步加载时产生高度抖动。 */
 function CompactMetricRows({ rows, emptyText }: { rows: Array<[string, ReactNode]>; emptyText?: string }) {
+  useLocale()
   if (!rows.length) {
-    return <p className="py-4 text-xs text-muted-foreground">{emptyText ?? '暂无相关指标。'}</p>
+    return <p className="py-4 text-xs text-muted-foreground">{emptyText ?? msg('review.noRelatedMetrics')}</p>
   }
   return (
     <Table>
@@ -177,7 +179,7 @@ export function StrategyPerformance({
   metricGroups,
   metricLabelOverrides,
   returnPercentage: fullReturnPercentage = true,
-  returnLabel: fullReturnLabel = '累计收益率（Cumulative Return）',
+  returnLabel: fullReturnLabel = msg('terms.cumulativeReturn2'),
 
   rangeContext = 'research',
   rangeMode = 'data_anchored',
@@ -216,6 +218,7 @@ export function StrategyPerformance({
   identity?: string
   marketReview?: MarketReviewSource
 }) {
+  const msg = useMessages()
   const [visibleTimeRange, setVisibleTimeRange] = useState<ChartTimeRange | null>(null)
   const [fitTrigger, setFitTrigger] = useState(0)
   const [hoverDate, setHoverDate] = useState<string | null>(null)
@@ -318,7 +321,11 @@ export function StrategyPerformance({
     [partial, windowed, fullReturns, fullDrawdowns],
   )
   const returnPercentage = partial || fullReturnPercentage
-  const returnLabel = partial ? (fullReturnPercentage ? '区间累计收益率' : '区间净值变化率') : fullReturnLabel
+  const returnLabel = partial
+    ? fullReturnPercentage
+      ? msg('review.periodCumulativeReturn')
+      : msg('review.periodNavChange')
+    : fullReturnLabel
 
   const changeWindow = useCallback((value: ChartWindow) => {
     setSelectedWindow(value)
@@ -401,19 +408,31 @@ export function StrategyPerformance({
     })
     return [
       { ...directional(returnLabel, first?.totalReturnPercent ?? null), key: 'total_return' },
-      { ...directional('区间最大回撤', first?.maxDrawdownPercent ?? null), key: 'max_ddpercent' },
       {
-        label: '区间有效观测点',
+        ...directional(msg('review.periodMaxDrawdown'), first?.maxDrawdownPercent ?? null),
+        key: 'max_ddpercent',
+      },
+      {
+        label: msg('review.validObservations'),
         value: String(first?.data.filter((point) => point.value !== null).length ?? 0),
       },
       {
-        label: '区间跨度（天）',
+        label: msg('review.periodLengthDays'),
         value: formatNumber(window ? (window.endSec - window.startSec) / 86400 : null, 2),
       },
-      directional(benchmark ? `${fullReturns[1].name} · 区间收益` : '基准区间收益', comparison.benchmark),
-      directional(fullReturnPercentage ? '区间同日超额收益' : '区间同日净值变化差', comparison.excess),
+      directional(
+        benchmark
+          ? msg('review.periodReturn', { v0: fullReturns[1].name })
+          : msg('review.benchmarkPeriodReturn'),
+        comparison.benchmark,
+      ),
+      directional(
+        fullReturnPercentage ? msg('review.sameDayExcessReturn') : msg('review.sameDayNavChangeDifference'),
+        comparison.excess,
+      ),
     ]
   }, [
+    msg,
     headlineMetrics,
     showMetrics,
     metrics,
@@ -456,19 +475,21 @@ export function StrategyPerformance({
   const buildPerformanceRows = useCallback((): Array<[string, ReactNode]> => {
     if (partial && windowed)
       return [
-        ['区间首点', returns[0]?.data[0]?.date ?? '—'],
-        ['区间末点', returns[0]?.data.at(-1)?.date ?? '—'],
+        [msg('review.firstPoint'), returns[0]?.data[0]?.date ?? '—'],
+        [msg('review.lastPoint'), returns[0]?.data.at(-1)?.date ?? '—'],
         ...(returns.length > 1
           ? ([
-              ['主基准对照日', comparison.date ?? '—'],
+              [msg('common.benchmarkComparisonDate'), comparison.date ?? '—'],
               [
-                '主基准区间涨跌',
+                msg('review.primaryBenchmarkChange'),
                 <span className={marketChangeClass(comparison.benchmark)}>
                   {formatPercent(comparison.benchmark)}
                 </span>,
               ],
               [
-                fullReturnPercentage ? '区间同期超额收益' : '区间同期净值变化差',
+                fullReturnPercentage
+                  ? msg('review.matchedPeriodExcessReturn')
+                  : msg('review.matchedPeriodNavChangeDifference'),
                 <span className={marketChangeClass(comparison.excess)}>
                   {formatPercent(comparison.excess)}
                 </span>,
@@ -476,7 +497,7 @@ export function StrategyPerformance({
             ] as Array<[string, ReactNode]>)
           : []),
         ...windowed.excess.map((extra, index): [string, ReactNode] => [
-          `${returns[index + 1].name} · 共同观测点`,
+          msg('review.sharedObservation', { v0: returns[index + 1].name }),
           extra.data.filter((point) => point.value !== null).length,
         ]),
       ]
@@ -500,6 +521,7 @@ export function StrategyPerformance({
         </span>,
       ])
   }, [
+    msg,
     metrics,
     metricGroups,
     headlineKeySet,
@@ -532,7 +554,7 @@ export function StrategyPerformance({
     if (allowActivity) {
       candidates.push(
         {
-          label: '双边换手率（日均 / 年化）',
+          label: msg('review.twoWayTurnoverDailyAnnualized'),
           value: formatPair(
             metrics.average_daily_turnover_ratio_percent,
             metrics.annualized_turnover_ratio_percent,
@@ -543,24 +565,24 @@ export function StrategyPerformance({
             metrics.annualized_turnover_ratio_percent != null,
         },
         {
-          label: '累计双边换手率',
+          label: msg('common.cumulativeTwoWayTurnover'),
           value: formatMetric(metrics.cumulative_turnover_ratio_percent, 'percent', null),
           present: metrics.cumulative_turnover_ratio_percent != null,
         },
         {
-          label: '成交额（总 / 日均）',
+          label: msg('review.tradedValueTotalDaily'),
           value: formatPair(metrics.total_turnover, metrics.daily_turnover, 'number'),
           present: metrics.total_turnover != null || metrics.daily_turnover != null,
         },
         {
-          label: '日均成交笔数',
+          label: msg('common.averageFillsPerDay'),
           value: formatMetric(metrics.daily_trade_count, 'number', null),
           present: metrics.daily_trade_count != null,
         },
       )
       if (!headlineKeySet.has('total_trade_count')) {
         candidates.push({
-          label: metricLabelOverrides?.total_trade_count ?? '总成交笔数',
+          label: metricLabelOverrides?.total_trade_count ?? msg('common.totalFills'),
           value: formatMetric(metrics.total_trade_count, 'integer', null),
           present: metrics.total_trade_count != null,
         })
@@ -570,26 +592,28 @@ export function StrategyPerformance({
     if (allowCost) {
       candidates.push(
         {
-          label: '手续费（总 / 日均）',
+          label: msg('review.feesTotalDaily'),
           value: formatPair(metrics.total_commission, metrics.daily_commission, 'number'),
           present: metrics.total_commission != null || metrics.daily_commission != null,
         },
         {
-          label: '滑点成本（总 / 日均）',
+          label: msg('review.slippageTotalDaily'),
           value: formatPair(metrics.total_slippage, metrics.daily_slippage, 'number'),
           present: metrics.total_slippage != null || metrics.daily_slippage != null,
         },
       )
       if (!headlineKeySet.has('total_transaction_cost')) {
         candidates.push({
-          label: metricLabelOverrides?.total_transaction_cost ?? '总交易成本',
+          label: metricLabelOverrides?.total_transaction_cost ?? msg('common.totalTransactionCosts'),
           value: formatMetric(metrics.total_transaction_cost, 'number', null),
           present: metrics.total_transaction_cost != null,
         })
       }
       if (!headlineKeySet.has('transaction_cost_ratio_percent')) {
         candidates.push({
-          label: metricLabelOverrides?.transaction_cost_ratio_percent ?? '交易成本/初始资金',
+          label:
+            metricLabelOverrides?.transaction_cost_ratio_percent ??
+            msg('common.transactionCostsInitialCapital'),
           value: formatMetric(metrics.transaction_cost_ratio_percent, 'percent', null),
           present: metrics.transaction_cost_ratio_percent != null,
         })
@@ -600,6 +624,7 @@ export function StrategyPerformance({
       .filter((item) => !availableOnlyMetrics || item.present)
       .map((item): [string, ReactNode] => [item.label, item.value])
   }, [
+    msg,
     frictionGroupOverride,
     metrics,
     metricGroups,
@@ -627,8 +652,11 @@ export function StrategyPerformance({
         data-testid="fixed-statistical-range"
       >
         {dates.length || metrics?.start_date
-          ? `统计区间 ${metrics?.start_date ?? dates[0]?.slice(0, 10)} 至 ${metrics?.end_date ?? dates.at(-1)?.slice(0, 10)}`
-          : '尚无完整收盘日'}
+          ? msg('review.periodTo', {
+              v0: metrics?.start_date ?? dates[0]?.slice(0, 10),
+              v1: metrics?.end_date ?? dates.at(-1)?.slice(0, 10),
+            })
+          : msg('review.noCompleteClosesYet')}
         {lockedDate && (
           <Button
             variant="ghost"
@@ -639,7 +667,7 @@ export function StrategyPerformance({
               setHoverDate(null)
             }}
           >
-            解除锁定 {lockedDate.slice(0, 10)}
+            {msg('review.unlock', { v0: lockedDate.slice(0, 10) })}
           </Button>
         )}
       </div>

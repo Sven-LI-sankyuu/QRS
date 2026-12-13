@@ -1,3 +1,5 @@
+import { msg, useLocale } from '@/lib/i18n'
+import { localeTag } from '@/lib/i18n'
 import type { PlotLine } from './review-layers'
 import { tradeColor } from '@/lib/activity'
 /** 原生蜡烛图复用全站手势、视口与日期锁定，只把标记接到实际 K 线上。 */
@@ -60,6 +62,7 @@ export function CandleChart({
   timezone: string
   scaleMode: ChartScaleMode
 }) {
+  const localeChoice = useLocale()
   const selectRef = useRef(onDateSelect)
   useEffect(() => {
     selectRef.current = onDateSelect
@@ -137,10 +140,10 @@ export function CandleChart({
       timeScale: {
         timeVisible: !daily,
         secondsVisible: false,
-        tickMarkFormatter: !daily ? intradayTicks(timezone) : undefined,
+        tickMarkFormatter: !daily ? intradayTicks(timezone) : intradayTicks(),
       },
       localization: {
-        locale: 'zh-CN',
+        locale: localeTag(),
         timeFormatter: (value: Time) => formatChartAxisTime(value, timezone),
       },
     })
@@ -225,6 +228,7 @@ export function CandleChart({
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(updateMarkers)
     }
   }, [
+    localeChoice,
     bars,
     markers,
     daily,
@@ -292,7 +296,11 @@ export function CandleChart({
 
   return (
     <ChartContextMenu chartRef={chartRef} className="min-h-[190px] flex-1 xl:min-h-0">
-      <div ref={container} className="absolute inset-0" aria-label="单资产价格 K 线" />
+      <div
+        ref={container}
+        className="absolute inset-0"
+        aria-label={msg('review.singleInstrumentCandlesticks')}
+      />
     </ChartContextMenu>
   )
 }

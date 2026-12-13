@@ -70,6 +70,9 @@ class ReportContent(BaseModel):
     metrics: list[dict[str, Any]] = Field(default_factory=list)
     tables: list[dict[str, Any]] = Field(default_factory=list)
     chart: list[dict[str, Any]] = Field(default_factory=list)
+    chart_measure: Literal["equity_percent", "market_value"] | None = None
+    chart_unit: str | None = None
+    chart_missing_reason: str | None = None
     chart_title: str = "同币种证券市值构成"
     line_charts: list[ReportLineChart] = Field(default_factory=list, max_length=4)
     source_sequence: int

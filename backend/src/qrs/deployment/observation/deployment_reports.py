@@ -159,6 +159,24 @@ def instance_report(
                 else "待核验",
             },
         ]
+    total_return = (estimate or performance)["metrics"]["total_return"]
+    drawdown = (
+        estimate["metrics"]["max_ddpercent"]
+        if estimate is not None
+        else performance["observed_max_drawdown_percent"]
+    )
+    returns[0].update(
+        key="total_return",
+        raw_value=total_return,
+        raw_unit="%",
+        missing_reason="cash_flow_unverified" if total_return is None else None,
+    )
+    returns[1].update(
+        key="max_ddpercent",
+        raw_value=drawdown,
+        raw_unit="%",
+        missing_reason="unverified" if drawdown is None else None,
+    )
     report.metrics = [
         {
             "label": "账户权益",
@@ -176,6 +194,10 @@ def instance_report(
         },
         *returns,
         {
+            "key": "total_net_pnl",
+            "raw_value": performance["pnl"],
+            "raw_unit": currency,
+            "missing_reason": "unverified" if performance["pnl"] is None else None,
             "label": "累计净利润",
             "value": f"{performance['pnl']:+,.2f}"
             if performance["pnl"] is not None
@@ -183,18 +205,32 @@ def instance_report(
             "unit": currency,
         },
         {
+            "key": "current_drawdown",
+            "raw_value": performance["current_drawdown_percent"],
+            "raw_unit": "%",
+            "missing_reason": "unverified"
+            if performance["current_drawdown_percent"] is None
+            else None,
             "label": "当前回撤（已观测）",
             "value": f"{performance['current_drawdown_percent']:.2f}%"
             if performance["current_drawdown_percent"] is not None
             else "待核验",
         },
         {
+            "key": "net_exposure",
+            "raw_value": net_exposure,
+            "raw_unit": "%",
+            "missing_reason": "valuation_missing" if net_exposure is None else None,
             "label": "名义净敞口" if futures else "持仓净仓位",
             "value": f"{net_exposure:.2f}%"
             if net_exposure is not None
             else "估值待补齐",
         },
         {
+            "key": "gross_exposure",
+            "raw_value": gross_exposure,
+            "raw_unit": "%",
+            "missing_reason": "valuation_missing" if gross_exposure is None else None,
             "label": "名义总敞口" if futures else "证券总敞口",
             "value": f"{gross_exposure:.2f}%"
             if gross_exposure is not None
@@ -234,6 +270,31 @@ def instance_report(
         ),
     ]
     report.tables[0] = {
+        "column_keys": [
+            "instrument",
+            "quantity",
+            "price",
+            "exposure" if futures else "market_value",
+            "weight_percent",
+            "unrealized_pnl",
+            "currency",
+        ],
+        "raw_rows": [
+            [
+                row["symbol"],
+                row["quantity"],
+                row.get("price"),
+                row.get(
+                    "notional_exposure"
+                    if row.get("sec_type") == "FUT"
+                    else "market_value"
+                ),
+                position_risk_weight(row),
+                row.get("unrealized_pnl"),
+                row["currency"],
+            ]
+            for row in view.positions
+        ],
         "title": "账户实际持仓",
         "columns": [
             "合约／证券",
@@ -278,6 +339,9 @@ def instance_report(
         ],
     }
     report.chart, allocation_note = account_allocation(view)
+    report.chart_measure = "equity_percent"
+    report.chart_unit = "%"
+    report.chart_missing_reason = allocation_note
     report.chart_title = "账户资产配置（占账户权益）"
     if allocation_note:
         report.summary += allocation_note

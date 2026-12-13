@@ -70,8 +70,14 @@ def sync_status(
         key="account_statement_sync",
         title="账户报表",
         fields=[
-            dict(label="报表截至", value=through),
+            dict(key="report_through", label="报表截至", value=through),
             dict(
+                key="status",
+                status="disabled"
+                if disabled
+                else state.get("status")
+                if fresh
+                else "not_running",
                 label="更新状态",
                 value="已关闭"
                 if disabled
@@ -79,9 +85,18 @@ def sync_status(
                 if fresh
                 else "自动更新未运行",
             ),
-            dict(label="最近抓取", value=state.get("last_download_at")),
-            dict(label="最近发布", value=state.get("last_success_at")),
             dict(
+                key="last_download_at",
+                label="最近抓取",
+                value=state.get("last_download_at"),
+            ),
+            dict(
+                key="last_success_at",
+                label="最近发布",
+                value=state.get("last_success_at"),
+            ),
+            dict(
+                key="next_attempt_at",
                 label="下次更新",
                 value=None if disabled else state.get("next_attempt_at"),
             ),

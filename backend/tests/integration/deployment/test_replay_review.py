@@ -356,3 +356,30 @@ def test_minute_session_buckets_and_limits(monkeypatch):
     assert list(info.comparison_errors) == ["D", "E"]
     assert "六万" in info.comparison_errors["D"]
     assert "两万" in info.comparison_errors["E"]
+
+
+def test_score_identity_survives_factor_names_and_translation():
+    """因子名字可以含分隔符、排名前缀或与标准指标同名。"""
+    from qrs.strategy.query.activity import recorded_metrics
+
+    columns = {}
+    scores = recorded_metrics(
+        {
+            "scores_json": '{"A":4}',
+            "raw_components_json": '{"排名 · x":{"A":3},"score":{"A":2}}',
+            "rank_components_json": '{"x":{"A":1}}',
+            "target_json": '{"weights":{"A":-0.125, "B":0.25}}',
+        },
+        "A",
+        columns,
+    )
+    assert {
+        (col["kind"], col["factor"]): scores[key] for key, col in columns.items()
+    } == {
+        ("score", None): 4,
+        ("raw", "排名 · x"): 3,
+        ("raw", "score"): 2,
+        ("rank", "x"): 1,
+        ("target", None): -0.125,
+        ("gross_target", None): 0.375,
+    }

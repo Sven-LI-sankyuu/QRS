@@ -1,3 +1,5 @@
+import { orderStatus, orderAction } from '@/lib/deployment-labels'
+import { msg, useLocale, useMessages } from '@/lib/i18n'
 /** 共享日期复盘：悬停读缓存摘要，明确展开后才请求可分页的原始明细。 */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -15,16 +17,26 @@ import { shortSymbol, quantity } from '@/lib/review-comparison'
 import { toEpochSec } from '@/lib/chart-window'
 
 const kindLabels = {
-  decision: '策略决策',
-  order: '委托动作',
-  order_update: '委托回报',
-  fill: '实际成交',
-  closed_trade: '闭仓记录',
+  get decision() {
+    return msg('review.strategyDecision')
+  },
+  get order() {
+    return msg('review.orderAction')
+  },
+  get order_update() {
+    return msg('review.orderUpdate')
+  },
+  get fill() {
+    return msg('review.actualFills')
+  },
+  get closed_trade() {
+    return msg('review.closedTrades')
+  },
 }
 
 /** 精确时刻显示统一的北京时间及 UTC 偏移，缺失时只显示交易日。 */
 function formatActivityTime(at: string | null | undefined, day: string) {
-  if (!at) return `${day}（仅日期）`
+  if (!at) return msg('review.dateOnly', { v0: day })
   return `${formatBeijingTime(at)} +08:00`
 }
 
@@ -50,10 +62,10 @@ function duration(seconds: number) {
     hours = Math.floor((seconds % 86400) / 3600),
     minutes = Math.floor((seconds % 3600) / 60)
   return [
-    days && days + ' 天',
-    hours && hours + ' 小时',
-    minutes && minutes + ' 分钟',
-    seconds % 60 || !seconds ? formatNumber(seconds % 60) + ' 秒' : null,
+    days && days + msg('review.d'),
+    hours && hours + msg('review.h'),
+    minutes && minutes + msg('review.min'),
+    seconds % 60 || !seconds ? formatNumber(seconds % 60) + msg('review.s') : null,
   ]
     .filter(Boolean)
     .join(' ')
@@ -61,43 +73,58 @@ function duration(seconds: number) {
 
 /** 先显示成交和原决策时间，未知理由保持缺失，处理码独立呈现。 */
 function ItemRationale({ item, showSummary = true }: { item: ActivityItem; showSummary?: boolean }) {
+  useLocale()
   const decision = item.decision
   return (
     <div className="space-y-1 whitespace-normal text-xs">
       {showSummary && (
-        <RationaleSummary text={decision?.summary ?? decision?.reason_code ?? '策略理由未记录'} />
+        <RationaleSummary
+          text={decision?.summary ?? decision?.reason_code ?? msg('review.strategyRationaleNotRecorded')}
+        />
       )}
       {decision && (
         <div className="font-mono text-muted-foreground">
-          决策于 {formatActivityTime(decision.decision_at, decision.session_date)}
+          {msg('review.decidedAt', { v0: formatActivityTime(decision.decision_at, decision.session_date) })}
         </div>
       )}
-      {item.status && <div>委托状态 · {item.status_label ?? item.status}</div>}
-      {item.processing_reason && <div>处理结果 · {item.processing_reason}</div>}
+      {item.status && (
+        <div>{msg('review.orderStatus', { v0: orderStatus(item.status, item.status_scope) })}</div>
+      )}
+      {item.processing_reason && <div>{msg('review.outcome', { v0: item.processing_reason })}</div>}
       {decision?.bar_open_at && decision.bar_close_at && (
         <div className="font-mono text-muted-foreground">
-          信号 K 线 {formatActivityTime(decision.bar_open_at, decision.session_date)} →{' '}
-          {formatActivityTime(decision.bar_close_at, decision.session_date)}
+          {msg('review.signalBar', {
+            v0: formatActivityTime(decision.bar_open_at, decision.session_date),
+            v1: ' ',
+            v2: formatActivityTime(decision.bar_close_at, decision.session_date),
+          })}
         </div>
       )}
       {decision?.trigger_timing && (
         <div>
-          触发 ·{' '}
+          {msg('review.trigger', { v0: ' ' })}
           {
-            { bar_open: '开盘判断', intrabar: '盘中触发', bar_close: '收盘确认', scheduled: '定时触发' }[
-              decision.trigger_timing
-            ]
+            {
+              bar_open: msg('review.atOpen'),
+              intrabar: msg('review.intradayTrigger'),
+              bar_close: msg('review.confirmedAtClose'),
+              scheduled: msg('review.scheduledTrigger'),
+            }[decision.trigger_timing]
           }
         </div>
       )}
       {item.execution_delay_seconds != null && (
         <div>
-          决策至成交 · {duration(item.execution_delay_seconds)}
-          {item.reference_price_offset != null && ` · 相对参考价 ${formatTrade(item.reference_price_offset)}`}
+          {msg('review.decisionToFill', {
+            v0: duration(item.execution_delay_seconds),
+            v1:
+              item.reference_price_offset != null &&
+              msg('review.vsReferencePrice', { v0: formatTrade(item.reference_price_offset) }),
+          })}
         </div>
       )}
       {item.time_precision === 'bar' && (
-        <div className="text-muted-foreground">成交时刻采用原生 Bar 事件时钟，柱内逐笔时刻未记录</div>
+        <div className="text-muted-foreground">{msg('review.fillTimeUsesTheNativeBarEvent')}</div>
       )}
       {showSummary && <RecordedInputs item={item} />}
     </div>
@@ -105,6 +132,7 @@ function ItemRationale({ item, showSummary = true }: { item: ActivityItem; showS
 }
 
 function RecordedInputs({ item }: { item: ActivityItem }) {
+  useLocale()
   const decision = item.decision
   return (
     <>
@@ -113,7 +141,9 @@ function RecordedInputs({ item }: { item: ActivityItem }) {
         (Object.keys(decision.context_metrics ?? {}).length > 0 ||
           Object.keys(item.recorded_metrics ?? {}).length > 0) && (
           <details>
-            <summary className="cursor-pointer text-muted-foreground">当时指标与输入</summary>
+            <summary className="cursor-pointer text-muted-foreground">
+              {msg('review.recordedIndicatorsAndInputs')}
+            </summary>
             <dl className="mt-1 space-y-1">
               {Object.entries({ ...decision.context_metrics, ...item.recorded_metrics }).map(
                 ([key, value]) => (
@@ -125,8 +155,12 @@ function RecordedInputs({ item }: { item: ActivityItem }) {
                   </div>
                 ),
               )}
-              <div className="break-all">输入版本 · {decision.input_version ?? '未记录'}</div>
-              <div>可知时刻 · {decision.available_at ?? '未记录'}</div>
+              <div className="break-all">
+                {msg('review.inputVersion', { v0: decision.input_version ?? msg('common.notRecorded') })}
+              </div>
+              <div>
+                {msg('review.availableAt', { v0: decision.available_at ?? msg('common.notRecorded') })}
+              </div>
             </dl>
           </details>
         )}
@@ -136,17 +170,26 @@ function RecordedInputs({ item }: { item: ActivityItem }) {
 
 /** 按决策时刻查看完整候选。跨日及跨页成交仍按原决策关联。 */
 function ScorePivot({ cards }: { cards: NonNullable<ActivityResponse['scorecards']> }) {
+  useLocale()
   const [id, setId] = useState('')
   const card = cards.find((c) => c.decision_id === id) ?? cards[0]
   if (!card) return null
   const rows = Object.entries(card.scores)
-  const columns = [...new Set(rows.flatMap(([, values]) => Object.keys(values)))]
+  const labels = {
+    score: msg('review.compositeScore'),
+    raw: msg('common.rawValue'),
+    rank: msg('common.rank'),
+    contribution: msg('review.scoreContribution'),
+    weight: msg('review.factorWeight'),
+    target: msg('terms.targetPosition'),
+    gross_target: msg('review.targetGrossExposure'),
+  }
   return (
     <div className="min-w-0 space-y-2 text-xs">
       <div className="flex items-center gap-3">
-        <span className="font-medium">调仓打分与成交</span>
+        <span className="font-medium">{msg('review.rebalanceScoresAndFills')}</span>
         <Select value={card.decision_id} onValueChange={(v) => setId(v ?? '')}>
-          <SelectTrigger aria-label="决策时刻" className="h-8">
+          <SelectTrigger aria-label={msg('review.decisionTime')} className="h-8">
             <SelectValue>{formatBeijingTime(card.decision_at)}</SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -162,7 +205,7 @@ function ScorePivot({ cards }: { cards: NonNullable<ActivityResponse['scorecards
         <table className="w-full whitespace-nowrap text-right [&_tr>*:first-child]:sticky [&_tr>*:first-child]:left-0 [&_tr>*:first-child]:bg-background [&_tr>*:first-child]:pr-2">
           <thead>
             <tr>
-              <th className="text-left">标的</th>
+              <th className="text-left">{msg('terms.instrument')}</th>
               {rows.map(([symbol]) => (
                 <th className="px-2" key={symbol}>
                   {symbol}
@@ -171,14 +214,11 @@ function ScorePivot({ cards }: { cards: NonNullable<ActivityResponse['scorecards
             </tr>
           </thead>
           <tbody>
-            {columns.map((key) => (
+            {card.columns.map(({ key, kind, factor }) => (
               <tr className="border-t" key={key}>
                 <td className="py-1 text-left">
-                  {key === 'score'
-                    ? '合成总分'
-                    : key.includes(' · ') || key.startsWith('目标')
-                      ? key
-                      : '原值 · ' + key}
+                  {labels[kind]}
+                  {factor != null && ` · ${factor}`}
                 </td>
                 {rows.map(([symbol, values]) => (
                   <td className="px-2" key={symbol}>
@@ -188,13 +228,13 @@ function ScorePivot({ cards }: { cards: NonNullable<ActivityResponse['scorecards
               </tr>
             ))}
             <tr className="border-t">
-              <td className="py-2 text-left">关联成交</td>
+              <td className="py-2 text-left">{msg('review.linkedFills')}</td>
               {rows.map(([symbol]) => (
                 <td key={symbol} className="px-2">
                   {card.fills[symbol]
                     ?.map(
                       (i) =>
-                        `${i.side === 'buy' ? '买' : i.side === 'sell' ? '卖' : '—'} ${i.quantity} @ ${i.price}`,
+                        `${i.side === 'buy' ? msg('review.buy') : i.side === 'sell' ? msg('review.sell') : '—'} ${i.quantity} @ ${i.price}`,
                     )
                     .join('、') || '—'}
                 </td>
@@ -225,6 +265,7 @@ export function ActivitySnapshot({
   locked?: boolean
   symbols?: string[]
 }) {
+  useLocale()
   const snapshot =
     data?.points?.find((row) => day && toEpochSec(row.date) === toEpochSec(day)) ??
     data?.days.find((row) => day?.length === 10 && row.session_date === day)
@@ -244,27 +285,34 @@ export function ActivitySnapshot({
   return (
     <div className="space-y-1 py-1" data-testid="activity-snapshot">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-xs font-medium">成交与动作</h4>
+        <h4 className="text-xs font-medium">{msg('review.fillsAndActions')}</h4>
         <Button
           variant="ghost"
           size="sm"
           className="h-6 px-2 text-xs"
           onClick={() => open(locked ? (snapshot?.session_date ?? day?.slice(0, 10) ?? null) : null)}
         >
-          {locked ? '当日流水' : '全部流水'}
+          {locked ? msg('review.dailyActivity') : msg('review.allActivity')}
         </Button>
       </div>
       {loading ? (
-        <div className="text-xs text-muted-foreground">读取复盘记录…</div>
+        <div className="text-xs text-muted-foreground">{msg('review.loadingReview')}</div>
       ) : error ? (
         <QueryError error={error} />
       ) : snapshot ? (
         <>
           <div className="text-xs tabular-nums text-muted-foreground">
-            成交 {snapshot.fill_count ?? '—'} · 委托 {snapshot.order_count ?? '—'} · 决策{' '}
-            {snapshot.decision_count ?? '—'}
-            {snapshot.closed_trade_count > 0 && ` · 闭仓 ${snapshot.closed_trade_count}`}
-            {snapshot.account_fill_count > 0 && ` · 账户未归属成交 ${snapshot.account_fill_count}`}
+            {msg('review.fillsOrdersDecisions', {
+              v0: snapshot.fill_count ?? '—',
+              v1: snapshot.order_count ?? '—',
+              v2: ' ',
+              v3: snapshot.decision_count ?? '—',
+              v4:
+                snapshot.closed_trade_count > 0 && msg('review.closed', { v0: snapshot.closed_trade_count }),
+              v5:
+                snapshot.account_fill_count > 0 &&
+                msg('review.unassignedAccountFills', { v0: snapshot.account_fill_count }),
+            })}
           </div>
           {preview.map(({ item, showSummary }) => (
             <div
@@ -281,31 +329,41 @@ export function ActivitySnapshot({
                         : ''
                   }
                 >
-                  {item.kind === 'order' ? '新委托' : kindLabels[item.kind]}
+                  {item.kind === 'order' ? msg('review.newOrders') : kindLabels[item.kind]}
                 </span>{' '}
                 · {shortSymbol(item.instrument_id, symbols)}
                 {item.side &&
-                  ` · ${item.position_effect ?? (item.side === 'buy' ? '买入' : '卖出')} ${quantity(item.quantity)} @ ${formatTrade(item.price)}`}
+                  ` · ${item.position_effect ?? (item.side === 'buy' ? msg('terms.buy') : msg('terms.sell'))} ${quantity(item.quantity)} @ ${formatTrade(item.price)}`}
               </div>
               {item.kind === 'fill' && item.decision && (
                 <div className="text-[11px] text-muted-foreground">
                   {item.decision.session_date === item.session_date
-                    ? '当日决策'
-                    : item.decision.session_date + ' 决策'}{' '}
-                  · 本日成交{item.time_precision === 'bar' ? '（柱级）' : ''}
+                    ? msg('review.dailyDecisions')
+                    : item.decision.session_date + msg('review.decisions')}
+                  {msg('review.fillsToday', {
+                    v0: ' ',
+                    v1: item.time_precision === 'bar' ? msg('review.bar') : '',
+                  })}
                 </div>
               )}
               {item.kind === 'order' && item.status === 'open' && (
-                <div>待成交{item.status_scope === 'run_end' ? '（运行结束时）' : ''}</div>
+                <div>
+                  {msg('review.awaitingFill', {
+                    v0: item.status_scope === 'run_end' ? msg('review.atRunEnd') : '',
+                  })}
+                </div>
               )}
               {showSummary && item.decision && (
-                <RationaleSummary text={item.decision.summary ?? item.decision.reason_code ?? '未记录理由'} />
+                <RationaleSummary
+                  text={item.decision.summary ?? item.decision.reason_code ?? msg('review.reasonNotRecorded')}
+                />
               )}
               <RecordedInputs item={item} />
               <details>
-                <summary>时间与技术口径</summary>
+                <summary>{msg('review.timingAndMethodology')}</summary>
                 <div>
-                  {item.instrument_id} · {item.at ?? item.session_date} · {item.time_precision ?? '原始记录'}
+                  {item.instrument_id} · {item.at ?? item.session_date} ·{' '}
+                  {item.time_precision ?? msg('review.originalRecord')}
                 </div>
                 <ItemRationale item={item} showSummary={false} />
               </details>
@@ -315,8 +373,8 @@ export function ActivitySnapshot({
       ) : (
         <div className="text-xs text-muted-foreground">
           {data?.evidence.fills?.state === 'complete'
-            ? '该时点无已记录成交'
-            : '当日无已知记录，成交覆盖未完整确认'}
+            ? msg('review.noFillsRecordedAtThisTime')
+            : msg('review.noKnownRecordsTodayFillCoverageIs')}
         </div>
       )}
       {data &&
@@ -347,6 +405,7 @@ export function ActivityDetails({
   open: boolean
   onClose: () => void
 }) {
+  const msg = useMessages()
   const [day, setDay] = useState(initialDay?.slice(0, 10) ?? '')
   const [instrument, setInstrument] = useState(initialInstrument)
   const [fillsOnly, setFillsOnly] = useState(true)
@@ -384,7 +443,7 @@ export function ActivityDetails({
     () => [
       {
         accessorKey: 'at',
-        header: '发生 / 记账时间（北京）',
+        header: msg('review.eventPostingTimeBeijing'),
         enableSorting: false,
         cell: ({ row }) => (
           <span className="font-mono text-xs">
@@ -394,24 +453,24 @@ export function ActivityDetails({
       },
       {
         id: 'market_at',
-        header: '行情可知时间（北京）',
+        header: msg('review.quoteAvailableAtBeijing'),
         cell: ({ row }) =>
           row.original.decision?.available_at ? formatBeijingTime(row.original.decision.available_at) : '—',
       },
       {
         accessorKey: 'kind',
-        header: '事实',
+        header: msg('review.record'),
         enableSorting: false,
         cell: ({ row }) => (
           <span>
             {kindLabels[row.original.kind]}
-            {row.original.scope === 'account' ? ' · 账户未归属' : ''}
+            {row.original.scope === 'account' ? msg('review.unassignedAccountActivity') : ''}
           </span>
         ),
       },
       {
         accessorKey: 'instrument_id',
-        header: '标的',
+        header: msg('terms.instrument'),
         enableSorting: false,
         cell: ({ row: { original: i } }) =>
           i.instrument_id && onFocus ? (
@@ -421,12 +480,12 @@ export function ActivityDetails({
               {i.instrument_id}
             </ChartChoice>
           ) : (
-            (i.instrument_id ?? '组合')
+            (i.instrument_id ?? msg('common.portfolio'))
           ),
       },
       {
         accessorKey: 'side',
-        header: '方向',
+        header: msg('common.side'),
         enableSorting: false,
         cell: ({ row: { original: item } }) => (
           <span
@@ -438,13 +497,17 @@ export function ActivityDetails({
                   : ''
             }
           >
-            {item.side === 'buy' ? '买入' : item.side === 'sell' ? '卖出' : '—'}
+            {item.side === 'buy' ? msg('terms.buy') : item.side === 'sell' ? msg('terms.sell') : '—'}
           </span>
         ),
       },
       ...(['quantity', 'price'] as const).map((key) => ({
         accessorKey: key,
-        header: () => <div className="text-right">{key === 'quantity' ? '数量' : '价格'}</div>,
+        header: () => (
+          <div className="text-right">
+            {key === 'quantity' ? msg('common.quantity') : msg('common.price')}
+          </div>
+        ),
         enableSorting: false,
         cell: ({ row }: { row: { original: ActivityItem } }) => (
           <div className="text-right font-mono tabular-nums">{formatTrade(row.original[key])}</div>
@@ -452,26 +515,27 @@ export function ActivityDetails({
       })),
       {
         id: 'rationale',
-        header: '决策依据与委托结果',
+        header: msg('review.decisionRationaleAndOrderOutcome'),
         enableSorting: false,
         cell: ({ row }) => (
           <div className="min-w-40 max-w-72 whitespace-normal">
             <ItemRationale item={row.original} />
             {(row.original.order_id || row.original.client_order_id) && (
               <details className="mt-1 text-xs text-muted-foreground">
-                <summary className="cursor-pointer">关联身份与动作</summary>
+                <summary className="cursor-pointer">{msg('review.linkedIdsAndActions')}</summary>
                 <div className="break-all font-mono">
-                  {row.original.action_label ?? row.original.action} ·{' '}
-                  {row.original.order_id ?? row.original.client_order_id}
+                  {orderAction(row.original.action)} · {row.original.order_id ?? row.original.client_order_id}
                 </div>
-                {row.original.replaces_order_id && <div>原委托 · {row.original.replaces_order_id}</div>}
+                {row.original.replaces_order_id && (
+                  <div>{msg('review.originalOrder', { v0: row.original.replaces_order_id })}</div>
+                )}
               </details>
             )}
           </div>
         ),
       },
     ],
-    [onFocus],
+    [msg, onFocus],
   )
   return (
     <Sheet
@@ -487,7 +551,7 @@ export function ActivityDetails({
         className="overflow-y-auto p-4 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl data-[side=right]:lg:max-w-3xl"
       >
         <SheetHeader>
-          <SheetTitle>决策与交易明细</SheetTitle>
+          <SheetTitle>{msg('review.decisionAndTradeDetails')}</SheetTitle>
         </SheetHeader>
         {query.error && <QueryError error={query.error} />}
         {query.data &&
@@ -507,10 +571,10 @@ export function ActivityDetails({
           data={query.data?.items ?? []}
           getRowId={(item) => `${item.kind}:${item.event_id}`}
           initialPageSize={100}
-          searchPlaceholder="标的精确代码"
+          searchPlaceholder={msg('review.exactInstrumentCode')}
           showSearch={overview.data?.scope !== 'single'}
           showViewOptions={false}
-          emptyText={query.isPending ? '读取中…' : '该范围无已知记录'}
+          emptyText={query.isPending ? msg('review.loading') : msg('review.noKnownRecordsInThisRange')}
           toolbarFilters={
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-2 text-sm">
@@ -521,17 +585,17 @@ export function ActivityDetails({
                     setPagination((old) => ({ ...old, pageIndex: 0 }))
                   }}
                 />
-                仅看实际成交
+                {msg('review.fillsOnly')}
               </label>
               <Select
                 value={day || 'all'}
                 onValueChange={(value) => selectDay(!value || value === 'all' ? '' : value)}
               >
-                <SelectTrigger aria-label="复盘日期" className="h-8 w-40">
-                  <SelectValue>{day || '全部日期'}</SelectValue>
+                <SelectTrigger aria-label={msg('review.reviewDate')} className="h-8 w-40">
+                  <SelectValue>{day || msg('review.allDates')}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部日期</SelectItem>
+                  <SelectItem value="all">{msg('review.allDates')}</SelectItem>
                   {[...dates].reverse().map((date) => (
                     <SelectItem key={date} value={date}>
                       {date}
@@ -547,7 +611,7 @@ export function ActivityDetails({
                     disabled={!day || current <= 0}
                     onClick={() => selectDay(dates[current - 1])}
                   >
-                    上一活动日
+                    {msg('review.previousActiveDay')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -555,7 +619,7 @@ export function ActivityDetails({
                     disabled={!day || current < 0 || current >= dates.length - 1}
                     onClick={() => selectDay(dates[current + 1])}
                   >
-                    下一活动日
+                    {msg('review.nextActiveDay')}
                   </Button>
                   <Button
                     variant="outline"
@@ -564,7 +628,7 @@ export function ActivityDetails({
                       selectDay('')
                     }}
                   >
-                    查看全部日期
+                    {msg('review.showAllDates')}
                   </Button>
                 </>
               )}

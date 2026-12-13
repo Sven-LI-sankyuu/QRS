@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 全书索引按目录分卷；输入关键词后按需解析正文，并共享逐章缓存。 */
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -11,6 +12,7 @@ import { cn } from '@/lib/utils'
 const volumes = [...new Set(chapters.map((chapter) => chapter.volume))]
 
 export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => void }) {
+  useLocale()
   const [search, setSearch] = useState('')
   const client = useQueryClient()
   const keyword = search.trim().toLocaleLowerCase()
@@ -32,18 +34,18 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
     const sections =
       index.data
         ?.find((item) => item.slug === chapter.slug)
-        ?.sections.filter(
-          (section) => `${section.title}\n${section.text}`.toLocaleLowerCase().includes(keyword),
+        ?.sections.filter((section) =>
+          `${section.title}\n${section.text}`.toLocaleLowerCase().includes(keyword),
         ) ?? []
     return matchTitle || sections.length ? [{ chapter, matchTitle, sections }] : []
   })
   return (
-    <nav aria-label="全书索引" className="space-y-6 text-sm">
+    <nav aria-label={msg('manual.manualIndex')} className="space-y-6 text-sm">
       <div className="relative">
         <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
         <Input
-          aria-label="搜索文档全文"
-          placeholder="搜索文档全文"
+          aria-label={msg('manual.searchManual')}
+          placeholder={msg('manual.searchManual')}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           className="pl-9"
@@ -52,10 +54,10 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
       </div>
       {keyword ? (
         <div aria-live="polite" className="space-y-4">
-          {index.isPending && <p role="status">正在检索正文…</p>}
-          {index.error && <p role="alert">检索失败：{index.error.message}</p>}
+          {index.isPending && <p role="status">{msg('manual.searching')}</p>}
+          {index.error && <p role="alert">{msg('manual.searchFailed', { v0: index.error.message })}</p>}
           {index.isSuccess && !results.length && (
-            <p className="text-muted-foreground">没有匹配的内容</p>
+            <p className="text-muted-foreground">{msg('manual.noResults')}</p>
           )}
           {results.map(({ chapter, matchTitle, sections }) => (
             <div key={chapter.slug} className="space-y-1">
@@ -93,7 +95,11 @@ export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => v
         </div>
       ) : (
         volumes.map((volume) => (
-          <section key={volume ?? 'prologue'} aria-label={volume ?? '序章'} className="space-y-3">
+          <section
+            key={volume ?? 'prologue'}
+            aria-label={volume ?? msg('manual.introduction')}
+            className="space-y-3"
+          >
             {volume && (
               <h2 className="cursor-default select-none border-b pb-2 text-[11px] font-semibold tracking-wide text-muted-foreground">
                 {volume}

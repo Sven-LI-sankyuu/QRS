@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 聚合首页五段纵览，共用一次摘要请求并把异常送入顶栏浮层。 */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -5,22 +6,29 @@ import { Link } from '@tanstack/react-router'
 import { AlertCircle, ArrowRight, RefreshCw } from 'lucide-react'
 import { AlertRibbon } from '@/components/alert-ribbon'
 import { DescriptionTable, PageHeader, QueryError, Section } from '@/components/domain'
-import {
-  OverviewDeployments,
-  OverviewExperiments,
-  OverviewResearch,
-} from '@/components/overview-tables'
+import { OverviewDeployments, OverviewExperiments, OverviewResearch } from '@/components/overview-tables'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ViewTabs } from '@/components/view-tabs'
 import { formatBeijingTime } from '@/lib/format'
 import { api } from '@/lib/api'
 
-const marketLabels = { cn: 'A 股', us: '美股', commodities: '大宗商品' }
+const marketLabels = {
+  get cn() {
+    return msg('common.chinaAShares')
+  },
+  get us() {
+    return msg('common.usEquities')
+  },
+  get commodities() {
+    return msg('common.commodities')
+  },
+}
 
 function OverviewSkeleton() {
+  useLocale()
   return (
-    <div className="space-y-6" aria-label="正在读取概览">
+    <div className="space-y-6" aria-label={msg('common.loadingOverview')}>
       <Skeleton className="h-36 w-full" />
       {Array.from({ length: 4 }, (_, index) => (
         <div key={index} className="space-y-3 border-t pt-5">
@@ -33,6 +41,7 @@ function OverviewSkeleton() {
 }
 
 export function OverviewPage() {
+  useLocale()
   const [dismissed, setDismissed] = useState<string[]>([])
   const [experimentMode, setExperimentMode] = useState('backtest')
   const [researchMode, setResearchMode] = useState('strategies')
@@ -63,7 +72,7 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader
-        title="概览"
+        title={msg('terms.overview')}
         actions={
           <div className="flex items-center gap-2">
             {collapsed && !!overview?.alerts.length && (
@@ -74,13 +83,13 @@ export function OverviewPage() {
                 className="text-destructive"
               >
                 <AlertCircle />
-                {overview.alerts.length} 项异常
+                {msg('common.issues', { v0: overview.alerts.length })}
               </Button>
             )}
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="刷新概览"
+              aria-label={msg('common.refreshOverview')}
               disabled={query.isFetching}
               onClick={() => void query.refetch()}
             >
@@ -90,16 +99,12 @@ export function OverviewPage() {
         }
       />
       {overview && (
-        <AlertRibbon
-          alerts={overview.alerts}
-          collapsed={collapsed}
-          onCollapse={() => setDismissed(keys)}
-        />
+        <AlertRibbon alerts={overview.alerts} collapsed={collapsed} onCollapse={() => setDismissed(keys)} />
       )}
       <div className="pt-6 lg:pt-2">
         {query.isError && overview && (
           <p role="alert" className="text-sm text-destructive">
-            刷新失败，上次成功 {formatBeijingTime(overview.generated_at)}
+            {msg('common.refreshFailedLastSuccess', { v0: formatBeijingTime(overview.generated_at) })}
           </p>
         )}
         <QueryError error={query.error as Error | null} />
@@ -120,111 +125,121 @@ export function OverviewPage() {
                 columns={2}
                 rows={[
                   [
-                    '策略部署',
+                    msg('terms.deployments'),
                     <Link to="/deployments" search={{ env: 'paper' }} className="hover:underline">
-                      模拟 {counts.paper_deployments ?? '—'} / 实盘 {counts.live_deployments ?? '—'}
+                      {msg('common.paperLive', {
+                        v0: counts.paper_deployments ?? '—',
+                        v1: counts.live_deployments ?? '—',
+                      })}
                       {counts.deployment_issues != null && counts.deployment_issues > 0 && (
                         <span className="ml-2 text-destructive">
-                          {counts.deployment_issues} 异常
+                          {msg('common.issues2', { v0: counts.deployment_issues })}
                         </span>
                       )}
                     </Link>,
                   ],
                   [
-                    '研究实验',
-                    <Link
-                      to="/experiments"
-                      search={{ mode: 'backtest' }}
-                      className="hover:underline"
-                    >
-                      回测 {counts.backtest_experiments ?? '—'} / 因子统计 {counts.factor_experiments ?? '—'}
+                    msg('common.experiments'),
+                    <Link to="/experiments" search={{ mode: 'backtest' }} className="hover:underline">
+                      {msg('common.backtestsFactorStudies', {
+                        v0: counts.backtest_experiments ?? '—',
+                        v1: counts.factor_experiments ?? '—',
+                      })}
                     </Link>,
                   ],
                   [
-                    '策略库',
+                    msg('terms.strategyLibrary'),
                     <Link to="/strategies" className="hover:underline">
-                      {counts.strategies ?? '—'} 个已登记策略
+                      {msg('common.registeredStrategies', { v0: counts.strategies ?? '—' })}
                     </Link>,
                   ],
                   [
-                    '因子库',
+                    msg('terms.factorLibrary'),
                     <Link to="/factors" className="hover:underline">
-                      {counts.factors ?? '—'} 个已登记因子
+                      {msg('common.registeredFactors', { v0: counts.factors ?? '—' })}
                     </Link>,
                   ],
                   [
-                    '数据资产',
+                    msg('common.dataAssets'),
                     <Link to="/data" className="hover:underline">
-                      {counts.datasets ?? '—'} 个数据集 / {counts.dataset_versions ?? '—'} 个版本
+                      {msg('common.datasetsVersions', {
+                        v0: counts.datasets ?? '—',
+                        v1: counts.dataset_versions ?? '—',
+                      })}
                     </Link>,
                   ],
                   [
-                    '看盘状态',
+                    msg('common.marketStatus'),
                     <Link to="/market-watch" className="hover:underline">
-                      {lagging ? `${lagging} 个市场滞后` : markets.length === 3 && markets.every((m) => m.target_session) ? '三市场正常' : '覆盖未核实'} · {published ?? '暂无发布'}
+                      {lagging
+                        ? msg('common.marketsDelayed', { v0: lagging })
+                        : markets.length === 3 && markets.every((m) => m.target_session)
+                          ? msg('common.allThreeMarketsHealthy')
+                          : msg('common.coverageUnverified')}{' '}
+                      · {published ?? msg('common.unpublished')}
                     </Link>,
                   ],
                 ]}
               />
             </div>
             {overview.deployments.length > 0 && (
-              <Section title="部署运行态势">
+              <Section title={msg('common.deploymentStatus2')}>
                 <OverviewDeployments items={overview.deployments} />
               </Section>
             )}
-            {!overview.errors["研究索引"] && <>
-            <Section title="近期实验结论">
-              <ViewTabs
-                value={experimentMode}
-                onChange={setExperimentMode}
-                label="实验类别"
-                options={[
-                  { value: 'backtest', label: '策略回测' },
-                  { value: 'research', label: '因子统计' },
-                ]}
-              />
-              <OverviewExperiments
-                research={research}
-                items={
-                  research
-                    ? overview.recent_factor_experiments
-                    : overview.recent_backtest_experiments
-                }
-              />
-              <Link
-                to="/experiments"
-                search={{ mode: research ? 'research' : 'backtest' }}
-                className="mt-3 inline-flex items-center gap-2 text-sm hover:underline"
-              >
-                {research ? '查看全部因子统计实验' : '查看全部策略回测实验'}
-                <ArrowRight className="size-4" />
-              </Link>
-            </Section>
-            <Section title="近期活跃研究">
-              <ViewTabs
-                value={researchMode}
-                onChange={setResearchMode}
-                label="研究类别"
-                options={[
-                  { value: 'strategies', label: '活跃策略' },
-                  { value: 'factors', label: '活跃因子' },
-                ]}
-              />
-              <OverviewResearch overview={overview} factors={factors} />
-              <Link
-                to={factors ? '/factors' : '/strategies'}
-                className="mt-3 inline-flex items-center gap-2 text-sm hover:underline"
-              >
-                {factors ? '查看全部因子' : '查看全部策略'}
-                <ArrowRight className="size-4" />
-              </Link>
-            </Section>
-            </>}
-            <Section title="基础设施快览">
+            {overview.strategy_count != null && (
+              <>
+                <Section title={msg('common.recentResults')}>
+                  <ViewTabs
+                    value={experimentMode}
+                    onChange={setExperimentMode}
+                    label={msg('common.experimentType')}
+                    options={[
+                      { value: 'backtest', label: msg('common.strategyBacktests') },
+                      { value: 'research', label: msg('common.factorStudies') },
+                    ]}
+                  />
+                  <OverviewExperiments
+                    research={research}
+                    items={
+                      research ? overview.recent_factor_experiments : overview.recent_backtest_experiments
+                    }
+                  />
+                  <Link
+                    to="/experiments"
+                    search={{ mode: research ? 'research' : 'backtest' }}
+                    className="mt-3 inline-flex items-center gap-2 text-sm hover:underline"
+                  >
+                    {research ? msg('common.allFactorExperiments') : msg('common.allStrategyBacktests')}
+                    <ArrowRight className="size-4" />
+                  </Link>
+                </Section>
+                <Section title={msg('common.recentResearch2')}>
+                  <ViewTabs
+                    value={researchMode}
+                    onChange={setResearchMode}
+                    label={msg('common.researchType')}
+                    options={[
+                      { value: 'strategies', label: msg('common.activeStrategies') },
+                      { value: 'factors', label: msg('common.activeFactors') },
+                    ]}
+                  />
+                  <OverviewResearch overview={overview} factors={factors} />
+                  <Link
+                    to={factors ? '/factors' : '/strategies'}
+                    className="mt-3 inline-flex items-center gap-2 text-sm hover:underline"
+                  >
+                    {factors ? msg('common.allFactors') : msg('common.allStrategies')}
+                    <ArrowRight className="size-4" />
+                  </Link>
+                </Section>
+              </>
+            )}
+            <Section title={msg('common.infrastructureOverview')}>
               <DescriptionTable
                 rows={[
                   [
-                    '看盘三市场',
+                    msg('common.threeMarkets'),
                     <div className="flex flex-wrap gap-x-6 gap-y-2">
                       {markets.map((item) => (
                         <Link
@@ -235,7 +250,7 @@ export function OverviewPage() {
                         >
                           {marketLabels[item.market]}{' '}
                           <span className="font-mono tabular-nums">
-                            {item.last_published_session ?? '暂无发布'}
+                            {item.last_published_session ?? msg('common.unpublished')}
                           </span>
                           <span
                             className={
@@ -244,19 +259,34 @@ export function OverviewPage() {
                                 : 'ml-2 text-muted-foreground'
                             }
                           >
-                            {item.target_session === null ? '未配置' : item.lagging ? '滞后' : '正常'}
+                            {item.target_session === null
+                              ? msg('common.notConfigured')
+                              : item.lagging
+                                ? msg('common.delayed')
+                                : msg('common.healthy')}
                           </span>
                         </Link>
                       ))}
                     </div>,
                   ],
                   [
-                    '数据与作业',
+                    msg('common.dataAndJobs'),
                     <Link to="/data" className="hover:underline">
-                      {jobs ? <>最近 {jobs.total} 项作业：成功{' '}
-                      {jobs.succeeded} / 失败{' '}
-                      {jobs.failed} · 已审计 {counts.audited_datasets ?? '—'}{' '}
-                      个数据集</> : '作业不可用'}
+                      {jobs ? (
+                        <>
+                          {msg('common.lastJobsSucceededFailedAuditedDatasets', {
+                            v0: jobs.total,
+                            v1: ' ',
+                            v2: jobs.succeeded,
+                            v3: ' ',
+                            v4: jobs.failed,
+                            v5: counts.audited_datasets ?? '—',
+                            v6: ' ',
+                          })}
+                        </>
+                      ) : (
+                        msg('common.jobsUnavailable')
+                      )}
                     </Link>,
                   ],
                 ]}

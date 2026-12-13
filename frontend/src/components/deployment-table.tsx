@@ -1,23 +1,18 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 部署目录和策略关联部署共享同一张表、筛选器和详情入口。 */
 import { Link, useNavigate } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
-import { formatNumber, humanLabel } from '@/lib/format'
+import { formatDate, formatNumber, humanLabel } from '@/lib/format'
 import { gateLabels, healthLabels, lifecycleLabels } from '@/lib/deployment-labels'
 import type { DeploymentSummary } from '@/lib/deployment-schemas'
-
-const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
 
 /** 用紧凑日期展示列表，悬停保留完整来源时刻。 */
 function DeploymentDate({ value }: { value: string | null }) {
   return value ? (
     <time dateTime={value} title={value} className="font-mono tabular-nums">
-      {dateFormatter.format(new Date(value)).replaceAll('/', '-')}
+      {formatDate(value)}
     </time>
   ) : (
     '—'
@@ -27,7 +22,7 @@ function DeploymentDate({ value }: { value: string | null }) {
 const columns: ColumnDef<DeploymentSummary>[] = [
   {
     accessorKey: 'name',
-    header: '部署',
+    header: () => msg('terms.deployment'),
     cell: ({ row }) => (
       <Link
         className="block max-w-36 whitespace-normal font-medium hover:underline"
@@ -40,45 +35,48 @@ const columns: ColumnDef<DeploymentSummary>[] = [
   },
   {
     accessorKey: 'strategy_name',
-    header: '所属策略',
-    cell: ({ row }) => (
-      row.original.strategy_id ? <Link
-        className="block max-w-36 whitespace-normal"
-        to="/strategies/$strategyId"
-        params={{ strategyId: row.original.strategy_id }}
-      >
-        {row.original.strategy_name}
-      </Link> : <span>账户观察</span>
-    ),
+    header: () => msg('common.strategy'),
+    cell: ({ row }) =>
+      row.original.strategy_id ? (
+        <Link
+          className="block max-w-36 whitespace-normal"
+          to="/strategies/$strategyId"
+          params={{ strategyId: row.original.strategy_id }}
+        >
+          {row.original.strategy_name}
+        </Link>
+      ) : (
+        <span>{msg('common.accountMonitoring')}</span>
+      ),
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     accessorKey: 'venue_kind',
-    header: '执行端／账户',
+    header: () => msg('deployment.executionVenueAccount'),
     cell: ({ row }) => (
       <span className="block whitespace-nowrap">
         {humanLabel(row.original.venue_kind)}
-        <code className="block">{String(row.original.account.account_digest ?? "").slice(0, 8) || "—"}</code>
+        <code className="block">{String(row.original.account.account_digest ?? '').slice(0, 8) || '—'}</code>
       </span>
     ),
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     accessorKey: 'lifecycle',
-    header: '生命周期',
+    header: () => msg('deployment.lifecycle'),
     cell: ({ row }) => <Badge variant="secondary">{lifecycleLabels[row.original.lifecycle]}</Badge>,
     filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
   },
   {
     id: 'gate',
     accessorFn: (row) => row.status.execution_gate.state,
-    header: '下单门禁',
+    header: () => msg('deployment.orderPermissions'),
     cell: ({ row }) => gateLabels[row.original.status.execution_gate.state],
   },
   {
     id: 'health',
     accessorFn: (row) => row.status.health.status,
-    header: '观察健康',
+    header: () => msg('deployment.monitoringHealth'),
     cell: ({ row }) => (
       <Badge variant={row.original.status.health.status === 'ok' ? 'secondary' : 'destructive'}>
         {healthLabels[row.original.status.health.status]}
@@ -90,7 +88,7 @@ const columns: ColumnDef<DeploymentSummary>[] = [
     accessorKey: 'latest_equity',
     header: ({ column }) => (
       <div className="flex justify-end">
-        <DataTableColumnHeader column={column} title="账户权益" />
+        <DataTableColumnHeader column={column} title={msg('terms.accountEquity')} />
       </div>
     ),
     cell: ({ row }) => (
@@ -103,9 +101,10 @@ const columns: ColumnDef<DeploymentSummary>[] = [
   },
   {
     accessorKey: 'change_percent',
-    header: () => <div className="text-right">累计收益率</div>,
+    header: () => <div className="text-right">{msg('terms.cumulativeReturn')}</div>,
     cell: ({ row }) =>
-      (!row.original.return_verified && row.original.return_status !== 'partial') || row.original.change_percent == null ? (
+      (!row.original.return_verified && row.original.return_status !== 'partial') ||
+      row.original.change_percent == null ? (
         <div className="text-right">—</div>
       ) : (
         <div
@@ -120,19 +119,19 @@ const columns: ColumnDef<DeploymentSummary>[] = [
           {row.original.change_percent > 0 ? '+' : ''}
           {formatNumber(row.original.change_percent)}%
           <span className="block text-xs text-muted-foreground">
-            {row.original.return_session_date ?? '收益待核验'}
+            {row.original.return_session_date ?? msg('common.returnsUnverified')}
           </span>
         </div>
       ),
   },
   {
     accessorKey: 'latest_fact_at',
-    header: '最新事实',
+    header: () => msg('common.latestRecord'),
     cell: ({ row }) => <DeploymentDate value={row.original.latest_fact_at} />,
   },
   {
     accessorKey: 'started_at',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="业务起点" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} title={msg('common.start')} />,
     cell: ({ row }) => <DeploymentDate value={row.original.started_at} />,
   },
 ]
@@ -144,18 +143,19 @@ export function DeploymentTable({
   deployments: DeploymentSummary[]
   hideStrategyColumn?: boolean
 }) {
+  useLocale()
   const navigate = useNavigate()
   const filters = [
     {
       columnId: 'strategy_name',
-      title: '策略',
+      title: msg('terms.strategy'),
       options: [...new Set(deployments.map((row) => row.strategy_name))]
         .sort()
         .map((value) => ({ value, label: value })),
     },
     {
       columnId: 'lifecycle',
-      title: '生命周期',
+      title: msg('deployment.lifecycle'),
       options: [...new Set(deployments.map((row) => row.lifecycle))].map((value) => ({
         value,
         label: lifecycleLabels[value],
@@ -163,7 +163,7 @@ export function DeploymentTable({
     },
     {
       columnId: 'health',
-      title: '健康状态',
+      title: msg('deployment.health'),
       options: [...new Set(deployments.map((row) => row.status.health.status))].map((value) => ({
         value,
         label: healthLabels[value],
@@ -171,7 +171,7 @@ export function DeploymentTable({
     },
     {
       columnId: 'venue_kind',
-      title: '执行端',
+      title: msg('deployment.executionVenue'),
       options: [...new Set(deployments.map((row) => row.venue_kind))].map((value) => ({
         value,
         label: humanLabel(value),
@@ -182,19 +182,13 @@ export function DeploymentTable({
     <DataTable
       columns={
         hideStrategyColumn
-          ? columns.filter(
-              (column) => !('accessorKey' in column && column.accessorKey === 'strategy_name'),
-            )
+          ? columns.filter((column) => !('accessorKey' in column && column.accessorKey === 'strategy_name'))
           : columns
       }
       data={deployments}
-      filters={
-        hideStrategyColumn
-          ? filters.filter((filter) => filter.columnId !== 'strategy_name')
-          : filters
-      }
+      filters={hideStrategyColumn ? filters.filter((filter) => filter.columnId !== 'strategy_name') : filters}
       getRowId={(row) => row.deployment_id}
-      emptyText="该环境暂无部署。"
+      emptyText={msg('deployment.noDeploymentsInThisEnvironment')}
       initialSorting={[{ id: 'started_at', desc: true }]}
       initialColumnVisibility={{ started_at: false }}
       onRowClick={(row) => {

@@ -49,6 +49,7 @@ class DeploymentIssue(BaseModel):
     source: str
     code: str
     message: str
+    pending_count: int | None = None
     observed_at: str | None = None
     recovery_phase: str | None = None
 
@@ -79,6 +80,8 @@ class DeploymentHealth(BaseModel):
 class ExtensionField(BaseModel):
     """以名称和值表达部署适配器提供的事实。"""
 
+    key: str | None = None
+    status: str | None = None
     label: str
     value: Any
 

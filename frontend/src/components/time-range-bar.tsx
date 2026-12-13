@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 共享时间窗口控制条；预设和自定义只提交纯窗口状态，缩放不改动统计期间。 */
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -23,8 +24,9 @@ export function ScaleModeControl({
   value: ChartScaleMode
   onChange: (value: ChartScaleMode) => void
 }) {
+  useLocale()
   return (
-    <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="价格坐标">
+    <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label={msg('common.priceScale')}>
       {(['linear', 'logarithmic'] as const).map((mode) => (
         <Button
           key={mode}
@@ -34,7 +36,7 @@ export function ScaleModeControl({
           aria-pressed={value === mode}
           onClick={() => onChange(mode)}
         >
-          {mode === 'linear' ? '线性' : '对数'}
+          {mode === 'linear' ? msg('common.linear') : msg('common.logarithmic')}
         </Button>
       ))}
     </div>
@@ -64,6 +66,7 @@ export function TimeRangeBar({
   zoomed?: boolean
   onResetView?: () => void
 }) {
+  useLocale()
   const [open, setOpen] = useState(false)
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
@@ -116,7 +119,7 @@ export function TimeRangeBar({
               />
             }
           >
-            自定义
+            {msg('common.custom')}
           </PopoverTrigger>
           <PopoverContent align="start" className="w-80">
             <form
@@ -133,7 +136,9 @@ export function TimeRangeBar({
               }}
             >
               <div className="space-y-1.5">
-                <Label htmlFor="chart-window-start">{daily ? '开始日期' : '开始时刻（UTC）'}</Label>
+                <Label htmlFor="chart-window-start">
+                  {daily ? msg('common.startDate') : msg('common.startTimeUtc')}
+                </Label>
                 <Input
                   id="chart-window-start"
                   type={daily ? 'date' : 'datetime-local'}
@@ -146,7 +151,9 @@ export function TimeRangeBar({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="chart-window-end">{daily ? '结束日期' : '结束时刻（UTC）'}</Label>
+                <Label htmlFor="chart-window-end">
+                  {daily ? msg('common.endDate') : msg('common.endTimeUtc')}
+                </Label>
                 <Input
                   id="chart-window-end"
                   type={daily ? 'date' : 'datetime-local'}
@@ -165,7 +172,7 @@ export function TimeRangeBar({
               )}
               <div className="flex justify-end">
                 <Button size="sm" type="submit">
-                  应用区间
+                  {msg('common.applyRange')}
                 </Button>
               </div>
             </form>
@@ -173,18 +180,11 @@ export function TimeRangeBar({
         </Popover>
       </div>
       {zoomed && onResetView && (
-        <Button
-          className="h-7 shrink-0 px-2 text-xs"
-          size="sm"
-          variant="ghost"
-          onClick={onResetView}
-        >
-          重置视角
+        <Button className="h-7 shrink-0 px-2 text-xs" size="sm" variant="ghost" onClick={onResetView}>
+          {msg('common.resetZoom')}
         </Button>
       )}
-      {scaleMode && onScaleModeChange && (
-        <ScaleModeControl value={scaleMode} onChange={onScaleModeChange} />
-      )}
+      {scaleMode && onScaleModeChange && <ScaleModeControl value={scaleMode} onChange={onScaleModeChange} />}
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 import { experimentBreadcrumbs } from '@/lib/breadcrumbs'
 import { runtimeConfig } from '@/lib/runtime-config'
 import { useState } from 'react'
@@ -19,6 +20,7 @@ import { api } from '@/lib/api'
 import { formatDate, formatNumber } from '@/lib/format'
 
 export function RunPage() {
+  useLocale()
   const { runId } = useParams({ from: '/runs/$runId' })
   const queryClient = useQueryClient()
   const run = useQuery({
@@ -49,11 +51,11 @@ export function RunPage() {
   return (
     <>
       <PageHeader
-        title="执行记录"
+        title={msg('terms.run')}
         breadcrumbs={
           experiment.data
             ? experimentBreadcrumbs(experiment.data, runId)
-            : [{ label: '实验结果', href: '/experiments' }, { label: runId }]
+            : [{ label: msg('terms.experimentResult'), href: '/experiments' }, { label: runId }]
         }
         actions={run.data && <StatusBadge status={run.data.status} />}
       />
@@ -64,8 +66,8 @@ export function RunPage() {
               <div>
                 <div>
                   {run.data.artifact_state.state === 'rehydrating'
-                    ? '正在按冻结配置重新计算结果，完成后页面会自动刷新。'
-                    : '结果工件已释放以节省磁盘空间，可以按原配置重新计算。'}
+                    ? msg('experiment.recalculatingWithTheFrozenConfigurationThePage')
+                    : msg('experiment.resultsWereReleasedToFreeDiskSpace')}
                 </div>
                 {run.data.artifact_state.rehydrate_error && (
                   <div className="mt-1 text-destructive">{run.data.artifact_state.rehydrate_error}</div>
@@ -86,7 +88,7 @@ export function RunPage() {
                         : ''
                     }
                   />
-                  重新计算
+                  {msg('experiment.recalculate')}
                 </Button>
               )}
             </div>
@@ -94,7 +96,7 @@ export function RunPage() {
           <DescriptionTable
             rows={[
               [
-                '所属实验',
+                msg('experiment.experiment'),
                 <Link
                   className="hover:underline"
                   to="/experiments/$experimentId"
@@ -103,45 +105,47 @@ export function RunPage() {
                   {run.data.experiment_id}
                 </Link>,
               ],
-              ['执行标识', <code>{run.data.run_id}</code>],
-              ['创建时间', formatDate(run.data.created_at)],
-              ['开始时间', formatDate(run.data.started_at)],
-              ['完成时间', formatDate(run.data.finished_at)],
-              ['重试来源', run.data.retry_of ?? '—'],
-              ['失败阶段', String(run.data.failure_stage ?? '—')],
-              ['错误', run.data.error ?? '—'],
+              [msg('experiment.runId'), <code>{run.data.run_id}</code>],
+              [msg('experiment.created2'), formatDate(run.data.created_at)],
+              [msg('experiment.started'), formatDate(run.data.started_at)],
+              [msg('experiment.finished'), formatDate(run.data.finished_at)],
+              [msg('experiment.retryOf'), run.data.retry_of ?? '—'],
+              [msg('experiment.failureStage'), String(run.data.failure_stage ?? '—')],
+              [msg('experiment.error'), run.data.error ?? '—'],
             ]}
           />
-          <Section title="执行日志">
+          <Section title={msg('experiment.runLog')}>
             {logs.data ? (
               <>
                 <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">
                   {logs.data.text}
                 </pre>
                 {logs.data.truncated && (
-                  <p className="text-sm text-muted-foreground">日志较长，当前显示前 100,000 字符。</p>
+                  <p className="text-sm text-muted-foreground">
+                    {msg('experiment.longLogFirst100000CharactersShown')}
+                  </p>
                 )}
               </>
             ) : (
               <Button variant="outline" onClick={() => setShowLogs(true)}>
-                读取执行日志
+                {msg('experiment.loadRunLog')}
               </Button>
             )}
             <QueryError error={logs.error as Error | null} />
           </Section>
-          <Section title="解析后的配置">
+          <Section title={msg('experiment.resolvedConfiguration')}>
             <RecordTable value={run.data.resolved_config} />
           </Section>
-          <Section title="结果工件">
+          <Section title={msg('experiment.resultArtifacts')}>
             {run.data.manifest?.files.length ? (
               <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>文件</TableHead>
-                      <TableHead className="text-right">行数</TableHead>
-                      <TableHead className="text-right">大小</TableHead>
-                      <TableHead>内容摘要</TableHead>
+                      <TableHead>{msg('experiment.file')}</TableHead>
+                      <TableHead className="text-right">{msg('experiment.rows')}</TableHead>
+                      <TableHead className="text-right">{msg('experiment.size')}</TableHead>
+                      <TableHead>{msg('experiment.contentDigest')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -161,7 +165,7 @@ export function RunPage() {
                 </Table>
               </div>
             ) : (
-              <EmptyState>该执行没有工件清单。</EmptyState>
+              <EmptyState>{msg('experiment.noArtifactManifestForThisRun')}</EmptyState>
             )}
           </Section>
         </>

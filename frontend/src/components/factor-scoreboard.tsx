@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 多因子成绩单按验证排序相关强度排列，单因子并列展示样本段。 */
 import { useState } from 'react'
 import { Input } from '@/components/ui/input'
@@ -41,6 +42,7 @@ export function FactorScoreboard({
   selection: FactorSelection
   onSelect: (output: string) => void
 }) {
+  useLocale()
   const [strength, setStrength] = useState(true)
   const [minimum, setMinimum] = useState('')
   const [coverage, setCoverage] = useState('')
@@ -53,34 +55,34 @@ export function FactorScoreboard({
       currentStage.some((row) => row.segment === segment),
     )
     const metrics: Array<[keyof FactorScore, string, boolean?]> = [
-      ['mean_rank_ic', '排序信息系数（Rank IC）'],
-      ['rank_icir', '排序信息系数比率（Rank ICIR）'],
-      ['mean_ic', '线性信息系数（IC）'],
-      ['icir', '信息系数比率（ICIR）'],
-      ['rank_ic_win_rate', 'Rank IC 方向一致率', true],
-      ['top_minus_bottom_return', '高低组收益差', true],
-      ['value_coverage', '有效覆盖率', true],
-      ['period_count', '有效期数'],
+      ['mean_rank_ic', msg('terms.rankInformationCoefficientRankIc')],
+      ['rank_icir', msg('factor.rankInformationCoefficientInformationRatioRankIcir')],
+      ['mean_ic', msg('factor.linearInformationCoefficientIc')],
+      ['icir', msg('factor.icInformationRatioIcir')],
+      ['rank_ic_win_rate', msg('factor.rankIcDirectionalConsistency'), true],
+      ['top_minus_bottom_return', msg('terms.topBottomSpread'), true],
+      ['value_coverage', msg('terms.validCoverage'), true],
+      ['period_count', msg('factor.validPeriods')],
     ]
     if (selection.method === 'event_path') {
       metrics.splice(
         0,
         metrics.length,
-        ['event_count', '已到期事件数'],
-        ['trigger_count', '触发次数'],
-        ['mean_forward_return', '平均事件收益', true],
-        ['median_forward_return', '事件收益中位数', true],
-        ['mean_excess_return', '相对无条件均值', true],
-        ['positive_return_fraction', '正收益比例', true],
-        ['value_coverage', '有效覆盖率', true],
+        ['event_count', msg('factor.maturedEvents')],
+        ['trigger_count', msg('factor.triggerCount')],
+        ['mean_forward_return', msg('factor.meanEventReturn'), true],
+        ['median_forward_return', msg('factor.medianEventReturn'), true],
+        ['mean_excess_return', msg('factor.excessOverUnconditionalMean'), true],
+        ['positive_return_fraction', msg('factor.positiveReturnShare'), true],
+        ['value_coverage', msg('terms.validCoverage'), true],
       )
     }
     return (
-      <div className="border" aria-label="样本段对照">
+      <div className="border" aria-label={msg('factor.segmentComparison')}>
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>指标</TableHead>
+              <TableHead>{msg('common.metric')}</TableHead>
               {segments.map((segment) => (
                 <TableHead className="text-right" key={segment}>
                   {segmentLabels[segment]}
@@ -140,7 +142,7 @@ export function FactorScoreboard({
   const columns: Array<ColumnDef<Row>> = [
     {
       accessorKey: 'name',
-      header: '因子',
+      header: msg('terms.factor'),
       cell: ({ row }) => (
         <div className="flex items-center gap-2" title={row.original.name}>
           <span
@@ -160,7 +162,9 @@ export function FactorScoreboard({
               row.original.name
             )}
           </span>
-          {row.original.output_key === selection.output_key && <Badge variant="secondary">当前</Badge>}
+          {row.original.output_key === selection.output_key && (
+            <Badge variant="secondary">{msg('factor.current')}</Badge>
+          )}
         </div>
       ),
     },
@@ -174,32 +178,38 @@ export function FactorScoreboard({
           <ChartChoice
             className="h-5 border px-1 text-[11px]"
             aria-label={
-              strength ? '按强度 |Rank IC|，切换为按带符号值排序' : '按带符号值，切换为按强度 |Rank IC| 排序'
+              strength
+                ? msg('factor.sortedByAbsoluteRankIcSwitchTo')
+                : msg('factor.sortedBySignedRankIcSwitchTo')
             }
-            title={strength ? '按绝对值排序，点击改用带符号值' : '按带符号值排序，点击改用绝对值'}
+            title={
+              strength
+                ? msg('factor.sortBySignedValueInsteadOfMagnitude')
+                : msg('factor.sortByMagnitudeInsteadOfSignedValue')
+            }
             onClick={() => {
               setStrength(!strength)
               column.toggleSorting(true)
             }}
           >
-            {strength ? '强度' : '带符号'}
+            {strength ? msg('factor.magnitude') : msg('factor.signed')}
           </ChartChoice>
         </div>
       ),
     },
     metricColumn('rank_icir', 'Rank ICIR'),
-    metricColumn('top_minus_bottom_return', '高低组收益差', true),
-    metricColumn('rank_ic_win_rate', '方向一致率', true),
+    metricColumn('top_minus_bottom_return', msg('terms.topBottomSpread'), true),
+    metricColumn('rank_ic_win_rate', msg('common.directionalConsistency'), true),
     {
       id: 'training',
-      header: '训练 Rank IC',
+      header: msg('factor.trainingRankIc'),
       cell: ({ row }) => (
         <div className="text-right font-mono tabular-nums">
           {scoreCell(row.original.training, 'mean_rank_ic')}
         </div>
       ),
     },
-    metricColumn('value_coverage', '有效覆盖率', true),
+    metricColumn('value_coverage', msg('terms.validCoverage'), true),
   ]
   if (segment === 'training' || !data.some((row) => row.training?.mean_rank_ic != null)) {
     columns.splice(
@@ -211,15 +221,15 @@ export function FactorScoreboard({
     columns.splice(
       1,
       columns.length - 1,
-      metricColumn('event_count', '已到期事件数'),
-      metricColumn('mean_forward_return', '平均事件收益', true),
-      metricColumn('mean_excess_return', '相对无条件均值', true),
-      metricColumn('positive_return_fraction', '正收益比例', true),
-      metricColumn('value_coverage', '有效覆盖率', true),
+      metricColumn('event_count', msg('factor.maturedEvents')),
+      metricColumn('mean_forward_return', msg('factor.meanEventReturn'), true),
+      metricColumn('mean_excess_return', msg('factor.excessOverUnconditionalMean'), true),
+      metricColumn('positive_return_fraction', msg('factor.positiveReturnShare'), true),
+      metricColumn('value_coverage', msg('terms.validCoverage'), true),
     )
   }
   return (
-    <div aria-label="因子横向成绩单">
+    <div aria-label={msg('factor.factorComparison')}>
       <div className="factor-ranking" data-paginated={tools}>
         <DataTable
           showSearch={tools}
@@ -247,7 +257,7 @@ export function FactorScoreboard({
                     min={0}
                     max={1}
                     step="any"
-                    placeholder="最低 |Rank IC|"
+                    placeholder={msg('factor.minimumAbsoluteRankIc')}
                     value={minimum}
                     onChange={(e) => setMinimum(e.target.value)}
                   />
@@ -258,7 +268,7 @@ export function FactorScoreboard({
                   min={0}
                   max={100}
                   step="any"
-                  placeholder="最低覆盖率 %"
+                  placeholder={msg('factor.minCoverage')}
                   value={coverage}
                   onChange={(e) => setCoverage(e.target.value)}
                 />
@@ -281,7 +291,7 @@ export function FactorScoreboard({
           rowSelection={{ [selection.output_key]: true }}
           canSelectRow={() => false}
           focusedRowId={selection.output_key}
-          searchPlaceholder="搜索因子…"
+          searchPlaceholder={msg('factor.searchFactors')}
         />
       </div>
     </div>

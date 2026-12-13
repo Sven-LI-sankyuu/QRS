@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 产品信息与根目录致谢共用原文，许可全文随前端构建离线保留。 */
 import { useQuery } from '@tanstack/react-query'
 import { DataTable } from '@/components/data-table'
@@ -17,46 +18,73 @@ function publicLinks(source: string): string {
 }
 
 export function DistributionAbout() {
+  useLocale()
   const query = useQuery({ queryKey: ['distribution'], queryFn: () => api.distribution() })
   const info = query.data
   return (
     <>
       <QueryError error={query.error} />
-      {query.isPending && <LoadingState>正在读取构建版本…</LoadingState>}
-      {info && <Section title="QRS">
-        <DescriptionTable columns={2} rows={[
-          ['产品', info.name],
-          ['安装版本', <code>{info.version}</code>],
-          ['公开源码', <a className="underline" href={info.repository}>Sven-LI-sankyuu/QRS</a>],
-          ['代码许可', info.code_license],
-          ['文档许可', info.documentation_license],
-          ['商业授权联系', <a className="underline" href={info.contact}>维护者公开主页</a>],
-        ]} />
-      </Section>}
-      <Section title="语言支持">
-        <DataTable columns={[
-          { accessorKey: 'language', header: '语言' },
-          { accessorKey: 'application', header: '应用' },
-          { accessorKey: 'website', header: '品牌页' },
-          { accessorKey: 'documentation', header: '文档' },
-        ]} data={[
-          { language: '中文', application: '已支持', website: '已支持', documentation: '已支持' },
-          ...['English', '日本語', '한국어'].map((language) => ({
-            language, application: '待支持', website: '待支持', documentation: '待支持',
-          })),
-        ]} />
+      {query.isPending && <LoadingState>{msg('common.loadingBuildVersion')}</LoadingState>}
+      {info && (
+        <Section title="QRS">
+          <DescriptionTable
+            columns={2}
+            rows={[
+              [msg('common.product'), info.name],
+              [msg('common.installedVersion'), <code>{info.version}</code>],
+              [
+                msg('common.publicSource'),
+                <a className="underline" href={info.repository}>
+                  Sven-LI-sankyuu/QRS
+                </a>,
+              ],
+              [msg('common.codeLicense'), info.code_license],
+              [msg('common.documentationLicense'), info.documentation_license],
+              [
+                msg('common.commercialLicensing'),
+                <a className="underline" href={info.contact}>
+                  {msg('common.maintainerProfile')}
+                </a>,
+              ],
+            ]}
+          />
+        </Section>
+      )}
+      <Section title={msg('common.languageSupport')}>
+        <DataTable
+          columns={[
+            { accessorKey: 'language', header: msg('common.language') },
+            { accessorKey: 'application', header: msg('common.application') },
+            { accessorKey: 'website', header: msg('common.website') },
+            { accessorKey: 'documentation', header: msg('terms.documentation') },
+          ]}
+          data={[
+            {
+              language: msg('common.simplifiedChinese'),
+              application: msg('common.supported'),
+              website: msg('common.supported'),
+              documentation: msg('common.supported'),
+            },
+            ...['English', '日本語', '한국어'].map((language) => ({
+              language,
+              application: msg('common.partiallyTranslated'),
+              website: language === 'English' ? msg('common.supported') : msg('common.partiallyTranslated'),
+              documentation: msg('common.originalInChinese'),
+            })),
+          ]}
+        />
       </Section>
-      <Section title="第三方项目致谢与许可告知">
+      <Section title={msg('common.thirdPartyCreditsAndLicenses')}>
         <MarkdownDoc source={publicLinks(notices)} />
       </Section>
-      <Section title="许可全文">
+      <Section title={msg('common.fullLicenseText')}>
         <ThirdPartyLicenses />
         <details>
           <summary className="cursor-pointer text-sm font-medium">GNU AGPL 3.0</summary>
           <pre className="mt-4 whitespace-pre-wrap text-xs leading-6">{license}</pre>
         </details>
       </Section>
-      <Section title="授权范围与用途声明">
+      <Section title={msg('common.licenseScopeAndPermittedUse')}>
         <MarkdownDoc source={publicLinks(commercial)} />
       </Section>
     </>

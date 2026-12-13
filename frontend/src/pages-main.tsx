@@ -1,3 +1,5 @@
+import { msg } from '@/lib/i18n'
+import '@/lib/i18n'
 /** GitHub Pages 独立入口：本地主题、静态手册缓存和官网路由。 */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -12,7 +14,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } },
 })
 const root = document.getElementById('root')
-if (!root) throw new Error('缺少 #root 挂载节点')
+if (!root) throw new Error(msg('common.missingRootMountPoint'))
 
 createRoot(root).render(
   <StrictMode>

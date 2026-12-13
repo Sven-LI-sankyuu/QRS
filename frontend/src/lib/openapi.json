@@ -102,10 +102,47 @@
             "title": "Chart",
             "type": "array"
           },
+          "chart_measure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equity_percent",
+                  "market_value"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Measure"
+          },
+          "chart_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Missing Reason"
+          },
           "chart_title": {
             "default": "同币种证券市值构成",
             "title": "Chart Title",
             "type": "string"
+          },
+          "chart_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Unit"
           },
           "completeness": {
             "enum": [
@@ -1616,9 +1653,56 @@
         "title": "DecisionRecord",
         "type": "object"
       },
+      "DecisionScoreColumn": {
+        "description": "打分列以类型和原始因子名区分同名字段。",
+        "properties": {
+          "factor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "score",
+              "raw",
+              "rank",
+              "contribution",
+              "weight",
+              "target",
+              "gross_target"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "factor"
+        ],
+        "title": "DecisionScoreColumn",
+        "type": "object"
+      },
       "DecisionScores": {
         "description": "同一决策的完整候选及关联成交，成交可以发生在之后的交易日。",
         "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionScoreColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
           "decision_at": {
             "title": "Decision At",
             "type": "string"
@@ -1658,6 +1742,7 @@
         "required": [
           "decision_id",
           "decision_at",
+          "columns",
           "scores",
           "fills"
         ],
@@ -2012,6 +2097,17 @@
               }
             ],
             "title": "Observed At"
+          },
+          "pending_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Count"
           },
           "recovery_phase": {
             "anyOf": [
@@ -3357,9 +3453,31 @@
       "ExtensionField": {
         "description": "以名称和值表达部署适配器提供的事实。",
         "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "value": {
             "title": "Value"
@@ -4533,6 +4651,17 @@
         "additionalProperties": false,
         "description": "统一首页提醒与跳转目标，来源保留真实故障身份。",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -4544,6 +4673,17 @@
           "occurrence": {
             "title": "Occurrence",
             "type": "string"
+          },
+          "pending_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Count"
           },
           "related_path": {
             "anyOf": [
@@ -5543,10 +5683,47 @@
             "title": "Chart",
             "type": "array"
           },
+          "chart_measure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equity_percent",
+                  "market_value"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Measure"
+          },
+          "chart_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Missing Reason"
+          },
           "chart_title": {
             "default": "同币种证券市值构成",
             "title": "Chart Title",
             "type": "string"
+          },
+          "chart_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Unit"
           },
           "completeness": {
             "enum": [

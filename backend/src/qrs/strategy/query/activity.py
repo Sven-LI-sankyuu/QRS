@@ -13,21 +13,31 @@ from qrs.strategy.query.activity_models import (
 )
 
 
-def recorded_metrics(diagnostic, instrument):
+def recorded_metrics(diagnostic, instrument, columns=None):
     """按显式决策关联读取已保存的标准打分列，不计算新分数或新排名。"""
     if not diagnostic or not instrument:
         return {}
     result = {}
+
+    def record(kind, value, legacy_name, factor=None):
+        """逐笔原文保留原标签，透视表以独立列身份和因子名关联。"""
+        if columns is None:
+            result[legacy_name] = value
+            return
+        key = json.dumps([kind, factor], ensure_ascii=False)
+        columns[key] = dict(key=key, kind=kind, factor=factor)
+        result[key] = value
+
     scores = diagnostic.get("scores_json")
     if isinstance(scores, str):
         values = json.loads(scores)
         if instrument in values:
-            result["score"] = values[instrument]
+            record("score", values[instrument], "score")
     components = diagnostic.get("raw_components_json")
     if isinstance(components, str):
         for key, values in json.loads(components).items():
             if instrument in values:
-                result[key] = values[instrument]
+                record("raw", values[instrument], key, key)
     for field, prefix in [
         ("rank_components_json", "排名"),
         ("contributions_json", "分数贡献"),
@@ -35,15 +45,24 @@ def recorded_metrics(diagnostic, instrument):
         if isinstance(diagnostic.get(field), str):
             for key, values in json.loads(diagnostic[field]).items():
                 if instrument in values:
-                    result[f"{prefix} · {key}"] = values[instrument]
+                    record(
+                        "rank" if field == "rank_components_json" else "contribution",
+                        values[instrument],
+                        f"{prefix} · {key}",
+                        key,
+                    )
     if isinstance(diagnostic.get("factor_weights_json"), str):
         for key, weight in json.loads(diagnostic["factor_weights_json"]).items():
-            result[f"单因子权重 · {key}"] = weight
+            record("weight", weight, f"单因子权重 · {key}", key)
     if isinstance(diagnostic.get("target_json"), str):
         targets = json.loads(diagnostic["target_json"])["weights"]
         if instrument in targets:
-            result["目标仓位"] = float(targets[instrument])
-            result["目标总敞口"] = sum(abs(float(v)) for v in targets.values())
+            record("target", float(targets[instrument]), "目标仓位")
+            record(
+                "gross_target",
+                sum(abs(float(v)) for v in targets.values()),
+                "目标总敞口",
+            )
     return result
 
 
@@ -282,6 +301,7 @@ def activity_response(
             symbols = json.loads(snapshot["scores_json"])
             if not isinstance(symbols, dict) or not symbols:
                 continue
+            columns = {}
             cards = {}
             fills = {}
             for symbol in symbols:
@@ -290,12 +310,13 @@ def activity_response(
                     if symbol in linked[key]
                     else symbol.removesuffix(".SMART").removesuffix(".LOCAL")
                 )
-                cards[symbol] = recorded_metrics(snapshot, symbol)
+                cards[symbol] = recorded_metrics(snapshot, symbol, columns)
                 fills[symbol] = linked[key].get(name, [])
             scorecards.append(
                 dict(
                     decision_id=key,
                     decision_at=decisions[key].decision_at.isoformat(),
+                    columns=list(columns.values()),
                     scores=cards,
                     fills=fills,
                 )

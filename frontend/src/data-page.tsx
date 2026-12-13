@@ -1,3 +1,5 @@
+import { msg, useLocale, useMessages } from '@/lib/i18n'
+import { localeTag } from '@/lib/i18n'
 import { DataOperations } from '@/components/data-operations'
 import { DataFeedCatalog } from '@/components/data-feed-catalog'
 import { ViewTabs } from '@/components/view-tabs'
@@ -18,60 +20,88 @@ import {
 } from '@/components/domain'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { formatDate, humanLabel } from '@/lib/format'
 import { auditStatusSchema, type DatasetSummary, type DataSource } from '@/lib/schemas'
 
 const kinds: Record<string, string> = {
-  equity_bars: '股票行情',
-  commodity_bars: '大宗商品行情',
-  macro_series: '宏观序列',
-  company_filings: '公司披露',
-  financial_facts: '财务事实与文档',
-  factor_values: '因子值',
-  security_master: '证券身份',
-  historical_ticker_details: '历史证券资料',
-  industry_classification: '行业分类',
-  equity_news_events: '新闻事件',
-  option_chain_snapshot: '期权链快照',
-  cross_frequency_bars: '跨频行情',
-  equity_daily_discovery: '日线候选',
+  get equity_bars() {
+    return msg('data.equityQuotes')
+  },
+  get commodity_bars() {
+    return msg('data.commodityQuotes')
+  },
+  get macro_series() {
+    return msg('data.macroSeries')
+  },
+  get company_filings() {
+    return msg('data.companyDisclosures')
+  },
+  get financial_facts() {
+    return msg('data.financialRecordsAndDocuments')
+  },
+  get factor_values() {
+    return msg('common.factorValue')
+  },
+  get security_master() {
+    return msg('data.securityId')
+  },
+  get historical_ticker_details() {
+    return msg('data.securityHistory')
+  },
+  get industry_classification() {
+    return msg('data.sectorClassification')
+  },
+  get equity_news_events() {
+    return msg('data.newsEvents')
+  },
+  get option_chain_snapshot() {
+    return msg('data.optionChainSnapshots')
+  },
+  get cross_frequency_bars() {
+    return msg('data.multiFrequencyQuotes')
+  },
+  get equity_daily_discovery() {
+    return msg('data.dailyCandidates')
+  },
 }
 const identity = (row: DatasetSummary) => [row.source_id, row.dataset_id, row.revision].join('/')
-const auditLabels = { pending: '未审计', passed: '审计通过', failed: '审计不通过' }
+const auditLabels = {
+  get pending() {
+    return msg('terms.notYetAudited')
+  },
+  get passed() {
+    return msg('data.passed')
+  },
+  get failed() {
+    return msg('data.failed')
+  },
+}
 const eligibilityLabels = {
-  none: '未开放研究用途',
-  exploration: '可按合同探索',
-  research: '可按合同研究',
+  get none() {
+    return msg('data.notEligible')
+  },
+  get exploration() {
+    return msg('data.explorationOnly')
+  },
+  get research() {
+    return msg('data.eligibleForResearch')
+  },
 }
 
 /** 按完整版本身份读取主体、条件和有界样本。 */
 function DatasetDrawer({ item, source }: { item: DatasetSummary; source?: DataSource }) {
+  useLocale()
   const detail = useQuery({
     queryKey: ['dataset-detail', identity(item)],
-    queryFn: ({ signal }) =>
-      api.datasetDetail(item.source_id, item.dataset_id, item.revision, signal),
+    queryFn: ({ signal }) => api.datasetDetail(item.source_id, item.dataset_id, item.revision, signal),
   })
   const value = detail.data
   const sample = useQuery({
     queryKey: ['dataset-sample', identity(item)],
-    queryFn: ({ signal }) =>
-      api.datasetSample(item.source_id, item.dataset_id, item.revision, signal),
+    queryFn: ({ signal }) => api.datasetSample(item.source_id, item.dataset_id, item.revision, signal),
     enabled: value?.audit_state === 'passed',
   })
   const rows = sample.data?.rows ?? []
@@ -82,30 +112,33 @@ function DatasetDrawer({ item, source }: { item: DatasetSummary; source?: DataSo
         <>
           <DescriptionTable
             rows={[
-              ['数据源', source?.name ?? value.source_id],
-              ['版本', value.revision],
-              ['审计结论', auditLabels[value.audit_state]],
-              ['研究用途', eligibilityLabels[value.eligibility]],
-              ['内容', kinds[value.data_kind] ?? value.data_kind],
-              ['审计范围', value.quality_scope],
-              ['可用时间', value.availability_policy],
-              ['历史发布时间', value.availability_verified ? '已验证' : '未验证'],
-              ['价格口径', value.price_adjustment ?? '来源字段'],
-              ['披露精度', value.time_precision ?? '按来源合同'],
+              [msg('data.dataFeed'), source?.name ?? value.source_id],
+              [msg('data.version'), value.revision],
+              [msg('data.auditResult'), auditLabels[value.audit_state]],
+              [msg('data.researchUse'), eligibilityLabels[value.eligibility]],
+              [msg('common.content'), kinds[value.data_kind] ?? value.data_kind],
+              [msg('data.auditScope'), value.quality_scope],
+              [msg('common.availability'), value.availability_policy],
               [
-                '请求区间',
-                (value.start ?? '未记录') +
-                  ' 至 ' +
-                  (value.end_exclusive ?? '未记录') +
-                  '（不含终点）',
+                msg('data.historicalPublicationTime'),
+                value.availability_verified ? msg('data.verified') : msg('data.unverified'),
               ],
-              ['已保存记录', value.row_count.toLocaleString()],
-              ['主体数量', value.subject_count],
-              ['发布时间', formatDate(value.completed_at)],
-              ['父版本', value.parent_revision ?? '完整独立快照'],
+              [msg('data.priceBasis'), value.price_adjustment ?? msg('data.sourceField')],
+              [msg('data.disclosurePrecision'), value.time_precision ?? msg('data.perSourceContract')],
+              [
+                msg('data.requestedRange'),
+                (value.start ?? msg('common.notRecorded')) +
+                  msg('common.to') +
+                  (value.end_exclusive ?? msg('common.notRecorded')) +
+                  msg('data.endExclusive'),
+              ],
+              [msg('data.savedRecords'), value.row_count.toLocaleString(localeTag())],
+              [msg('data.subjects'), value.subject_count],
+              [msg('data.published'), formatDate(value.completed_at)],
+              [msg('data.parentVersion'), value.parent_revision ?? msg('data.fullStandaloneSnapshot')],
             ]}
           />
-          <Section title="适用条件">
+          <Section title={msg('data.conditions')}>
             {value.limitations.map((text) => (
               <p key={text} className="text-sm text-muted-foreground">
                 {text}
@@ -117,33 +150,36 @@ function DatasetDrawer({ item, source }: { item: DatasetSummary; source?: DataSo
               </p>
             ))}
           </Section>
-          <Section title="后续更新">
+          <Section title={msg('data.updates')}>
             <p className="text-sm">
               {value.supports_incremental_update
-                ? (source?.update_description ?? '支持按父版本增量发布。')
+                ? (source?.update_description ?? msg('data.incrementalPublicationFromParentSupported'))
                 : source?.supports_ingestion
-                  ? '可重新获取完整快照并审计。'
-                  : '通过专用发布流程创建新版本。'}
+                  ? msg('data.fetchAFullSnapshotAndAuditIt')
+                  : msg('data.publishANewVersionViaTheDedicated')}
             </p>
           </Section>
           {value.financial_coverage.length > 0 && (
-            <Section title="财务覆盖">
+            <Section title={msg('data.financialCoverage')}>
               <p className="text-sm">
-                {value.financial_coverage.length} 个发行人 ·{' '}
-                {value.financial_coverage.reduce((sum, row) => sum + row.filings, 0)} 份申报
+                {msg('data.issuersFilings', {
+                  v0: value.financial_coverage.length,
+                  v1: ' ',
+                  v2: value.financial_coverage.reduce((sum, row) => sum + row.filings, 0),
+                })}
               </p>
             </Section>
           )}
-          <Section title="已保存主体">
+          <Section title={msg('data.savedSubjects')}>
             <div className="max-h-40 overflow-auto text-sm leading-6">
-              {value.subjects.join('、') || '未登记主体清单'}
+              {value.subjects.join('、') || msg('data.noSubjectListRegistered')}
             </div>
           </Section>
-          <Section title="数据样本">
+          <Section title={msg('data.dataSample')}>
             {value.audit_state !== 'passed' ? (
-              <EmptyState>审计通过后开放预览。</EmptyState>
+              <EmptyState>{msg('data.previewAvailableAfterPassingAudit')}</EmptyState>
             ) : sample.isPending ? (
-              <LoadingState>正在核验样本…</LoadingState>
+              <LoadingState>{msg('data.checkingSample')}</LoadingState>
             ) : rows.length ? (
               <div className="overflow-auto">
                 <Table>
@@ -168,19 +204,20 @@ function DatasetDrawer({ item, source }: { item: DatasetSummary; source?: DataSo
                 </Table>
               </div>
             ) : (
-              !sample.error && <EmptyState>暂无样本。</EmptyState>
+              !sample.error && <EmptyState>{msg('data.noSample')}</EmptyState>
             )}
             <QueryError error={sample.error} />
           </Section>
         </>
       )}
-      {detail.isPending && <LoadingState>正在读取版本详情…</LoadingState>}
+      {detail.isPending && <LoadingState>{msg('data.loadingVersionDetails')}</LoadingState>}
       <QueryError error={detail.error} />
     </div>
   )
 }
 
 export function DataPage() {
+  const msg = useMessages()
   const queryClient = useQueryClient()
   const [selected, setSelected] = useState<DatasetSummary | null>(null)
   const [allVersions, setAllVersions] = useState(false)
@@ -202,100 +239,109 @@ export function DataPage() {
     (row) => row.asset_layer === (secondary === 'derived' ? 'derived' : 'legacy_slices'),
   )
   const sources = useMemo(() => metadata.data?.sources ?? [], [metadata.data?.sources])
-  const columns = useMemo<ColumnDef<DatasetSummary>[]>(() => [
-    {
-      accessorKey: 'dataset_id',
-      header: '数据集 / 版本',
-      cell: ({ row }) => (
-        <div>
-          <Button
-            variant="link"
-            className="h-auto max-w-md whitespace-normal p-0 text-left"
-            onClick={() => setSelected(row.original)}
-          >
-            {row.original.dataset_id}
-          </Button>
-          <code className="mt-1 block text-xs text-muted-foreground">{row.original.revision}</code>
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'source_id',
-      header: '数据源',
-      filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
-    },
-    {
-      accessorKey: 'data_kind',
-      header: '内容',
-      cell: ({ row }) => kinds[row.original.data_kind] ?? row.original.data_kind,
-    },
-    {
-      id: 'period',
-      header: '请求区间',
-      cell: ({ row }) => (
-        <span className="text-xs">
-          {row.original.start ?? '未记录'} 至 {row.original.end_exclusive ?? '未记录'}（不含终点）
-        </span>
-      ),
-    },
-    { accessorKey: 'subject_count', header: '主体数' },
-    {
-      accessorKey: 'row_count',
-      header: '记录数',
-      cell: ({ getValue }) => getValue<number>().toLocaleString(),
-    },
-    {
-      accessorKey: 'audit_state',
-      header: '质量',
-      cell: ({ row }) => (
-        <Badge variant={row.original.audit_state === 'failed' ? 'destructive' : 'secondary'}>
-          {auditLabels[row.original.audit_state]}
-        </Badge>
-      ),
-      filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
-    },
-    {
-      accessorKey: 'eligibility',
-      header: '研究用途',
-      cell: ({ row }) => eligibilityLabels[row.original.eligibility],
-      filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
-    },
-    {
-      accessorKey: 'completed_at',
-      header: ({ column }) => <DataTableColumnHeader column={column} title="发布时间" />,
-      cell: ({ row }) => formatDate(row.original.completed_at),
-    },
-  ], [])
-  const datasetFilters = useMemo(() => [
-                {
-                  columnId: 'source_id',
-                  title: '数据源',
-                  options: sources.map((source) => ({
-                    value: source.source_id,
-                    label: source.name,
-                  })),
-                },
-                {
-                  columnId: 'audit_state',
-                  title: '质量',
-                  options: auditStatusSchema.options.map((value) => ({
-                    value,
-                    label: auditLabels[value],
-                  })),
-                },
-                {
-                  columnId: 'eligibility',
-                  title: '研究用途',
-                  options: Object.entries(eligibilityLabels).map(([value, label]) => ({
-                    value,
-                    label,
-                  })),
-                },
-              ], [sources])
+  const columns = useMemo<ColumnDef<DatasetSummary>[]>(
+    () => [
+      {
+        accessorKey: 'dataset_id',
+        header: msg('data.datasetVersion'),
+        cell: ({ row }) => (
+          <div>
+            <Button
+              variant="link"
+              className="h-auto max-w-md whitespace-normal p-0 text-left"
+              onClick={() => setSelected(row.original)}
+            >
+              {row.original.dataset_id}
+            </Button>
+            <code className="mt-1 block text-xs text-muted-foreground">{row.original.revision}</code>
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'source_id',
+        header: msg('data.dataFeed'),
+        filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
+      },
+      {
+        accessorKey: 'data_kind',
+        header: msg('common.content'),
+        cell: ({ row }) => kinds[row.original.data_kind] ?? row.original.data_kind,
+      },
+      {
+        id: 'period',
+        header: msg('data.requestedRange'),
+        cell: ({ row }) => (
+          <span className="text-xs">
+            {msg('data.toEndExclusive', {
+              v0: row.original.start ?? msg('common.notRecorded'),
+              v1: row.original.end_exclusive ?? msg('common.notRecorded'),
+            })}
+          </span>
+        ),
+      },
+      { accessorKey: 'subject_count', header: msg('data.subjects2') },
+      {
+        accessorKey: 'row_count',
+        header: msg('data.records'),
+        cell: ({ getValue }) => getValue<number>().toLocaleString(localeTag()),
+      },
+      {
+        accessorKey: 'audit_state',
+        header: msg('data.quality'),
+        cell: ({ row }) => (
+          <Badge variant={row.original.audit_state === 'failed' ? 'destructive' : 'secondary'}>
+            {auditLabels[row.original.audit_state]}
+          </Badge>
+        ),
+        filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
+      },
+      {
+        accessorKey: 'eligibility',
+        header: msg('data.researchUse'),
+        cell: ({ row }) => eligibilityLabels[row.original.eligibility],
+        filterFn: (row, id, values: string[]) => values.includes(row.getValue(id)),
+      },
+      {
+        accessorKey: 'completed_at',
+        header: ({ column }) => <DataTableColumnHeader column={column} title={msg('data.published')} />,
+        cell: ({ row }) => formatDate(row.original.completed_at),
+      },
+    ],
+    [msg],
+  )
+  const datasetFilters = useMemo(
+    () => [
+      {
+        columnId: 'source_id',
+        title: msg('data.dataFeed'),
+        options: sources.map((source) => ({
+          value: source.source_id,
+          label: source.name,
+        })),
+      },
+      {
+        columnId: 'audit_state',
+        title: msg('data.quality'),
+        options: auditStatusSchema.options.map((value) => ({
+          value,
+          label: auditLabels[value],
+        })),
+      },
+      {
+        columnId: 'eligibility',
+        title: msg('data.researchUse'),
+        options: Object.entries(eligibilityLabels).map(([value, label]) => ({
+          value,
+          label,
+        })),
+      },
+    ],
+    [msg, sources],
+  )
   return (
     <>
       <PageHeader
-        title="数据"
+        title={msg('terms.data')}
         actions={
           <Button
             size="sm"
@@ -308,7 +354,7 @@ export function DataPage() {
               void queryClient.invalidateQueries({ queryKey: ['data-feeds'] })
             }}
           >
-            刷新目录
+            {msg('data.refreshCatalog')}
           </Button>
         }
       />
@@ -320,26 +366,29 @@ export function DataPage() {
             setSecondary(value)
             setSelected(null)
           }}
-          label="数据管理视图"
+          label={msg('data.dataManagementView')}
           options={[
-            { value: 'operations', label: '定时与近期运行' },
-            { value: 'derived', label: '派生输入与标的池' },
-            { value: 'legacy', label: '历史兼容快照（只读）' },
-            { value: 'capabilities', label: '供应商接入能力' },
+            { value: 'operations', label: msg('data.scheduledAndRecentRuns') },
+            { value: 'derived', label: msg('data.derivedInputsAndUniverses') },
+            { value: 'legacy', label: msg('data.legacySnapshotsReadOnly') },
+            { value: 'capabilities', label: msg('data.providerCapabilities') },
           ]}
         />
       </div>
       {secondary === 'operations' && <DataOperations />}
       {(secondary === 'legacy' || secondary === 'derived') && (
-        <Section title={secondary === 'derived' ? '派生输入' : '历史兼容快照'}>
+        <Section title={secondary === 'derived' ? msg('data.derivedInputs') : msg('data.legacySnapshots')}>
           {datasets.isPending ? (
-            <LoadingState>正在读取目录…</LoadingState>
+            <LoadingState>{msg('data.loadingCatalog')}</LoadingState>
           ) : datasets.isError && !datasets.data ? null : (
             <DataTable
               toolbarFilters={
                 <div className="mb-4 flex items-center justify-between gap-3 text-sm">
                   <span>
-                    {rows.length} 个{allVersions ? '版本' : '数据集'}
+                    {msg('data.value', {
+                      v0: rows.length,
+                      v1: allVersions ? msg('data.version') : msg('data.dataset'),
+                    })}
                   </span>
                   <Button
                     size="sm"
@@ -347,14 +396,14 @@ export function DataPage() {
                     aria-pressed={allVersions}
                     onClick={() => setAllVersions(!allVersions)}
                   >
-                    {allVersions ? '只看最新版本' : '查看所有版本'}
+                    {allVersions ? msg('data.latestVersionOnly') : msg('data.allVersions')}
                   </Button>
                 </div>
               }
               columns={columns}
               data={rows}
               getRowId={identity}
-              searchPlaceholder="搜索数据集与版本…"
+              searchPlaceholder={msg('data.searchDatasetsAndVersions')}
               filters={datasetFilters}
               initialSorting={[{ id: 'completed_at', desc: true }]}
             />
@@ -365,16 +414,16 @@ export function DataPage() {
       {(secondary === 'capabilities' || secondary === 'derived') && (
         <div className="space-y-6">
           <QueryError error={metadata.error} />
-          {metadata.isPending && <LoadingState>正在读取接入目录…</LoadingState>}
+          {metadata.isPending && <LoadingState>{msg('data.loadingProviderCatalog')}</LoadingState>}
           {secondary === 'capabilities' && metadata.data && (
-            <Section title="供应商接入能力">
+            <Section title={msg('data.providerCapabilities')}>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>来源</TableHead>
-                    <TableHead>内容</TableHead>
-                    <TableHead>研究读取</TableHead>
-                    <TableHead>更新方式</TableHead>
+                    <TableHead>{msg('common.source')}</TableHead>
+                    <TableHead>{msg('common.content')}</TableHead>
+                    <TableHead>{msg('data.researchAccess')}</TableHead>
+                    <TableHead>{msg('data.updateMethod')}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -384,13 +433,17 @@ export function DataPage() {
                       <TableCell>
                         <TagList values={source.data_kinds.map((kind) => kinds[kind] ?? kind)} />
                       </TableCell>
-                      <TableCell>{source.research_ready ? '需逐版审计' : '待接入'}</TableCell>
+                      <TableCell>
+                        {source.research_ready
+                          ? msg('data.auditEachVersion')
+                          : msg('data.pendingIntegration')}
+                      </TableCell>
                       <TableCell>
                         {source.supports_incremental_update
-                          ? '支持增量更新'
+                          ? msg('data.incrementalUpdatesSupported')
                           : source.supports_ingestion
-                            ? '完整快照 / 断点恢复'
-                            : '专用发布流程'}
+                            ? msg('data.fullSnapshotResume')
+                            : msg('data.dedicatedPublicationWorkflow')}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -399,12 +452,12 @@ export function DataPage() {
             </Section>
           )}
           {secondary === 'derived' && metadata.data && (
-            <Section title="标的池版本">
+            <Section title={msg('common.universeVersion')}>
               <RecordTable
                 value={Object.fromEntries(
                   (metadata.data?.universes ?? []).map((item) => [
                     item.universe_id + '@' + item.revision,
-                    item.symbol_count + ' 个标的，' + humanLabel(item.membership_mode),
+                    item.symbol_count + msg('data.instruments') + humanLabel(item.membership_mode),
                   ]),
                 )}
               />
@@ -421,7 +474,7 @@ export function DataPage() {
         <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl">
           <SheetHeader>
             <SheetTitle>{selected?.dataset_id}</SheetTitle>
-            <SheetDescription>版本条件与已保存主体</SheetDescription>
+            <SheetDescription>{msg('data.versionConditionsAndSavedSubjects')}</SheetDescription>
           </SheetHeader>
           {selected && (
             <DatasetDrawer

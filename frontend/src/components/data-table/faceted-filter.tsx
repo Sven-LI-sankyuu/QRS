@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 import * as React from 'react'
 import { CheckIcon } from '@radix-ui/react-icons'
 import { type Column } from '@tanstack/react-table'
@@ -32,6 +33,7 @@ export function DataTableFacetedFilter<TData, TValue>({
   title,
   options,
 }: DataTableFacetedFilterProps<TData, TValue>) {
+  useLocale()
   const facets = column?.getFacetedUniqueValues()
   const selectedValues = new Set(column?.getFilterValue() as string[])
 
@@ -49,7 +51,7 @@ export function DataTableFacetedFilter<TData, TValue>({
             <div className="hidden space-x-1 lg:flex">
               {selectedValues.size > 2 ? (
                 <Badge variant="secondary" className="rounded-sm px-1 font-normal">
-                  已选 {selectedValues.size} 项
+                  {msg('data.selected', { v0: selectedValues.size })}
                 </Badge>
               ) : (
                 options
@@ -68,7 +70,7 @@ export function DataTableFacetedFilter<TData, TValue>({
         <Command>
           <CommandInput placeholder={title} />
           <CommandList>
-            <CommandEmpty>没有匹配项。</CommandEmpty>
+            <CommandEmpty>{msg('data.noMatches')}</CommandEmpty>
             <CommandGroup>
               {options.map((option) => {
                 const isSelected = selectedValues.has(option.value)
@@ -112,7 +114,7 @@ export function DataTableFacetedFilter<TData, TValue>({
                     onSelect={() => column?.setFilterValue(undefined)}
                     className="justify-center text-center"
                   >
-                    清除筛选
+                    {msg('data.clearFilters')}
                   </CommandItem>
                 </CommandGroup>
               </>

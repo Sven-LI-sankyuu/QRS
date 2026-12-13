@@ -1,3 +1,5 @@
+import { factorKind } from '@/lib/format'
+import { msg, useLocale } from '@/lib/i18n'
 /** 因子详情与策略详情对偶，关联结果统一进入实验。 */
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
@@ -15,17 +17,11 @@ import {
 } from '@/components/domain'
 import { AssociatedExperiments } from '@/components/associated-experiments'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { formatScalar, humanLabel } from '@/lib/format'
 export function FactorDetailPage() {
+  useLocale()
   const { factorId } = useParams({ from: '/factors/$factorId' })
   const query = useQuery({
     queryKey: ['factor', factorId],
@@ -36,61 +32,84 @@ export function FactorDetailPage() {
   return (
     <>
       <PageHeader
-        title={factor?.name ?? '因子详情'}
-        breadcrumbs={[{ label: '因子库', href: '/factors' }, { label: factor?.name ?? '因子详情' }]}
+        title={factor?.name ?? msg('factor.factorDetails')}
+        breadcrumbs={[
+          { label: msg('terms.factorLibrary'), href: '/factors' },
+          { label: factor?.name ?? msg('factor.factorDetails') },
+        ]}
         actions={
-          factor && (
-            <StatusBadge status={factor.completed_run_count > 0 ? 'completed' : 'registered'} />
-          )
+          factor && <StatusBadge status={factor.completed_run_count > 0 ? 'completed' : 'registered'} />
         }
       />
       <QueryError error={query.error} />
       {query.isPending ? (
-        <LoadingState>正在读取因子定义…</LoadingState>
+        <LoadingState>{msg('factor.loadingFactorDefinition')}</LoadingState>
       ) : (
         factor && (
           <>
             <DescriptionTable
               columns={2}
               rows={[
-                ...(factor.definition_version ? [['登记版本', <code>{factor.definition_version.slice(0, 12)}</code>]] as [string, React.ReactNode][] : []),
-                ['稳定标识', <code>{factor.factor_id}</code>],
-                ['唯一主类', <Badge variant="secondary">{humanLabel(factor.primary_kind)}</Badge>],
-                ['经济主题', <TagList values={factor.tags.theme} />],
+                ...(factor.definition_version
+                  ? ([
+                      [
+                        msg('common.registeredVersion'),
+                        <code>{factor.definition_version.slice(0, 12)}</code>,
+                      ],
+                    ] as [string, React.ReactNode][])
+                  : []),
+                [msg('common.stableId'), <code>{factor.factor_id}</code>],
                 [
-                  '来源与方法',
+                  msg('factor.primaryCategory'),
+                  <Badge variant="secondary">{factorKind(factor.primary_kind)}</Badge>,
+                ],
+                [msg('factor.economicTheme'), <TagList values={factor.tags.theme} />],
+                [
+                  msg('factor.originAndMethod'),
                   <div className="flex flex-wrap gap-2">
                     <TagList values={factor.tags.source} />
                     <TagList values={factor.tags.method} />
                   </div>,
                 ],
-                ['输入 → 输出频率', `${factor.input_frequency} → ${factor.output_frequency}`],
-                ['依赖范围', humanLabel(factor.dependency_scope)],
                 [
-                  '字段与单位',
+                  msg('factor.inputOutputFrequency'),
+                  `${factor.input_frequency} → ${factor.output_frequency}`,
+                ],
+                [msg('factor.dependencies'), humanLabel(factor.dependency_scope)],
+                [
+                  msg('factor.fieldsAndUnits'),
                   Object.entries(factor.field_units)
                     .map(([key, value]) => `${key}: ${value}`)
                     .join('；'),
                 ],
-                ['输出单位', factor.output_unit],
-                ['时间规则', factor.time_rule],
-                ['当前定义版本', factor.schema_version],
-                ['公式来源', factor.source_library ?? 'QRS'],
-                ['语言方言', String(factor.source_metadata.language ?? factor.source_library ?? 'python')],
+                [msg('factor.outputUnit'), factor.output_unit],
+                [msg('factor.timeRules'), factor.time_rule],
+                [msg('factor.currentDefinitionVersion'), factor.schema_version],
+                [msg('factor.formulaSource'), factor.source_library ?? 'QRS'],
+                [
+                  msg('factor.dialect'),
+                  String(factor.source_metadata.language ?? factor.source_library ?? 'python'),
+                ],
                 ...(factor.source_library
-                  ? [
-                      ['来源版本', String(factor.source_metadata.version)],
-                      ['来源语义', String(factor.source_metadata.semantics_version)],
-                      ['数值后端', (factor.source_metadata.execution_backends as string[]).join(' / ')],
-                    ] as [string, string][]
+                  ? ([
+                      [msg('factor.sourceVersion'), String(factor.source_metadata.version)],
+                      [msg('factor.sourceMeaning'), String(factor.source_metadata.semantics_version)],
+                      [
+                        msg('factor.numericalBackend'),
+                        (factor.source_metadata.execution_backends as string[]).join(' / '),
+                      ],
+                    ] as [string, string][])
                   : []),
-                ['代码位置', <code>{factor.module_path.replaceAll('.', '/')}.py</code>],
+                [msg('factor.sourceLocation'), <code>{factor.module_path.replaceAll('.', '/')}.py</code>],
               ]}
             />
             <DescriptionTable
               rows={[
-                ['因子说明', <DescriptionText key={factor.factor_id} text={factor.description} />],
-                ['公式', <code>{factor.formula}</code>],
+                [
+                  msg('factor.factorDescription'),
+                  <DescriptionText key={factor.factor_id} text={factor.description} />,
+                ],
+                [msg('factor.formula'), <code>{factor.formula}</code>],
               ]}
             />
             {(['research', 'backtest'] as const).map((mode) => {
@@ -99,27 +118,31 @@ export function FactorDetailPage() {
               return (
                 <Section
                   key={mode}
-                  title={mode === 'research' ? '关联因子统计实验' : '关联策略回测实验'}
+                  title={
+                    mode === 'research'
+                      ? msg('common.relatedFactorExperiments')
+                      : msg('factor.relatedStrategyBacktests')
+                  }
                 >
                   {experiments.length ? (
                     <AssociatedExperiments mode={mode} experiments={experiments} />
                   ) : (
-                    <EmptyState>暂无关联实验。</EmptyState>
+                    <EmptyState>{msg('factor.noRelatedExperiments')}</EmptyState>
                   )}
                 </Section>
               )
             })}
-            <Section title="参数定义">
+            <Section title={msg('common.parameterDefinitions')}>
               <div className="space-y-5">
                 <div className="overflow-x-auto">
                   <Table className="min-w-[720px]">
                     <TableHeader>
                       <TableRow>
-                        <TableHead>参数</TableHead>
-                        <TableHead>说明</TableHead>
-                        <TableHead>类型</TableHead>
-                        <TableHead>默认值</TableHead>
-                        <TableHead>约束</TableHead>
+                        <TableHead>{msg('common.parameter')}</TableHead>
+                        <TableHead>{msg('common.description')}</TableHead>
+                        <TableHead>{msg('common.type')}</TableHead>
+                        <TableHead>{msg('common.default')}</TableHead>
+                        <TableHead>{msg('factor.constraints')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>

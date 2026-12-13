@@ -1,3 +1,5 @@
+import { msg, useLocale, useMessages } from '@/lib/i18n'
+import { numberFormat } from '@/lib/format'
 /** 回测和部署共用市场、账户和实仓。只在首图切换对比或单标的 K 线。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
@@ -61,6 +63,7 @@ const MAX_CANDLES = 20_000
 
 /** 用图表已有空间表达进度，悬停或聚焦时才展开详细信息。 */
 function MarketProgress({ message, busy }: { message: string; busy: boolean }) {
+  useLocale()
   const icon = useRef<HTMLButtonElement>(null)
   const [hover, setHover] = useState(false)
   const [focus, setFocus] = useState(false)
@@ -129,6 +132,7 @@ function MarketMode({
   disabled: boolean
   change: (compare: boolean) => void
 }) {
+  useLocale()
   const drag = useRef<number | null>(null)
   const moved = useRef(false)
   return (
@@ -138,7 +142,7 @@ function MarketMode({
       className="shrink-0"
     >
       <TabsList
-        aria-label="市场视图"
+        aria-label={msg('review.marketView')}
         className="review-mode relative touch-pan-y select-none"
         onPointerDown={(e) => {
           if (e.button !== 0 || disabled) return
@@ -173,9 +177,9 @@ function MarketMode({
             (compare ? '' : 'translate-x-full')
           }
         />
-        <TabsTrigger value="compare">走势</TabsTrigger>
+        <TabsTrigger value="compare">{msg('review.trends')}</TabsTrigger>
         <TabsTrigger value="candle" disabled={disabled}>
-          K 线
+          {msg('terms.candlestick')}
         </TabsTrigger>
       </TabsList>
     </Tabs>
@@ -196,6 +200,7 @@ function CandlePicker({
   select: (symbol: string) => void
   close: (symbol: string) => void
 }) {
+  useLocale()
   const [open, setOpen] = useState(false)
   const current = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -222,7 +227,11 @@ function CandlePicker({
               {s}
             </ChartChoice>
             {opened.length > 1 && (
-              <ChartChoice aria-label={'关闭 ' + s + ' K 线'} className="size-5 p-0" onClick={() => close(s)}>
+              <ChartChoice
+                aria-label={msg('review.close') + s + msg('review.candles2')}
+                className="size-5 p-0"
+                onClick={() => close(s)}
+              >
                 <X className="size-3" />
               </ChartChoice>
             )}
@@ -234,17 +243,17 @@ function CandlePicker({
           render={<Button variant="outline" size="sm" className="h-6 shrink-0 gap-1 px-1.5 text-xs" />}
         >
           <Plus className="size-3" />
-          添加 K 线
+          {msg('review.addCandles')}
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-64 p-0" aria-label="添加或切换 K 线">
+        <PopoverContent align="start" className="w-64 p-0" aria-label={msg('review.addOrSwitchCandles')}>
           <Command>
-            <CommandInput placeholder="搜索交易标的" />
+            <CommandInput placeholder={msg('review.searchTradedInstruments')} />
             <CommandList>
-              <CommandEmpty>没有匹配的交易标的</CommandEmpty>
+              <CommandEmpty>{msg('review.noMatchingInstruments')}</CommandEmpty>
               {[opened, symbols.filter((s) => !opened.includes(s))].map(
                 (group, i) =>
                   group.length > 0 && (
-                    <CommandGroup key={i} heading={i ? '可添加' : '已打开'}>
+                    <CommandGroup key={i} heading={i ? msg('review.available2') : msg('review.open')}>
                       {group.map((s) => (
                         <CommandItem
                           key={s}
@@ -342,6 +351,7 @@ export function StrategyReview({
   percentage: boolean
   returnLabel: string
 }) {
+  const msg = useMessages()
   const symbols = capabilities.symbols ?? []
   const single = capabilities.scope === 'single'
   const zone = capabilities.timezone ?? 'UTC'
@@ -424,7 +434,8 @@ export function StrategyReview({
     retry: false,
     queryFn: async ({ signal }) => {
       const result = await source!.capabilities(signal, { instruments: selection, interval, start, end })
-      if (result.revision !== capabilities.revision) throw new Error('行情观察版本已变化，请刷新页面')
+      if (result.revision !== capabilities.revision)
+        throw new Error(msg('review.quoteRevisionChangedRefreshThePage'))
       return result
     },
   })
@@ -441,11 +452,12 @@ export function StrategyReview({
             { instrument_id: symbol, interval, start, end, trades: true, base: base ?? undefined },
             signal,
           )
-          if (data.symbol !== symbol) throw new Error('行情标的与请求不符')
+          if (data.symbol !== symbol) throw new Error(msg('review.unexpectedInstrumentInQuoteResponse'))
           if (base) {
             const at = toEpochSec(base)
             const price = data.prices.find((q) => toEpochSec(daily ? q.date : q.at) === at)?.close ?? null
-            if (price !== data.base_close) throw new Error('共同基点与行情不一致')
+            if (price !== data.base_close)
+              throw new Error(msg('review.sharedBaselineIsInconsistentWithQuotes'))
           }
           return data
         }),
@@ -566,7 +578,7 @@ export function StrategyReview({
         signal,
       )
       if (result.revision !== capabilities.revision || result.interval !== interval)
-        throw new Error('行情观察版本或周期已变化，请刷新页面')
+        throw new Error(msg('review.quoteRevisionOrIntervalChangedRefreshThe'))
       return result
     },
     getNextPageParam: (page, pages, param): Omit<CandleRequest, 'interval'> | undefined => {
@@ -673,7 +685,9 @@ export function StrategyReview({
   const markerPoints = useMemo(() => {
     const anchor = new Map(bars.map((b) => [b.open_at, daily ? b.session_date : b.close_at]))
     const data = bars.map((b) => ({ date: b.open_at, value: b.close }))
-    const result = showMarkers ? activityMarkers(activity, { name: '价格', color: '', data }, 'minute') : []
+    const result = showMarkers
+      ? activityMarkers(activity, { name: msg('common.price'), color: '', data }, 'minute')
+      : []
     if (showDecisions)
       for (const p of activity?.points ?? [])
         if (p.decision_count && !p.buy_count && !p.sell_count)
@@ -681,7 +695,7 @@ export function StrategyReview({
     return result
       .map((m) => ({ ...m, date: anchor.get(m.date) ?? m.date }))
       .sort((a, b) => toEpochSec(a.date) - toEpochSec(b.date))
-  }, [bars, daily, activity, showMarkers, showDecisions])
+  }, [msg, bars, daily, activity, showMarkers, showDecisions])
   const transactions = (activity?.points ?? [])
     .filter((point) => point.buy_count + point.sell_count > 0)
     .map((point) => bars.find((bar) => bar.open_at === point.date))
@@ -816,7 +830,7 @@ export function StrategyReview({
   const curve = useObserved
     ? [
         {
-          name: '账户收益',
+          name: msg('review.accountReturn'),
           color: '#2563eb',
           data: rebase?.data ?? points.map((p) => ({ date: indexDate(p), value: p.return_pct })),
         },
@@ -826,7 +840,7 @@ export function StrategyReview({
   const risk: ChartSeries[] = useObserved
     ? [
         {
-          name: '水下回撤',
+          name: msg('common.underwaterDrawdown'),
           color: 'var(--market-down)',
           data: rebase?.drawdowns ?? points.map((p) => ({ date: indexDate(p), value: p.drawdown_pct })),
         },
@@ -971,7 +985,7 @@ export function StrategyReview({
         }
       }}
     >
-      <SelectTrigger size="sm" className="shrink-0 text-xs" aria-label="行情周期">
+      <SelectTrigger size="sm" className="shrink-0 text-xs" aria-label={msg('review.barInterval')}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false}>
@@ -1006,11 +1020,11 @@ export function StrategyReview({
   }
   const label =
     capabilities.price_adjustment === 'total_return'
-      ? '总回报复权'
+      ? msg('common.totalReturnAdjusted')
       : capabilities.price_adjustment === 'none'
-        ? '原价'
+        ? msg('review.rawPrice')
         : capabilities.price_adjustment === 'split'
-          ? '拆股复权'
+          ? msg('review.splitAdjusted')
           : capabilities.price_adjustment
   const layers = useReviewLayers(source, instrument, interval, bars, active, zone, !auto)
   const marketControls = (
@@ -1032,13 +1046,18 @@ export function StrategyReview({
             <PopoverTrigger
               render={<Button variant="ghost" size="sm" className="h-6 shrink-0 gap-1 px-1.5 text-xs" />}
             >
-              标的 {selected.length}/{symbols.length} <ChevronDown className="size-3" />
+              {msg('review.instruments', { v0: selected.length, v1: symbols.length })}{' '}
+              <ChevronDown className="size-3" />
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-72 text-xs" aria-label="选择走势标的">
+            <PopoverContent
+              align="start"
+              className="w-72 text-xs"
+              aria-label={msg('review.selectInstruments')}
+            >
               <Input
                 className="h-8"
-                aria-label="搜索标的"
-                placeholder="搜索标的"
+                aria-label={msg('review.searchInstruments')}
+                placeholder={msg('review.searchInstruments')}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -1054,14 +1073,16 @@ export function StrategyReview({
                       setBase(undefined)
                     }}
                   >
-                    {v === 'latest' ? '最新实仓' : '平均绝对权重'}
+                    {v === 'latest' ? msg('review.latestPositions') : msg('review.meanAbsoluteWeight')}
                   </ChartChoice>
                 ))}
                 <ChartChoice
                   selected={!picked && basis === 'turnover'}
                   disabled={!positions.data?.turnover?.length}
                   title={
-                    positions.data?.turnover?.length ? '同币种已核对成交额' : '缺少可核对的同币种完整成交额'
+                    positions.data?.turnover?.length
+                      ? msg('review.verifiedTradedValueInSameCurrency')
+                      : msg('review.incompleteSameCurrencyTradedValue')
                   }
                   onClick={() => {
                     setPicked(null)
@@ -1070,7 +1091,7 @@ export function StrategyReview({
                     setBase(undefined)
                   }}
                 >
-                  成交额
+                  {msg('terms.tradedValue')}
                 </ChartChoice>
               </div>
               <div className="max-h-56 overflow-y-auto">
@@ -1104,7 +1125,7 @@ export function StrategyReview({
                   <i className="size-2 rounded-full" style={{ background: lineColors.get(symbol)! }} />
                   {symbol}
                   {!commonCurrency && l && ' · ' + l.currency}
-                  {l?.own && ' 自 ' + reviewTime(l.base, zone) + ' 起归零'}
+                  {l?.own && msg('review.from') + reviewTime(l.base, zone) + msg('review.rebased')}
                 </ChartChoice>
               )
             })}
@@ -1115,11 +1136,11 @@ export function StrategyReview({
               disabled={!comparison.shared || paths.length !== selected.length}
               onClick={() => setBase(comparison.shared)}
             >
-              对齐共同起点
+              {msg('review.alignStartingPoint')}
             </ChartChoice>
           )}
           <ChartChoice selected={showTrades} onClick={() => setShowTrades(!showTrades)}>
-            买卖标记
+            {msg('review.buySellMarkers')}
           </ChartChoice>
           {periodPicker}
         </>
@@ -1127,7 +1148,7 @@ export function StrategyReview({
         <>
           {single ? (
             <span className="shrink-0">
-              {instrument} · K 线 {capabilities.price_currency}
+              {msg('review.candles3', { v0: instrument, v1: capabilities.price_currency })}
             </span>
           ) : (
             <CandlePicker
@@ -1142,28 +1163,28 @@ export function StrategyReview({
           {periodPicker}
           <div className="flex shrink-0">
             <ChartChoice
-              aria-label="上一笔"
-              title="上一笔"
+              aria-label={msg('review.previousTrade')}
+              title={msg('review.previousTrade')}
               className={single ? undefined : 'size-6 p-0'}
               disabled={jumping || (!prior && !candles.hasNextPage)}
               onClick={() => void jumpTrade('previous')}
             >
-              {single ? '上一笔' : <ChevronLeft className="size-4" />}
+              {single ? msg('review.previousTrade') : <ChevronLeft className="size-4" />}
             </ChartChoice>
             <ChartChoice
-              aria-label="下一笔"
-              title="下一笔"
+              aria-label={msg('review.nextTrade')}
+              title={msg('review.nextTrade')}
               className={single ? undefined : 'size-6 p-0'}
               disabled={jumping || (!next && !candles.hasPreviousPage)}
               onClick={() => void jumpTrade('next')}
             >
-              {single ? '下一笔' : <ChevronRight className="size-4" />}
+              {single ? msg('review.nextTrade') : <ChevronRight className="size-4" />}
             </ChartChoice>
             <ChartChoice selected={showMarkers} onClick={toggleMarkers}>
-              交易标记
+              {msg('review.tradeMarkers')}
             </ChartChoice>
             <ChartChoice selected={showDecisions} onClick={() => setShowDecisions(!showDecisions)}>
-              决策点
+              {msg('review.decisions2')}
             </ChartChoice>
           </div>
         </>
@@ -1174,27 +1195,32 @@ export function StrategyReview({
     <>
       <div className="text-[11px] text-muted-foreground">
         {picked
-          ? '手选'
+          ? msg('review.manualSelection')
           : basis === 'turnover'
-            ? '成交额'
+            ? msg('terms.tradedValue')
             : symbols.length <= 5
-              ? '全部交易标的'
+              ? msg('review.allTradedInstruments')
               : basis === 'latest'
-                ? '最新实仓'
+                ? msg('review.latestPositions')
                 : deployment
-                  ? '观测平均绝对权重'
-                  : '日终平均绝对权重'}{' '}
-        · 截至 {reviewTime(positions.data?.latest_at, zone)} · {label} ·{' '}
+                  ? msg('review.meanAbsoluteWeightAcrossObservations')
+                  : msg('review.meanAbsoluteEndOfDayWeight')}
+        {msg('review.through', {
+          v0: ' ',
+          v1: reviewTime(positions.data?.latest_at, zone),
+          v2: label,
+          v3: ' ',
+        })}
         {comparison.base
-          ? reviewTime(comparison.base, zone) + ' 归零'
+          ? reviewTime(comparison.base, zone) + msg('review.rebased2')
           : basisQuery.isFetching
-            ? '核对基点…'
-            : '无共同基点'}
+            ? msg('review.checkingBaseline')
+            : msg('review.noSharedBaseline')}
       </div>
       <div className="review-table">
-        <span>标的</span>
-        <span>区间涨跌</span>
-        <span>当时价格</span>
+        <span>{msg('terms.instrument')}</span>
+        <span>{msg('common.periodChange')}</span>
+        <span>{msg('review.priceAtTime')}</span>
       </div>
       {comparison.lines.map((l) => {
         const p = l.data.find((v) => matches(v.date))
@@ -1210,18 +1236,26 @@ export function StrategyReview({
               tradeMarkers(p.date, p.buy_count, p.sell_count).map((m) => (
                 <span key={m.date} className="col-span-3 text-left font-medium">
                   {p.buy_count ? (
-                    <span className="mr-2 text-blue-600 dark:text-blue-400">买入 {p.buy_count} 笔</span>
+                    <span className="mr-2 text-blue-600 dark:text-blue-400">
+                      {msg('review.buys', { v0: p.buy_count })}
+                    </span>
                   ) : null}
                   {p.sell_count ? (
-                    <span className="text-amber-700 dark:text-amber-400">卖出 {p.sell_count} 笔</span>
+                    <span className="text-amber-700 dark:text-amber-400">
+                      {msg('review.sells', { v0: p.sell_count })}
+                    </span>
                   ) : null}
                 </span>
               ))}
           </button>
         )
       })}
-      {new Set(paths.map((p) => p.currency)).size > 1 && <div>各自计价币涨跌，不含汇兑</div>}
-      {basisQuery.error && <QueryError error={basisQuery.error} label="共同基点核验失败" />}
+      {new Set(paths.map((p) => p.currency)).size > 1 && (
+        <div>{msg('review.localCurrencyReturnsExcludingFx')}</div>
+      )}
+      {basisQuery.error && (
+        <QueryError error={basisQuery.error} label={msg('review.baselineVerificationFailed')} />
+      )}
       {selected.map((symbol, i) =>
         errors[i] ? (
           <QueryError key={symbol} error={errors[i]} label={symbol + ' · ' + errors[i]?.message} />
@@ -1229,7 +1263,7 @@ export function StrategyReview({
           <div key={symbol}>
             {symbol} · {basisInfo.comparison_errors[symbol]}
             <ChartChoice disabled={basisQuery.isFetching} onClick={() => void basisQuery.refetch()}>
-              重新核验
+              {msg('review.recheck')}
             </ChartChoice>
           </div>
         ) : null,
@@ -1245,7 +1279,10 @@ export function StrategyReview({
         )}
       {eventDay && (
         <ChartChoice onClick={() => openDetails(day)}>
-          成交 {eventDay.fill_count ?? '—'} · 决策 {eventDay.decision_count ?? '—'} · 当日流水
+          {msg('review.fillsDecisionsDailyActivity', {
+            v0: eventDay.fill_count ?? '—',
+            v1: eventDay.decision_count ?? '—',
+          })}
         </ChartChoice>
       )}
       {activityError && <QueryError error={activityError} />}
@@ -1256,10 +1293,10 @@ export function StrategyReview({
         <div role="alert">
           {instrument} ·{' '}
           {candles.isFetchNextPageError
-            ? '较早时段'
+            ? msg('review.earlier')
             : candles.isFetchPreviousPageError
-              ? '较晚时段'
-              : '首批行情'}{' '}
+              ? msg('review.later')
+              : msg('review.initialQuotes')}{' '}
           · {candles.error.message}
           <ChartChoice
             onClick={() =>
@@ -1270,7 +1307,7 @@ export function StrategyReview({
                   : candles.refetch())
             }
           >
-            重试
+            {msg('common.retry')}
           </ChartChoice>
         </div>
       )}
@@ -1281,22 +1318,24 @@ export function StrategyReview({
             <span className={marketChangeClass(move)}>{formatPercent(move)}</span>
           </div>
           <div className="grid grid-cols-4 gap-1 font-mono">
-            {['开', '高', '低', '量'].map((k, i) => (
-              <span key={k}>
-                <small className="block text-muted-foreground">{k}</small>
-                {i === 3
-                  ? new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 }).format(
-                      active.volume,
-                    )
-                  : formatNumber([active.open, active.high, active.low][i])}
-              </span>
-            ))}
+            {[msg('review.open2'), msg('review.high'), msg('review.low'), msg('review.volume')].map(
+              (k, i) => (
+                <span key={k}>
+                  <small className="block text-muted-foreground">{k}</small>
+                  {i === 3
+                    ? numberFormat({ notation: 'compact', maximumFractionDigits: 2 }).format(active.volume)
+                    : formatNumber([active.open, active.high, active.low][i])}
+                </span>
+              ),
+            )}
           </div>
         </>
       )}
       {layers.details}
       {waitingForBar && !candles.error && (
-        <div className="text-muted-foreground">{onDemand ? '该时段尚未读取' : '该时段待加载'}</div>
+        <div className="text-muted-foreground">
+          {onDemand ? msg('review.periodNotLoaded') : msg('review.periodQueued')}
+        </div>
       )}
       {!waitingForBar && (!candles.error || bars.length > 0) && (
         <ActivitySnapshot
@@ -1311,8 +1350,14 @@ export function StrategyReview({
       )}
       {active && (
         <details>
-          <summary>时间与技术口径</summary>
-          {active.open_at} 至 {active.close_at} · 成交量 {quantity(active.volume)} · {label} ·{' '}
+          <summary>{msg('review.timingAndMethodology')}</summary>
+          {msg('review.toVolume', {
+            v0: active.open_at,
+            v1: active.close_at,
+            v2: quantity(active.volume),
+            v3: label,
+            v4: ' ',
+          })}
           {active.input_version
             ? [active.release_id, active.input_version].join(' · ')
             : capabilities.feed_id
@@ -1320,8 +1365,10 @@ export function StrategyReview({
               : capabilities.source_id}
         </details>
       )}
-      {onDemand && <div className="text-muted-foreground">拖动到边界按需继续读取</div>}
-      {candles.data?.pages.some((p) => p.incomplete_buckets > 0) && <div>行情缺口保留为空白</div>}
+      {onDemand && <div className="text-muted-foreground">{msg('review.dragToTheEdgeToLoadMore')}</div>}
+      {candles.data?.pages.some((p) => p.incomplete_buckets > 0) && (
+        <div>{msg('review.gapsInQuotesRemainBlank')}</div>
+      )}
     </>
   )
   const holding =
@@ -1336,8 +1383,11 @@ export function StrategyReview({
     [
       identity ?? capabilities.source_id,
       instrument ?? selected.slice(0, 5).join(' / '),
-      '截至 ' + reviewTime(capabilities.through ?? points.at(-1)?.at ?? selectedDate, zone) + ' ' + zone,
-      locked ? '锁定 ' + reviewTime(hoveredDate, zone) : '',
+      msg('review.through2') +
+        reviewTime(capabilities.through ?? points.at(-1)?.at ?? selectedDate, zone) +
+        ' ' +
+        zone,
+      locked ? msg('review.locked') + reviewTime(hoveredDate, zone) : '',
       capabilities.reason,
       accountError?.message,
       positions.error?.message,
@@ -1356,8 +1406,11 @@ export function StrategyReview({
       (positions.isFetching && picked === null && symbols.length > 5 && !selected.length)
     : enabled && (candles.isFetching || auto)
   const message = compare
-    ? `已读取 ${paths.length}/${selected.length} 条走势`
-    : `已读取 ${bars.length} 根 K 线${onDemand ? '，拖动到边界按需继续读取' : ''}`
+    ? msg('review.loadedSeries', { v0: paths.length, v1: selected.length })
+    : msg('review.loadedCandles', {
+        v0: bars.length,
+        v1: onDemand ? msg('review.dragToTheEdgeToLoadMore2') : '',
+      })
   return (
     <div
       className={layout.full ? 'review-focus fixed inset-0 z-40 flex flex-col bg-background' : ''}
@@ -1375,7 +1428,7 @@ export function StrategyReview({
         {!capabilities.account_only &&
           section(
             <>
-              {source && capabilities.available ? marketControls : '市场'}
+              {source && capabilities.available ? marketControls : msg('common.market')}
               {layout.buttons}
             </>,
             <div
@@ -1386,10 +1439,15 @@ export function StrategyReview({
               data-market-chart=""
             >
               {loading || (!rendered && busy) ? (
-                <Skeleton aria-label="正在读取行情" className="absolute inset-0 rounded-none bg-muted/30" />
+                <Skeleton
+                  aria-label={msg('review.loadingQuotes')}
+                  className="absolute inset-0 rounded-none bg-muted/30"
+                />
               ) : !source || !capabilities.available ? (
                 <EmptyState>
-                  {source ? (capabilities.reason ?? '行情不可用') : '当前权限未开放行情复盘'}
+                  {source
+                    ? (capabilities.reason ?? msg('review.quotesUnavailable'))
+                    : msg('review.quoteReviewIsDisabledForThisAccount')}
                 </EmptyState>
               ) : compare ? (
                 rendered ? (
@@ -1407,7 +1465,9 @@ export function StrategyReview({
                   />
                 ) : (
                   <EmptyState>
-                    {errors.some(Boolean) || basisQuery.error ? '行情读取失败' : '请选择可用的交易标的'}
+                    {errors.some(Boolean) || basisQuery.error
+                      ? msg('review.failedToLoadQuotes')
+                      : msg('review.selectAnAvailableInstrument')}
                   </EmptyState>
                 )
               ) : bars.length ? (
@@ -1427,7 +1487,11 @@ export function StrategyReview({
                   scaleMode={scaleMode}
                 />
               ) : (
-                <EmptyState>{candles.error ? '行情读取失败' : '该窗口没有完整 K 线'}</EmptyState>
+                <EmptyState>
+                  {candles.error
+                    ? msg('review.failedToLoadQuotes')
+                    : msg('review.noCompleteBarsInThisWindow')}
+                </EmptyState>
               )}
               {rendered && (busy || (!compare && onDemand)) && (
                 <MarketProgress message={message} busy={busy} />
@@ -1436,12 +1500,14 @@ export function StrategyReview({
             <>
               <span>
                 {compare
-                  ? '市场对比'
-                  : (locked ? '锁定 K 线' : 'K 线快照') +
+                  ? msg('review.marketComparison')
+                  : (locked ? msg('review.lockCandle') : msg('review.candleSnapshot')) +
                     (!single && capabilities.price_currency ? ' · ' + capabilities.price_currency : '')}
               </span>
               {stamp(selectedDate)}
-              {source && <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>}
+              {source && (
+                <ChartChoice onClick={() => openDetails(null)}>{msg('review.activity')}</ChartChoice>
+              )}
             </>,
             <>
               {capabilities.reason && <div>{capabilities.reason}</div>}
@@ -1450,10 +1516,10 @@ export function StrategyReview({
           )}
         {section(
           <>
-            <span>账户收益</span>
+            <span>{msg('review.accountReturn')}</span>
             {capabilities.account_only && (
               <>
-                <ChartChoice onClick={() => openDetails(null)}>流水</ChartChoice>
+                <ChartChoice onClick={() => openDetails(null)}>{msg('review.activity')}</ChartChoice>
                 {layout.buttons}
               </>
             )}
@@ -1464,40 +1530,40 @@ export function StrategyReview({
                   <ChartChoice
                     selected={showActivity}
                     onClick={() => setShowActivity(!showActivity)}
-                    title="蓝色上箭头仅买，琥珀色下箭头仅卖，圆点表示双向成交或仅有决策、委托"
+                    title={msg('review.blueUpArrowsMarkBuysAmberDown')}
                   >
-                    交易活动
+                    {msg('common.tradingActivity')}
                   </ChartChoice>
                   <ChartChoice disabled={!previousDay} onClick={() => jumpDay(previousDay!.session_date)}>
-                    上一活动日
+                    {msg('review.previousActiveDay')}
                   </ChartChoice>
                   <ChartChoice disabled={!nextDay} onClick={() => jumpDay(nextDay!.session_date)}>
-                    下一活动日
+                    {msg('review.nextActiveDay')}
                   </ChartChoice>
                 </>
               )}
               <ChartChoice selected={showDrawdown} onClick={() => setShowDrawdown(!showDrawdown)}>
-                回撤
+                {msg('terms.drawdown')}
               </ChartChoice>
               {source && (
                 <>
                   <ChartChoice selected={equityResolution === 'day'} onClick={() => setRequested('day')}>
-                    日终
+                    {msg('review.endOfDay')}
                   </ChartChoice>
                   <ChartChoice
                     selected={equityResolution === 'intraday'}
                     disabled={!capabilities.has_intraday_equity}
                     onClick={() => setRequested('intraday')}
                   >
-                    日内
+                    {msg('review.intraday')}
                   </ChartChoice>
                   {!capabilities.has_intraday_equity && (
                     <Popover>
-                      <PopoverTrigger aria-label="日内权益说明" render={<ChartChoice />}>
+                      <PopoverTrigger aria-label={msg('review.intradayEquityNotes')} render={<ChartChoice />}>
                         ?
                       </PopoverTrigger>
                       <PopoverContent className="w-56 text-xs">
-                        {capabilities.intraday_equity_reason ?? '没有已核验的日内路径'}
+                        {capabilities.intraday_equity_reason ?? msg('review.noVerifiedIntradayPath')}
                       </PopoverContent>
                     </Popover>
                   )}
@@ -1512,7 +1578,7 @@ export function StrategyReview({
             {accountError ? (
               <QueryError error={accountError} />
             ) : accountLoading ? (
-              <EmptyState>读取账户…</EmptyState>
+              <EmptyState>{msg('review.loadingAccount')}</EmptyState>
             ) : (
               <TradingChart
                 {...shared}
@@ -1528,17 +1594,20 @@ export function StrategyReview({
             )}
           </div>,
           <>
-            <span>账户与回撤{suffix}</span>
+            <span>
+              {msg('review.accountAndDrawdown')}
+              {suffix}
+            </span>
             {stamp(!daily && selectedEquity ? selectedEquity.at : selectedDate)}
           </>,
           <>
             {equity.error && <QueryError error={equity.error} />}
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               {[
-                percentage ? '累计收益' : returnLabel,
-                '当前回撤',
-                equityResolution === 'day' ? '当日损益' : '当期损益',
-                '账户权益',
+                percentage ? msg('common.cumulativeReturn') : returnLabel,
+                msg('review.currentDrawdown'),
+                equityResolution === 'day' ? msg('review.dailyPL') : msg('review.periodPL'),
+                msg('terms.accountEquity'),
               ].map((k, i) => {
                 const v = [ret, dd, selectedEquity?.pnl, selectedEquity?.equity][i]
                 return (
@@ -1555,17 +1624,22 @@ export function StrategyReview({
                 )
               })}
             </div>
-            {benchmark != null && ret != null && displayLine('相对基准超额', formatPercent(ret - benchmark))}
-            {displayLine('全期间净盈亏', formatNumber(metrics?.total_net_pnl))}
-            {displayLine('全期间成交额', formatNumber(metrics?.total_turnover))}
-            {displayLine('全期间交易成本', formatNumber(metrics?.total_transaction_cost))}
+            {benchmark != null &&
+              ret != null &&
+              displayLine(msg('common.excessVsBenchmark'), formatPercent(ret - benchmark))}
+            {displayLine(msg('review.fullPeriodNetPL'), formatNumber(metrics?.total_net_pnl))}
+            {displayLine(msg('review.fullPeriodTradedValue'), formatNumber(metrics?.total_turnover))}
+            {displayLine(
+              msg('review.fullPeriodTransactionCosts'),
+              formatNumber(metrics?.total_transaction_cost),
+            )}
             {intraday.data?.max_drawdown_pct != null &&
-              displayLine('盘中最大回撤', formatPercent(intraday.data.max_drawdown_pct))}
+              displayLine(msg('terms.intradayMaxDrawdown'), formatPercent(intraday.data.max_drawdown_pct))}
             {intraday.error && <QueryError error={intraday.error} />}
             <details>
-              <summary>扣费前对照与费用拆分</summary>
+              <summary>{msg('review.grossComparisonAndCostBreakdown')}</summary>
               {displayLine(
-                '扣费前收益',
+                msg('review.returnBeforeCosts'),
                 formatPercent(valueAt(curve.find((l) => l.id === 'strategy-gross'))),
               )}
               {costDetails}
@@ -1574,14 +1648,14 @@ export function StrategyReview({
         )}
         {section(
           <>
-            <span>{single ? '实际净数量' : '实际仓位'}</span>
+            <span>{single ? msg('review.actualNetQuantity') : msg('terms.actualPosition')}</span>
             <div
               className="flex min-w-0 items-center overflow-x-auto"
               ref={fallback ? toolbarRef : setToolbar}
             />
             {single ? (
               <ChartChoice selected={showPosition} onClick={() => setShowPosition(!showPosition)}>
-                净数量
+                {msg('review.netQuantity2')}
               </ChartChoice>
             ) : (
               positions.data && (
@@ -1591,10 +1665,10 @@ export function StrategyReview({
                     selected={!positions.data.grouped}
                     onClick={() => setMode('full')}
                   >
-                    完整
+                    {msg('review.full')}
                   </ChartChoice>
                   <ChartChoice selected={positions.data.grouped} onClick={() => setMode('summary')}>
-                    汇总
+                    {msg('review.summary')}
                   </ChartChoice>
                 </>
               )
@@ -1602,7 +1676,7 @@ export function StrategyReview({
           </>,
           fallback ? (
             (legacyAllocation?.render?.(sync) ?? (
-              <EmptyState>{legacyAllocation?.emptyMessage ?? '暂无实仓记录'}</EmptyState>
+              <EmptyState>{legacyAllocation?.emptyMessage ?? msg('review.noPositionRecords')}</EmptyState>
             ))
           ) : positions.error ? (
             <QueryError error={positions.error} />
@@ -1613,7 +1687,7 @@ export function StrategyReview({
                 showPosition
                   ? [
                       {
-                        name: '实际净数量',
+                        name: msg('review.actualNetQuantity'),
                         steps: true,
                         precision: quantityLine.every((p) => p.value == null || Number.isInteger(p.value))
                           ? 0
@@ -1637,10 +1711,15 @@ export function StrategyReview({
               onPointSelect={onDateSelect}
             />
           ) : (
-            <EmptyState>{positions.isPending ? '读取持仓…' : '暂无实仓快照'}</EmptyState>
+            <EmptyState>
+              {positions.isPending ? msg('review.loadingPositions') : msg('review.noPositionSnapshots')}
+            </EmptyState>
           ),
           <>
-            <span>实际持仓{suffix}</span>
+            <span>
+              {msg('review.actualPositions')}
+              {suffix}
+            </span>
             {stamp(positionAt)}
           </>,
           fallback ? (
@@ -1649,9 +1728,9 @@ export function StrategyReview({
             <>
               {single && (
                 <>
-                  {displayLine('标的', instrument ?? capabilities.instrument_id)}
+                  {displayLine(msg('terms.instrument'), instrument ?? capabilities.instrument_id)}
                   {displayLine(
-                    '实际净数量',
+                    msg('review.actualNetQuantity'),
                     <>
                       {prevPosition != null &&
                         qty != null &&
@@ -1660,9 +1739,9 @@ export function StrategyReview({
                       {quantity(qty)}
                     </>,
                   )}
-                  {displayLine('持仓市值', formatNumber(mv))}
+                  {displayLine(msg('review.holdingsValue'), formatNumber(mv))}
                   {displayLine(
-                    '仓位占比',
+                    msg('review.positionShare'),
                     formatPercent(
                       mv != null && selectedEquity?.equity ? (mv / selectedEquity.equity) * 100 : null,
                     ),

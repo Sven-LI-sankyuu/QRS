@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 四组诊断保持默认折叠，仅挂载已经展开的明细与图表。 */
 import { lazy, Suspense, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -13,6 +14,7 @@ import { formatNumber, humanLabel } from '@/lib/format'
 const FactorEChart = lazy(() => import('@/components/factor-echart'))
 
 function QualityDiagnostic({ context }: { context: FactorContext }) {
+  useLocale()
   const options = { ...factorOptions(context), method: 'quality', label: undefined }
   const query = useQuery({
     queryKey: ['factor-plots', context.runId, options],
@@ -24,14 +26,14 @@ function QualityDiagnostic({ context }: { context: FactorContext }) {
   return (
     <>
       <QueryError error={query.error as Error | null} />
-      {query.isPending && <LoadingState>正在读取覆盖时序…</LoadingState>}
+      {query.isPending && <LoadingState>{msg('factor.loadingCoverageHistory')}</LoadingState>}
       {plots && (
         <div className="space-y-4">
           <TradingChart
             height={260}
             series={[
               {
-                name: '有效覆盖率',
+                name: msg('terms.validCoverage'),
                 color: '#2563eb',
                 unit: '%',
                 data: plots.series.map((row) => ({
@@ -40,7 +42,7 @@ function QualityDiagnostic({ context }: { context: FactorContext }) {
                 })),
               },
               {
-                name: '有效标的数',
+                name: msg('factor.validInstruments'),
                 color: '#0f9f75',
                 priceScaleId: 'left',
                 data: plots.series.map((row) => ({
@@ -58,8 +60,8 @@ function QualityDiagnostic({ context }: { context: FactorContext }) {
                 ...Object.entries((row.status_counts ?? {}) as Record<string, number>).map(
                   ([key, count]): [string, number] => [humanLabel(key), count],
                 ),
-                ['更新格数', String(row.update_count)],
-                ['均值', formatNumber(row.value_mean as number | null, 6)],
+                [msg('factor.updatedCells'), String(row.update_count)],
+                [msg('factor.mean'), formatNumber(row.value_mean as number | null, 6)],
               ]}
             />
           ))}
@@ -84,6 +86,7 @@ function ValuesDiagnostic({
   onDateChange: (value: string) => void
   onAssetChange: (value: string) => void
 }) {
+  useLocale()
   const dates = report.quality_series
     .filter(
       (row) =>
@@ -95,12 +98,7 @@ function ValuesDiagnostic({
     .sort()
   const currentDate = date ?? dates[0]
   const identities = useQuery({
-    queryKey: [
-      'factor-assets',
-      context.runId,
-      context.selection.output_key,
-      context.selection.stage,
-    ],
+    queryKey: ['factor-assets', context.runId, context.selection.output_key, context.selection.stage],
     queryFn: ({ signal }) =>
       api.factorView(
         context.runId,
@@ -143,13 +141,13 @@ function ValuesDiagnostic({
     <div className="space-y-4">
       <div className="flex flex-wrap gap-5">
         <FactorSelect
-          title="分布日期"
+          title={msg('factor.distributionDate')}
           value={currentDate ?? ''}
           options={dates.map((value) => ({ value, label: value }))}
           onChange={onDateChange}
         />
         <FactorSelect
-          title="时序标的"
+          title={msg('factor.timeSeriesInstrument')}
           value={currentAsset ?? ''}
           options={assets.map((value) => ({ value, label: value.slice(value.indexOf(':') + 1) }))}
           onChange={onAssetChange}
@@ -157,13 +155,13 @@ function ValuesDiagnostic({
       </div>
       <QueryError error={(identities.error ?? query.error) as Error | null} />
       {(identities.isPending || (currentAsset && query.isPending)) && (
-        <LoadingState>正在读取数值分布…</LoadingState>
+        <LoadingState>{msg('factor.loadingDistribution')}</LoadingState>
       )}
       {plots && (
         <div className="grid gap-6 xl:grid-cols-2">
-          <Suspense fallback={<LoadingState>正在加载分布图…</LoadingState>}>
+          <Suspense fallback={<LoadingState>{msg('factor.loadingDistributionChart')}</LoadingState>}>
             <FactorEChart
-              label="当日因子值分布"
+              label={msg('factor.dailyFactorDistribution')}
               option={{
                 grid: { left: 60, right: 20, top: 20, bottom: 68, containLabel: true },
                 tooltip: { trigger: 'axis' },
@@ -174,7 +172,7 @@ function ValuesDiagnostic({
                   ),
                   axisLabel: { rotate: 25 },
                 },
-                yAxis: { type: 'value', minInterval: 1, name: '标的数' },
+                yAxis: { type: 'value', minInterval: 1, name: msg('common.instruments') },
                 series: [
                   {
                     type: 'bar',
@@ -189,7 +187,7 @@ function ValuesDiagnostic({
             height={320}
             series={[
               {
-                name: currentAsset?.slice(currentAsset.indexOf(':') + 1) ?? '因子值',
+                name: currentAsset?.slice(currentAsset.indexOf(':') + 1) ?? msg('common.factorValue'),
                 color: '#2563eb',
                 data: plots.series.map((row) => ({ date: row.date, value: row.value ?? null })),
               },
@@ -204,12 +202,12 @@ function ValuesDiagnostic({
           view="values"
           options={valueOptions}
           columns={[
-            ['date', '日期'],
-            ['instrument_id', '标的'],
-            ['value', '数值'],
-            ['status', '状态'],
-            ['observed_at', '观察时刻'],
-            ['available_at', '可用时刻'],
+            ['date', msg('common.date')],
+            ['instrument_id', msg('terms.instrument')],
+            ['value', msg('factor.value')],
+            ['status', msg('common.status')],
+            ['observed_at', msg('factor.observedAt')],
+            ['available_at', msg('factor.availableAt')],
           ]}
         />
       )}
@@ -236,6 +234,7 @@ export function FactorDiagnostics({
   onDateChange: (value: string) => void
   onAssetChange: (value: string) => void
 }) {
+  useLocale()
   const [quality, setQuality] = useState(false)
   const [values, setValues] = useState(false)
   const [relations, setRelations] = useState(false)
@@ -249,7 +248,8 @@ export function FactorDiagnostics({
     declarations.find((item) => item.kind === 'feature_relations') ??
     report.evaluation.analyses.find((item) => item.kind === 'feature_relations')
   // 当前切片的矩阵由页首比较标签展示，其他阶段的关联分析仍可从这里进入。
-  const related = Boolean(relationDeclaration) && !declarations.some((item) => item.kind === 'feature_relations')
+  const related =
+    Boolean(relationDeclaration) && !declarations.some((item) => item.kind === 'feature_relations')
   const relationSelection = relationDeclaration
     ? {
         ...context.selection,
@@ -270,10 +270,13 @@ export function FactorDiagnostics({
   const options = factorOptions(context)
   return (
     <div className="space-y-3">
-      <CollapsibleSection title="覆盖与数值质量" onOpenChange={setQuality}>
+      <CollapsibleSection title={msg('factor.coverageAndValueQuality')} onOpenChange={setQuality}>
         {quality && <QualityDiagnostic context={context} />}
       </CollapsibleSection>
-      <CollapsibleSection title="横截面分布与单标的时序" onOpenChange={setValues}>
+      <CollapsibleSection
+        title={msg('factor.crossSectionalDistributionAndInstrumentHistory')}
+        onOpenChange={setValues}
+      >
         {values && (
           <ValuesDiagnostic
             context={context}
@@ -287,7 +290,13 @@ export function FactorDiagnostics({
       </CollapsibleSection>
       {(related || combined) && (
         <CollapsibleSection
-          title={related && combined ? '因子相关性与组合贡献' : related ? '因子相关性' : '组合贡献'}
+          title={
+            related && combined
+              ? msg('factor.factorCorrelationsAndContributions')
+              : related
+                ? msg('factor.factorCorrelations')
+                : msg('factor.compositeContributions')
+          }
           onOpenChange={setRelations}
         >
           {relations && (
@@ -301,7 +310,10 @@ export function FactorDiagnostics({
           )}
         </CollapsibleSection>
       )}
-      <CollapsibleSection title={prediction ? '逐期与分组明细' : '评价明细'} onOpenChange={setDetails}>
+      <CollapsibleSection
+        title={prediction ? msg('factor.periodAndGroupDetails') : msg('factor.evaluationDetails')}
+        onOpenChange={setDetails}
+      >
         {details && (
           <div className="space-y-5">
             {prediction && (
@@ -310,12 +322,12 @@ export function FactorDiagnostics({
                 view="periods"
                 options={options}
                 columns={[
-                  ['date', '日期'],
+                  ['date', msg('common.date')],
                   ['ic', 'IC'],
                   ['rank_ic', 'Rank IC'],
-                  ['evaluable_count', '有效标的数'],
-                  ['correlation_status', '相关状态'],
-                  ['quantile_status', '分组状态'],
+                  ['evaluable_count', msg('factor.validInstruments')],
+                  ['correlation_status', msg('factor.correlationStatus')],
+                  ['quantile_status', msg('factor.groupStatus')],
                 ]}
               />
             )}
@@ -325,10 +337,10 @@ export function FactorDiagnostics({
                 view="quantiles"
                 options={options}
                 columns={[
-                  ['date', '日期'],
-                  ['quantile', '组'],
-                  ['mean_return', '平均收益'],
-                  ['asset_count', '标的数'],
+                  ['date', msg('common.date')],
+                  ['quantile', msg('factor.group')],
+                  ['mean_return', msg('factor.meanReturn')],
+                  ['asset_count', msg('common.instruments')],
                 ]}
               />
             )}

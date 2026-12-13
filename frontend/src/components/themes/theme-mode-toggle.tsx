@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 import { useCallback, useEffect, type MouseEvent } from 'react'
 import { Icons } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -7,6 +8,7 @@ import { startThemeTransition } from '@/lib/theme-transition'
 import { useTheme } from './appearance'
 
 export function ThemeModeToggle() {
+  useLocale()
   const { setTheme, resolvedTheme } = useTheme()
   const handleThemeToggle = useCallback(
     (event?: MouseEvent) => {
@@ -45,10 +47,10 @@ export function ThemeModeToggle() {
         }
       >
         <Icons.brightness />
-        <span className="sr-only">切换明暗模式</span>
+        <span className="sr-only">{msg('common.toggleLightDarkMode')}</span>
       </TooltipTrigger>
       <TooltipContent>
-        切换明暗模式 <Kbd>⌘⇧D</Kbd>
+        {msg('common.toggleLightDarkMode')} <Kbd>⌘⇧D</Kbd>
       </TooltipContent>
     </Tooltip>
   )

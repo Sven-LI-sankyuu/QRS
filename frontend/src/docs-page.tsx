@@ -1,3 +1,4 @@
+import { msg, useLocale } from '@/lib/i18n'
 /** 三栏手册阅读器：目录检索、逐章正文、连续阅读及滚动跟随大纲。 */
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -37,6 +38,7 @@ function PageOutline({
   slug: string
   onSelect?: () => void
 }) {
+  useLocale()
   const [active, setActive] = useState('')
   useEffect(() => {
     const elements = headings
@@ -63,8 +65,8 @@ function PageOutline({
     }
   }, [headings])
   return (
-    <nav aria-label="本页大纲" className="space-y-3 text-sm">
-      <h2 className="font-medium">本页大纲</h2>
+    <nav aria-label={msg('manual.onThisPage')} className="space-y-3 text-sm">
+      <h2 className="font-medium">{msg('manual.onThisPage')}</h2>
       <div className="space-y-1 border-l">
         {headings.map((heading) => (
           <Link
@@ -96,6 +98,7 @@ function PageOutline({
 }
 
 function ChapterLink({ chapter, previous }: { chapter: ManualChapter; previous?: boolean }) {
+  useLocale()
   const Icon = previous ? ArrowLeft : ArrowRight
   return (
     <Link
@@ -113,7 +116,7 @@ function ChapterLink({ chapter, previous }: { chapter: ManualChapter; previous?:
         )}
       >
         <Icon className="size-3.5" />
-        {previous ? '上一章' : '下一章'}
+        {previous ? msg('manual.previousChapter') : msg('manual.nextChapter')}
       </span>
       <span className="text-sm font-medium leading-6">{chapter.title}</span>
     </Link>
@@ -132,6 +135,7 @@ export function StaticDocsPage() {
 
 /** 工作区与静态站共用正文、检索和大纲，外层导航按入口装配。 */
 export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
+  const localeChoice = useLocale()
   const chapterIndex = chapters.findIndex((chapter) => chapter.slug === slug)
   const chapter = chapters[chapterIndex]
   const document = useQuery(chapterQuery(slug))
@@ -142,8 +146,10 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
   const [drawer, setDrawer] = useState<'index' | 'outline' | null>(null)
   useDocAnchor(document.data, slug)
   useEffect(() => {
-    globalThis.document.title = `${chapter?.title ?? '章节不存在'} · QRS 文档`
-  }, [chapter?.title])
+    globalThis.document.title = msg('manual.qrsDocumentation', {
+      v0: chapter?.title ?? msg('manual.chapterNotFound'),
+    })
+  }, [localeChoice, chapter?.title])
   const mobileNavigation = (
     <Sheet
       open={drawer !== null}
@@ -154,11 +160,11 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
       <div className="flex gap-2">
         <Button variant="outline" size="sm" className="md:hidden" onClick={() => setDrawer('index')}>
           <List />
-          目录
+          {msg('manual.contents')}
         </Button>
         <Button variant="outline" size="sm" className="xl:hidden" onClick={() => setDrawer('outline')}>
           <List />
-          本页大纲
+          {msg('manual.onThisPage')}
         </Button>
       </div>
       <SheetContent
@@ -167,7 +173,9 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
         className="w-[min(320px,90vw)]"
       >
         <SheetHeader>
-          <SheetTitle>{drawer === 'outline' ? '本页大纲' : '文档目录'}</SheetTitle>
+          <SheetTitle>
+            {drawer === 'outline' ? msg('manual.onThisPage') : msg('manual.manualContents')}
+          </SheetTitle>
         </SheetHeader>
         <div className="overflow-y-auto px-4 pb-6">
           {drawer === 'outline' ? (
@@ -183,23 +191,26 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
     <DocsModeContext.Provider value={mode}>
       {mode === 'static' && <StaticSiteHeader active="docs" wide />}
       <main
-        className={mode === 'static'
-          ? 'mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 md:py-8 lg:px-10'
-          : 'flex min-w-0 flex-col gap-6'}
+        className={
+          mode === 'static'
+            ? 'mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 md:py-8 lg:px-10'
+            : 'flex min-w-0 flex-col gap-6'
+        }
       >
         {mode === 'workspace' ? (
           <PageHeader
-            title="文档"
+            title={msg('terms.documentation')}
             breadcrumbs={[
-              { label: '文档', href: '/docs' },
-              { label: chapter?.title ?? '章节不存在' },
+              { label: msg('terms.documentation'), href: '/docs' },
+              { label: chapter?.title ?? msg('manual.chapterNotFound') },
             ]}
             actions={mobileNavigation}
           />
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3 text-sm xl:hidden">
             <span className="text-xs text-muted-foreground">
-              {chapter?.volume ?? '序章'} · {chapter?.title ?? '章节不存在'}
+              {chapter?.volume ?? msg('manual.introduction')} ·{' '}
+              {chapter?.title ?? msg('manual.chapterNotFound')}
             </span>
             {mobileNavigation}
           </div>
@@ -209,26 +220,38 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
             <DocsIndex slug={slug} />
           </aside>
           <div className="mx-auto w-full min-w-0 max-w-3xl">
-            {document.error && <p role="alert">手册加载失败：{document.error.message}</p>}
-            {document.isPending && <p role="status">正在加载章节…</p>}
+            {document.error && (
+              <p role="alert">{msg('manual.manualFailedToLoad', { v0: document.error.message })}</p>
+            )}
+            {document.isPending && <p role="status">{msg('manual.loadingChapter')}</p>}
             {document.data !== undefined && (
               <>
                 {mode === 'static' && (
                   <div className="mb-3 hidden font-mono text-xs tracking-wide text-muted-foreground xl:block">
-                    {chapter?.volume ?? '序章'}
+                    {chapter?.volume ?? msg('manual.introduction')}
                   </div>
                 )}
                 <article key={slug} aria-label={chapter?.title}>
-                  <MarkdownDoc source={document.data} />
+                  <div lang="zh-CN">
+                    <span className="text-xs text-muted-foreground">{msg('common.originalInChinese')}</span>
+                    <MarkdownDoc source={document.data} />
+                  </div>
                 </article>
-                <nav aria-label="连续阅读" className="mt-12 grid grid-cols-2 gap-4 border-t pt-6">
+                <nav
+                  aria-label={msg('manual.continueReading')}
+                  className="mt-12 grid grid-cols-2 gap-4 border-t pt-6"
+                >
                   {chapterIndex > 0 ? <ChapterLink chapter={chapters[chapterIndex - 1]} previous /> : <div />}
                   {chapterIndex < chapters.length - 1 && <ChapterLink chapter={chapters[chapterIndex + 1]} />}
                 </nav>
                 <div className="mt-6 flex justify-end">
-                  <Button variant="ghost" size="sm" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                  >
                     <ArrowUp />
-                    返回顶部
+                    {msg('manual.backToTop')}
                   </Button>
                 </div>
               </>
