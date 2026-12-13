@@ -217,7 +217,9 @@ export function useChartSync(options: ChartSyncOptions) {
       const fit = () => {
         applyingRange = true
         try {
-          chart.timeScale().fitContent()
+          const count = optionsRef.current.syncTimeline?.length
+          if (count && count > 1) chart.timeScale().setVisibleLogicalRange({ from: -0.5, to: count - 0.5 })
+          else chart.timeScale().fitContent()
           lastRange = readRange()
           savedRangeRef.current = null
         } finally {
@@ -235,14 +237,22 @@ export function useChartSync(options: ChartSyncOptions) {
       applyHover(optionsRef.current.hoveredDate)
 
       // 自动尺寸只改变画布宽度；重用当前视口，避免窄屏截掉原本可见的日期。
+      let resizeFrame = 0
       let width = element.clientWidth
       let height = element.clientHeight
       const resizeObserver = new ResizeObserver(() => {
         if (width === element.clientWidth && height === element.clientHeight) return
         width = element.clientWidth
         height = element.clientHeight
-        const range = optionsRef.current.visibleTimeRange ?? savedRangeRef.current ?? lastRange
-        if (range) applyRange(range)
+        // 图表库会在当前帧末尾更新坐标系，下一帧再按新宽度恢复可见范围。
+        cancelAnimationFrame(resizeFrame)
+        resizeFrame = requestAnimationFrame(() => {
+          const range = optionsRef.current.visibleTimeRange ?? savedRangeRef.current ?? lastRange
+          if (optionsRef.current.visibleTimeRange === null) fit()
+          else if (range) applyRange(range)
+          displayedHover = null
+          applyHover(optionsRef.current.hoveredDate)
+        })
       })
       resizeObserver.observe(element)
 
@@ -262,6 +272,11 @@ export function useChartSync(options: ChartSyncOptions) {
       const handleHover = (event: MouseEventParams<Time>) => {
         if (applyingHover) return
         displayedHover = formatChartTime(event.time)
+        const locked = optionsRef.current.hoveredDate
+        if (locked && optionsRef.current.onHoverDate === undefined) {
+          applyHover(locked)
+          return
+        }
         onCrosshairMove?.(event)
         optionsRef.current.onHoverDate?.(displayedHover)
       }
@@ -272,6 +287,7 @@ export function useChartSync(options: ChartSyncOptions) {
       })
       return () => {
         resizeObserver.disconnect()
+        cancelAnimationFrame(resizeFrame)
         cancelAnimationFrame(frame)
         savedRangeRef.current = readRange()
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRange)

@@ -12,7 +12,11 @@ from qrs.brokers.accounts.account_snapshots import (
 )
 from qrs.data.query.candles import allowed_intervals, feed_candles
 from qrs.data.research.input import frozen_feed_contract
-from qrs.strategy.query.market_review import candle_activity, has_intraday_observations
+from qrs.strategy.query.market_review import (
+    candle_activity,
+    has_intraday_observations,
+    select_instrument,
+)
 from qrs.strategy.query.review_models import (
     ReviewCandles,
     ReviewCapabilities,
@@ -31,17 +35,43 @@ def deployment_review_source(query, deployment_id, revision=None):
         available=False,
         currency=instance.currency,
     )
-    if published.get("activity_scope") != "single":
-        capabilities.reason = "该部署保持已声明的组合视图"
-        return capabilities, None, published
+    capabilities.scope = published.get("activity_scope", "unknown")
     refs = set()
-    symbols = set()
+    symbols = set(published.get("review_symbols") or [])
     unresolved = False
+    input_bounds = []
     cutoff = pd.Timestamp(published["generated_at"])
     if instance.end_exclusive is not None:
         cutoff = min(
             cutoff, pd.Timestamp(instance.end_exclusive) - pd.Timedelta(microseconds=1)
         )
+    capabilities.through = cutoff.isoformat()
+    capabilities.symbols = sorted(symbols)
+    snapshots = unique_account_snapshots(
+        [
+            row
+            for row in query._rows(deployment_id, "snapshots", published)
+            if snapshot_available(row, cutoff.to_pydatetime())
+        ]
+    )
+    observed = sorted(
+        {
+            pd.Timestamp(row["at"])
+            for row in snapshots
+            if pd.Timestamp(row["at"]) <= cutoff
+            and row["account"].get("equity") is not None
+        }
+    )
+    capabilities.timezone = instance.timezone
+    capabilities.calendar = instance.calendar
+    capabilities.has_intraday_equity = has_intraday_observations(
+        observed, instance.calendar, instance.timezone
+    )
+    capabilities.instrument_id = (
+        next(iter(symbols))
+        if capabilities.scope == "single" and len(symbols) == 1
+        else None
+    )
     for row in query._rows(deployment_id, "events", published):
         body = row.get("payload", {})
         if (
@@ -53,42 +83,61 @@ def deployment_review_source(query, deployment_id, revision=None):
         value = body.get("input_version")
         if value and re.fullmatch(r"[a-z][a-z0-9_.]*@[a-f0-9]{16}", value):
             refs.add(value)
+            if body.get("bar_open_at") and body.get("bar_close_at"):
+                input_bounds.append(
+                    (
+                        pd.Timestamp(body["bar_open_at"]),
+                        pd.Timestamp(body["bar_close_at"]),
+                    )
+                )
         else:
             unresolved = True
-        if body.get("instrument_id"):
+        if capabilities.scope == "single" and body.get("instrument_id"):
             symbols.add(body["instrument_id"].removesuffix(".SMART"))
-    if unresolved or len(refs) != 1 or len(symbols) != 1:
+    capabilities.symbols = sorted(symbols)
+    if (
+        unresolved
+        or len(refs) != 1
+        or not symbols
+        or (capabilities.scope == "single" and len(symbols) != 1)
+    ):
         capabilities.reason = (
-            "本代缺少唯一可核对的已消费行情版本和单资产身份，价格保持不可用"
+            "本代缺少唯一可核对的已消费行情版本和交易范围，价格保持不可用"
         )
         return capabilities, None, published
     reference = next(iter(refs))
-    contract, manifest = frozen_feed_contract(
-        query.settings, reference, require_research=False
-    )
+    try:
+        contract, manifest = frozen_feed_contract(
+            query.settings, reference, require_research=False
+        )
+    except (ValueError, OSError) as error:
+        capabilities.reason = f"已消费行情核验失败：{error}"
+        return capabilities, None, published
     if (
         contract.data_kind not in {"equity_bars", "crypto_bars", "futures_bars"}
         or contract.calendar == "per_record"
     ):
         capabilities.reason = "冻结来源尚未提供可核对的单资产 OHLC 会话合同"
         return capabilities, None, published
-    capabilities.instrument_id = next(iter(symbols))
+    capabilities.instrument_id = (
+        next(iter(symbols)) if capabilities.scope == "single" else None
+    )
     lower = max(
         pd.Timestamp(instance.started_at),
         pd.Timestamp(manifest["start"], tz=contract.timezone),
     )
     upper = min(cutoff, pd.Timestamp(manifest["end_exclusive"], tz=contract.timezone))
+    if lower >= upper and input_bounds and instance.environment == "paper":
+        lower = max(
+            min(left for left, _ in input_bounds),
+            pd.Timestamp(manifest["start"], tz=contract.timezone),
+        )
+        upper = min(max(right for _, right in input_bounds), upper)
+        capabilities.reason = "模拟输入与账户观测分属不同时间，按各自实际时刻展示"
     if lower >= upper:
         capabilities.reason = "已消费的冻结行情版本未覆盖该部署的实际观测期间"
         return capabilities, None, published
-    snapshots = unique_account_snapshots(
-        [
-            row
-            for row in query._rows(deployment_id, "snapshots", published)
-            if snapshot_available(row, cutoff.to_pydatetime())
-        ]
-    )
-    for row in snapshots:
+    for row in snapshots if capabilities.instrument_id else []:
         if pd.Timestamp(row["at"]) < pd.Timestamp(instance.started_at):
             continue
         if not row["account"].get("positions_complete") or any(
@@ -98,14 +147,6 @@ def deployment_review_source(query, deployment_id, revision=None):
         ):
             capabilities.reason = "账户单资产持仓范围未完整核验，保留账户组合视图"
             return capabilities, None, published
-    observed = sorted(
-        {
-            pd.Timestamp(row["at"])
-            for row in snapshots
-            if pd.Timestamp(row["at"]) <= cutoff
-            and row["account"].get("equity") is not None
-        }
-    )
     has_intraday = has_intraday_observations(
         observed, contract.calendar, contract.timezone
     )
@@ -116,6 +157,8 @@ def deployment_review_source(query, deployment_id, revision=None):
             feed_id=feed,
             feed_revision=version,
             native_interval=contract.frequency,
+            default_interval=contract.frequency,
+            price_adjustment=contract.price_adjustment,
             intervals=allowed_intervals(contract.frequency),
             start=lower.isoformat(),
             end=upper.isoformat(),
@@ -145,6 +188,7 @@ def deployment_review_candles(query, deployment_id, revision=None, **filters):
     )
     if source is None:
         raise ValueError(capabilities.reason)
+    source = select_instrument(source, filters.pop("instrument_id", None))
     result = ReviewCandles.model_validate(
         feed_candles(query.settings, source, **filters)
     )
@@ -153,6 +197,8 @@ def deployment_review_candles(query, deployment_id, revision=None, **filters):
         result.bars,
         deployment_id,
         str(published["revision"]),
+        source["instrument_id"],
+        capabilities.symbols,
     )
     return result
 
@@ -309,6 +355,11 @@ def deployment_review_equity(
                 at=row["at"],
                 session_date=row.get("date"),
                 equity=row["equity"],
+                pnl=row["pnl"] - selected[len(points) - 1]["pnl"]
+                if points
+                and row.get("pnl") is not None
+                and selected[len(points) - 1].get("pnl") is not None
+                else None,
                 cash=account.get("cash"),
                 market_value=market_value,
                 net_position=net,
@@ -373,3 +424,99 @@ def deployment_review_equity(
         daily_endpoints_covered=covered,
         resolution=resolution,
     )
+
+
+def deployment_review_positions(query, deployment_id, revision=None, **filters):
+    """读取已发布且在截止前获知的逐时完整实仓，沿用账户风险权重。"""
+    from qrs.brokers.accounts.futures_economics import position_risk_weight
+    from qrs.data.instruments.calendar import session_date
+    from qrs.strategy.query.review_positions import project_positions
+
+    published = query.published(deployment_id, revision)
+    instance = query.registry.bounded(deployment_id)
+    cutoff = pd.Timestamp(published["generated_at"])
+    if instance.end_exclusive:
+        cutoff = min(
+            cutoff, pd.Timestamp(instance.end_exclusive) - pd.Timedelta(microseconds=1)
+        )
+    snapshots = unique_account_snapshots(
+        [
+            r
+            for r in query._rows(deployment_id, "snapshots", published)
+            if pd.Timestamp(r["at"]) >= pd.Timestamp(instance.started_at)
+            and snapshot_available(r, cutoff.to_pydatetime())
+        ]
+    )
+    rows = []
+    for row in sorted(snapshots, key=lambda r: pd.Timestamp(r["at"])):
+        weights = []
+        complete = row["account"].get("positions_complete", False)
+        for p in row["positions"]:
+            weight = position_risk_weight(p)
+            if weight is None:
+                complete = False
+                break
+            symbol = (
+                f"{p['symbol']} [{p['con_id']}]"
+                if p.get("sec_type") == "FUT"
+                else p["symbol"]
+            )
+            weights.append(
+                dict(
+                    symbol=symbol,
+                    weight=weight / 100,
+                    quantity=p.get("quantity"),
+                    market_value=p.get("market_value")
+                    if p.get("valuation_currency", p.get("currency"))
+                    == instance.currency
+                    else None,
+                )
+            )
+        rows.append(
+            dict(
+                at=row["at"],
+                date=session_date(row["at"], instance.calendar, instance.timezone),
+                complete=complete,
+                weights=weights if complete else [],
+                reason=None if complete else "逐标的账户估值不完整",
+                turnover_ratio_percent=None,
+                basis=row["account"].get("allocation_basis"),
+            )
+        )
+    return project_positions(rows, **filters)
+
+
+def deployment_review_indicators(query, deployment_id, revision, **filters):
+    """只用固定发布代原决策中已有的数值，按发布和观察截止隔离重启记录。"""
+    from qrs.strategy.indicator_overlays import decision_overlays
+    from qrs.strategy.query.review_indicators import review_indicators
+
+    caps, source, published = deployment_review_source(query, deployment_id, revision)
+
+    def frozen():
+        """复用决策账本已有的时钟与发布身份，不装配策略。"""
+        through = pd.Timestamp(caps.through)
+        records = []
+        for event in query._rows(deployment_id, "events", published):
+            if (
+                event["kind"] != "decision_record"
+                or pd.Timestamp(event["recorded_at"]) > through
+            ):
+                continue
+            body = event["payload"]
+            if (
+                body.get("deployment_id") == deployment_id
+                and body.get("release_id")
+                and pd.Timestamp(body["decision_at"]) <= through
+            ):
+                records.append(body)
+        return decision_overlays(
+            records,
+            deployment_id,
+            caps.native_interval,
+            caps.price_adjustment,
+            f"{caps.feed_id}@{caps.feed_revision}",
+            caps.revision,
+        )
+
+    return review_indicators(query.settings, source, read_frozen=frozen, **filters)

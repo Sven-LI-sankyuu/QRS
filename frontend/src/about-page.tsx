@@ -873,7 +873,7 @@ function LiveBacktestSection() {
           </div>
         </div>
         <p className="max-w-md text-sm leading-7 text-muted-foreground">
-          同一套组合回测事实以交互式金融图表呈现给人类，同时以结构化指标和逐笔明细暴露给 coding agent。你在图上直观识别仓位切换与回撤，Agent 读取同源数据做归因。
+          全屏对照市场、账户和实仓，自由调整图表比例。点击成交，查看策略当时记录的指标线和决策依据。把 TradingView Pine 公式交给 Coding Agent 转写为 Python 因子，核对数据可知时间后，可用于叠图、统计、回测与部署。
         </p>
       </div>
 

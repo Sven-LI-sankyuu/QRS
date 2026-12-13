@@ -423,6 +423,88 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         )
 
+    @application.get("/api/deployments/{deployment_id}/review-indicators")
+    def deployment_review_indicators(
+        deployment_id: str,
+        instrument_id: str,
+        interval: str,
+        kind: str,
+        start: str,
+        end: str,
+        period: int = Query(20, ge=2, le=500),
+        revision: int | None = Query(None, ge=1),
+    ):
+        """原决策图层与临时参考按来源分别查询。"""
+        from qrs.deployment.query.market_review import deployment_review_indicators
+
+        return observe_read(
+            lambda: deployment_review_indicators(
+                deployment_queries,
+                deployment_id,
+                revision,
+                instrument_id=instrument_id,
+                interval=interval,
+                kind=kind,
+                period=period,
+                start=start,
+                end=end,
+            )
+        )
+
+    @application.get("/api/deployments/{deployment_id}/review-prices")
+    def deployment_review_prices(
+        deployment_id: str,
+        instrument_id: str,
+        interval: str,
+        revision: int | None = Query(None, ge=1),
+        start: str | None = None,
+        end: str | None = None,
+    ):
+        """对比图只读取所选标的的收盘价。"""
+        from qrs.deployment.query.market_review import deployment_review_source
+        from qrs.strategy.query.market_review import review_prices
+
+        return observe_read(
+            lambda: review_prices(
+                active_settings,
+                deployment_review_source(deployment_queries, deployment_id, revision)[
+                    1
+                ],
+                instrument_id,
+                interval,
+                start,
+                end,
+            )
+        )
+
+    @application.get("/api/deployments/{deployment_id}/review-positions")
+    def deployment_review_positions(
+        deployment_id: str,
+        revision: int | None = Query(None, ge=1),
+        mode: str = "auto",
+        start: str | None = None,
+        end: str | None = None,
+        at: str | None = None,
+        search: str = "",
+        focus: str | None = None,
+    ):
+        """在传输前按统计窗口限制色带规模，完整明细仅按指定时刻读取。"""
+        from qrs.deployment.query.market_review import deployment_review_positions
+
+        return observe_read(
+            lambda: deployment_review_positions(
+                deployment_queries,
+                deployment_id,
+                revision,
+                mode=mode,
+                start=start,
+                end=end,
+                at=at,
+                search=search,
+                focus=focus,
+            )
+        )
+
     @application.get(
         "/api/deployments/{deployment_id}/market-review",
         response_model=ReviewCapabilities,
@@ -439,6 +521,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def deployment_candles(
         deployment_id: str,
         interval: str,
+        instrument_id: str | None = None,
         direction: str = "backward",
         revision: int | None = Query(None, ge=1),
         start: str | None = None,
@@ -451,6 +534,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 deployment_id,
                 revision,
                 interval=interval,
+                instrument_id=instrument_id,
                 direction=direction,
                 start=start,
                 end=end,
@@ -1041,6 +1125,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (ValueError, RuntimeError) as error:
             raise HTTPException(409, str(error)) from error
 
+    @application.get("/api/experiments/{experiment_id}/review-indicators")
+    def experiment_review_indicators(
+        experiment_id: str,
+        instrument_id: str,
+        interval: str,
+        kind: str,
+        start: str,
+        end: str,
+        period: int = Query(20, ge=2, le=500),
+        variant: str | None = None,
+    ):
+        """原决策图层与临时参考按来源分别查询。"""
+        from qrs.experiment.query.market_review import run_review_indicators
+
+        return observe_read(
+            lambda: run_review_indicators(
+                query_service,
+                experiment_run(experiment_id, variant),
+                instrument_id=instrument_id,
+                interval=interval,
+                kind=kind,
+                period=period,
+                start=start,
+                end=end,
+            )
+        )
+
+    @application.get("/api/experiments/{experiment_id}/review-prices")
+    def experiment_review_prices(
+        experiment_id: str,
+        instrument_id: str,
+        interval: str,
+        variant: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ):
+        """对比图只读取所选标的的收盘价。"""
+        from qrs.experiment.query.market_review import run_review_source
+        from qrs.strategy.query.market_review import review_prices
+
+        return observe_read(
+            lambda: review_prices(
+                active_settings,
+                run_review_source(
+                    query_service, experiment_run(experiment_id, variant)
+                )[1],
+                instrument_id,
+                interval,
+                start,
+                end,
+            )
+        )
+
+    @application.get("/api/experiments/{experiment_id}/review-positions")
+    def experiment_review_positions(
+        experiment_id: str,
+        variant: str | None = None,
+        mode: str = "auto",
+        start: str | None = None,
+        end: str | None = None,
+        at: str | None = None,
+        search: str = "",
+        focus: str | None = None,
+    ):
+        """在传输前按统计窗口限制色带规模，完整明细仅按指定时刻读取。"""
+        from qrs.experiment.query.market_review import run_review_positions
+
+        return observe_read(
+            lambda: run_review_positions(
+                query_service,
+                experiment_run(experiment_id, variant),
+                mode=mode,
+                start=start,
+                end=end,
+                at=at,
+                search=search,
+                focus=focus,
+            )
+        )
+
     @application.get(
         "/api/experiments/{experiment_id}/market-review",
         response_model=ReviewCapabilities,
@@ -1057,6 +1221,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def experiment_candles(
         experiment_id: str,
         interval: str,
+        instrument_id: str | None = None,
         direction: str = "backward",
         variant: str | None = None,
         start: str | None = None,
@@ -1068,6 +1233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lambda: query_service.run_candles(
                 experiment_run(experiment_id, variant),
                 interval=interval,
+                instrument_id=instrument_id,
                 direction=direction,
                 start=start,
                 end=end,

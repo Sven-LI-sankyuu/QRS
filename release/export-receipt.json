@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "487b5aa968a603beddf51b4a581c78341f1d97290d150adf3c55aa4e33025636",
+  "manifest_sha256": "531e5eb469bcb1a9ab22449d09fbeabed6ed6f09329f07d265c14569cb39b693",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -226,7 +226,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "45f3bc146fb39d0c488e9e9b53501c2a39b4e9c38aaaedca5ff1d6e36d7b0d4e"
+      "sha256": "c85394eefb4ab1415686dba92871e54a39584c5cfb98dd79b4e4dec8d962c829"
     },
     {
       "path": ".githooks/pre-commit",
@@ -278,11 +278,11 @@
     },
     {
       "path": "README.en.md",
-      "sha256": "341348350efdc00ffe5c519d624b5aee9422a6d28df6b3e63fa795a4fa1dfb3e"
+      "sha256": "57cb45ccd35d030cd192b6eafacc8a408f00aacbef66d195b5b35a539236067b"
     },
     {
       "path": "README.md",
-      "sha256": "3d8d91c423008b998cb5723a200580768bab1f0bbeb16a7fafbaa1b65d7421ea"
+      "sha256": "e55d9cf958a5372c21d964570a64e65e852f7029545af781b93f5b0ec9f6a82c"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -330,7 +330,7 @@
     },
     {
       "path": "backend/src/qrs/api/app.py",
-      "sha256": "77d013c16e04b1ff6198bf7a83524914f850569b100145c345f2bb32b32153f7"
+      "sha256": "2de704cca82f29df7594b62d11828100e05b2168a351f9e05824852f5397e3b1"
     },
     {
       "path": "backend/src/qrs/api/deployment_schemas.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "backend/src/qrs/api/public_view.py",
-      "sha256": "d4f171783114c806cce041a817a1022f4f194b43603961ce7a415209f0c6ccf1"
+      "sha256": "47a5153a16b2e4e3c0fdce3917c84e900c04e50ec375382777343837c35aa095"
     },
     {
       "path": "backend/src/qrs/api/queries/__init__.py",
@@ -886,7 +886,7 @@
     },
     {
       "path": "backend/src/qrs/data/query/candles.py",
-      "sha256": "d0d7313a9c607bb64d5940d1ed4543c3722ec92301eacf21748780e483d71598"
+      "sha256": "275f4bbffe87ddddf1f74350639a1136d2c7da5bf77b7ba9b49d5feed92eefa3"
     },
     {
       "path": "backend/src/qrs/data/query/data_catalog.py",
@@ -1126,7 +1126,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/observation/broker_observation.py",
-      "sha256": "4689c1199815cc097269965ad526d7129ca3691089611b108892df6884eb1825"
+      "sha256": "9e42b99793716ec68837773016614ba8c4826a79af0a68ec73015cd08bc63331"
     },
     {
       "path": "backend/src/qrs/deployment/observation/decision_journals.py",
@@ -1258,7 +1258,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/query/market_review.py",
-      "sha256": "8d526a79d3f58454e7ad3018e4cb2155faecf0efd7a7ed07545b9a0b29675f91"
+      "sha256": "800d9a630f14ecc2a8eb9ac9a3dce71d5898cff45cee65f79001019b6057e34b"
     },
     {
       "path": "backend/src/qrs/deployment/query/statement_sync.py",
@@ -1486,7 +1486,7 @@
     },
     {
       "path": "backend/src/qrs/experiment/query/market_review.py",
-      "sha256": "0d71df8dbd67b83fb9f5fbc8a291e646ef84689c12325e301c2f01a08df26d4f"
+      "sha256": "256c5df2fe55aa8641c172dabd68f73c2080a567dd97c24fd39298fb24994a9c"
     },
     {
       "path": "backend/src/qrs/experiment/query/models.py",
@@ -1534,7 +1534,7 @@
     },
     {
       "path": "backend/src/qrs/experiment/runs/service.py",
-      "sha256": "984a13ad2884a85b0ec9d4a8f9d8c7b1700669eb434fafa8649f8103c0fc28e9"
+      "sha256": "207c9c1ed95b1ea7e93a69f40ade0c2e267a523816c17425c24c054165f9a4ea"
     },
     {
       "path": "backend/src/qrs/factor/__init__.py",
@@ -1897,6 +1897,10 @@
       "sha256": "adcbd319ea53c155964a11bb6c88ee878b1bd33fad7dd391586b5382e068ad9e"
     },
     {
+      "path": "backend/src/qrs/strategy/indicator_overlays.py",
+      "sha256": "4f406523844120194c8249203decd2c6329c791b0105674fe35d42f7ae711085"
+    },
+    {
       "path": "backend/src/qrs/strategy/__init__.py",
       "sha256": "a649339a177cba7de38f70897e6087380e7de8fb45a671a5df16ee8d59cd5435"
     },
@@ -1985,6 +1989,14 @@
       "sha256": "71d695c504992826a981cf8015bad83d77a05cd5bec4513a7d07613808bf8926"
     },
     {
+      "path": "backend/src/qrs/strategy/query/review_positions.py",
+      "sha256": "443370ef316b38ac77de5e31ef614bdd1a592b69ae1105299f224ad7d4701880"
+    },
+    {
+      "path": "backend/src/qrs/strategy/query/review_indicators.py",
+      "sha256": "cef203b1056802f936a161064ea0c7543b350eb3f1825c5cce6db2e29166ba08"
+    },
+    {
       "path": "backend/src/qrs/strategy/query/activity.py",
       "sha256": "e4fcf44af393f0d45b2b8c34f79a2f4c3277898e597117160c1f4c281b436a01"
     },
@@ -1994,7 +2006,7 @@
     },
     {
       "path": "backend/src/qrs/strategy/query/market_review.py",
-      "sha256": "734f14a9b09e5e0e0117cb978ef0e90866b1f9d1faa2ab934ae6f8f6e31fdf20"
+      "sha256": "050ccb7a858b9fc908628b47106f9384d8cb3f3f01813178a248c049b962fab1"
     },
     {
       "path": "backend/src/qrs/strategy/query/models.py",
@@ -2002,7 +2014,7 @@
     },
     {
       "path": "backend/src/qrs/strategy/query/review_models.py",
-      "sha256": "d1572245e3209af99738e934caa2dce646235927fc21483c9447f435c4702231"
+      "sha256": "1ed5e11f8cfaf94e2c095cbe54d5426d2d35d0d309893c93de81d166c3685964"
     },
     {
       "path": "backend/src/qrs/strategy/query/strategy_query.py",
@@ -2306,7 +2318,7 @@
     },
     {
       "path": "docs/Architecture.md",
-      "sha256": "b3e67335e299ab62298ce1e7e0d695df19884a0822a7552eb778626a37fd88d9"
+      "sha256": "38fb115fce0280db935e54668e6fb65a0d2cd1aaacd3c5a71c9af1beb18b733b"
     },
     {
       "path": "docs/GettingStarted.md",
@@ -2358,7 +2370,7 @@
     },
     {
       "path": "docs/design/StrategyCoreParity.md",
-      "sha256": "28bf81f1a4cdbf1dc2ff987eb57aa5eac93b4be56c65021a870e39f5086dd575"
+      "sha256": "d621140962464f5ebf182d52aff90ff8fde7a9dd6eb0de7d3a8d59b0e2545545"
     },
     {
       "path": "docs/manual/data-and-storage.md",
@@ -2394,7 +2406,7 @@
     },
     {
       "path": "docs/manual/strategy-research.md",
-      "sha256": "8ec4e1124e65ebc467cdeab1fa0793a1df27ec516444cda2ee4b127107527371"
+      "sha256": "0e408901cce5a5a6cf461c9d1a702ad3322ebee0e9899a4771c4ff9a6173d648"
     },
     {
       "path": "docs/manual/system-architecture.md",
@@ -2506,15 +2518,31 @@
     },
     {
       "path": "frontend/src/about-page.tsx",
-      "sha256": "7ef0c8c95a3a07d139ad442a6e732782cdf7ff72b145dafbe2f9f43a1902575b"
+      "sha256": "08f013d40bb57dba1024553ae7ab1a6b79a644784bc3a4eb1227ee1c1129c181"
     },
     {
       "path": "frontend/src/bootstrap.tsx",
       "sha256": "7fb5bd0a07fe51ee6157d7b938babd70c33558f6060337171891c40ac69e9b12"
     },
     {
+      "path": "frontend/src/components/strategy-review.tsx",
+      "sha256": "0bc7a2ee527dacd27571a729a0ee04c0949d218314280f6c635c37c17253146a"
+    },
+    {
+      "path": "frontend/src/components/review-layout.tsx",
+      "sha256": "280770a592cbf38290e0ab12b3dac5d442ed01b0a4c5fa52de96d01c5fc9472e"
+    },
+    {
+      "path": "frontend/src/components/review-layers.tsx",
+      "sha256": "4a00298b219cd6b5f5ff0d1ac8449654e6bee49cbb1eaa753014b2ce35cbc947"
+    },
+    {
+      "path": "frontend/src/components/review-holdings.tsx",
+      "sha256": "5c3a75639debb1b2e8878fc488a0dfa0321b83bee705f36cc262b171101d33c8"
+    },
+    {
       "path": "frontend/src/components/activity-review.tsx",
-      "sha256": "015ae79febd54cbc6d97a4fe9b127dee4e38cddb215ad81042e0481c5be5a58c"
+      "sha256": "f0e502e9e710a2aac44b41c95487834741dc075272034a92479895aa9e3e90e9"
     },
     {
       "path": "frontend/src/components/alert-ribbon.tsx",
@@ -2522,7 +2550,7 @@
     },
     {
       "path": "frontend/src/components/allocation-chart.tsx",
-      "sha256": "ccf52d10824d225be803f46cc55b1e54ae9a067e7e4d483ccffa13cc5b282c35"
+      "sha256": "31ba460c1a2c8374658c045fd106ae871bb511d2fd8358d1aeeca6e90dedc03d"
     },
     {
       "path": "frontend/src/components/artifact-recovery.tsx",
@@ -2542,7 +2570,7 @@
     },
     {
       "path": "frontend/src/components/candle-chart.tsx",
-      "sha256": "10c4d9e54c4cb323afa3cc9d842266c4d12fbcb32e8c5944a6b9af670a1bc6bb"
+      "sha256": "4db7373364adb54386b6f384b745a9376026757d7bce8de5190ab42c3abea926"
     },
     {
       "path": "frontend/src/components/chart-choice.tsx",
@@ -2610,7 +2638,7 @@
     },
     {
       "path": "frontend/src/components/deployment-result.tsx",
-      "sha256": "fdb3026e2e79ecfc61e143fa5e38b1cafc5a2f40e6c5bd7c052b416380fdae55"
+      "sha256": "0c6043767660a702f79c35a39a02e097165041dc9f301ab7c7616875323bf706"
     },
     {
       "path": "frontend/src/components/deployment-root.tsx",
@@ -2725,16 +2753,12 @@
       "sha256": "fcb234223886cef666094fc0d81391c86e2d131c7427c26c3a5dd97d4eb0dc58"
     },
     {
-      "path": "frontend/src/components/single-asset-review.tsx",
-      "sha256": "66b987bfa4d52c1b2834a828b822363478f84c430fa1e24ca653aa264cc1c198"
-    },
-    {
       "path": "frontend/src/components/site-chrome.tsx",
       "sha256": "69d138699a246e9879a504c3d5bcfa1665a2cc3b5d647b7593f32aaeb725ce6e"
     },
     {
       "path": "frontend/src/components/strategy-performance.tsx",
-      "sha256": "fd26d70fd07a616310d8e6bea6bb5e05a2560510d34873e5f697645c37236ad3"
+      "sha256": "08181212e1fa1b360120a514139ae062b803b1fe6aa32339679f02445e932077"
     },
     {
       "path": "frontend/src/components/themes/active-theme.tsx",
@@ -2778,7 +2802,7 @@
     },
     {
       "path": "frontend/src/components/trading-chart.tsx",
-      "sha256": "236bc32310e4f301955d6e01babf667e45c862f86da5968138c12281bd773b79"
+      "sha256": "25a259b1e9ae57c24807ba32e539b6c8f4ed99fd82d97e2dfeffb07ad209d60e"
     },
     {
       "path": "frontend/src/components/trading-report.tsx",
@@ -2894,7 +2918,7 @@
     },
     {
       "path": "frontend/src/detail-pages.tsx",
-      "sha256": "58b916fbc67edd3e3c1b2120556bb2905b1722a04ae2e58222de9f4ef03f5387"
+      "sha256": "8774c1ac7b59cea45cda1b05d6f9b7d29914f035cee317c1da41c5ed000dc6e5"
     },
     {
       "path": "frontend/src/docs-page.tsx",
@@ -2917,8 +2941,12 @@
       "sha256": "3ae917b52566b67aad5debb9cfbc2ad828a83154b7911998ace493f584064794"
     },
     {
+      "path": "frontend/src/lib/review-comparison.ts",
+      "sha256": "5acbb7f9e280730f21e09c3c4ff4cc0e33d94809f42cb288f6ab98f64bb12c49"
+    },
+    {
       "path": "frontend/src/lib/activity.ts",
-      "sha256": "9202d9dcf428429a370746a36b69326a708242282be6b7c01e5fb8acb60bcd85"
+      "sha256": "796f53c26951656977e81cd20e44949376c0f80ff24b20020c51a90a2b717aea"
     },
     {
       "path": "frontend/src/lib/allocation.ts",
@@ -2926,11 +2954,11 @@
     },
     {
       "path": "frontend/src/lib/api-types.generated.ts",
-      "sha256": "cbfc8dc4dd093707a918bf2de24bb7ef39feabc72f7b2c8baa58cc7638c77248"
+      "sha256": "7d81836e151ccdc5a3f38a99f0ac6de605af5c55ca01cc0c419fbf1cc9993f3b"
     },
     {
       "path": "frontend/src/lib/api.ts",
-      "sha256": "9d14b23f4370de85cd27ca9b8b305a69f92cd170976a1c96452408abfc8a4529"
+      "sha256": "d5d008024251b91bb5021d2c4838f7e68dc192ab9eebcd54c115be795eed8e74"
     },
     {
       "path": "frontend/src/lib/breadcrumbs.ts",
@@ -2938,7 +2966,7 @@
     },
     {
       "path": "frontend/src/lib/chart-sync.ts",
-      "sha256": "4f7313502dbe806c2e4372d6a8fd8740b51934291e424ae7bc7b4363e7b26377"
+      "sha256": "e943c75cd4db4d2067adedd59ba7fd176761366b12b5f4a9c2b4f59435f1c1a1"
     },
     {
       "path": "frontend/src/lib/chart-view.ts",
@@ -2998,7 +3026,7 @@
     },
     {
       "path": "frontend/src/lib/market-review.ts",
-      "sha256": "7706f1c8c84e347263d06978b4e424e3ce0bf25bfbf0bd7578ed8dc2adcb1f9f"
+      "sha256": "b7bf436de49e9cbe5dee636a8703eaa9da31bdbd70e1a278fac90e8cc76b2db6"
     },
     {
       "path": "frontend/src/lib/market-watch-schemas.ts",
@@ -3010,7 +3038,7 @@
     },
     {
       "path": "frontend/src/lib/openapi.json",
-      "sha256": "06a86372947a7507d52c50d41f15f53e3cc26498b8748f56f378de4488a49175"
+      "sha256": "4b306ef6c80cae11c0dab89ec4c6cfd61f7ab431eddecbdfccfdd86deabe9e15"
     },
     {
       "path": "frontend/src/lib/public-return.ts",
@@ -3090,7 +3118,7 @@
     },
     {
       "path": "frontend/src/styles.css",
-      "sha256": "0994eb9e9c57cc7944789bfab39f47246438ba6192571c037d032800af822b75"
+      "sha256": "c3025b9bced23ebcc439b8d548b1fa4c3c45b5f683373795be5c9467658311b9"
     },
     {
       "path": "frontend/src/vite-env.d.ts",
@@ -6194,7 +6222,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "487b5aa968a603beddf51b4a581c78341f1d97290d150adf3c55aa4e33025636"
+      "sha256": "531e5eb469bcb1a9ab22449d09fbeabed6ed6f09329f07d265c14569cb39b693"
     },
     {
       "path": "release/rights-review.json",

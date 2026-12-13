@@ -564,6 +564,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deployments/{deployment_id}/review-indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deployment Review Indicators
+         * @description 原决策图层与临时参考按来源分别查询。
+         */
+        get: operations["deployment_review_indicators_api_deployments__deployment_id__review_indicators_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deployments/{deployment_id}/review-positions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deployment Review Positions
+         * @description 在传输前按统计窗口限制色带规模，完整明细仅按指定时刻读取。
+         */
+        get: operations["deployment_review_positions_api_deployments__deployment_id__review_positions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deployments/{deployment_id}/review-prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deployment Review Prices
+         * @description 对比图只读取所选标的的收盘价。
+         */
+        get: operations["deployment_review_prices_api_deployments__deployment_id__review_prices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/deployments/{deployment_id}/shadow-diff": {
         parameters: {
             query?: never;
@@ -864,6 +924,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/experiments/{experiment_id}/review-indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Experiment Review Indicators
+         * @description 原决策图层与临时参考按来源分别查询。
+         */
+        get: operations["experiment_review_indicators_api_experiments__experiment_id__review_indicators_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/review-positions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Experiment Review Positions
+         * @description 在传输前按统计窗口限制色带规模，完整明细仅按指定时刻读取。
+         */
+        get: operations["experiment_review_positions_api_experiments__experiment_id__review_positions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/review-prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Experiment Review Prices
+         * @description 对比图只读取所选标的的收盘价。
+         */
+        get: operations["experiment_review_prices_api_experiments__experiment_id__review_prices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/experiments/{experiment_id}/weights": {
         parameters: {
             query?: never;
@@ -916,26 +1036,6 @@ export interface paths {
          * @description 返回 Factor 当前定义、版本和关联研究。
          */
         get: operations["factor_api_factors__factor_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/lineage/{kind}/{identity}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Lineage
-         * @description 只在本机工作区展示实际运行与登记关系。
-         */
-        get: operations["lineage_api_lineage__kind___identity__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1746,8 +1846,6 @@ export interface components {
              * @enum {string}
              */
             scope: "single" | "portfolio" | "unknown";
-            /** Scorecards */
-            scorecards?: components["schemas"]["DecisionScores"][];
             /** Source Id */
             source_id: string;
             /**
@@ -1825,6 +1923,8 @@ export interface components {
          * @description 一根具有明确会话与半开时间区间的真实或严格聚合 K 线。
          */
         CandleBar: {
+            /** Available At */
+            available_at?: string | null;
             /** Close */
             close: number;
             /** Close At */
@@ -1837,6 +1937,11 @@ export interface components {
             open: number;
             /** Open At */
             open_at: string;
+            /**
+             * Session Close
+             * @default false
+             */
+            session_close: boolean;
             /** Session Date */
             session_date: string;
             /** Volume */
@@ -1938,26 +2043,6 @@ export interface components {
             summary?: string | null;
             /** Trigger Timing */
             trigger_timing?: ("bar_open" | "intrabar" | "bar_close" | "scheduled") | null;
-        };
-        /**
-         * DecisionScores
-         * @description 同一决策的完整候选及关联成交，成交可以发生在之后的交易日。
-         */
-        DecisionScores: {
-            /** Decision At */
-            decision_at: string;
-            /** Decision Id */
-            decision_id: string;
-            /** Fills */
-            fills: {
-                [key: string]: components["schemas"]["ActivityItem"][];
-            };
-            /** Scores */
-            scores: {
-                [key: string]: {
-                    [key: string]: number | null;
-                };
-            };
         };
         /**
          * DeploymentCapabilities
@@ -3399,7 +3484,7 @@ export interface components {
         };
         /**
          * ReviewCapabilities
-         * @description 只有同源行情与完整单资产身份齐备时才启用专属视图。
+         * @description 交易范围独立于行情和权益能力，组合聚焦时单独指定标的。
          */
         ReviewCapabilities: {
             /** Available */
@@ -3408,6 +3493,8 @@ export interface components {
             calendar?: string | null;
             /** Currency */
             currency?: string | null;
+            /** Default Interval */
+            default_interval?: string | null;
             /** End */
             end?: string | null;
             /** Feed Id */
@@ -3427,16 +3514,27 @@ export interface components {
             intraday_equity_reason?: string | null;
             /** Native Interval */
             native_interval?: string | null;
+            /** Price Adjustment */
+            price_adjustment?: string | null;
             /** Price Currency */
             price_currency?: string | null;
             /** Reason */
             reason?: string | null;
             /** Revision */
             revision: string;
+            /**
+             * Scope
+             * @default unknown
+             */
+            scope: string;
             /** Source Id */
             source_id: string;
             /** Start */
             start?: string | null;
+            /** Symbols */
+            symbols?: string[];
+            /** Through */
+            through?: string | null;
             /** Timezone */
             timezone?: string | null;
         };
@@ -3502,6 +3600,8 @@ export interface components {
             market_value?: number | null;
             /** Net Position */
             net_position?: number | null;
+            /** Pnl */
+            pnl?: number | null;
             /** Return Pct */
             return_pct: number | null;
             /** Session Date */
@@ -4211,6 +4311,7 @@ export interface operations {
         parameters: {
             query: {
                 interval: string;
+                instrument_id?: string | null;
                 direction?: string;
                 revision?: number | null;
                 start?: string | null;
@@ -4551,6 +4652,121 @@ export interface operations {
             };
         };
     };
+    deployment_review_indicators_api_deployments__deployment_id__review_indicators_get: {
+        parameters: {
+            query: {
+                instrument_id: string;
+                interval: string;
+                kind: string;
+                start: string;
+                end: string;
+                period?: number;
+                revision?: number | null;
+            };
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deployment_review_positions_api_deployments__deployment_id__review_positions_get: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+                mode?: string;
+                start?: string | null;
+                end?: string | null;
+                at?: string | null;
+                search?: string;
+                focus?: string | null;
+            };
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deployment_review_prices_api_deployments__deployment_id__review_prices_get: {
+        parameters: {
+            query: {
+                instrument_id: string;
+                interval: string;
+                revision?: number | null;
+                start?: string | null;
+                end?: string | null;
+            };
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     deployment_shadow_diff_api_deployments__deployment_id__shadow_diff_get: {
         parameters: {
             query?: never;
@@ -4824,6 +5040,7 @@ export interface operations {
         parameters: {
             query: {
                 interval: string;
+                instrument_id?: string | null;
                 direction?: string;
                 variant?: string | null;
                 start?: string | null;
@@ -5076,6 +5293,121 @@ export interface operations {
             };
         };
     };
+    experiment_review_indicators_api_experiments__experiment_id__review_indicators_get: {
+        parameters: {
+            query: {
+                instrument_id: string;
+                interval: string;
+                kind: string;
+                start: string;
+                end: string;
+                period?: number;
+                variant?: string | null;
+            };
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    experiment_review_positions_api_experiments__experiment_id__review_positions_get: {
+        parameters: {
+            query?: {
+                variant?: string | null;
+                mode?: string;
+                start?: string | null;
+                end?: string | null;
+                at?: string | null;
+                search?: string;
+                focus?: string | null;
+            };
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    experiment_review_prices_api_experiments__experiment_id__review_prices_get: {
+        parameters: {
+            query: {
+                instrument_id: string;
+                interval: string;
+                variant?: string | null;
+                start?: string | null;
+                end?: string | null;
+            };
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     experiment_weights_api_experiments__experiment_id__weights_get: {
         parameters: {
             query?: {
@@ -5166,40 +5498,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FactorDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    lineage_api_lineage__kind___identity__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                kind: "strategy" | "run" | "deployment";
-                identity: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
                 };
             };
             /** @description Validation Error */

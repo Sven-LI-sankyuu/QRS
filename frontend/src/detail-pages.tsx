@@ -75,30 +75,6 @@ function ResultOverview({
     enabled: Boolean(runId) && loadBenchmarks,
     staleTime: 5 * 60_000,
   })
-  const weights = useQuery({
-    queryKey: ['weights', runId],
-    queryFn: ({ signal }) => results.weights(signal),
-    enabled:
-      Boolean(runId) &&
-      engine.capabilities.has_portfolio_weights === true &&
-      account.data !== undefined &&
-      account.data.observed_allocations === undefined,
-    staleTime: Number.POSITIVE_INFINITY,
-  })
-  const allocationPoints = useMemo(
-    () =>
-      (weights.data ?? []).map((item) => ({
-        datetime: item.datetime,
-        symbol: item.vt_symbol,
-        weight: item.target_weight,
-        sizingBasis: item.sizing_basis,
-      })),
-    [weights.data],
-  )
-  const allocationSymbolCount = useMemo(
-    () => new Set(allocationPoints.map((item) => item.symbol)).size,
-    [allocationPoints],
-  )
   if (!runId) return <EmptyState>这个参数方案还没有成功结果。</EmptyState>
   const curves = account.data?.points ?? []
   const realized = account.data?.realized_balance ?? []
@@ -272,22 +248,10 @@ function ResultOverview({
 
   const curvesLoading = account.isPending && !account.data
   const hasObservedAllocations = account.data?.observed_allocations !== undefined
-  const usesWeightArtifact = engine.capabilities.has_portfolio_weights === true && !hasObservedAllocations
-  const allocationLoading = usesWeightArtifact
-    ? curvesLoading || (weights.isPending && !weights.data)
-    : curvesLoading
-  const allocationError = (
-    usesWeightArtifact ? (weights.error ?? account.error) : account.error
-  ) as Error | null
-  const allocationSummary = hasObservedAllocations
-    ? `${observedPositions.length} 个观测日`
-    : allocationPoints.length
-      ? `${allocationSymbolCount} 个标的`
-      : undefined
-
   return (
     <div className="space-y-6">
       <StrategyPerformance
+        identity={experimentId + ' · ' + runId}
         key={runId}
         activity={runtimeConfig().access_mode === 'workspace' ? activity : undefined}
         marketReview={runtimeConfig().access_mode === 'workspace' ? marketReview : undefined}
@@ -350,9 +314,9 @@ function ResultOverview({
                 ) ?? []),
               ]
             : curves.map((point) => point.date.slice(0, 10)),
-          loading: allocationLoading,
-          error: allocationError,
-          summary: allocationSummary,
+          loading: curvesLoading,
+          error: account.error,
+
           emptyMessage: '这个历史结果没有可用仓位工件。',
           render: hasObservedAllocations
             ? (sync) => (
@@ -379,31 +343,7 @@ function ResultOverview({
                   sidebarHost={sync.sidebarHost}
                 />
               )
-            : allocationPoints.length && curves.length
-              ? (sync) => (
-                  <AllocationChart
-                    key={runId}
-                    embedded
-                    fillHeight
-                    points={allocationPoints}
-                    account={curves}
-                    window={sync.window}
-                    resolution={sync.resolution}
-                    rightPriceScaleWidth={sync.rightPriceScaleWidth}
-                    syncLeftPriceScaleWidth={sync.syncLeftPriceScaleWidth}
-                    syncTimeline={sync.syncTimeline}
-                    visibleTimeRange={sync.visibleTimeRange}
-                    onVisibleTimeRangeChange={sync.onVisibleTimeRangeChange}
-                    fitTrigger={sync.fitTrigger}
-                    hoveredDate={sync.hoveredDate}
-                    onHoverDate={sync.onHoverDate}
-                    onPointSelect={sync.onDateSelect}
-                    onInstrumentSelect={sync.onInstrumentSelect}
-                    toolbarHost={sync.toolbarHost}
-                    sidebarHost={sync.sidebarHost}
-                  />
-                )
-              : undefined,
+            : undefined,
         }}
       />
       {account.data && (

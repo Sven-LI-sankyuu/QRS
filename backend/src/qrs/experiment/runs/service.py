@@ -333,6 +333,9 @@ def _write_success_artifacts(
         if name in reserved:
             raise ValueError(f"扩展回测工件与公共工件重名: {name}")
         frames[name] = frame
+    from qrs.strategy.indicator_overlays import freeze_indicators
+
+    freeze_indicators(frames, record)
     rows: dict[str, int | None] = {
         name: _write_table(directory / name, frame)
         for name, frame in frames.items()

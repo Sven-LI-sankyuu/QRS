@@ -4,12 +4,14 @@ import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable } from '@/components/data-table'
 import { QueryError } from '@/components/domain'
+import { ChartChoice } from './chart-choice'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { formatBeijingTime, formatNumber, formatScalar } from '@/lib/format'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { ActivityItem, ActivityResponse, ActivitySource } from '@/lib/activity'
+import { shortSymbol, quantity } from '@/lib/review-comparison'
 import { toEpochSec } from '@/lib/chart-window'
 
 const kindLabels = {
@@ -41,6 +43,20 @@ function RationaleSummary({ text }: { text: string }) {
   ) : (
     <div>{text}</div>
   )
+}
+
+function duration(seconds: number) {
+  const days = Math.floor(seconds / 86400),
+    hours = Math.floor((seconds % 86400) / 3600),
+    minutes = Math.floor((seconds % 3600) / 60)
+  return [
+    days && days + ' 天',
+    hours && hours + ' 小时',
+    minutes && minutes + ' 分钟',
+    seconds % 60 || !seconds ? formatNumber(seconds % 60) + ' 秒' : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
 }
 
 /** 先显示成交和原决策时间，未知理由保持缺失，处理码独立呈现。 */
@@ -76,14 +92,23 @@ function ItemRationale({ item, showSummary = true }: { item: ActivityItem; showS
       )}
       {item.execution_delay_seconds != null && (
         <div>
-          决策至成交 · {formatNumber(item.execution_delay_seconds)} 秒
-          {item.reference_price_offset != null &&
-            ` · 相对参考价 ${formatNumber(item.reference_price_offset)}`}
+          决策至成交 · {duration(item.execution_delay_seconds)}
+          {item.reference_price_offset != null && ` · 相对参考价 ${formatNumber(item.reference_price_offset)}`}
         </div>
       )}
       {item.time_precision === 'bar' && (
         <div className="text-muted-foreground">成交时刻采用原生 Bar 事件时钟，柱内逐笔时刻未记录</div>
       )}
+      {showSummary && <RecordedInputs item={item} />}
+    </div>
+  )
+}
+
+function RecordedInputs({ item }: { item: ActivityItem }) {
+  const decision = item.decision
+  return (
+    <>
+      {' '}
       {decision &&
         (Object.keys(decision.context_metrics ?? {}).length > 0 ||
           Object.keys(item.recorded_metrics ?? {}).length > 0) && (
@@ -103,7 +128,7 @@ function ItemRationale({ item, showSummary = true }: { item: ActivityItem; showS
             </dl>
           </details>
         )}
-    </div>
+    </>
   )
 }
 
@@ -115,6 +140,7 @@ export function ActivitySnapshot({
   loading,
   open,
   locked = false,
+  symbols = [],
 }: {
   data: ActivityResponse | undefined
   day: string | null
@@ -122,6 +148,7 @@ export function ActivitySnapshot({
   loading: boolean
   open: (day: string | null) => void
   locked?: boolean
+  symbols?: string[]
 }) {
   const snapshot =
     data?.points?.find((row) => day && toEpochSec(row.date) === toEpochSec(day)) ??
@@ -140,9 +167,9 @@ export function ActivitySnapshot({
         return { item, showSummary }
       }) ?? []
   return (
-    <div className="space-y-2 px-3 py-2" data-testid="activity-snapshot">
+    <div className="space-y-1 py-1" data-testid="activity-snapshot">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-xs font-medium">决策与成交</h4>
+        <h4 className="text-xs font-medium">成交与动作</h4>
         <Button
           variant="ghost"
           size="sm"
@@ -159,8 +186,8 @@ export function ActivitySnapshot({
       ) : snapshot ? (
         <>
           <div className="text-xs tabular-nums text-muted-foreground">
-            决策 {snapshot.decision_count ?? '未完整记录'} · 委托 {snapshot.order_count ?? '未完整记录'}{' '}
-            · 成交 {snapshot.fill_count ?? '未完整记录'}
+            成交 {snapshot.fill_count ?? '—'} · 委托 {snapshot.order_count ?? '—'} · 决策{' '}
+            {snapshot.decision_count ?? '—'}
             {snapshot.closed_trade_count > 0 && ` · 闭仓 ${snapshot.closed_trade_count}`}
             {snapshot.account_fill_count > 0 && ` · 账户未归属成交 ${snapshot.account_fill_count}`}
           </div>
@@ -169,12 +196,44 @@ export function ActivitySnapshot({
               key={`${item.kind}:${item.event_id}`}
               className="space-y-1 border-t border-border/50 pt-1 text-xs"
             >
-              <div>
-                {kindLabels[item.kind]} · {item.instrument_id ?? '组合'}
+              <div className="font-semibold">
+                <span
+                  className={
+                    item.side === 'buy'
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : item.side === 'sell'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : ''
+                  }
+                >
+                  {item.kind === 'order' ? '新委托' : kindLabels[item.kind]}
+                </span>{' '}
+                · {shortSymbol(item.instrument_id, symbols)}
                 {item.side &&
-                  ` · ${item.position_effect ?? (item.side === 'buy' ? '买入' : '卖出')} ${formatNumber(item.quantity)} @ ${formatNumber(item.price)}`}
+                  ` · ${item.position_effect ?? (item.side === 'buy' ? '买入' : '卖出')} ${quantity(item.quantity)} @ ${formatNumber(item.price)}`}
               </div>
-              <ItemRationale item={item} showSummary={showSummary} />
+              {item.kind === 'fill' && item.decision && (
+                <div className="text-[11px] text-muted-foreground">
+                  {item.decision.session_date === item.session_date
+                    ? '当日决策'
+                    : item.decision.session_date + ' 决策'}{' '}
+                  · 本日成交{item.time_precision === 'bar' ? '（柱级）' : ''}
+                </div>
+              )}
+              {item.kind === 'order' && item.status === 'open' && (
+                <div>待成交{item.status_scope === 'run_end' ? '（运行结束时）' : ''}</div>
+              )}
+              {showSummary && item.decision && (
+                <RationaleSummary text={item.decision.summary ?? item.decision.reason_code ?? '未记录理由'} />
+              )}
+              <RecordedInputs item={item} />
+              <details>
+                <summary>时间与技术口径</summary>
+                <div>
+                  {item.instrument_id} · {item.at ?? item.session_date} · {item.time_precision ?? '原始记录'}
+                </div>
+                <ItemRationale item={item} showSummary={false} />
+              </details>
             </div>
           ))}
         </>
@@ -202,12 +261,14 @@ export function ActivityDetails({
   source,
   initialDay,
   initialInstrument,
+  onFocus,
   open,
   onClose,
 }: {
   source: ActivitySource
   initialDay: string | null
   initialInstrument: string
+  onFocus?: (symbol: string, date: string) => void
   open: boolean
   onClose: () => void
 }) {
@@ -275,7 +336,21 @@ export function ActivityDetails({
           </span>
         ),
       },
-      { accessorKey: 'instrument_id', header: '标的', enableSorting: false },
+      {
+        accessorKey: 'instrument_id',
+        header: '标的',
+        enableSorting: false,
+        cell: ({ row: { original: i } }) =>
+          i.instrument_id && onFocus ? (
+            <ChartChoice
+              onClick={() => onFocus(i.instrument_id!, i.execution_bar_open_at ?? i.at ?? i.session_date)}
+            >
+              {i.instrument_id}
+            </ChartChoice>
+          ) : (
+            (i.instrument_id ?? '组合')
+          ),
+      },
       {
         accessorKey: 'side',
         header: '方向',
@@ -283,7 +358,11 @@ export function ActivityDetails({
         cell: ({ row: { original: item } }) => (
           <span
             className={
-              item.side === 'buy' ? 'text-market-up' : item.side === 'sell' ? 'text-market-down' : ''
+              item.side === 'buy'
+                ? 'text-blue-600 dark:text-blue-400'
+                : item.side === 'sell'
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : ''
             }
           >
             {item.side === 'buy' ? '买入' : item.side === 'sell' ? '卖出' : '—'}
@@ -319,7 +398,7 @@ export function ActivityDetails({
         ),
       },
     ],
-    [],
+    [onFocus],
   )
   return (
     <Sheet

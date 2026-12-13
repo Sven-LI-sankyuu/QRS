@@ -47,6 +47,8 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 
 Key implemented capabilities:
 
+- **Trace a fill to its decision**. Resize the three rows in full screen to compare prices, account drawdown and actual holdings. The chart shows frozen channel and moving average values from recorded decisions. Temporary overlays have separate labels.
+
 - **Shared Trading Core via VN.py**: Uses **VN.py (VeighNa)** as the primary trading framework so historical backtests and continuous deployments share full trading rules. External backtest engines such as **MT5 (MetaTrader 5)** ingest into the same review UI via Canonical Backtest Bundle v1.1 verification.
 - **Factor Catalog & Optional Compute Backends**: Ships classic factors plus public **Alpha158** (158 items) and **FactorMiner** (110 items) catalogs (for **Alpha101**, ask your agent to reproduce formulas locally from [arXiv:1601.00991](https://arxiv.org/abs/1601.00991)). Supports optional Polars, ML (`lightgbm` / `scikit-learn`), and PyTorch CUDA GPU extras.
 - **Leakage-Safe Data Pool**: Supports public daily feeds, broker feeds, and user-owned CSV / Parquet ingestion (Excel files can be converted and imported by your agent), point-in-time universes, historical revision conflict guards, and hot/warm/cold artifact lifecycle management.

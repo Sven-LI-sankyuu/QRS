@@ -145,7 +145,9 @@ def aggregate_candles(frame, contract, interval):
         if point in seen:
             raise ValueError("同一原生 K 线时刻重复")
         seen.add(point)
-        buckets.setdefault(bucket, []).append((point, *values))
+        buckets.setdefault(bucket, []).append(
+            (point, *values, getattr(raw, "available_at", None))
+        )
     bars, incomplete = [], 0
     for (day, opened, closed, expected), rows in sorted(
         buckets.items(), key=lambda item: item[0][1]
@@ -164,6 +166,14 @@ def aggregate_candles(frame, contract, interval):
                 low=min(float(row[3]) for row in rows),
                 close=float(rows[-1][4]),
                 volume=sum(float(row[5]) for row in rows),
+                session_close=contract.calendar != "24/7"
+                and closed == by_day[day][-1][1],
+                available_at=max(
+                    [
+                        closed,
+                        *(pd.Timestamp(row[6]) for row in rows if pd.notna(row[6])),
+                    ]
+                ).isoformat(),
             )
         )
     return bars, incomplete
@@ -264,6 +274,8 @@ def feed_candles(
             raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
         tables.append(frame)
     frame = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame()
+    if not frame.empty and source.get("availability_policy") == "session_close":
+        frame = frame.drop(columns=["available_at"])
     bars, incomplete = aggregate_candles(frame, contract, interval)
     bars = [
         bar

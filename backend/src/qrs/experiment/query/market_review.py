@@ -12,6 +12,8 @@ from qrs.strategy.query.market_review import (
     candle_activity,
     has_intraday_observations,
     observed_equity,
+    review_symbol,
+    select_instrument,
 )
 from qrs.strategy.query.review_models import ReviewCandles, ReviewCapabilities
 
@@ -56,18 +58,65 @@ def run_review_source(query, run_id):
         return capabilities.model_copy(update={"reason": "该运行不属于交易回测"}), None
     data = config["data"]
     symbols = data.get("symbols", [])
-    if len(symbols) != 1:
-        return capabilities.model_copy(
-            update={"reason": "该运行保持多资产组合视图"}
-        ), None
-    capabilities.instrument_id = symbols[0]
+    capabilities.symbols = symbols
+    capabilities.scope = (
+        "single" if len(symbols) == 1 else "portfolio" if symbols else "unknown"
+    )
+    capabilities.instrument_id = symbols[0] if len(symbols) == 1 else None
+    clock = query._backtest_facts(run_id).get("activity") or {}
+    capabilities.calendar = clock.get("calendar")
+    capabilities.timezone = clock.get("timezone")
+    capabilities.native_interval = data.get("frequency")
+    if capabilities.calendar and capabilities.timezone:
+        capabilities.start = pd.Timestamp(
+            data["start"], tz=capabilities.timezone
+        ).isoformat()
+        capabilities.end = pd.Timestamp(
+            data["end_exclusive"], tz=capabilities.timezone
+        ).isoformat()
+        capabilities.intraday_equity_reason = "本次运行没有真实日内权益观测"
+        try:
+            intraday = verified_run_file(query, run_id, "intraday_equity.parquet")
+            if intraday:
+                times = pq.read_table(intraday, columns=["at"]).column(0).to_pylist()
+                capabilities.has_intraday_equity = has_intraday_observations(
+                    times, capabilities.calendar, capabilities.timezone
+                )
+                if capabilities.has_intraday_equity:
+                    capabilities.intraday_equity_reason = None
+        except (ValueError, OSError) as error:
+            capabilities.intraday_equity_reason = f"日内权益核验失败：{error}"
+    if not symbols:
+        capabilities.reason = "运行未声明可核对的交易范围"
+        return capabilities, None
     if data["source_id"] != "data_feed":
-        capabilities.reason = "该运行没有完整开高低收的同源标准行情引用"
+        if (
+            capabilities.calendar
+            and data.get("price_adjustment")
+            and data.get("frequency") == "1d"
+            and data.get("availability_policy") == "session_close"
+            and verified_run_file(query, run_id, "reference_prices.parquet")
+        ):
+            capabilities.available = True
+            capabilities.intervals = ["1d"]
+            capabilities.default_interval = "1d"
+            capabilities.price_adjustment = data["price_adjustment"]
+            capabilities.reason = "本次运行仅提供冻结收盘价，无法生成 K 线"
+            return capabilities, {
+                **capabilities.model_dump(),
+                "capital": config["portfolio"]["capital"],
+                "read_closes": partial(_reference_closes, query, run_id, capabilities),
+            }
+        capabilities.reason = "该运行缺少可核对的同源行情或价格调整口径"
         return capabilities, None
     feed = data.get("feed_id") or data["dataset_id"]
-    contract, manifest = frozen_feed_contract(
-        query.settings, f"{feed}@{data['revision']}", require_research=False
-    )
+    try:
+        contract, manifest = frozen_feed_contract(
+            query.settings, f"{feed}@{data['revision']}", require_research=False
+        )
+    except (ValueError, OSError) as error:
+        capabilities.reason = f"冻结行情核验失败：{error}"
+        return capabilities, None
     if (
         contract.data_kind not in {"equity_bars", "crypto_bars", "futures_bars"}
         or contract.calendar == "per_record"
@@ -81,20 +130,26 @@ def run_review_source(query, run_id):
         str(data["start"]) < manifest["start"]
         or str(data["end_exclusive"]) > manifest["end_exclusive"]
     ):
-        raise ValueError("K 线范围超出冻结行情版本")
-    intraday = verified_run_file(query, run_id, "intraday_equity.parquet")
-    recorded = False
-    if intraday is not None:
-        times = pq.read_table(intraday, columns=["at"]).column(0).to_pylist()
-        recorded = has_intraday_observations(
-            times, contract.calendar, contract.timezone
-        )
+        capabilities.reason = "K 线范围超出冻结行情版本"
+        return capabilities, None
     capabilities = capabilities.model_copy(
         update=dict(
             available=True,
             feed_id=feed,
             feed_revision=data["revision"],
             native_interval=contract.frequency,
+            default_interval=next(
+                (
+                    v
+                    for v in [
+                        config.get("strategy_parameters", {}).get("frequency"),
+                        contract.frequency,
+                    ]
+                    if v in intervals
+                ),
+                contract.frequency,
+            ),
+            price_adjustment=contract.price_adjustment,
             intervals=intervals,
             start=left.isoformat(),
             end=right.isoformat(),
@@ -104,24 +159,63 @@ def run_review_source(query, run_id):
             price_currency=contract.currency
             if contract.currency != "per_record"
             else None,
-            has_intraday_equity=recorded,
-            intraday_equity_reason=None if recorded else "本次运行没有真实日内权益观测",
         )
     )
-    source = {**capabilities.model_dump(), "capital": config["portfolio"]["capital"]}
+    source = {
+        "availability_policy": data.get("availability_policy"),
+        **capabilities.model_dump(),
+        "capital": config["portfolio"]["capital"],
+    }
     return capabilities, source
+
+
+def _reference_closes(query, run_id, caps, instrument_id, start, end):
+    """按可核对的会话收盘取运行内参考价格，缺失交易日保留断点。"""
+    path = verified_run_file(query, run_id, "reference_prices.parquet")
+    frame = pd.read_parquet(path, columns=["date", "vt_symbol", "close"])
+    selected = frame[
+        frame.vt_symbol.map(lambda v: review_symbol(v, caps.symbols)) == instrument_id
+    ]
+    prices = {}
+    for row in selected.itertuples():
+        day = str(row.date)[:10]
+        if day in prices or not float("-inf") < row.close < float("inf"):
+            raise ValueError("冻结收盘价日期重复或数值无效")
+        prices[day] = float(row.close)
+    points = []
+    for session in _session_closes(caps, query._backtest_facts(run_id)):
+        at = session["at"]
+        if (start and pd.Timestamp(at) < pd.Timestamp(start)) or (
+            end and pd.Timestamp(at) >= pd.Timestamp(end)
+        ):
+            continue
+        day = session["session_date"]
+        points.append(dict(date=day, at=at, close=prices.get(day)))
+    if len(points) > 20000:
+        raise ValueError("单条走势超过两万个观测，请缩短统计区间")
+    return dict(
+        symbol=instrument_id,
+        currency=caps.price_currency or "计价币未知",
+        prices=points,
+    )
 
 
 def run_review_candles(query, run_id, **filters):
     """用标准池真实 OHLC 绘图，活动按同一真实区间投影。"""
     capabilities, source = run_review_source(query, run_id)
-    if source is None:
+    if source is None or "read_closes" in source:
         raise ValueError(capabilities.reason)
+    source = select_instrument(source, filters.pop("instrument_id", None))
     result = ReviewCandles.model_validate(
         feed_candles(query.settings, source, **filters)
     )
     result.activity = candle_activity(
-        partial(query.run_activity, run_id), result.bars, run_id, run_id
+        partial(query.run_activity, run_id),
+        result.bars,
+        run_id,
+        run_id,
+        source["instrument_id"],
+        capabilities.symbols,
     )
     return result
 
@@ -129,11 +223,28 @@ def run_review_candles(query, run_id, **filters):
 def run_intraday_equity(query, run_id, resolution="intraday", **filters):
     """校验实际观测与日终端点，取样只保留原观测，不创建中间净值。"""
     capabilities, source = run_review_source(query, run_id)
+    if not capabilities.calendar or not capabilities.timezone:
+        raise ValueError("运行缺少账户交易日历或时区")
     if source is None:
-        raise ValueError(capabilities.reason)
-    path = verified_run_file(query, run_id, "intraday_equity.parquet")
+        config = read_yaml(verified_run_file(query, run_id, "run.yaml"))[
+            "resolved_config"
+        ]
+        source = {"capital": config["portfolio"]["capital"]}
+    path = (
+        verified_run_file(query, run_id, "intraday_equity.parquet")
+        if resolution == "intraday"
+        else None
+    )
     frame = pd.read_parquet(path) if path is not None else pd.DataFrame()
     facts = query._backtest_facts(run_id)
+    daily = _session_closes(capabilities, facts)
+    return _review_path(
+        query, run_id, resolution, frame, facts, daily, source, capabilities, filters
+    )
+
+
+def _session_closes(capabilities, facts):
+    """把日终事实映射到真实会话收盘，连续市场的午夜属于前一交易日。"""
     daily = []
     if capabilities.calendar == "24/7":
         for row in facts["equity"]:
@@ -159,10 +270,23 @@ def run_intraday_equity(query, run_id, resolution="intraday", **filters):
                     session_date=str(row["date"])[:10],
                 )
             )
+    return daily
+
+
+def _review_path(
+    query, run_id, resolution, frame, facts, daily, source, capabilities, filters
+):
+    """按指定粒度读取账户观测，单资产数量须有独立证据。"""
     if resolution == "day":
-        positions_path = verified_run_file(query, run_id, "positions.parquet")
+        positions_path = (
+            verified_run_file(query, run_id, "positions.parquet")
+            if capabilities.scope == "single"
+            else None
+        )
         positions = (
-            pd.read_parquet(positions_path) if positions_path else pd.DataFrame()
+            pd.read_parquet(positions_path)
+            if positions_path and capabilities.scope == "single"
+            else pd.DataFrame()
         )
         by_day = (
             {str(row.date)[:10]: float(row.position) for row in positions.itertuples()}
@@ -203,3 +327,241 @@ def run_intraday_equity(query, run_id, resolution="intraday", **filters):
                 )
             )
     return result
+
+
+def run_review_positions(query, run_id, **filters):
+    """逐日核对全部证券、市值和分母，仅给有时效依据的目标标注当前状态。"""
+    from qrs.strategy.query.review_positions import project_positions
+
+    caps, _ = run_review_source(query, run_id)
+    facts = query._backtest_facts(run_id)
+    native = verified_run_file(query, run_id, "positions.parquet")
+    if not native or not caps.calendar:
+        raise ValueError("缺少可核对的逐标的实仓与会话")
+    data = pd.read_parquet(native)
+    if data.duplicated(["date", "vt_symbol"]).any():
+        raise ValueError("实仓日期和证券身份重复")
+    groups = {str(day)[:10]: group for day, group in data.groupby("date")}
+    rows = []
+    for session, account in zip(
+        _session_closes(caps, facts), facts["equity"], strict=True
+    ):
+        date = session["session_date"]
+        group = groups.get(date)
+        equity = account["balance"]
+        weights = []
+        if group is not None and equity > 0:
+            for item in group.itertuples():
+                weights.append(
+                    dict(
+                        symbol=review_symbol(item.vt_symbol, caps.symbols),
+                        quantity=item.position,
+                        market_value=item.market_value,
+                        weight=item.market_value / equity,
+                    )
+                )
+        complete = (
+            len(weights) == len(caps.symbols)
+            and {w["symbol"] for w in weights} == set(caps.symbols)
+            and account.get("market_value") is not None
+            and abs(sum(w["market_value"] for w in weights) - account["market_value"])
+            <= 1e-6
+        )
+        rows.append(
+            dict(
+                date=date,
+                at=session["at"],
+                complete=complete,
+                reason=None if complete else "日终实仓覆盖或估值不足",
+                turnover_ratio_percent=account.get("turnover_ratio_percent"),
+                weights=weights if complete else [],
+            )
+        )
+    result = project_positions(rows, **filters)
+    if (
+        not filters.get("at")
+        and caps.price_currency
+        and caps.price_currency == caps.currency
+        and len(caps.symbols) > 1
+    ):
+        path = verified_run_file(query, run_id, "trades.parquet")
+        if path:
+            result["turnover"] = _turnover(
+                pd.read_parquet(path), caps, facts, result["rows"]
+            )
+    path = verified_run_file(query, run_id, "weights.parquet")
+    if path:
+        frame = pd.read_parquet(path)
+        if {"effective_at", "expires_at"} <= set(frame):
+            if frame.duplicated(["datetime", "vt_symbol"]).any():
+                raise ValueError("目标仓位身份冲突")
+            targets = []
+            for w in frame.itertuples():
+                if not (pd.notna(w.effective_at) and pd.notna(w.expires_at)):
+                    continue
+                if w.datetime > w.effective_at or w.effective_at >= w.expires_at:
+                    raise ValueError("目标权重的生效或过期时刻无效")
+                if (
+                    filters.get("at")
+                    and not w.datetime <= pd.Timestamp(filters["at"]) < w.expires_at
+                ):
+                    continue
+                if not filters.get("at") and (
+                    result.get("grouped") or len(frame) > 20000
+                ):
+                    break
+                targets.append(
+                    dict(
+                        symbol=review_symbol(w.vt_symbol, caps.symbols),
+                        known=w.datetime.isoformat(),
+                        effective=w.effective_at.isoformat(),
+                        expires=w.expires_at.isoformat(),
+                        weight=w.target_weight,
+                        quantity=w.target_position,
+                    )
+                )
+            result["targets"] = targets
+            result["targets_on_demand"] = bool(
+                result.get("grouped") or len(frame) > 20000
+            )
+    return result
+
+
+def _turnover(trades, caps, facts, rows):
+    """只在逐日笔数和金额均与账户相符时开放成交额选线，合约乘数未知时不推算。"""
+    from collections import defaultdict
+    from math import isclose
+
+    if trades.empty or not {"datetime", "vt_symbol", "volume", "price"} <= set(trades):
+        return []
+    counts = defaultdict(int)
+    amounts = defaultdict(float)
+    totals = defaultdict(float)
+    dates = {r["date"] for r in rows}
+    for fill in trades.itertuples():
+        symbol = review_symbol(fill.vt_symbol, caps.symbols)
+        if symbol not in caps.symbols or pd.Timestamp(fill.datetime).tzinfo is None:
+            return []
+        day = pd.Timestamp(fill.datetime).tz_convert(caps.timezone).date().isoformat()
+        amount = abs(fill.price * fill.volume)
+        amounts[day] += amount
+        counts[day] += 1
+        if day in dates:
+            totals[symbol] += amount
+    if set(counts) - {str(row["date"])[:10] for row in facts["equity"]}:
+        return []
+    for row in facts["equity"]:
+        day = str(row["date"])[:10]
+        if (
+            row.get("trade_count") != counts[day]
+            or row.get("turnover") is None
+            or not isclose(amounts[day], row["turnover"], abs_tol=1e-6)
+        ):
+            return []
+    return sorted(totals, key=lambda s: (-totals[s], s))[:5]
+
+
+def _published_factor_lines(query, run_id, source, start, end):
+    """只读取本运行明确引用且通过公式、代码、参数、输入和摘要检查的原始因子。"""
+    from qrs.data.assets.contracts import DatasetRef
+    from qrs.data.assets.paths import resolve_dataset
+    from qrs.experiment.artifacts.factor_values import (
+        FactorValuesRef,
+        validate_factor_values_reference,
+    )
+
+    run = verified_run_file(query, run_id, "run.yaml")
+    config = read_yaml(run)["resolved_config"]
+    spec = config.get("research_specification") or {}
+    lines = []
+    for factor in spec.get("factors", []):
+        if not factor.get("values_ref"):
+            continue
+        ref = FactorValuesRef.model_validate(factor["values_ref"])
+        manifest = validate_factor_values_reference(
+            query.settings,
+            ref,
+            factor["factor_id"],
+            factor["parameters"],
+            DatasetRef.model_validate(config["data"]),
+            config["code_revision"],
+            experiment=run.parents[2],
+            pit_panel=spec.get("pit_panel"),
+            auxiliary_inputs=config.get("auxiliary_fred"),
+        )
+        directory = resolve_dataset(
+            query.settings, ref.source_id, ref.dataset_id, ref.revision
+        )
+        frame = pd.read_parquet(
+            directory / "values.parquet",
+            filters=[
+                ("instrument_id", "=", source["instrument_id"]),
+                (
+                    "observed_at",
+                    ">=",
+                    pd.Timestamp(start).tz_convert("UTC").as_unit("ns"),
+                ),
+                (
+                    "observed_at",
+                    "<=",
+                    pd.Timestamp(end).tz_convert("UTC").as_unit("ns"),
+                ),
+            ],
+        )
+        if len(frame) > 5000 or frame.empty:
+            raise ValueError("同源因子缺少对应标的或超过五千点")
+        points = []
+        for item in frame.itertuples():
+            if (
+                item.stage != "raw"
+                or item.output_key != ref.output_key
+                or item.factor_id != factor["factor_id"]
+                or pd.isna(item.available_at)
+                or item.available_at < item.observed_at
+            ):
+                raise ValueError("因子身份或可知时刻无法核对")
+            points.append(
+                dict(
+                    at=item.observed_at.isoformat(),
+                    available_at=item.available_at.isoformat(),
+                    value=float(item.value) if pd.notna(item.value) else None,
+                )
+            )
+        lines.append(
+            dict(
+                key=factor["factor_key"],
+                name=factor["factor_key"],
+                unit="factor",
+                pane="subpane",
+                version=ref.revision,
+                code_revision=manifest["code_revision"],
+                points=points,
+            )
+        )
+    if not lines:
+        raise ValueError("本次运行没有已绑定且获准展示的原始因子结果")
+    return lines
+
+
+def run_review_indicators(query, run_id, **filters):
+    """各层单独查询，旧实验没有声明时返回空清单。"""
+    from qrs.strategy.query.review_indicators import review_indicators
+
+    caps, source = run_review_source(query, run_id)
+    if source and "read_closes" in source:
+        raise ValueError(caps.reason)
+
+    def frozen():
+        """读取前先核验该运行的工件身份与完整性。"""
+        path = verified_run_file(query, run_id, "indicator_overlays.parquet")
+        if not path:
+            return []
+        return pd.read_parquet(path).to_dict("records")
+
+    return review_indicators(
+        query.settings,
+        source,
+        read_frozen=frozen,
+        read_factor=partial(_published_factor_lines, query, run_id),
+        **filters,
+    )

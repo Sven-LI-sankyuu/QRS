@@ -1,3 +1,4 @@
+import { tradeColor } from '@/lib/activity'
 /** 基于 TradingView Lightweight Charts 的金融时序折线/面积图，支持多图时间轴与十字线联动。 */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -72,6 +73,7 @@ export function TradingChart({
   tradeSequence = false,
   timezone,
   onPointSelect,
+  onSeriesSelect,
   onDateSelect,
   markers = EMPTY_MARKERS,
   scaleMargins,
@@ -104,6 +106,7 @@ export function TradingChart({
   intraday?: boolean
   tradeSequence?: boolean
   timezone?: string
+  onSeriesSelect?: (id: string, day: string) => void
   onPointSelect?: (date: string) => void
   onDateSelect?: (date: string) => void
   markers?: ActivityMarker[]
@@ -130,10 +133,10 @@ export function TradingChart({
   // 调用方可重建等值数组；交互只更新十字线，不重新配置或重连数据层。
   const seriesSignature = JSON.stringify(inputSeries)
   const series = useMemo<ChartSeries[]>(() => JSON.parse(seriesSignature), [seriesSignature])
-  const callbacks = useRef({ onPointSelect, onDateSelect })
+  const callbacks = useRef({ onPointSelect, onDateSelect, onSeriesSelect })
   useEffect(() => {
-    callbacks.current = { onPointSelect, onDateSelect }
-  }, [onPointSelect, onDateSelect])
+    callbacks.current = { onPointSelect, onDateSelect, onSeriesSelect }
+  }, [onPointSelect, onDateSelect, onSeriesSelect])
   const container = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const timelineRef = useRef<ReturnType<IChartApi['addSeries']> | null>(null)
@@ -515,14 +518,7 @@ export function TradingChart({
                   time,
                   position: marker.kind === 'buy' ? ('belowBar' as const) : ('aboveBar' as const),
                   shape,
-                  color:
-                    marker.kind === 'buy'
-                      ? palette.up
-                      : marker.kind === 'sell'
-                        ? palette.down
-                        : dark
-                          ? '#d4d4d8'
-                          : '#52525b',
+                  color: tradeColor(marker.kind, dark),
                   size: showText ? 0.6 : 0.25,
                   text: showText ? marker.text : '',
                 }
@@ -596,6 +592,17 @@ export function TradingChart({
       if (!tap.isTap()) return
       if (!event.time || event.seriesData.size === 0) return
       const day = formatChartTime(event.time)
+      if (day && callbacks.current.onSeriesSelect && event.point) {
+        for (const [line, point] of event.seriesData) {
+          const index = seriesIndices.get(line)
+          if (index == null || !('value' in point)) continue
+          const y = line.priceToCoordinate(point.value)
+          if (y != null && Math.abs(y - event.point.y) < 5 && series[index]?.id) {
+            callbacks.current.onSeriesSelect(series[index].id!, day)
+            return
+          }
+        }
+      }
       if (day) callbacks.current.onPointSelect?.(day)
       if (day) callbacks.current.onDateSelect?.(day)
     }

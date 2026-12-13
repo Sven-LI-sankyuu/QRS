@@ -14,6 +14,8 @@ import type { components } from '@/lib/api-types.generated'
 import type { ActivityRequest, ActivityResponse } from '@/lib/activity'
 import type {
   CandleRequest,
+  PositionRequest,
+  PositionResult,
   EquityRequest,
   ReviewCapabilities,
   ReviewCandles,
@@ -736,6 +738,16 @@ export function marketReviewResults(base: string, identity: Record<string, strin
   return {
     capabilities: (signal: AbortSignal) =>
       request(path('market-review'), z.custom<ReviewCapabilities>(), signal),
+    indicators: (filters: import('./market-review').IndicatorRequest, signal: AbortSignal) =>
+      request(
+        path('review-indicators', filters),
+        z.custom<import('./market-review').IndicatorResult>(),
+        signal,
+      ),
+    prices: (filters: CandleRequest, signal: AbortSignal) =>
+      request(path('review-prices', filters), z.custom<import('./review-comparison').PricePath>(), signal),
+    positions: (filters: PositionRequest, signal: AbortSignal) =>
+      request(path('review-positions', filters), z.custom<PositionResult>(), signal),
     candles: (filters: CandleRequest, signal: AbortSignal) =>
       request(path('candles', filters), z.custom<ReviewCandles>(), signal),
     equity: (filters: EquityRequest, signal: AbortSignal) =>

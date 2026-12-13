@@ -83,6 +83,8 @@ type AllocationInput = (
   toolbarHost?: HTMLElement | null
   sidebarHost?: HTMLElement | null
   footerHost?: HTMLElement | null
+  chartOnly?: boolean
+  highlight?: string | null
   extraDetails?: ReactNode
   window?: ChartWindow | null
   resolution?: TimeResolution
@@ -167,6 +169,8 @@ export function AllocationChart({
   toolbarHost,
   sidebarHost,
   footerHost,
+  chartOnly,
+  highlight,
   extraDetails,
   window = null,
   resolution: declaredResolution,
@@ -187,7 +191,8 @@ export function AllocationChart({
   const { resolvedTheme } = useAppearance()
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [hoverDate, setHoverDate] = useState<string | null>(null)
-  const [focusSymbol, setFocusSymbol] = useState<string | null>(null)
+  const [localFocus, setFocusSymbol] = useState<string | null>(null)
+  const focusSymbol = highlight === undefined ? localFocus : highlight
   const [search, setSearch] = useState('')
   const [layers, setLayers] = useState({ bands: true, net: true, turnover: true, lots: true })
   const layersRef = useRef(layers)
@@ -217,7 +222,7 @@ export function AllocationChart({
     }
   }, [points, account, snapshots])
 
-  const preparedSignature = JSON.stringify(result.prepared)
+  const preparedSignature = useMemo(() => JSON.stringify(result.prepared), [result.prepared])
   const completePrepared = useMemo<PreparedAllocation>(
     () => JSON.parse(preparedSignature),
     [preparedSignature],
@@ -977,7 +982,10 @@ export function AllocationChart({
             </div>
           )}
         </ChartContextMenu>
-        {sidebarHost ? createPortal(renderUnifiedHoldings(true), sidebarHost) : renderUnifiedHoldings(false)}
+        {!chartOnly &&
+          (sidebarHost
+            ? createPortal(renderUnifiedHoldings(true), sidebarHost)
+            : renderUnifiedHoldings(false))}
         {extraDetails &&
           (footerHost ? (
             createPortal(extraDetails, footerHost)

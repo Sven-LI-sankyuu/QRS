@@ -24,7 +24,27 @@ def has_intraday_observations(times, calendar, timezone):
     return pd.Index(days).duplicated().any().item()
 
 
-def candle_activity(read_activity, bars, source_id, revision):
+def review_symbol(value, symbols):
+    """优先精确身份，仅在冻结范围唯一时消去已知路由包装。"""
+    if not value or value in symbols:
+        return value
+    raw = value.removesuffix(".SMART").removesuffix(".LOCAL")
+    if raw.startswith(("BINANCE:spot:", "BINANCE:perpetual:")):
+        raw = raw.split(":")[-1]
+    return raw if raw in symbols else value
+
+
+def select_instrument(source, instrument):
+    """仅允许查询原运行的明确交易标的。"""
+    instrument = instrument or source["instrument_id"]
+    if not instrument or instrument not in source["symbols"]:
+        raise ValueError("请指定冻结交易范围内的单个标的")
+    return {**source, "instrument_id": instrument}
+
+
+def candle_activity(
+    read_activity, bars, source_id, revision, instrument=None, symbols=()
+):
     """只给真实 K 线区间内的已验证事件归组，原始时刻和关联决策保留。"""
     if not bars:
         return None
@@ -34,7 +54,12 @@ def candle_activity(read_activity, bars, source_id, revision):
         result = read_activity(
             start=first, end=last, detail=True, cursor=cursor, limit=500
         )
-        rows.extend(item.model_dump() for item in result.items)
+        rows.extend(
+            item.model_dump()
+            for item in result.items
+            if instrument is None
+            or review_symbol(item.instrument_id, symbols) == instrument
+        )
         if len(rows) > 20000:
             raise ValueError("当前 K 线窗口超过两万条活动，请缩小查询窗口")
         if result.next_cursor is None:
@@ -61,13 +86,21 @@ def candle_activity(read_activity, bars, source_id, revision):
         ) > pd.Timestamp(bar.close_at):
             continue
         end = pd.Timestamp(bar.close_at).timestamp()
-        final_close = moment == end and (
-            index == len(bars) - 1 or opens[index + 1] > end
+        final_close = (
+            moment == end
+            and bar.session_close
+            and row["session_date"] == bar.session_date
         )
         if moment < end or final_close:
             grouped.setdefault(index, []).append(row)
     evidence = {key: value.model_dump() for key, value in result.evidence.items()}
-    response = activity_response(source_id, revision, "single", evidence, rows)
+    response = activity_response(
+        source_id,
+        revision,
+        "single",
+        evidence,
+        [item for group in grouped.values() for item in group],
+    )
     points = []
     for index, items in grouped.items():
         summary = activity_response(source_id, revision, "single", evidence, items)
@@ -204,6 +237,9 @@ def observed_equity(
                 at=pd.Timestamp(row["at"]).isoformat(),
                 session_date=row.get("session_date"),
                 equity=float(row.equity),
+                pnl=float(row.equity - (values[index - 1] if index else base_equity))
+                if index or not start
+                else None,
                 cash=float(row.cash) if pd.notna(row.get("cash")) else None,
                 market_value=float(row.market_value)
                 if pd.notna(row.get("market_value"))
@@ -228,4 +264,56 @@ def observed_equity(
         reason=None
         if covered
         else "日内观测未完整包含同范围日终端点，分别报告已观测回撤",
+    )
+
+
+def review_prices(settings, source, instrument_id, interval, start=None, end=None):
+    """只对明确选择的标的读取同一版本价格，按原生会话分页，空桶保留断点。"""
+    from qrs.data.query.candles import feed_candles, interval_seconds
+
+    if not source:
+        raise ValueError("缺少可核对的价格版本")
+    source = select_instrument(source, instrument_id)
+    if source.get("price_adjustment") in (None, "unknown", "per_record"):
+        raise ValueError("无法确认价格调整口径")
+    if "read_closes" in source:
+        if interval != "1d":
+            raise ValueError("本次运行只有日终收盘价")
+        return source["read_closes"](instrument_id, start, end)
+    values = {}
+    while True:
+        page = feed_candles(
+            settings,
+            source,
+            interval=interval,
+            start=start,
+            end=end,
+            direction="forward",
+            limit=2000,
+        )
+        for b in page["bars"]:
+            at = b["close_at"]
+            if b["available_at"] and pd.Timestamp(b["available_at"]) > pd.Timestamp(at):
+                at = b["available_at"]
+            key = b["session_date"] if interval == "1d" and at == b["close_at"] else at
+            if key in values:
+                raise ValueError("同一时刻有多条收盘价，无法对齐")
+            values[key] = dict(date=key, at=at, close=b["close"])
+        for gap in page["gaps"]:
+            at = pd.Timestamp(gap)
+            key = (
+                at.tz_convert(source["timezone"]).date().isoformat()
+                if interval == "1d"
+                else (at + pd.Timedelta(seconds=interval_seconds(interval))).isoformat()
+            )
+            values.setdefault(key, dict(date=key, at=key, close=None))
+        if len(values) > 20000:
+            raise ValueError("单条走势超过两万个观测，请缩短统计区间或增大周期")
+        if not page["has_more_after"]:
+            break
+        start = page["bars"][-1]["close_at"] if page["bars"] else page["window_end"]
+    return dict(
+        symbol=instrument_id,
+        currency=source["price_currency"] or "计价币未知",
+        prices=sorted(values.values(), key=lambda p: p["at"]),
     )

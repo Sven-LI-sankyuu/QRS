@@ -1,3 +1,5 @@
+import type { PlotLine } from './review-layers'
+import { tradeColor } from '@/lib/activity'
 /** 原生蜡烛图复用全站手势、视口与日期锁定，只把标记接到实际 K 线上。 */
 import { useEffect, useMemo, useRef } from 'react'
 import {
@@ -30,6 +32,7 @@ import type { ChartScaleMode } from '@/components/time-range-bar'
 
 export function CandleChart({
   bars,
+  layers,
   markers,
   daily,
   timeline,
@@ -43,13 +46,14 @@ export function CandleChart({
   scaleMode,
 }: {
   bars: CandleBar[]
+  layers?: PlotLine[]
   markers: ActivityMarker[]
   daily: boolean
   timeline: readonly string[]
   visibleTimeRange: ChartTimeRange | null
   onVisibleTimeRangeChange: (range: ChartTimeRange | null) => void
   hoveredDate: string | null
-  onHoverDate: (date: string | null) => void
+  onHoverDate?: (date: string | null) => void
   onDateSelect: (date: string) => void
   fitTrigger: number
   timezone: string
@@ -68,7 +72,7 @@ export function CandleChart({
   const { resolvedTheme, marketColorConvention } = useAppearance()
   const resolution = daily ? 'day' : 'minute'
   const points = useMemo(
-    () => new Map(bars.map((bar) => [toEpochSec(daily ? bar.session_date : bar.open_at), bar])),
+    () => new Map(bars.map((bar) => [toEpochSec(daily ? bar.session_date : bar.close_at), bar])),
     [bars, daily],
   )
   const connectSync = useChartSync({
@@ -158,7 +162,7 @@ export function CandleChart({
       wickDownColor: palette.down,
     })
     const data = bars.map((bar) => ({
-      time: chartTime(daily ? bar.session_date : bar.open_at, resolution) as Time,
+      time: chartTime(daily ? bar.session_date : bar.close_at, resolution) as Time,
       open: bar.open,
       high: bar.high,
       low: bar.low,
@@ -195,14 +199,7 @@ export function CandleChart({
                   : marker.kind === 'sell'
                     ? ('arrowDown' as const)
                     : ('circle' as const),
-              color:
-                marker.kind === 'buy'
-                  ? palette.up
-                  : marker.kind === 'sell'
-                    ? palette.down
-                    : dark
-                      ? '#d4d4d8'
-                      : '#52525b',
+              color: tradeColor(marker.kind, dark),
               text: text ? marker.text : '',
               size: text ? 0.7 : 0.3,
             }
@@ -213,7 +210,7 @@ export function CandleChart({
       const bar = points.get(toEpochSec(date))
       return bar
         ? {
-            time: chartTime(daily ? bar.session_date : bar.open_at, resolution) as Time,
+            time: chartTime(daily ? bar.session_date : bar.close_at, resolution) as Time,
             value: bar.close,
             series,
           }
@@ -249,6 +246,58 @@ export function CandleChart({
     connectSync,
     scaleMode,
   ])
+
+  const layerSignature = JSON.stringify(layers ?? [])
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    const drawn: ISeriesApi<'Line'>[] = []
+    const panes = new Map<string, number>()
+    for (const line of JSON.parse(layerSignature) as PlotLine[]) {
+      const paneKey = line.unit === 'factor' ? line.id : line.unit
+      if (line.pane === 'subpane' && !panes.has(paneKey)) panes.set(paneKey, panes.size + 1)
+      const pane = line.pane === 'overlay' ? 0 : panes.get(paneKey)!
+      const values = new Map<number, number | null>()
+      for (const point of line.points) {
+        const t = Date.parse(point.at)
+        if (!daily && Date.parse(point.available_at) > t) continue
+        values.set(t, values.has(t) && values.get(t) !== point.value ? null : point.value)
+      }
+      let series: ISeriesApi<'Line'> | undefined
+      let segment: { time: Time; value: number }[] = []
+      function flush() {
+        if (!segment.length) return
+        series = chart!.addSeries(
+          LineSeries,
+          {
+            color: line.color,
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            pointMarkersVisible: segment.length === 1,
+            crosshairMarkerRadius: 2,
+          },
+          pane,
+        )
+        series.setData(segment)
+        drawn.push(series)
+        segment = []
+      }
+      for (const bar of bars) {
+        const value = values.get(Date.parse(bar.close_at))
+        if (value == null) {
+          flush()
+          continue
+        }
+        segment.push({ time: chartTime(daily ? bar.session_date : bar.close_at, resolution) as Time, value })
+      }
+      flush()
+    }
+    chart.panes().forEach((p, i) => p.setStretchFactor(i ? 1 : 3))
+    return () => {
+      if (chartRef.current === chart) drawn.reverse().forEach((s) => chart.removeSeries(s))
+    }
+  }, [layerSignature, bars, daily, resolution])
 
   return (
     <ChartContextMenu chartRef={chartRef} className="min-h-[190px] flex-1 xl:min-h-0">

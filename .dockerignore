@@ -435,11 +435,14 @@
 !backend/src/qrs/strategy/definition/registry.py
 !backend/src/qrs/strategy/implementations/__init__.py
 !backend/src/qrs/strategy/implementations/donchian_breakout.py
+!backend/src/qrs/strategy/indicator_overlays.py
 !backend/src/qrs/strategy/query/activity.py
 !backend/src/qrs/strategy/query/activity_models.py
 !backend/src/qrs/strategy/query/market_review.py
 !backend/src/qrs/strategy/query/models.py
+!backend/src/qrs/strategy/query/review_indicators.py
 !backend/src/qrs/strategy/query/review_models.py
+!backend/src/qrs/strategy/query/review_positions.py
 !backend/src/qrs/strategy/query/strategy_query.py
 !backend/src/qrs/strategy/reporting.py
 !backend/src/qrs/workspace.py
@@ -549,10 +552,13 @@
 !frontend/src/components/performance-controls.tsx
 !frontend/src/components/qrs-mark.svg
 !frontend/src/components/result-section.tsx
+!frontend/src/components/review-holdings.tsx
+!frontend/src/components/review-layers.tsx
+!frontend/src/components/review-layout.tsx
 !frontend/src/components/route-feedback.tsx
-!frontend/src/components/single-asset-review.tsx
 !frontend/src/components/site-chrome.tsx
 !frontend/src/components/strategy-performance.tsx
+!frontend/src/components/strategy-review.tsx
 !frontend/src/components/themes/active-theme.tsx
 !frontend/src/components/themes/appearance.ts
 !frontend/src/components/themes/static-theme-provider.tsx
@@ -624,6 +630,7 @@
 !frontend/src/lib/openapi.json
 !frontend/src/lib/public-return.ts
 !frontend/src/lib/research-output-keys.ts
+!frontend/src/lib/review-comparison.ts
 !frontend/src/lib/runtime-config.ts
 !frontend/src/lib/schemas.ts
 !frontend/src/lib/theme-transition.ts

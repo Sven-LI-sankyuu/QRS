@@ -106,11 +106,12 @@
   @media (min-width: 1280px) {
     .cockpit-matrix {
       display: grid;
-      height: var(--cockpit-height, 660px);
-      grid-template-rows: minmax(0, 40fr) minmax(0, 27fr) minmax(0, 33fr);
+      /* 顶栏 3.5rem，底部留 1rem。滚动不改变工作台高度。 */
+      height: max(360px, calc(100dvh - 4.5rem));
+      grid-template-rows: var(--review-rows);
     }
-    .cockpit-single {
-      grid-template-rows: minmax(0, 45fr) minmax(0, 30fr) minmax(0, 25fr);
+    .review-row {
+      grid-template-columns: var(--review-width) minmax(0, 1fr);
     }
   }
   .cockpit-pane-header {
@@ -224,5 +225,95 @@
   .qrs-cursor-blink,
   .qrs-scroll-drop {
     animation: none;
+  }
+}
+
+.review-table {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  text-align: right;
+  align-items: center;
+  min-height: 24px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+.review-table > :first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.review-side summary,
+.review-picker summary {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.review-side details {
+  overflow-wrap: anywhere;
+}
+.review-picker > div {
+  position: absolute;
+  z-index: 35;
+  max-height: 240px;
+  overflow: auto;
+  width: 220px;
+  background: var(--background);
+  padding: 10px;
+  border: 1px solid var(--border);
+}
+@media (max-width: 1279px) {
+  .review-account {
+    height: 300px;
+    flex: none;
+  }
+  .review-picker > div {
+    left: 8%;
+  }
+}
+
+.cockpit-matrix {
+  scroll-margin-top: 3.5rem;
+}
+.review-separator {
+  display: none;
+}
+.review-focus {
+  overflow: auto;
+}
+.review-wide .review-side {
+  display: none;
+}
+.review-wide .review-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 1280px) {
+  .review-focus .cockpit-matrix {
+    height: auto;
+    flex: 1;
+    min-height: 460px;
+  }
+  .review-separator {
+    display: block;
+    position: absolute;
+    z-index: 9;
+    touch-action: none;
+    border: 0 !important;
+  }
+  .review-separator[aria-orientation='vertical'] {
+    top: 0;
+    bottom: 0;
+    width: 7px;
+    transform: translateX(-50%);
+    cursor: col-resize;
+  }
+  .review-separator[aria-orientation='horizontal'] {
+    left: 0;
+    right: 0;
+    height: 7px;
+    transform: translateY(-50%);
+    cursor: row-resize;
+  }
+  .review-separator:is(:hover, :active, :focus-visible) {
+    background: color-mix(in srgb, var(--primary) 15%, transparent);
   }
 }

@@ -26,6 +26,13 @@ export type ActivityMarker = {
   kind: 'buy' | 'sell' | 'mixed' | 'portfolio'
 }
 
+/** 买卖配色独立于红绿涨跌约定，方向仍由箭头和文字表达。 */
+export function tradeColor(kind: ActivityMarker['kind'], dark: boolean) {
+  if (kind === 'buy') return dark ? '#60a5fa' : '#1d4ed8'
+  if (kind === 'sell') return dark ? '#fbbf24' : '#b45309'
+  return dark ? '#d4d4d8' : '#52525b'
+}
+
 /** 盘中交易日只读取后端归属，日频直接使用声明的日期索引。 */
 export function activityDay(
   data: ActivityResponse | undefined,
@@ -64,11 +71,11 @@ export function activityMarkers(
       const kind = day.buy_count && day.sell_count ? 'mixed' : day.buy_count ? 'buy' : 'sell'
       return text ? [{ date, text, kind } as ActivityMarker] : []
     }
-    return day.portfolio_marker_count
+    return day.preview.length || day.account_fill_count
       ? [
           {
             date,
-            text: `决策${day.portfolio_marker_count > 1 ? day.portfolio_marker_count : ''}`,
+            text: '',
             kind: 'portfolio',
           },
         ]

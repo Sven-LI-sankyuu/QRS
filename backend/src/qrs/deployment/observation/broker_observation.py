@@ -298,6 +298,8 @@ def publish_broker_observation(settings, deployment_id):
                 "broker-statements": {"sequence": state["statements"], "digest": None},
                 **journal_watermarks,
             },
+            review_symbols=latest.get("symbols")
+            or (previous or {}).get("review_symbols", []),
             activity_scope=("single" if len(latest["symbols"]) == 1 else "portfolio")
             if latest.get("symbols")
             else (previous or {}).get("activity_scope", "unknown"),

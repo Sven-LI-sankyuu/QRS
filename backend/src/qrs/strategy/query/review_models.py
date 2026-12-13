@@ -6,13 +6,18 @@ from qrs.strategy.query.activity_models import ActivityResponse
 
 
 class ReviewCapabilities(BaseModel):
-    """只有同源行情与完整单资产身份齐备时才启用专属视图。"""
+    """交易范围独立于行情和权益能力，组合聚焦时单独指定标的。"""
 
     source_id: str
     revision: str
     available: bool
     reason: str | None = None
     instrument_id: str | None = None
+    symbols: list[str] = Field(default_factory=list)
+    scope: str = "unknown"
+    price_adjustment: str | None = None
+    default_interval: str | None = None
+    through: str | None = None
     feed_id: str | None = None
     feed_revision: str | None = None
     native_interval: str | None = None
@@ -39,6 +44,8 @@ class CandleBar(BaseModel):
     low: float
     close: float
     volume: float
+    session_close: bool = False
+    available_at: str | None = None
 
 
 class ReviewCandles(BaseModel):
@@ -65,6 +72,7 @@ class ReviewEquityPoint(BaseModel):
     equity: float | None
     cash: float | None = None
     market_value: float | None = None
+    pnl: float | None = None
     net_position: float | None = None
     return_pct: float | None
     drawdown_pct: float | None

@@ -234,7 +234,17 @@ def public_response(request, *, full_workspace: bool):
     path = request.url.path
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         return JSONResponse({"detail": "公开只读入口禁止业务写入"}, status_code=403)
-    if path.endswith(("/activity", "/market-review", "/candles", "/review-equity")):
+    if path.endswith(
+        (
+            "/activity",
+            "/market-review",
+            "/candles",
+            "/review-equity",
+            "/review-positions",
+            "/review-indicators",
+            "/review-prices",
+        )
+    ):
         return JSONResponse({"detail": "公开视图未发布决策与逐笔交易"}, status_code=403)
     if full_workspace or path in {
         "/health",

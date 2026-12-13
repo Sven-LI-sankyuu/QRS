@@ -102,12 +102,17 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
     staleTime: 5 * 60_000,
   })
   const result = query.data
-  const allocations = useDeploymentQuery(['trading-allocations', id], historyVersion, async (signal) => ({
-    revision,
+  const allocations = useDeploymentQuery(
+    ['trading-allocations', id],
     historyVersion,
-    asOf: view.generated_at,
-    data: await api.deploymentAllocations(id, revision, signal),
-  }))
+    async (signal) => ({
+      revision,
+      historyVersion,
+      asOf: view.generated_at,
+      data: await api.deploymentAllocations(id, revision, signal),
+    }),
+    runtimeConfig().access_mode !== 'workspace',
+  )
   const verifiedReturn = result?.chart.return_percentage ?? false
   const allocationView = allocations.data
   const allocationRows = allocationView?.data.rows ?? []
@@ -382,6 +387,13 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
       </div>
 
       <StrategyPerformance
+        identity={[
+          view.instance?.name ?? id,
+          view.account_digest.slice(0, 8),
+          view.health.status,
+          ...view.health.issues.map((i) => i.message),
+          ...(view.health.blocked_reasons ?? []),
+        ].join(' · ')}
         key={id}
         activity={
           runtimeConfig().access_mode === 'workspace' && !query.isPlaceholderData ? activity : undefined
