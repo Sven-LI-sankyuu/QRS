@@ -1,4 +1,4 @@
-"""公开 HTTP 只读取已审阅的对象投影；列表、详情和关系共用同一可见范围。"""
+"""公网查询默认读取已审阅的对象，完整只读模式交给工作区查询。"""
 
 import os
 import re
@@ -229,12 +229,18 @@ def publish_public_view(settings, path):
     return {domain: len(rows) for domain, rows in objects.items()}
 
 
-def public_response(request, settings):
-    """公开读者只获得固定工作区投影；新增路由和未发布工件默认不可见。"""
+def public_response(request, *, full_workspace: bool):
+    """先拒绝业务写入，再按服务端配置分派只读请求。"""
     path = request.url.path
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         return JSONResponse({"detail": "公开只读入口禁止业务写入"}, status_code=403)
-    if path in {"/health", "/api/runtime-config", "/api/distribution"}:
+    if path.endswith(("/activity", "/market-review", "/candles", "/review-equity")):
+        return JSONResponse({"detail": "公开视图未发布决策与逐笔交易"}, status_code=403)
+    if full_workspace or path in {
+        "/health",
+        "/api/runtime-config",
+        "/api/distribution",
+    }:
         return None
     configured = os.environ.get("QRS_PUBLIC_WORKSPACE")
     selected = Path(configured).expanduser().resolve() if configured else None

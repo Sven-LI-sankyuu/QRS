@@ -53,6 +53,7 @@ class EqualWeightBuyHoldStrategy(AuditedTargetStrategy):
     gross_exposure = 0.9
     price_add = 0.0
     allocated: bool = False
+    decision_summary = "首次按初始资金等额买入全部声明标的，随后保持目标股数"
 
     parameters = ["capital", "gross_exposure", "price_add"]
     variables = ["allocated"]

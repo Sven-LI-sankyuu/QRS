@@ -21,6 +21,7 @@ from qrs.storage.source_snapshots import (
 REPLAY_SCRIPT = """
 import sys
 from importlib import import_module
+from inspect import signature
 from pathlib import Path
 sys.path.insert(0, sys.argv[1] + '/src')
 namespace=sys.argv[5]
@@ -35,6 +36,8 @@ if sys.argv[4] != '-':
         settings, record.resolved_config,
     )
     options = {}
+    if 'settings' in signature(service._write_success_artifacts).parameters:
+        options['settings'] = settings
     if getattr(record, 'artifact_profile', 'full') == 'compact':
         options['artifact_profile'] = 'full'
     service._write_success_artifacts(

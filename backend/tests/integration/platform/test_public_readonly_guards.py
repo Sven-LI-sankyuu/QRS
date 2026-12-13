@@ -15,6 +15,8 @@ from qrs.deployment.definition.deployment_registry import Deployment, Deployment
 def workspace(tmp_path, monkeypatch):
     """使用全新存储和无私有配置的后端根目录。"""
     monkeypatch.delenv("QRS_ACCESS_MODE", raising=False)
+    monkeypatch.delenv("QRS_PUBLIC_SCOPE", raising=False)
+    monkeypatch.delenv("QRS_PUBLIC_WORKSPACE", raising=False)
     monkeypatch.setenv("QRS_CONTROL_TOKEN", "t" * 64)
     settings = Settings(tmp_path / "backend", tmp_path / "storage")
     settings.ensure_directories()
@@ -104,6 +106,50 @@ def test_all_business_writes_forbidden(workspace, monkeypatch, fixed_mode):
         config = client.get("/api/runtime-config", headers=headers).json()
         assert config["access_mode"] == "public_readonly"
         assert "allow_controls" not in config
+
+
+def test_authenticated_workspace_scope(workspace, monkeypatch, tmp_path):
+    """公网默认看不到私有记录，显式启用后共用工作区查询，权限和缓存仍隔离。"""
+    settings, digest = workspace
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    headers = {"x-quant-reader": "public", "x-qrs-public-scope": "workspace"}
+    path = "/api/deployments/second/status"
+    with TestClient(create_app(settings)) as client:
+        assert client.get(path, headers=headers).status_code == 404
+    monkeypatch.setenv("QRS_PUBLIC_SCOPE", "workspace")
+    with TestClient(create_app(settings)) as client:
+        config = client.get("/api/runtime-config", headers=headers).json()
+        assert config["login_required"] and not config["allow_writes"]
+        assert client.get("/api/runtime-config").json()["allow_writes"]
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        assert response.json() == client.get(path).json()
+        assert response.json()["deployment_id"] == "second"
+        assert response.headers["cache-control"] == "private, no-store"
+        control = client.get("/api/deployments/second/control", headers=headers)
+        assert control.json()["account_digest"] == digest
+        for route in (
+            "/api/preferences",
+            "/api/runs/missing/rehydrate",
+            "/api/unknown",
+        ):
+            assert client.post(route, headers=headers, json={}).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("QRS_PUBLIC_SCOPE", "all"),
+        ("QRS_ACCESS_MODE", "public_readonly"),
+        ("QRS_PUBLIC_WORKSPACE", "/example"),
+    ],
+)
+def test_conflicting_public_scope_rejected(workspace, monkeypatch, key, value):
+    """拼写错误与互斥的发布配置在启动时明确失败。"""
+    monkeypatch.setenv("QRS_PUBLIC_SCOPE", "workspace")
+    monkeypatch.setenv(key, value)
+    with pytest.raises(ValueError, match="QRS_PUBLIC_SCOPE|完整只读"):
+        create_app(workspace[0])
 
 
 def test_empty_workspace_normal_startup_and_safe_health(tmp_path):

@@ -25,22 +25,12 @@ import {
 import { SYNC_LEFT_PRICE_SCALE_WIDTH } from '@/lib/chart-sync'
 import { StrategyPerformance, type HeadlineMetric } from '@/components/strategy-performance'
 import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, experimentResults } from '@/lib/api'
+import type { ActivitySource } from '@/lib/activity'
+import type { MarketReviewSource } from '@/lib/market-review'
 import { formatDate, formatMetric, formatNumber, formatPercent, humanLabel } from '@/lib/format'
-import type {
-  BenchmarkOverlay,
-  ExecutionSummary,
-  ParameterVariant,
-  ExperimentDetail,
-} from '@/lib/schemas'
+import type { BenchmarkOverlay, ExecutionSummary, ParameterVariant, ExperimentDetail } from '@/lib/schemas'
 
 function ResultOverview({
   variant,
@@ -53,6 +43,21 @@ function ResultOverview({
 }) {
   const results = experimentResults(experimentId, variant.variant_key)
   const runId = variant.result_run_id
+  const activity = useMemo<ActivitySource>(
+    () => ({
+      key: `experiment:${experimentId}:${variant.variant_key}:${runId}`,
+      read: (filters, signal) =>
+        experimentResults(experimentId, variant.variant_key).activity(filters, signal),
+    }),
+    [experimentId, variant.variant_key, runId],
+  )
+  const marketReview = useMemo<MarketReviewSource>(
+    () => ({
+      key: `market:${experimentId}:${variant.variant_key}:${runId}`,
+      ...experimentResults(experimentId, variant.variant_key).marketReview,
+    }),
+    [experimentId, variant.variant_key, runId],
+  )
   const [activeBenchmarks, setActiveBenchmarks] = useState<string[]>([])
   const [loadBenchmarks, setLoadBenchmarks] = useState(false)
   const [showGross, setShowGross] = useState(false)
@@ -199,11 +204,7 @@ function ResultOverview({
         {
           key: 'total_return',
           label: '累计收益率',
-          value: formatMetric(
-            variant.metrics?.total_return,
-            'percent',
-            variant.metrics?.currency ?? null,
-          ),
+          value: formatMetric(variant.metrics?.total_return, 'percent', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.total_return != null
               ? variant.metrics.total_return > 0
@@ -216,11 +217,7 @@ function ResultOverview({
         {
           key: 'annual_return',
           label: '年化收益率',
-          value: formatMetric(
-            variant.metrics?.annual_return,
-            'percent',
-            variant.metrics?.currency ?? null,
-          ),
+          value: formatMetric(variant.metrics?.annual_return, 'percent', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.annual_return != null
               ? variant.metrics.annual_return > 0
@@ -233,11 +230,7 @@ function ResultOverview({
         {
           key: 'total_net_pnl',
           label: '净盈亏',
-          value: formatMetric(
-            variant.metrics?.total_net_pnl,
-            'money',
-            variant.metrics?.currency ?? null,
-          ),
+          value: formatMetric(variant.metrics?.total_net_pnl, 'money', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.total_net_pnl != null
               ? variant.metrics.total_net_pnl > 0
@@ -250,21 +243,14 @@ function ResultOverview({
         {
           key: 'max_ddpercent',
           label: sampledAccount ? '最大日终净值回撤' : '最大回撤',
-          value: formatMetric(
-            variant.metrics?.max_ddpercent,
-            'percent',
-            variant.metrics?.currency ?? null,
-          ),
+          value: formatMetric(variant.metrics?.max_ddpercent, 'percent', variant.metrics?.currency ?? null),
           tone:
             variant.metrics?.max_ddpercent != null && variant.metrics.max_ddpercent < 0
               ? 'negative'
               : 'neutral',
         },
         {
-          key:
-            variant.metrics?.total_trade_count != null
-              ? 'total_trade_count'
-              : 'completed_trade_count',
+          key: variant.metrics?.total_trade_count != null ? 'total_trade_count' : 'completed_trade_count',
           label: variant.metrics?.total_trade_count != null ? '总成交笔数' : '闭仓记录数',
           value: formatMetric(
             variant.metrics?.total_trade_count ?? variant.metrics?.completed_trade_count,
@@ -287,10 +273,9 @@ function ResultOverview({
   const curvesLoading = account.isPending && !account.data
   const hasObservedAllocations = account.data?.observed_allocations !== undefined
   const usesWeightArtifact = engine.capabilities.has_portfolio_weights === true && !hasObservedAllocations
-  const allocationLoading =
-    usesWeightArtifact
-      ? curvesLoading || (weights.isPending && !weights.data)
-      : curvesLoading
+  const allocationLoading = usesWeightArtifact
+    ? curvesLoading || (weights.isPending && !weights.data)
+    : curvesLoading
   const allocationError = (
     usesWeightArtifact ? (weights.error ?? account.error) : account.error
   ) as Error | null
@@ -304,6 +289,8 @@ function ResultOverview({
     <div className="space-y-6">
       <StrategyPerformance
         key={runId}
+        activity={runtimeConfig().access_mode === 'workspace' ? activity : undefined}
+        marketReview={runtimeConfig().access_mode === 'workspace' ? marketReview : undefined}
         syncLeftPriceScaleWidth={
           hasObservedAllocations && account.data?.position_series.length === 1
             ? SYNC_LEFT_PRICE_SCALE_WIDTH
@@ -327,9 +314,7 @@ function ResultOverview({
         returnLabel={
           sampledAccount ? '日终净值累计收益率' : realizedOnly ? '已实现余额累计收益率' : undefined
         }
-        drawdownLabel={
-          sampledAccount ? '日终净值回撤' : realizedOnly ? '已实现余额回撤' : '水下回撤'
-        }
+        drawdownLabel={sampledAccount ? '日终净值回撤' : realizedOnly ? '已实现余额回撤' : '水下回撤'}
         notes={
           account.data?.curve_basis === 'realized_balance' ? (
             <p>该运行缺少已对账的日终权益与仓位，曲线按已实现余额展示。</p>
@@ -388,6 +373,9 @@ function ResultOverview({
                   fitTrigger={sync.fitTrigger}
                   hoveredDate={sync.hoveredDate}
                   onHoverDate={sync.onHoverDate}
+                  onPointSelect={sync.onDateSelect}
+                  onInstrumentSelect={sync.onInstrumentSelect}
+                  toolbarHost={sync.toolbarHost}
                   sidebarHost={sync.sidebarHost}
                 />
               )
@@ -409,6 +397,9 @@ function ResultOverview({
                     fitTrigger={sync.fitTrigger}
                     hoveredDate={sync.hoveredDate}
                     onHoverDate={sync.onHoverDate}
+                    onPointSelect={sync.onDateSelect}
+                    onInstrumentSelect={sync.onInstrumentSelect}
+                    toolbarHost={sync.toolbarHost}
                     sidebarHost={sync.sidebarHost}
                   />
                 )
@@ -486,10 +477,7 @@ export function ExperimentDetailPage() {
             <code>{experiment.dataset_revision ?? '暂缺'}</code>
           </span>,
         ],
-        [
-          '标的池版本',
-          experiment.universe_revision ? <code>{experiment.universe_revision}</code> : '—',
-        ],
+        ['标的池版本', experiment.universe_revision ? <code>{experiment.universe_revision}</code> : '—'],
         [
           '参数方案',
           [
@@ -497,7 +485,12 @@ export function ExperimentDetailPage() {
             experiment.variant_count > 1 ? '，历史结果仅供切换浏览' : '',
           ].join(''),
         ],
-        ...(experiment.plugin_snapshot ? [['冻结插件版本', <code>{experiment.plugin_snapshot.slice(0, 12)}</code>]] as [string, React.ReactNode][] : []),
+        ...(experiment.plugin_snapshot
+          ? ([['冻结插件版本', <code>{experiment.plugin_snapshot.slice(0, 12)}</code>]] as [
+              string,
+              React.ReactNode,
+            ][])
+          : []),
         ['代码版本', <code>{experiment.code_revision}</code>],
         ['运行模式', humanLabel(experiment.mode)],
         ...experiment.engine.configuration.map(
@@ -513,9 +506,7 @@ export function ExperimentDetailPage() {
               ],
               [
                 '年化周期',
-                experiment.performance
-                  ? `${experiment.performance.periods_per_year} 个观测期/年`
-                  : '—',
+                experiment.performance ? `${experiment.performance.periods_per_year} 个观测期/年` : '—',
               ],
             ] as Array<[string, string]>)
           : ([
@@ -574,15 +565,34 @@ export function ExperimentDetailPage() {
             <div className="space-y-3" data-testid="experiment-identity-strip">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                  {experiment.strategy_id && experiment.strategy_detail_available ? <Link
-                    className="font-medium hover:underline"
-                    to="/strategies/$strategyId"
-                    params={{ strategyId: experiment.strategy_id }}
-                  >
-                    {experiment.strategy_name}
-                  </Link> : experiment.strategy_id ? <Link className="font-medium hover:underline" to="/strategies">策略库</Link> : experiment.factors.length ? experiment.factors.map(factor => (
-                    <Link key={factor.factor_id} className="font-medium hover:underline" to="/factors/$factorId" params={{ factorId: factor.factor_id }}>{factor.name}</Link>
-                  )) : <Link className="font-medium hover:underline" to="/factors">因子库</Link>}
+                  {experiment.strategy_id && experiment.strategy_detail_available ? (
+                    <Link
+                      className="font-medium hover:underline"
+                      to="/strategies/$strategyId"
+                      params={{ strategyId: experiment.strategy_id }}
+                    >
+                      {experiment.strategy_name}
+                    </Link>
+                  ) : experiment.strategy_id ? (
+                    <Link className="font-medium hover:underline" to="/strategies">
+                      策略库
+                    </Link>
+                  ) : experiment.factors.length ? (
+                    experiment.factors.map((factor) => (
+                      <Link
+                        key={factor.factor_id}
+                        className="font-medium hover:underline"
+                        to="/factors/$factorId"
+                        params={{ factorId: factor.factor_id }}
+                      >
+                        {factor.name}
+                      </Link>
+                    ))
+                  ) : (
+                    <Link className="font-medium hover:underline" to="/factors">
+                      因子库
+                    </Link>
+                  )}
                   <span className="text-muted-foreground">·</span>
                   <span className="font-mono text-xs text-muted-foreground">
                     {experiment.start} 至 {experiment.end_exclusive}（结束日不含）
@@ -604,11 +614,7 @@ export function ExperimentDetailPage() {
                   className="h-7 gap-1 px-2.5 text-xs"
                   onClick={() => setShowContract((open) => !open)}
                 >
-                  {showContract ? (
-                    <ChevronUp className="size-3.5" />
-                  ) : (
-                    <ChevronDown className="size-3.5" />
-                  )}
+                  {showContract ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                   {isBacktest
                     ? showContract
                       ? '收起合同与研究思路'
@@ -629,8 +635,7 @@ export function ExperimentDetailPage() {
                   {experiment.evaluation ? (
                     <>
                       <span>
-                        训练 {experiment.start}–
-                        {String(experiment.evaluation.training_end_exclusive)}
+                        训练 {experiment.start}–{String(experiment.evaluation.training_end_exclusive)}
                       </span>
                       <span>
                         验证 {String(experiment.evaluation.training_end_exclusive)}–
@@ -657,9 +662,7 @@ export function ExperimentDetailPage() {
             </p>
           ))}
           {experiment.variant_count > 1 && selected?.selection_reason && (
-            <p className="text-sm text-muted-foreground">
-              历史浏览说明：{selected.selection_reason}
-            </p>
+            <p className="text-sm text-muted-foreground">历史浏览说明：{selected.selection_reason}</p>
           )}
           {isBacktest ? (
             <div className="space-y-4">
@@ -738,9 +741,7 @@ export function ExperimentDetailPage() {
             </>
           )}
           {selected && isBacktest && (
-            <CollapsibleSection
-              title={`冻结策略参数（${Object.keys(selected.parameters).length} 项）`}
-            >
+            <CollapsibleSection title={`冻结策略参数（${Object.keys(selected.parameters).length} 项）`}>
               <RecordTable value={selected.parameters} />
             </CollapsibleSection>
           )}
@@ -788,13 +789,7 @@ function RunRestoreButton({
   if (runtimeConfig().access_mode === 'public_readonly') return null
   return (
     <div>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={running}
-        onClick={() => mutation.mutate()}
-      >
+      <Button type="button" size="sm" variant="outline" disabled={running} onClick={() => mutation.mutate()}>
         {running ? '正在重算…' : '重新计算'}
       </Button>
       {mutation.error && (

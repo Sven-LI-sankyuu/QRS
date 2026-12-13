@@ -239,6 +239,11 @@ class ExperimentInput[DataRef: ExperimentDatasetRef = ExecutableDatasetRef](
 class ExperimentContract(ExperimentInput[ExperimentDatasetRef]):
     """表示注册后冻结且不可修改的实验合同。"""
 
+    mt5: None = Field(
+        default=None,
+        exclude=True,
+        description="早期 3.0 冻结文件中的空占位。只接受空值，新文件不写入。",
+    )
     description: str | None = Field(  # type: ignore[assignment]
         default=None,
         min_length=1,
@@ -270,6 +275,9 @@ class ExperimentContract(ExperimentInput[ExperimentDatasetRef]):
 class ResolvedRunConfig(StrictModel):
     """保存真正送入运行引擎的完整配置。"""
 
+    mt5: None = Field(
+        default=None, exclude=True, description="早期 3.0 运行记录的空占位。"
+    )
     schema_version: Literal["3.0"] = "3.0"
     experiment_id: str
     engine: str | None = None

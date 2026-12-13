@@ -11,6 +11,8 @@ type DataTableToolbarProps<TData> = {
   extraFilters?: ReactNode
   onResetExtraFilters?: () => void
   searchPlaceholder?: string
+  showSearch?: boolean
+  showViewOptions?: boolean
   searchKey?: string
   filters?: {
     columnId: string
@@ -26,6 +28,8 @@ type DataTableToolbarProps<TData> = {
 export function DataTableToolbar<TData>({
   table,
   searchPlaceholder = 'Filter...',
+  showSearch = true,
+  showViewOptions = true,
   searchKey,
   filters = [],
   extraFilters,
@@ -36,22 +40,23 @@ export function DataTableToolbar<TData>({
 
   return (
     <div data-table-toolbar className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 flex-1 flex-col-reverse items-start gap-y-2 sm:flex-row sm:items-center sm:space-x-2">
-        {searchKey ? (
-          <Input
-            placeholder={searchPlaceholder}
-            value={(table.getColumn(searchKey)?.getFilterValue() as string) ?? ''}
-            onChange={(event) => table.getColumn(searchKey)?.setFilterValue(event.target.value)}
-            className="h-8 w-37.5 lg:w-62.5"
-          />
-        ) : (
-          <Input
-            placeholder={searchPlaceholder}
-            value={table.getState().globalFilter ?? ''}
-            onChange={(event) => table.setGlobalFilter(event.target.value)}
-            className="h-8 w-37.5 lg:w-62.5"
-          />
-        )}
+      <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 sm:basis-auto sm:flex-1">
+        {showSearch &&
+          (searchKey ? (
+            <Input
+              placeholder={searchPlaceholder}
+              value={(table.getColumn(searchKey)?.getFilterValue() as string) ?? ''}
+              onChange={(event) => table.getColumn(searchKey)?.setFilterValue(event.target.value)}
+              className="h-8 w-full min-w-0 sm:w-37.5 lg:w-62.5"
+            />
+          ) : (
+            <Input
+              placeholder={searchPlaceholder}
+              value={table.getState().globalFilter ?? ''}
+              onChange={(event) => table.setGlobalFilter(event.target.value)}
+              className="h-8 w-full min-w-0 sm:w-37.5 lg:w-62.5"
+            />
+          ))}
         <div className="flex flex-wrap gap-2">
           {filters.map((filter) => {
             const column = table.getColumn(filter.columnId)
@@ -81,7 +86,7 @@ export function DataTableToolbar<TData>({
           </Button>
         )}
       </div>
-      <DataTableViewOptions table={table} />
+      {showViewOptions && <DataTableViewOptions table={table} />}
       {extraFilters && <div className="flex basis-full flex-wrap items-end gap-3">{extraFilters}</div>}
     </div>
   )

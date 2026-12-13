@@ -223,6 +223,20 @@ class AccountOrderSession:
             raise PermissionError("submission_outcome_unknown_requires_reconciliation")
         return BrokerOrderStatus.model_validate_json(row[0]) if row else None
 
+    def submission_phase(self, client_id):
+        """发送前先提交意图；异常后据持久阶段区分未发出与结果未知。"""
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT result FROM broker_submissions WHERE client_id=?", (client_id,)
+            ).fetchone()
+        return (
+            "not_submitted"
+            if row is None
+            else "unknown"
+            if row[0] is None
+            else "recorded"
+        )
+
     def require_known_outcomes(self):
         """正式停止只有在账户提交和撤单都已结清时才能签收。"""
         with closing(sqlite3.connect(self.database)) as db:

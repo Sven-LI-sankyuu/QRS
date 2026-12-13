@@ -17,16 +17,10 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { cn } from '@/lib/utils'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DataTablePagination } from './pagination'
 import { DataTableToolbar } from './toolbar'
+import { Button } from '@/components/ui/button'
 
 export type DataTableFilter = {
   columnId: string
@@ -54,6 +48,8 @@ type DataTableProps<TData> = {
   toolbarFilters?: ReactNode
   onResetToolbarFilters?: () => void
   searchPlaceholder?: string
+  showSearch?: boolean
+  showViewOptions?: boolean
   emptyText?: string
   getRowId?: (row: TData) => string
   rowSelection?: RowSelectionState
@@ -63,6 +59,7 @@ type DataTableProps<TData> = {
   initialSorting?: SortingState
   initialPageSize?: number
   initialColumnVisibility?: VisibilityState
+  focusedRowId?: string
 }
 
 export function DataTable<TData>({
@@ -72,6 +69,8 @@ export function DataTable<TData>({
   toolbarFilters,
   onResetToolbarFilters,
   searchPlaceholder = '搜索…',
+  showSearch = true,
+  showViewOptions = true,
   emptyText = '没有符合条件的数据。',
   getRowId,
   rowSelection,
@@ -82,6 +81,7 @@ export function DataTable<TData>({
   initialPageSize = 10,
   initialColumnVisibility = {},
   server,
+  focusedRowId,
 }: DataTableProps<TData>) {
   const [sorting, setSorting] = useState<SortingState>(initialSorting)
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(initialColumnVisibility)
@@ -119,24 +119,17 @@ export function DataTable<TData>({
       : setSorting,
     onColumnVisibilityChange: setColumnVisibility,
     onGlobalFilterChange: server
-      ? (next) =>
-          server.onGlobalFilterChange(typeof next === 'function' ? next(server.globalFilter) : next)
+      ? (next) => server.onGlobalFilterChange(typeof next === 'function' ? next(server.globalFilter) : next)
       : setGlobalFilter,
     onColumnFiltersChange: server
-      ? (next) =>
-          server.onColumnFiltersChange(
-            typeof next === 'function' ? next(server.columnFilters) : next,
-          )
+      ? (next) => server.onColumnFiltersChange(typeof next === 'function' ? next(server.columnFilters) : next)
       : setColumnFilters,
     onPaginationChange: server
-      ? (next) =>
-          server.onPaginationChange(typeof next === 'function' ? next(server.pagination) : next)
+      ? (next) => server.onPaginationChange(typeof next === 'function' ? next(server.pagination) : next)
       : setPagination,
     onRowSelectionChange: updateSelection,
     globalFilterFn: (row, _columnId, filterValue) =>
-      JSON.stringify(row.original)
-        .toLocaleLowerCase()
-        .includes(String(filterValue).toLocaleLowerCase()),
+      JSON.stringify(row.original).toLocaleLowerCase().includes(String(filterValue).toLocaleLowerCase()),
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -151,10 +144,19 @@ export function DataTable<TData>({
       <DataTableToolbar
         table={table}
         searchPlaceholder={searchPlaceholder}
+        showSearch={showSearch}
+        showViewOptions={showViewOptions}
         filters={filters}
         extraFilters={toolbarFilters}
         onResetExtraFilters={onResetToolbarFilters}
       />
+      {focusedRowId && !table.getFilteredRowModel().rows.some((row) => row.id === focusedRowId) && <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
+        当前项已不在筛选结果中
+        <Button variant="outline" size="sm" disabled={!table.getSortedRowModel().rows.length} onClick={() => {
+          const first = table.getSortedRowModel().rows[0]
+          if (first) onRowClick?.(first.original)
+        }}>切至首行</Button>
+      </div>}
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader>
@@ -182,8 +184,7 @@ export function DataTable<TData>({
                   data-state={row.getIsSelected() ? 'selected' : undefined}
                   className={cn(onRowClick && 'cursor-pointer')}
                   onClick={(event) => {
-                    if (!onRowClick || (event.target as HTMLElement).closest('button,a,input'))
-                      return
+                    if (!onRowClick || (event.target as HTMLElement).closest('button,a,input')) return
                     onRowClick(row.original)
                   }}
                 >
@@ -191,9 +192,7 @@ export function DataTable<TData>({
                     <TableCell
                       key={cell.id}
                       className={
-                        numericColumn(cell.column.id)
-                          ? 'text-right font-mono tabular-nums'
-                          : undefined
+                        numericColumn(cell.column.id) ? 'text-right font-mono tabular-nums' : undefined
                       }
                     >
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -203,10 +202,7 @@ export function DataTable<TData>({
               ))
             ) : (
               <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className="h-24 text-center text-muted-foreground"
-                >
+                <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
                   {emptyText}
                 </TableCell>
               </TableRow>

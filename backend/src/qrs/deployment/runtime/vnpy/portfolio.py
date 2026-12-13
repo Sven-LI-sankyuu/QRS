@@ -60,15 +60,71 @@ class FrozenPortfolioEngine(StrategyEngine):
 
     def call_strategy_func(self, strategy, func, params=None):
         """异常向部署传播，以便触发持久停单。"""
-        if params is None:
-            return func()
-        return func(params)
+        strategy.current_decision_id = None
+        strategy.decision_context = {}
+        try:
+            return func() if params is None else func(params)
+        finally:
+            strategy.current_decision_id = None
+            strategy.decision_context = {}
 
     def save_strategy_setting(self):
         """发布清单已经冻结类名和参数。"""
 
     def sync_strategy_data(self, strategy):
         """部署在权威回报入队后保存策略变量和委托归属。"""
+
+    def record_decision(self, strategy, record):
+        """在任何委托发送之前提交决策原件，写入失败沿用审计失败合同。"""
+        if strategy not in self.strategies.values():
+            raise ValueError("决策缺少当前策略归属")
+        manifest = self.main_engine.get_gateway("QRS").session.manifest
+        record = record.model_copy(
+            update={
+                "deployment_id": manifest.deployment_id,
+                "release_id": manifest.release_id,
+                "instrument_id": record.instrument_id.removesuffix(".SMART")
+                if record.instrument_id
+                else None,
+            }
+        )
+        self.decision_store.append(
+            "decision_record",
+            record.model_dump(mode="json"),
+            "decision:" + record.decision_id,
+        )
+
+    def validate_target_timing(self, timing):
+        """权重路径仅执行已生效目标，无法等待的合同在任何发单前明确拒绝。"""
+        now = self.main_engine.get_gateway("QRS").session.clock.now()
+        if now < timing.effective_at:
+            raise ValueError("原生权重驱动不支持等待未来目标：effective_at 尚未到达")
+        if now >= timing.expires_at:
+            raise ValueError("目标已过期，禁止新增委托")
+
+    def send_order(self, strategy, *args, **kwargs):
+        """只在本次原生发送期间携带明确的决策身份。"""
+        gateway = self.main_engine.get_gateway("QRS")
+        gateway.decision_id = getattr(strategy, "current_decision_id", None)
+        try:
+            return super().send_order(strategy, *args, **kwargs)
+        finally:
+            gateway.decision_id = None
+
+    def record_diagnostics(self, strategy, row):
+        """同次打分与约束证据在发送前进入现有诊断事件。"""
+        context = strategy.decision_context
+        self.decision_store.append(
+            "strategy_decision",
+            dict(
+                event_id=context.get("input_event_id"),
+                input_version=context.get("input_version"),
+                **{
+                    key: value.isoformat() if hasattr(value, "isoformat") else value
+                    for key, value in row.items()
+                },
+            ),
+        )
 
     @staticmethod
     def trade_fact(trade):
@@ -84,7 +140,18 @@ class FrozenPortfolioEngine(StrategyEngine):
         """原生回调依照归属登记后继指令，派发仍由账户会话控制。"""
         if strategy not in self.strategies.values():
             raise ValueError("金融动作缺少当前策略归属")
-        self.working.add(actions)
+        gateway = self.main_engine.get_gateway("QRS")
+        for intent in self.working.add(actions):
+            record = dict(
+                client_id=intent.client_order_id,
+                decision_id=getattr(strategy, "current_decision_id", None),
+                at=gateway.session.clock.now().isoformat(),
+                action=intent.model_dump(mode="json"),
+            )
+            self.decision_store.append(
+                "vnpy_action", record, "action:" + intent.client_order_id
+            )
+            gateway.action_decisions[intent.client_order_id] = record["decision_id"]
 
     def close(self):
         """保持账户保护单，释放原生初始化线程。"""
@@ -113,6 +180,7 @@ class NativePortfolio:
         ):
             raise ValueError("券商尚未实现策略必需的同票修改")
         self.session, self.store = session, store
+        self.instance = session.registry.get(session.manifest.deployment_id)
         self.runtime_identity = runtime_identity
         self.closed = False
         self.stopping = (store.latest_payload("vnpy_shutdown") or {}).get("state") in {
@@ -125,6 +193,9 @@ class NativePortfolio:
             self.gateway = self.main.add_gateway(AccountGateway)
             self.gateway.connect({"session": session, "store": store})
             self.engine = self.main.add_engine(FrozenPortfolioEngine)
+            self.engine.decision_store = store
+            self.engine.decision_calendar = self.instance.calendar
+            self.engine.decision_timezone = self.instance.timezone
             # 先恢复订单管理器缓存，随后才注册策略回调，避免再次投递旧终态。
             checkpoint = store.latest_event("vnpy_checkpoint")
             old = checkpoint.payload if checkpoint else {}
@@ -221,17 +292,21 @@ class NativePortfolio:
                 for k in self.engine.working.intents
             ):
                 self.checkpoint()
+            completed = set(self.engine.working.done)
             results = self.engine.working.advance(
                 self.session,
                 self.gateway.tickets,
                 self.gateway.symbols,
                 stopping=stopping,
                 before_submit=self.gateway.record_submission,
+                on_error=self.gateway.record_failure,
             )
             result = next(results, None)
             results.close()
             if result is None:
                 break
+            for key in self.engine.working.done.keys() - completed:
+                self.gateway.record_order_result(result, client_id=key)
             vt_id = self.gateway.order_data(result).vt_orderid
             self.engine.orderid_strategy_map[vt_id] = self.strategy
             if result.state in {"open", "partially_filled"}:
@@ -269,6 +344,7 @@ class NativePortfolio:
             raise PermissionError("原生会话已停止接收策略输入")
         self.refresh()
         self.advance()
+        self.strategy.current_decision_id = None
         decision = event.decision
         if decision and hasattr(self.strategy, "on_market_input"):
             rule = self.strategy.rule
@@ -338,10 +414,33 @@ class NativePortfolio:
                     raise ValueError("原生组合行情价格无效")
                 bars[value.vt_symbol] = value
             self.gateway.event_id, self.gateway.sequence = event.event_id, 0
+            self.strategy.decision_context = dict(
+                decision_at=self.session.clock.now(),
+                available_at=decision.available_at,
+                input_event_id=event.event_id,
+                input_version=decision.input_version,
+                calendar=self.instance.calendar,
+                timezone=self.instance.timezone,
+            )
+            targets_start = len(getattr(self.strategy, "weight_records", []))
             try:
                 self.events.call(self.strategy.on_bars, bars)
+                for row in getattr(self.strategy, "weight_records", [])[targets_start:]:
+                    self.store.append(
+                        "strategy_target",
+                        dict(
+                            event_id=event.event_id,
+                            input_version=decision.input_version,
+                            **{
+                                k: str(v) if hasattr(v, "isoformat") else v
+                                for k, v in row.items()
+                            },
+                        ),
+                    )
             finally:
                 self.gateway.event_id = None
+                self.strategy.current_decision_id = None
+                self.strategy.decision_context = {}
             self.last_bar = at.timestamp()
             self.refresh()
         self.checkpoint()

@@ -71,7 +71,16 @@ class WorkingInstructions:
                 self.retired.add(key)
         return protection
 
-    def advance(self, session, tickets, symbols, *, stopping=False, before_submit=None):
+    def advance(
+        self,
+        session,
+        tickets,
+        symbols,
+        *,
+        stopping=False,
+        before_submit=None,
+        on_error=None,
+    ):
         """按最新事实推进生效的动作，同票修改的控制权在成功回执后转移。"""
         if stopping:
             self.stop_pending()
@@ -143,9 +152,14 @@ class WorkingInstructions:
                         )
                     if before_submit is not None:
                         before_submit(request)
-                    result = session.submit_order(
-                        request, allow_halted_reduction=stopping
-                    )
+                    try:
+                        result = session.submit_order(
+                            request, allow_halted_reduction=stopping
+                        )
+                    except Exception as error:
+                        if on_error is not None:
+                            on_error(request, error)
+                        raise
                     if target and result.order_id != target:
                         raise ValueError("同票修改返回不同票号，须核对账户")
             tickets[result.order_id] = result

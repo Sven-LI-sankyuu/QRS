@@ -351,6 +351,7 @@ class BrokerDeploymentSession(AccountOrderSession):
             dict(
                 account=snapshot.model_dump(mode="json"),
                 release_id=self.manifest.release_id,
+                symbols=self.manifest.symbols,
                 position_view=position_view,
                 positions_complete=self.broker.adapter_id != "mt5",
                 positions=[r.model_dump(mode="json") for r in positions],

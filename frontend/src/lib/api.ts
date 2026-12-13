@@ -11,6 +11,14 @@ import {
 } from '@/lib/market-watch-schemas'
 import { z } from 'zod'
 import type { components } from '@/lib/api-types.generated'
+import type { ActivityRequest, ActivityResponse } from '@/lib/activity'
+import type {
+  CandleRequest,
+  EquityRequest,
+  ReviewCapabilities,
+  ReviewCandles,
+  ReviewEquity,
+} from '@/lib/market-review'
 import {
   deploymentStatusSchema,
   deploymentAllocationsSchema,
@@ -76,16 +84,14 @@ export class ApiError extends Error {
 /** 仅对网关、超时、限流及网络错误重试两次，业务故障立即呈现。 */
 export function shouldRetryQuery(failureCount: number, error: Error): boolean {
   if (failureCount >= 2) return false
-  if (error instanceof ApiError)
-    return [502, 503, 504, 408, 429].includes(error.status)
+  if (error instanceof ApiError) return [502, 503, 504, 408, 429].includes(error.status)
   return error instanceof TypeError
 }
 
 /** 统一读取普通查询、可选工件和写入响应的错误正文。 */
 async function responseError(response: Response, path: string): Promise<ApiError> {
   const payload: unknown = await response.json().catch(() => null)
-  const detail =
-    payload && typeof payload === 'object' && 'detail' in payload ? payload.detail : null
+  const detail = payload && typeof payload === 'object' && 'detail' in payload ? payload.detail : null
   const warm = z
     .object({
       status: z.literal('warm_rehydratable'),
@@ -102,8 +108,7 @@ async function responseError(response: Response, path: string): Promise<ApiError
 
 async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal })
-  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly')
-    goToPublicLogin()
+  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly') goToPublicLogin()
   if (!response.ok) throw await responseError(response, path)
   const payload: unknown = await response.json()
   const warm = z
@@ -144,8 +149,7 @@ async function optionalRequest<T>(
   signal?: AbortSignal,
 ): Promise<T | null> {
   const response = await fetch(path, { signal })
-  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly')
-    goToPublicLogin()
+  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly') goToPublicLogin()
   if (response.status === 404) return null
   if (!response.ok) throw await responseError(response, path)
   return parseResponse(path, schema, await response.json())
@@ -165,57 +169,96 @@ async function post<T>(path: string, schema: z.ZodType<T>, body?: unknown): Prom
   return schema.parse(await response.json())
 }
 
-const accountControlBoundary = z.custom<components['schemas']['AccountControl']>((value) =>
-  z.object({
-    account_digest: z.string().regex(/^[0-9a-f]{20}$/), environment: z.string(),
-    affected_deployments: z.array(z.object({ deployment_id: z.string(), name: z.string() })),
-    history: z.array(z.object({ state: z.enum(['armed', 'halted']), operator: z.string().nullable() })),
-    kill_switch: z.object({
-      state: z.enum(['armed', 'halted']), reason: z.string().nullable(),
-      operator: z.string().nullable(), triggered_at: z.string().nullable(),
-      resumed_at: z.string().nullable(),
-    }), scope: z.literal('account'), action: z.literal('stop_new_orders'),
-  }).safeParse(value).success,
+const accountControlBoundary = z.custom<components['schemas']['AccountControl']>(
+  (value) =>
+    z
+      .object({
+        account_digest: z.string().regex(/^[0-9a-f]{20}$/),
+        environment: z.string(),
+        affected_deployments: z.array(z.object({ deployment_id: z.string(), name: z.string() })),
+        history: z.array(
+          z.object({ state: z.enum(['armed', 'halted']), operator: z.string().nullable() }),
+        ),
+        kill_switch: z.object({
+          state: z.enum(['armed', 'halted']),
+          reason: z.string().nullable(),
+          operator: z.string().nullable(),
+          triggered_at: z.string().nullable(),
+          resumed_at: z.string().nullable(),
+        }),
+        scope: z.literal('account'),
+        action: z.literal('stop_new_orders'),
+      })
+      .safeParse(value).success,
 )
 
 export const api = {
-  distribution: (signal?: AbortSignal) => request(
-    '/api/distribution', z.custom<components['schemas']['DistributionInfo']>((value) =>
-      z.object({ name: z.string(), version: z.string(), repository: z.string().url(),
-        code_license: z.string(), documentation_license: z.string(), contact: z.string().url(),
-      }).safeParse(value).success), signal,
-  ),
-  accountControl: (id: string, signal?: AbortSignal) => request(
-    `/api/deployments/${encodeURIComponent(id)}/control`,
-    accountControlBoundary, signal,
-  ),
-  shadowDiff: (id: string, signal?: AbortSignal) => request(
-    `/api/deployments/${encodeURIComponent(id)}/shadow-diff`,
-    z.object({
-      status: z.enum(['determined', 'undeterminable', 'missing_report', 'not_applicable']), reason: z.string().optional(),
-      scope_start: z.string().nullish(), scope_end: z.string().nullish(), currency: z.string().nullish(),
-      reports: z.array(z.record(z.string(), z.unknown())).optional(),
-      total_difference: z.string().optional(),
-      components: z.record(z.string(), z.string()).optional(),
-    }), signal,
-  ),
-  dataHealth: (signal?: AbortSignal) => request('/api/data-health', z.object({
-    status: z.string(),
-    scheduler: z.object({ healthy: z.boolean(), heartbeat_at: z.string().nullable() }),
-    credentials: z.record(z.string(), z.string()),
-    waiting_dependencies: z.array(z.object({
-      pipeline_id: z.string(), target_date: z.string(), state: z.string(),
-      missing: z.array(z.string()),
-    })),
-    network_proxies: z.object({
-      enabled: z.boolean().nullable(), status: z.string(),
-      profiles: z.array(z.object({
-        name: z.string(), mode: z.string(), connected: z.boolean().nullable(),
-        providers: z.array(z.string()),
-      })),
-    }),
-    issues: z.array(z.object({ code: z.string(), feed_id: z.string().optional() })),
-  }), signal),
+  distribution: (signal?: AbortSignal) =>
+    request(
+      '/api/distribution',
+      z.custom<components['schemas']['DistributionInfo']>(
+        (value) =>
+          z
+            .object({
+              name: z.string(),
+              version: z.string(),
+              repository: z.string().url(),
+              code_license: z.string(),
+              documentation_license: z.string(),
+              contact: z.string().url(),
+            })
+            .safeParse(value).success,
+      ),
+      signal,
+    ),
+  accountControl: (id: string, signal?: AbortSignal) =>
+    request(`/api/deployments/${encodeURIComponent(id)}/control`, accountControlBoundary, signal),
+  shadowDiff: (id: string, signal?: AbortSignal) =>
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/shadow-diff`,
+      z.object({
+        status: z.enum(['determined', 'undeterminable', 'missing_report', 'not_applicable']),
+        reason: z.string().optional(),
+        scope_start: z.string().nullish(),
+        scope_end: z.string().nullish(),
+        currency: z.string().nullish(),
+        reports: z.array(z.record(z.string(), z.unknown())).optional(),
+        total_difference: z.string().optional(),
+        components: z.record(z.string(), z.string()).optional(),
+      }),
+      signal,
+    ),
+  dataHealth: (signal?: AbortSignal) =>
+    request(
+      '/api/data-health',
+      z.object({
+        status: z.string(),
+        scheduler: z.object({ healthy: z.boolean(), heartbeat_at: z.string().nullable() }),
+        credentials: z.record(z.string(), z.string()),
+        waiting_dependencies: z.array(
+          z.object({
+            pipeline_id: z.string(),
+            target_date: z.string(),
+            state: z.string(),
+            missing: z.array(z.string()),
+          }),
+        ),
+        network_proxies: z.object({
+          enabled: z.boolean().nullable(),
+          status: z.string(),
+          profiles: z.array(
+            z.object({
+              name: z.string(),
+              mode: z.string(),
+              connected: z.boolean().nullable(),
+              providers: z.array(z.string()),
+            }),
+          ),
+        }),
+        issues: z.array(z.object({ code: z.string(), feed_id: z.string().optional() })),
+      }),
+      signal,
+    ),
   savePreferences: (convention: MarketColorConvention) =>
     post(
       '/api/preferences',
@@ -250,29 +293,49 @@ export const api = {
       signal,
     ),
   publishedObservation: (id: string, signal?: AbortSignal) =>
-    request(`/api/deployments/${encodeURIComponent(id)}`, brokerViewSchema.pick({
-      deployment_id: true, view_id: true, generated_at: true, as_of: true, session_date: true,
-    }), signal),
+    request(
+      `/api/deployments/${encodeURIComponent(id)}`,
+      brokerViewSchema.pick({
+        deployment_id: true,
+        view_id: true,
+        generated_at: true,
+        as_of: true,
+        session_date: true,
+      }),
+      signal,
+    ),
   publishedPerformance: (id: string, revision: string, signal?: AbortSignal) =>
-    request(`/api/deployments/${encodeURIComponent(id)}/performance?revision=${encodeURIComponent(revision)}`,
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/performance?revision=${encodeURIComponent(revision)}`,
       z.object({
-        currency: z.string(), initial_equity: z.number().nullable(), equity: z.number().nullable(),
-        change_percent: z.number().nullable(), return_verified: z.boolean(),
-        return_status: z.enum(['verified', 'partial', 'unavailable']), return_session_date: z.string().nullable(), as_of: z.string().nullable(),
-      }), signal),
+        currency: z.string(),
+        initial_equity: z.number().nullable(),
+        equity: z.number().nullable(),
+        change_percent: z.number().nullable(),
+        return_verified: z.boolean(),
+        return_status: z.enum(['verified', 'partial', 'unavailable']),
+        return_session_date: z.string().nullable(),
+        as_of: z.string().nullable(),
+      }),
+      signal,
+    ),
   publishedReleases: (id: string, signal?: AbortSignal) =>
-    request(`/api/deployments/${encodeURIComponent(id)}/releases`, z.array(z.object({
-      release_id: z.string(), created_at: z.string(), sha256: z.string(),
-      source_experiment_id: z.string().nullable(),
-    })), signal),
+    request(
+      `/api/deployments/${encodeURIComponent(id)}/releases`,
+      z.array(
+        z.object({
+          release_id: z.string(),
+          created_at: z.string(),
+          sha256: z.string(),
+          source_experiment_id: z.string().nullable(),
+        }),
+      ),
+      signal,
+    ),
   deploymentView: (id: string, signal?: AbortSignal) =>
     request(`/api/deployments/${encodeURIComponent(id)}`, brokerViewSchema, signal),
   deploymentStatus: (id: string, signal?: AbortSignal) =>
-    request(
-      '/api/deployments/' + encodeURIComponent(id) + '/status',
-      deploymentStatusSchema,
-      signal,
-    ),
+    request('/api/deployments/' + encodeURIComponent(id) + '/status', deploymentStatusSchema, signal),
   deploymentPerformance: (
     id: string,
     signal?: AbortSignal,
@@ -338,13 +401,7 @@ export const api = {
       z.array(benchmarkOverlaySchema),
       signal,
     ),
-  deploymentSnapshot: (
-    id: string,
-    day: string,
-    at: string,
-    revision: number,
-    signal?: AbortSignal,
-  ) =>
+  deploymentSnapshot: (id: string, day: string, at: string, revision: number, signal?: AbortSignal) =>
     request(
       `/api/deployments/${encodeURIComponent(id)}/snapshot?${new URLSearchParams({ day, at, revision: String(revision) })}`,
       deploymentSnapshotSchema,
@@ -389,11 +446,7 @@ export const api = {
   marketSessions: (market: WatchMarket, signal?: AbortSignal) =>
     request(`/api/market-watch/sessions?market=${market}`, marketSessionsSchema, signal),
   marketWatch: (market: WatchMarket, day: string, signal?: AbortSignal) =>
-    request(
-      `/api/market-watch/${market}?session=${encodeURIComponent(day)}`,
-      marketWatchSchema,
-      signal,
-    ),
+    request(`/api/market-watch/${market}?session=${encodeURIComponent(day)}`, marketWatchSchema, signal),
   notifications: (
     signal?: AbortSignal,
     cursor = 0,
@@ -431,14 +484,9 @@ export const api = {
       z.object({ sources: z.array(sourceSchema), universes: z.array(universeSchema) }),
       signal,
     ),
-  dataPipelines: (signal?: AbortSignal) =>
-    request('/api/data-pipelines', dataPipelinesSchema, signal),
+  dataPipelines: (signal?: AbortSignal) => request('/api/data-pipelines', dataPipelinesSchema, signal),
   dataFeeds: (signal?: AbortSignal) => request('/api/data-feeds', z.array(dataFeedSchema), signal),
-  dataFeedDetail: (
-    feedId: string,
-    filters: Record<string, string | number>,
-    signal?: AbortSignal,
-  ) => {
+  dataFeedDetail: (feedId: string, filters: Record<string, string | number>, signal?: AbortSignal) => {
     const search = new URLSearchParams(
       Object.entries(filters).map(([key, value]) => [key, String(value)]),
     )
@@ -615,6 +663,20 @@ export function experimentResults(experimentId: string, variant?: string) {
   const path = (kind: string, extra: Record<string, string> = {}) =>
     base + '/' + kind + '?' + new URLSearchParams({ ...extra, ...(variant ? { variant } : {}) })
   return {
+    marketReview: marketReviewResults(base, variant ? { variant } : {}),
+    activity: (filters: ActivityRequest, signal?: AbortSignal) =>
+      request(
+        path(
+          'activity',
+          Object.fromEntries(
+            Object.entries(filters)
+              .filter(([, value]) => value !== undefined)
+              .map(([key, value]) => [key, String(value)]),
+          ),
+        ),
+        z.custom<ActivityResponse>(),
+        signal,
+      ),
     account: (signal?: AbortSignal) =>
       request(path('diagnostics', { view: 'account' }), accountDiagnosticsSchema, signal),
     tradePerformance: (signal?: AbortSignal) =>
@@ -654,4 +716,47 @@ export function experimentResults(experimentId: string, variant?: string) {
       }
     },
   }
+}
+
+/** 行情与权益只读请求共享固定来源身份，运行模式继续由服务端约束。 */
+export function marketReviewResults(base: string, identity: Record<string, string> = {}) {
+  const path = (view: string, filters: object = {}) =>
+    base +
+    '/' +
+    view +
+    '?' +
+    new URLSearchParams({
+      ...identity,
+      ...Object.fromEntries(
+        Object.entries(filters)
+          .filter(([, value]) => value !== undefined)
+          .map(([key, value]) => [key, String(value)]),
+      ),
+    })
+  return {
+    capabilities: (signal: AbortSignal) =>
+      request(path('market-review'), z.custom<ReviewCapabilities>(), signal),
+    candles: (filters: CandleRequest, signal: AbortSignal) =>
+      request(path('candles', filters), z.custom<ReviewCandles>(), signal),
+    equity: (filters: EquityRequest, signal: AbortSignal) =>
+      request(path('review-equity', filters), z.custom<ReviewEquity>(), signal),
+  }
+}
+
+/** 部署复盘固定观察代，取消请求和缓存身份沿用普通查询。 */
+export function deploymentActivity(
+  id: string,
+  revision: number,
+  filters: ActivityRequest,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ revision: String(revision) })
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined) query.set(key, String(value))
+  })
+  return request(
+    `/api/deployments/${encodeURIComponent(id)}/activity?${query}`,
+    z.custom<ActivityResponse>(),
+    signal,
+  )
 }

@@ -196,7 +196,15 @@ def portfolio_account(run_id, metrics, equity):
 
 
 def write_facts(
-    directory, run_id, metadata, account, equity, details, *, catalog_benchmarks
+    directory,
+    run_id,
+    metadata,
+    account,
+    equity,
+    details,
+    *,
+    catalog_benchmarks,
+    activity=None,
 ):
     """汇总只读合同，同时记录可用视图；成交分页只从规范明细读取。"""
     trades = details.get("trades")
@@ -212,6 +220,7 @@ def write_facts(
             "account": account,
             "equity": equity,
             "catalog_benchmarks": catalog_benchmarks,
+            "activity": activity,
         },
     )
     if details:
@@ -223,9 +232,22 @@ def write_facts(
     ]
 
 
-def write_portfolio_facts(directory, record, metrics, result, compact):
+def write_portfolio_facts(
+    directory, record, metrics, result, compact, *, settings=None
+):
     """撮合端提交规范账户与交易事实；紧凑归档的明细留待显式恢复。"""
     config = record.resolved_config
+    from qrs.config import get_settings
+    from qrs.data.research.input import frozen_feed_contract
+
+    calendar, timezone = "XNYS", "America/New_York"
+    if config.data.source_id == "data_feed":
+        contract, _ = frozen_feed_contract(
+            settings or get_settings(),
+            f"{config.data.feed_id or config.data.dataset_id}@{config.data.revision}",
+            require_research=False,
+        )
+        calendar, timezone = contract.calendar, contract.timezone
     frame = result.equity.copy()
     frame["turnover_ratio_percent"] = (
         daily_turnover_ratios(frame, float(metrics["capital"])) * 100
@@ -252,6 +274,14 @@ def write_portfolio_facts(directory, record, metrics, result, compact):
             for name in ("trades", "trade-performance", "risk")
         }
     meta = portfolio_metadata(config, sampled=True, weights=True, orders=True)
+    observations = result.extra_artifacts.get("intraday_equity.parquet")
+    from qrs.strategy.query.market_review import has_intraday_observations
+
+    meta["capabilities"]["has_intraday_equity"] = bool(
+        not compact
+        and observations is not None
+        and has_intraday_observations(observations["at"], calendar, timezone)
+    )
     return write_facts(
         directory,
         record.run_id,
@@ -260,4 +290,11 @@ def write_portfolio_facts(directory, record, metrics, result, compact):
         frame_records(frame),
         details,
         catalog_benchmarks=True,
+        activity={
+            "schema_version": "1",
+            "fills": "vnpy_execution",
+            "calendar": calendar,
+            "timezone": timezone,
+            "scope": "single" if len(config.data.symbols) == 1 else "portfolio",
+        },
     )

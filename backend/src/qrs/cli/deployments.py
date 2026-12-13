@@ -153,14 +153,38 @@ def register_commands(app: typer.Typer) -> None:
         )
 
     @app.command("observe-broker")
-    def observe_broker(path: Path, once: bool = False) -> None:
+    def observe_broker(
+        path: Path,
+        once: bool = False,
+        statement_start: Annotated[
+            datetime | None,
+            typer.Option(formats=["%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"]),
+        ] = None,
+        statement_end: Annotated[
+            datetime | None,
+            typer.Option(formats=["%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"]),
+        ] = None,
+    ) -> None:
         """在同一部署进程读取标准券商事实，轮询周期来自统一清单。"""
         import time
 
         from qrs.deployment.definition.manifest import load_deployment_manifest
         from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
 
+        if (statement_start is None) != (statement_end is None):
+            raise typer.BadParameter("历史流水必须同时指定起止边界")
+        if statement_start is not None:
+            from qrs.brokers.contracts import validate_interval
+
+            if not once:
+                raise typer.BadParameter("显式历史流水核对仅支持 --once")
+            validate_interval(statement_start, statement_end)
         config = load_deployment_manifest(path)
+        if statement_start is not None and (
+            not config.observation_only
+            or config.execution_policy.allow_order_submission
+        ):
+            raise typer.BadParameter("历史流水核对要求关闭下单的只读清单")
         session = BrokerDeploymentSession(get_settings(), config)
         try:
             deadline = time.monotonic() + 120
@@ -177,7 +201,13 @@ def register_commands(app: typer.Typer) -> None:
                         raise
                     time.sleep(1)
             while True:
-                output(session.observe(publish=True))
+                output(
+                    session.observe(
+                        statement_start=statement_start,
+                        statement_end=statement_end,
+                        publish=True,
+                    )
+                )
                 if once:
                     return
                 time.sleep(config.observation.poll_seconds)

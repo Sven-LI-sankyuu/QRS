@@ -33,6 +33,11 @@ class AccountGateway(BaseGateway):
         self.position_symbols = set()
         self.event_id = None
         self.sequence = 0
+        self.decision_id = None
+        self.action_decisions = {
+            e.payload["client_id"]: e.payload.get("decision_id")
+            for e in self.store.iter_kind_events({"vnpy_action"})
+        }
         self.symbols = set(self.session.manifest.symbols)
         for symbol in self.symbols:
             spec = self.session.broker.symbol_spec(symbol)
@@ -81,8 +86,13 @@ class AccountGateway(BaseGateway):
             reduce_only=req.offset == Offset.CLOSE,
         )
         self.record_submission(request)
-        result = self.session.submit_order(request)
+        try:
+            result = self.session.submit_order(request)
+        except Exception as error:
+            self.record_failure(request, error)
+            raise
         self.tickets[result.order_id] = result
+        self.record_order_result(result)
 
         return f"{self.gateway_name}.{result.order_id}"
 
@@ -90,7 +100,14 @@ class AccountGateway(BaseGateway):
         """发送前记下本策略的稳定客户号，使崩溃后的回执仍可认领。"""
         self.store.append(
             "vnpy_submission",
-            {"client_id": request.client_order_id},
+            {
+                "client_id": request.client_order_id,
+                "decision_id": self.decision_id
+                or self.action_decisions.get(request.client_order_id),
+                "request": request.model_dump(mode="json"),
+                "at": self.session.clock.now().isoformat(),
+                "release_id": self.session.manifest.release_id,
+            },
             "vnpy-send:" + request.client_order_id,
         )
 
@@ -99,6 +116,33 @@ class AccountGateway(BaseGateway):
         if req.orderid not in self.tickets:
             raise ValueError("撤单票号不属于本策略")
         self.session.cancel_order(req.orderid)
+
+    def record_order_result(self, receipt, *, client_id=None):
+        """保留每次已知条款与状态，历史查询不读取未来的最终状态。"""
+        self.store.append(
+            "order_processing_result",
+            dict(
+                client_id=client_id or receipt.request.client_order_id,
+                at=self.session.clock.now().isoformat(),
+                status=receipt.state,
+                order_id=receipt.order_id,
+                receipt=receipt.model_dump(mode="json"),
+            ),
+        )
+
+    def record_failure(self, request, error):
+        """账户日志证明停在发送前时报告拦截，其余异常保持结果未确认。"""
+        phase = self.session.submission_phase(request.client_order_id)
+        self.store.append(
+            "order_processing_result",
+            dict(
+                client_id=request.client_order_id,
+                at=self.session.clock.now().isoformat(),
+                status="blocked" if phase == "not_submitted" else "unconfirmed",
+                processing_reason=str(error),
+                phase=phase,
+            ),
+        )
 
     def order_data(self, receipt):
         """原生缓存保留实际累计成交数量。"""
@@ -180,6 +224,7 @@ class AccountGateway(BaseGateway):
 
         for ticket, receipt in self.tickets.items():
             if self.reported.get(ticket) != receipt:
+                self.record_order_result(receipt)
                 self.on_order(self.order_data(receipt))
                 self.reported[ticket] = receipt
 

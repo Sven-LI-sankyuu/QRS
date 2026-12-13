@@ -116,7 +116,7 @@ class DatasetRef(StrictModel):
     symbols: list[str]
     start: date
     end_exclusive: date
-    frequency: Literal["1d", "10m"] = "1d"
+    frequency: Literal["1m", "5m", "10m", "15m", "1h", "4h", "1d"] = "1d"
     instrument_mapping_revision: str | None = "us-equity-smart-v1"
     price_adjustment: Literal["total_return", "none", "raw", "split"] = "total_return"
     availability_policy: Literal["reported_at", "session_close"] = "reported_at"

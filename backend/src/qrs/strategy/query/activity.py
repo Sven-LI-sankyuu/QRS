@@ -1,0 +1,241 @@
+"""在来源适配完成后汇总复盘事实；保留明确关联，先去重再筛选和分页。"""
+
+import json
+from bisect import bisect_left
+from collections import defaultdict
+from datetime import date, datetime
+
+from qrs.strategy.query.activity_models import (
+    ActivityDay,
+    ActivityItem,
+    ActivityPoint,
+    ActivityResponse,
+)
+
+
+def recorded_metrics(diagnostic, instrument):
+    """按显式决策关联读取已保存的标准打分列，不计算新分数或新排名。"""
+    if not diagnostic or not instrument:
+        return {}
+    result = {}
+    scores = diagnostic.get("scores_json")
+    if isinstance(scores, str):
+        values = json.loads(scores)
+        if instrument in values:
+            result["score"] = values[instrument]
+    components = diagnostic.get("raw_components_json")
+    if isinstance(components, str):
+        for key, values in json.loads(components).items():
+            if instrument in values:
+                result[key] = values[instrument]
+    return result
+
+
+def activity_response(
+    source_id,
+    revision,
+    scope,
+    evidence,
+    rows,
+    *,
+    start=None,
+    end=None,
+    day=None,
+    instrument_id=None,
+    cursor=0,
+    limit=100,
+    detail=False,
+    fills_only=False,
+    observations=None,
+):
+    """窗口计数仅含期内事件，引用的原决策允许位于窗口之外。"""
+    if cursor < 0 or not 1 <= limit <= 500:
+        raise ValueError("复盘分页超出范围")
+    for value in (start, end, day):
+        if value:
+            date.fromisoformat(value)
+    if start and end and start > end:
+        raise ValueError("复盘起始日不能晚于结束日")
+    unique = {}
+    for raw in rows:
+        row = ActivityItem.model_validate(raw)
+        row = row.model_copy(
+            update={
+                "status_label": {
+                    "pending_effective": "待生效",
+                    "open": "已受理待成交",
+                    "partially_filled": "部分成交",
+                    "filled": "全部成交",
+                    "canceled": "已撤销",
+                    "rejected": "券商拒单",
+                    "blocked": "发送前中止",
+                    "unconfirmed": "结果未确认",
+                }.get(row.status, row.status),
+                "action_label": {
+                    "submit": "提交",
+                    "replace": "同票修改",
+                    "cancel": "撤销",
+                }.get(row.action, row.action),
+            }
+        )
+        if row.status and row.status_scope == "run_end":
+            row = row.model_copy(
+                update={
+                    "status_label": "运行结束时 · " + (row.status_label or row.status)
+                }
+            )
+        key = row.kind, row.event_id
+        if key in unique and unique[key] != row:
+            raise ValueError("同一复盘事件身份出现冲突")
+        unique[key] = row
+    decisions = {
+        row.decision_id: row.decision
+        for row in unique.values()
+        if row.kind == "decision" and row.decision is not None
+    }
+    selected = []
+    for row in unique.values():
+        if row.decision_id in decisions:
+            row = row.model_copy(update={"decision": decisions[row.decision_id]})
+        if row.kind == "fill" and row.at and row.decision:
+            delay = (
+                datetime.fromisoformat(row.at) - row.decision.decision_at
+            ).total_seconds()
+            if delay < 0:
+                raise ValueError("成交早于所关联的策略决策")
+            row = row.model_copy(
+                update={
+                    "execution_delay_seconds": delay,
+                    "reference_price_offset": row.price - row.decision.reference_price
+                    if row.price is not None
+                    and row.decision.reference_price is not None
+                    else None,
+                }
+            )
+        if (
+            (start is None or row.session_date >= start)
+            and (end is None or row.session_date <= end)
+            and (day is None or row.session_date == day)
+            and (instrument_id is None or row.instrument_id == instrument_id)
+        ):
+            selected.append(row)
+    selected.sort(
+        key=lambda row: (
+            row.session_date,
+            datetime.fromisoformat(row.at).timestamp() if row.at else float("-inf"),
+            row.kind,
+            row.event_id,
+        )
+    )
+    grouped = defaultdict(list)
+    for row in selected:
+        grouped[row.session_date].append(row)
+    days = []
+
+    def count_or_unknown(count, capability):
+        """来源没有完整覆盖时，零条已知记录保持未知。"""
+        return (
+            count
+            if count or evidence.get(capability, {}).get("state") == "complete"
+            else None
+        )
+
+    for session, items in sorted(grouped.items()):
+        strategy = [row for row in items if row.scope == "strategy"]
+        fills = [row for row in strategy if row.kind == "fill"]
+        preview = sorted(
+            strategy, key=lambda row: (row.kind != "fill", row.kind != "decision")
+        )[:3]
+        days.append(
+            ActivityDay(
+                session_date=session,
+                decision_count=count_or_unknown(
+                    sum(row.kind == "decision" for row in strategy), "decisions"
+                ),
+                order_count=count_or_unknown(
+                    sum(row.kind == "order" for row in strategy), "orders"
+                ),
+                fill_count=count_or_unknown(len(fills), "fills"),
+                buy_count=sum(row.side == "buy" for row in fills),
+                sell_count=sum(row.side == "sell" for row in fills),
+                closed_trade_count=sum(row.kind == "closed_trade" for row in strategy),
+                account_fill_count=sum(
+                    row.kind == "fill" and row.scope == "account" for row in items
+                ),
+                portfolio_marker_count=sum(
+                    row.kind == "decision"
+                    and row.decision is not None
+                    and row.decision.purpose is not None
+                    for row in strategy
+                ),
+                preview=preview,
+            )
+        )
+    points = []
+    if observations:
+        timeline = sorted(
+            observations,
+            key=lambda point: datetime.fromisoformat(point["date"]).timestamp(),
+        )
+        stamps = [
+            datetime.fromisoformat(point["date"]).timestamp() for point in timeline
+        ]
+        buckets = defaultdict(list)
+        for row in selected:
+            if row.at is None:
+                continue
+            index = bisect_left(stamps, datetime.fromisoformat(row.at).timestamp())
+            if (
+                index < len(timeline)
+                and timeline[index]["value"] is not None
+                and (
+                    index > 0 or datetime.fromisoformat(row.at).timestamp() == stamps[0]
+                )
+            ):
+                buckets[index].append(row)
+        for index, items in sorted(buckets.items()):
+            value = activity_response(source_id, revision, scope, evidence, items)
+            # 一个真实区间可以跨交易日，计数合并，明细仍各守原交易日。
+            counts = {
+                key: sum((getattr(day, key) or 0) for day in value.days)
+                for key in (
+                    "decision_count",
+                    "order_count",
+                    "fill_count",
+                    "buy_count",
+                    "sell_count",
+                    "closed_trade_count",
+                    "account_fill_count",
+                    "portfolio_marker_count",
+                )
+            }
+            for key, capability in (
+                ("decision_count", "decisions"),
+                ("order_count", "orders"),
+                ("fill_count", "fills"),
+            ):
+                counts[key] = count_or_unknown(counts[key], capability)
+            points.append(
+                ActivityPoint(
+                    date=timeline[index]["date"],
+                    session_date=items[-1].session_date,
+                    preview=[item for day in value.days for item in day.preview][:3],
+                    **counts,
+                )
+            )
+    detail_rows = (
+        [row for row in selected if row.kind == "fill"] if fills_only else selected
+    )
+    return ActivityResponse(
+        source_id=source_id,
+        revision=str(revision),
+        scope=scope,
+        evidence=evidence,
+        days=days,
+        points=points,
+        items=detail_rows[cursor : cursor + limit] if detail else [],
+        total=len(detail_rows),
+        next_cursor=cursor + limit
+        if detail and cursor + limit < len(detail_rows)
+        else None,
+    )

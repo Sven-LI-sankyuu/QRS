@@ -1,0 +1,77 @@
+/** 复盘接口类型来自后端合同；图表只使用主线真实观测点。 */
+import type { components } from '@/lib/api-types.generated'
+import type { ChartSeries } from '@/components/trading-chart'
+import { toEpochSec, type TimeResolution } from '@/lib/chart-window'
+
+export type ActivityResponse = components['schemas']['ActivityResponse']
+export type ActivityItem = components['schemas']['ActivityItem']
+export type ActivityDay = components['schemas']['ActivityDay']
+export type ActivityRequest = {
+  start?: string
+  end?: string
+  day?: string
+  instrument_id?: string
+  detail?: boolean
+  fills_only?: boolean
+  cursor?: number
+  limit?: number
+}
+export type ActivitySource = {
+  key: string
+  read: (filters: ActivityRequest, signal: AbortSignal) => Promise<ActivityResponse>
+}
+export type ActivityMarker = {
+  date: string
+  text: string
+  kind: 'buy' | 'sell' | 'mixed' | 'portfolio'
+}
+
+/** 盘中交易日只读取后端归属，日频直接使用声明的日期索引。 */
+export function activityDay(
+  data: ActivityResponse | undefined,
+  at: string | null,
+  resolution: TimeResolution,
+) {
+  if (!at) return null
+  if (resolution === 'day') return at.slice(0, 10)
+  return data?.points?.find((point) => toEpochSec(point.date) === toEpochSec(at))?.session_date ?? null
+}
+
+/** 日频使用明确交易日；盘中只给有真实发生时刻且正好落于观测点的事件画点。 */
+export function activityMarkers(
+  activity: ActivityResponse | undefined,
+  primary: ChartSeries | undefined,
+  resolution: TimeResolution,
+): ActivityMarker[] {
+  if (!activity || !primary) return []
+  const valid = new Map(
+    primary.data.filter((point) => point.value != null).map((point) => [toEpochSec(point.date), point.date]),
+  )
+  const points =
+    resolution === 'day'
+      ? activity.days.map((day) => ({ ...day, date: day.session_date }))
+      : (activity.points ?? [])
+  return points.flatMap((day) => {
+    const date = valid.get(toEpochSec(day.date))
+    if (!date) return []
+    if (activity.scope === 'single') {
+      const text = [
+        day.buy_count ? `B${day.buy_count > 1 ? day.buy_count : ''}` : '',
+        day.sell_count ? `S${day.sell_count > 1 ? day.sell_count : ''}` : '',
+      ]
+        .filter(Boolean)
+        .join(' / ')
+      const kind = day.buy_count && day.sell_count ? 'mixed' : day.buy_count ? 'buy' : 'sell'
+      return text ? [{ date, text, kind } as ActivityMarker] : []
+    }
+    return day.portfolio_marker_count
+      ? [
+          {
+            date,
+            text: `决策${day.portfolio_marker_count > 1 ? day.portfolio_marker_count : ''}`,
+            kind: 'portfolio',
+          },
+        ]
+      : []
+  })
+}

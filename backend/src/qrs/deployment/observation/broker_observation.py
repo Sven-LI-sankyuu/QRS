@@ -155,6 +155,7 @@ def publish_broker_observation(settings, deployment_id):
                     as_of=account["as_of"],
                     orders=raw["open_orders"],
                     release_id=raw["release_id"],
+                    symbols=raw.get("symbols"),
                 )
             state["snapshots"] = sequence
         for sequence, body, recorded_at in statements:
@@ -176,6 +177,8 @@ def publish_broker_observation(settings, deployment_id):
                         **common,
                         kind="execution",
                         instrument_id=row["symbol"],
+                        client_order_id=row.get("client_order_id"),
+                        order_id=row.get("order_id"),
                         broker_at=row["occurred_at"],
                         notional=float(row["notional"])
                         if row["notional"] is not None
@@ -237,6 +240,11 @@ def publish_broker_observation(settings, deployment_id):
         official = observe_statement_sources(settings, instance, state)
         for row in official["rows"]:
             collect(row, "account-snapshot", 0)
+        from .decision_journals import observe_decision_journals
+
+        journal_watermarks = observe_decision_journals(
+            settings, instance, state, collect
+        )
         for partition, rows in incoming.items():
             append_history(directory / "history" / f"{partition}.parquet", rows)
         generated = datetime.now(UTC).isoformat()
@@ -288,7 +296,11 @@ def publish_broker_observation(settings, deployment_id):
             source_watermarks={
                 "broker-observations": {"sequence": state["snapshots"], "digest": None},
                 "broker-statements": {"sequence": state["statements"], "digest": None},
+                **journal_watermarks,
             },
+            activity_scope=("single" if len(latest["symbols"]) == 1 else "portfolio")
+            if latest.get("symbols")
+            else (previous or {}).get("activity_scope", "unknown"),
             snapshot_digests=official["digests"],
             execution_view=view.model_dump(mode="json"),
             orders=[],

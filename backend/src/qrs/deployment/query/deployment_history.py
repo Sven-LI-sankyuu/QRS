@@ -562,6 +562,30 @@ class DeploymentHistoryQuery:
             }
         return result
 
+    def activity(self, deployment_id: str, revision=None, through=None, **filters):
+        """同代窗口摘要与日期分页复用完整历史，避开最近二百条视图。"""
+        from qrs.deployment.query.activity import deployment_activity
+
+        return deployment_activity(self, deployment_id, revision, through, **filters)
+
+    def review(self, deployment_id: str, revision=None):
+        """核对本代实际消费的单资产行情与权益观测能力。"""
+        from qrs.deployment.query.market_review import deployment_review_source
+
+        return deployment_review_source(self, deployment_id, revision)[0]
+
+    def candles(self, deployment_id: str, revision=None, **filters):
+        """只读同代冻结来源，按真实 K 线区间关联活动。"""
+        from qrs.deployment.query.market_review import deployment_review_candles
+
+        return deployment_review_candles(self, deployment_id, revision, **filters)
+
+    def review_equity(self, deployment_id: str, revision=None, **filters):
+        """复用已有资金流核验后的账户路径，不重新估算资金事实。"""
+        from qrs.deployment.query.market_review import deployment_review_equity
+
+        return deployment_review_equity(self, deployment_id, revision, **filters)
+
     def performance(
         self,
         deployment_id: str,
@@ -672,6 +696,7 @@ class DeploymentHistoryQuery:
         *,
         include_estimate: bool = True,
         include_estimated_allocations: bool = True,
+        include_observation_points: bool = False,
     ) -> dict[str, Any]:
         """共享同一发布范围的实际计算，另外核验手工估算的外部输入。"""
         instance = self.registry.bounded(deployment_id)
@@ -734,6 +759,7 @@ class DeploymentHistoryQuery:
         )
         key = (
             "performance",
+            include_observation_points,
             instance.model_dump_json(),
             session,
             day,
@@ -746,23 +772,28 @@ class DeploymentHistoryQuery:
             tuple(source["sha256"] for source in sources),
             str(evidence),
         )
-        actual = deepcopy(
-            self._history.result(
-                key,
-                lambda: account_performance(
-                    instance,
-                    snapshots,
-                    execution_events(instance, events),
-                    published["revision"],
-                    session,
-                    True,
-                    through=cutoff,
-                    cash_flow_verification=evidence,
-                    statement_fills=fills,
-                    return_periods=return_periods,
-                    expected_day=expected_day,
-                ),
+
+        def calculate():
+            """同一核验流程生成账户投影；原始观测仅供当前复盘请求。"""
+            return account_performance(
+                instance,
+                snapshots,
+                execution_events(instance, events),
+                published["revision"],
+                session,
+                True,
+                through=cutoff,
+                cash_flow_verification=evidence,
+                statement_fills=fills,
+                return_periods=return_periods,
+                expected_day=expected_day,
+                include_observation_points=include_observation_points,
             )
+
+        actual = deepcopy(
+            calculate()
+            if include_observation_points
+            else self._history.result(key, calculate)
         )
         actual["revision"] = published["revision"]
         if not include_allocations:

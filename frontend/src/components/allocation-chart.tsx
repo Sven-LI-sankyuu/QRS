@@ -13,9 +13,11 @@ import {
   type ISeriesApi,
   type Time,
 } from 'lightweight-charts'
+import { ChartChoice } from '@/components/chart-choice'
 import { ChartContextMenu } from '@/components/chart-context-menu'
 import {
   formatChartTime,
+  chartTapGuard,
   UNIFIED_CHART_INTERACTION,
   SYNC_LEFT_PRICE_SCALE_WIDTH,
   useChartSync,
@@ -33,21 +35,8 @@ import {
 import { useAppearance } from '@/components/themes/theme-provider'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   activeWeightThreshold,
   allocationBandAt,
@@ -60,16 +49,7 @@ import {
   type ObservedAllocation,
 } from '@/lib/allocation'
 
-const colors = [
-  '#5475a3',
-  '#528a80',
-  '#9b7a56',
-  '#8271a4',
-  '#5b8da2',
-  '#a36e78',
-  '#7b8c53',
-  '#6879a3',
-]
+const colors = ['#5475a3', '#528a80', '#9b7a56', '#8271a4', '#5b8da2', '#a36e78', '#7b8c53', '#6879a3']
 const directionLabels: Record<string, string> = { active: '全部方向', long: '多头', short: '空头' }
 const lotFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 })
 type PreparedAllocation =
@@ -83,6 +63,8 @@ type AllocationInput = (
 ) & {
   date?: string
   onDateChange?: (date: string) => void
+  onPointSelect?: (date: string) => void
+  onInstrumentSelect?: (instrument: string) => void
   height?: number
   fillHeight?: boolean
   scope?: 'strategy' | 'account' | 'estimated' | 'notional'
@@ -97,6 +79,7 @@ type AllocationInput = (
   fitTrigger?: number
   hoveredDate?: string | null
   onHoverDate?: (date: string | null) => void
+  toolbarHost?: HTMLElement | null
   sidebarHost?: HTMLElement | null
   footerHost?: HTMLElement | null
   extraDetails?: ReactNode
@@ -164,6 +147,8 @@ export function AllocationChart({
   snapshots,
   date,
   onDateChange,
+  onPointSelect,
+  onInstrumentSelect,
   height,
   fillHeight = false,
   scope = 'strategy',
@@ -178,6 +163,7 @@ export function AllocationChart({
   fitTrigger = 0,
   hoveredDate,
   onHoverDate,
+  toolbarHost,
   sidebarHost,
   footerHost,
   extraDetails,
@@ -191,15 +177,24 @@ export function AllocationChart({
   const turnoverRef = useRef<ISeriesApi<'Histogram'> | null>(null)
   const cleanupDataRef = useRef<(() => void) | null>(null)
   const onDateChangeRef = useRef(onDateChange)
+  const onPointSelectRef = useRef(onPointSelect)
   useEffect(() => {
     onDateChangeRef.current = onDateChange
-  }, [onDateChange])
+    onPointSelectRef.current = onPointSelect
+  }, [onDateChange, onPointSelect])
   const highlightRef = useRef<((symbol: string | null) => void) | null>(null)
   const { resolvedTheme } = useAppearance()
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [hoverDate, setHoverDate] = useState<string | null>(null)
   const [focusSymbol, setFocusSymbol] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [layers, setLayers] = useState({ bands: true, net: true, turnover: true, lots: true })
+  const layersRef = useRef(layers)
+  const applyLayers = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    layersRef.current = layers
+    applyLayers.current?.()
+  }, [layers])
   const [direction, setDirection] = useState('active')
 
   const connectSync = useChartSync({
@@ -236,23 +231,22 @@ export function AllocationChart({
         : null,
     [completePrepared, window],
   )
-  const resolution = inferResolution(
-    prepared?.data.map((point) => point.date) ?? [],
-    declaredResolution,
+  const resolution = inferResolution(prepared?.data.map((point) => point.date) ?? [], declaredResolution)
+  const positionSignature = JSON.stringify(
+    scope === 'notional' && positionSeries?.length === 1 ? positionSeries[0] : null,
   )
-  const netPosition = scope === 'notional' && positionSeries?.length === 1
-    ? positionSeries[0]
-    : null
+  const netPosition = useMemo<NonNullable<AllocationInput['positionSeries']>[number] | null>(
+    () => JSON.parse(positionSignature),
+    [positionSignature],
+  )
   const estimated = scope === 'estimated'
   const latestActiveDate = prepared
-    ? ([...prepared.data].reverse().find((point) => point.gross >= activeWeightThreshold)?.date ??
-      null)
+    ? ([...prepared.data].reverse().find((point) => point.gross >= activeWeightThreshold)?.date ?? null)
     : null
   const latestDate = prepared?.data.at(-1)?.date
   const requestedDate = date || selectedDate
   const chosenDate =
-    requestedDate &&
-    prepared?.data.some((point) => toEpochSec(point.date) === toEpochSec(requestedDate))
+    requestedDate && prepared?.data.some((point) => toEpochSec(point.date) === toEpochSec(requestedDate))
       ? requestedDate
       : latestDate
   const snapshot = useMemo(
@@ -273,8 +267,8 @@ export function AllocationChart({
   const displayPoint = displayDate
     ? prepared?.data.find((point) => toEpochSec(point.date) === toEpochSec(displayDate))
     : null
-  const displayPosition = netPosition?.points.find((point) =>
-    displayDate && toEpochSec(point.date) === toEpochSec(displayDate),
+  const displayPosition = netPosition?.points.find(
+    (point) => displayDate && toEpochSec(point.date) === toEpochSec(displayDate),
   )?.value
 
   useEffect(
@@ -393,13 +387,8 @@ export function AllocationChart({
       lineStyle: LineStyle.Solid,
       axisLabelVisible: false,
     })
-    const maximum =
-      Math.max(...prepared.data.map((point) => Math.max(point.long, point.short))) * 100
-    const bound = hasShort
-      ? Math.max(1, maximum * 1.1)
-      : maximum <= 100 + 1e-6
-        ? 100
-        : maximum * 1.1
+    const maximum = Math.max(...prepared.data.map((point) => Math.max(point.long, point.short))) * 100
+    const bound = hasShort ? Math.max(1, maximum * 1.1) : maximum <= 100 + 1e-6 ? 100 : maximum * 1.1
     const netOptions = {
       title: '',
       color: '#2563eb',
@@ -447,11 +436,12 @@ export function AllocationChart({
     )
     const positionLines: ISeriesApi<'Line'>[] = []
     const positionSegments: Array<Array<{ date: string; value: number }>> = [[]]
-    const lotPrecision = [0, 1, 2, 3, 4, 5, 6].find((precision) =>
-      netPosition?.points.every((point) =>
-        point.value == null || Number(point.value.toFixed(precision)) === point.value,
-      ),
-    ) ?? 6
+    const lotPrecision =
+      [0, 1, 2, 3, 4, 5, 6].find((precision) =>
+        netPosition?.points.every(
+          (point) => point.value == null || Number(point.value.toFixed(precision)) === point.value,
+        ),
+      ) ?? 6
     const scaleLotFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: lotPrecision })
     for (const point of netPosition?.points ?? []) {
       if (!inChartWindow(point.date, window)) continue
@@ -474,10 +464,12 @@ export function AllocationChart({
           formatter: (value: number) => `${scaleLotFormatter.format(value)} 手`,
         },
       })
-      line.setData(segment.map((point) => ({
-        time: chartTime(point.date, resolution) as Time,
-        value: point.value,
-      })))
+      line.setData(
+        segment.map((point) => ({
+          time: chartTime(point.date, resolution) as Time,
+          value: point.value,
+        })),
+      )
       positionLines.push(line)
     }
     const changes =
@@ -485,7 +477,6 @@ export function AllocationChart({
       chart.addSeries(
         HistogramSeries,
         {
-          title: estimated ? '估算双边换手率' : '实际双边换手率',
           color: '#94a3b8',
           priceLineVisible: false,
           lastValueVisible: false,
@@ -515,6 +506,14 @@ export function AllocationChart({
       positives.forEach((series) => series.applyOptions({ colors: assetColors }))
       negatives.forEach((series) => series.applyOptions({ colors: assetColors }))
     }
+    applyLayers.current = () => {
+      const shown = layersRef.current
+      for (const line of [...positives, ...negatives]) line.applyOptions({ visible: shown.bands })
+      for (const line of netLines) line.applyOptions({ visible: shown.net })
+      for (const line of positionLines) line.applyOptions({ visible: shown.lots })
+      changes.applyOptions({ visible: shown.turnover })
+    }
+    applyLayers.current()
     const disconnectSync = connectSync(
       chart,
       (date) => {
@@ -529,18 +528,18 @@ export function AllocationChart({
         setHoverDate(hoveredDay)
       },
     )
+    const tap = chartTapGuard(chart.chartElement())
     const handleClick = (event: import('lightweight-charts').MouseEventParams<Time>) => {
+      if (!tap.isTap()) return
       const clickedDate = formatChartTime(event.time)
       if (!clickedDate) return
       setSelectedDate(clickedDate)
       onDateChangeRef.current?.(clickedDate)
+      onPointSelectRef.current?.(clickedDate)
       const point = prepared.data.find((item) => toEpochSec(item.date) === toEpochSec(clickedDate))
       const price =
-        event.point && event.paneIndex === 0
-          ? (positive?.coordinateToPrice(event.point.y) ?? null)
-          : null
-      const index =
-        point?.complete && price !== null ? allocationBandAt(point.values, price / 100) : null
+        event.point && event.paneIndex === 0 ? (positive?.coordinateToPrice(event.point.y) ?? null) : null
+      const index = point?.complete && price !== null ? allocationBandAt(point.values, price / 100) : null
       if (index !== null) setFocusSymbol(prepared.symbols[index])
     }
     chart.subscribeClick(handleClick)
@@ -549,8 +548,10 @@ export function AllocationChart({
       if (cleaned) return
       cleaned = true
       disconnectSync()
+      tap.dispose()
       chart.unsubscribeClick(handleClick)
       highlightRef.current = null
+      applyLayers.current = null
       for (const plotted of [...positives, ...negatives, ...netLines, ...positionLines]) {
         chart.removeSeries(plotted)
       }
@@ -641,9 +642,7 @@ export function AllocationChart({
         return (
           <div className="flex min-h-0 flex-1 flex-col" aria-label="选定日持仓明细">
             <div className="cockpit-pane-header">
-              <h4 className="text-xs font-medium tracking-wide text-muted-foreground">
-                选定日持仓
-              </h4>
+              <h4 className="text-xs font-medium tracking-wide text-muted-foreground">选定日持仓</h4>
               <span className="font-mono text-xs tabular-nums">{detailDate}</span>
             </div>
             <p className="px-3 py-3 text-xs text-muted-foreground" role="status">
@@ -653,11 +652,7 @@ export function AllocationChart({
         )
       }
       return (
-        <div
-          className="px-4 py-3 text-xs text-muted-foreground"
-          role="status"
-          aria-label="选定日持仓明细"
-        >
+        <div className="px-4 py-3 text-xs text-muted-foreground" role="status" aria-label="选定日持仓明细">
           {detailDate} 没有已保存的仓位快照。
         </div>
       )
@@ -757,11 +752,17 @@ export function AllocationChart({
                   {filtered.map((row) => (
                     <TableRow key={row.symbol} className="border-border/50">
                       <TableCell className="max-w-[140px] py-1.5 px-2">
-                        <AssetLabel
-                          {...row}
-                          focused={focusSymbol === row.symbol}
-                          onSelect={setFocusSymbol}
-                        />
+                        <AssetLabel {...row} focused={focusSymbol === row.symbol} onSelect={setFocusSymbol} />
+                        {onInstrumentSelect && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-5 px-1 text-xs"
+                            onClick={() => onInstrumentSelect(row.symbol)}
+                          >
+                            流水
+                          </Button>
+                        )}
                       </TableCell>
                       {prepared.signed && (
                         <TableCell className="py-1.5 px-2 text-xs text-muted-foreground">
@@ -772,10 +773,7 @@ export function AllocationChart({
                         {percent(row.weight, true)}
                       </TableCell>
                       <TableCell className="py-1.5 px-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
-                        {percent(
-                          snapshot.gross ? Math.abs(row.weight) / snapshot.gross : null,
-                          true,
-                        )}
+                        {percent(snapshot.gross ? Math.abs(row.weight) / snapshot.gross : null, true)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -844,30 +842,30 @@ export function AllocationChart({
                   {filtered.map((row) => (
                     <TableRow key={row.symbol}>
                       <TableCell>
-                        <AssetLabel
-                          {...row}
-                          focused={focusSymbol === row.symbol}
-                          onSelect={setFocusSymbol}
-                        />
+                        <AssetLabel {...row} focused={focusSymbol === row.symbol} onSelect={setFocusSymbol} />
+                        {onInstrumentSelect && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-5 px-1 text-xs"
+                            onClick={() => onInstrumentSelect(row.symbol)}
+                          >
+                            流水
+                          </Button>
+                        )}
                       </TableCell>
                       {prepared.signed && <TableCell>{row.weight > 0 ? '多头' : '空头'}</TableCell>}
                       <TableCell className="text-right font-mono tabular-nums">
                         {percent(row.weight, true)}
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums">
-                        {percent(
-                          snapshot.gross ? Math.abs(row.weight) / snapshot.gross : null,
-                          true,
-                        )}
+                        {percent(snapshot.gross ? Math.abs(row.weight) / snapshot.gross : null, true)}
                       </TableCell>
                     </TableRow>
                   ))}
                   {!filtered.length && (
                     <TableRow>
-                      <TableCell
-                        colSpan={prepared.signed ? 4 : 3}
-                        className="text-muted-foreground"
-                      >
+                      <TableCell colSpan={prepared.signed ? 4 : 3} className="text-muted-foreground">
                         {activeRows.length
                           ? '没有符合筛选条件的持仓。'
                           : snapshot.complete
@@ -890,22 +888,12 @@ export function AllocationChart({
     return (
       <>
         {focusSymbol && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={() => setFocusSymbol(null)}
-          >
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setFocusSymbol(null)}>
             取消定位
           </Button>
         )}
         {chosenDate !== latestDate && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={() => selectDate(null)}
-          >
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => selectDate(null)}>
             回到最新
           </Button>
         )}
@@ -923,12 +911,33 @@ export function AllocationChart({
     )
   }
 
+  const layerChoices = (
+    <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+      {(
+        [
+          ['bands', '组合仓位'],
+          ['net', '净敞口'],
+          ['turnover', '双边换手'],
+          ...(netPosition ? [['lots', '净手数']] : []),
+        ] as Array<[keyof typeof layers, string]>
+      ).map(([key, label]) => (
+        <ChartChoice
+          key={key}
+          selected={layers[key]}
+          onClick={() => setLayers((previous) => ({ ...previous, [key]: !previous[key] }))}
+        >
+          {label}
+        </ChartChoice>
+      ))}
+    </div>
+  )
   if (embedded) {
     return (
       <div
         className={fillHeight ? 'flex min-h-0 flex-1 flex-col gap-2.5' : 'space-y-2.5'}
         data-testid="allocation-dashboard"
       >
+        {toolbarHost ? createPortal(layerChoices, toolbarHost) : layerChoices}
         {!snapshot.complete && (
           <p
             role="status"
@@ -938,9 +947,7 @@ export function AllocationChart({
           </p>
         )}
         {observed &&
-          !prepared.data.some(
-            (point, index) => point.complete && prepared.data[index + 1]?.complete,
-          ) && (
+          !prepared.data.some((point, index) => point.complete && prepared.data[index + 1]?.complete) && (
             <p className="px-2 text-xs text-muted-foreground">连续完整快照不足，暂无堆积走势。</p>
           )}
         <ChartContextMenu
@@ -967,9 +974,7 @@ export function AllocationChart({
             </div>
           )}
         </ChartContextMenu>
-        {sidebarHost
-          ? createPortal(renderUnifiedHoldings(true), sidebarHost)
-          : renderUnifiedHoldings(false)}
+        {sidebarHost ? createPortal(renderUnifiedHoldings(true), sidebarHost) : renderUnifiedHoldings(false)}
         {extraDetails &&
           (footerHost ? (
             createPortal(extraDetails, footerHost)
@@ -984,9 +989,8 @@ export function AllocationChart({
     <div className="space-y-5" data-testid="allocation-dashboard">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          {displayPoint?.date ?? '—'} · 净敞口{' '}
-          {percent(displayPoint?.complete ? displayPoint.net : null)} · 换手{' '}
-          {percent(displayPoint?.dailyTurnover)}
+          {displayPoint?.date ?? '—'} · 净敞口 {percent(displayPoint?.complete ? displayPoint.net : null)} ·
+          换手 {percent(displayPoint?.dailyTurnover)}
         </p>
         <div className="flex flex-wrap items-center gap-2">{renderDateActions()}</div>
       </div>
@@ -1018,19 +1022,14 @@ export function AllocationChart({
             ],
             [`多头${assetLabel}数`, snapshot.complete ? snapshot.longs.length : '—'],
             [`空头${assetLabel}数`, snapshot.complete ? snapshot.shorts.length : '—'],
-            [
-              `持仓${assetLabel}数`,
-              snapshot.complete ? snapshot.longs.length + snapshot.shorts.length : '—',
-            ],
+            [`持仓${assetLabel}数`, snapshot.complete ? snapshot.longs.length + snapshot.shorts.length : '—'],
           ]}
         />
         <SummaryTable
           rows={[
             [
               '最大多头',
-              snapshot.longs[0]
-                ? `${snapshot.longs[0].symbol} · ${percent(snapshot.longs[0].weight)}`
-                : '—',
+              snapshot.longs[0] ? `${snapshot.longs[0].symbol} · ${percent(snapshot.longs[0].weight)}` : '—',
             ],
             [
               '最大空头',
@@ -1055,9 +1054,9 @@ export function AllocationChart({
           )}
         </div>
         {observed &&
-          !prepared.data.some(
-            (point, index) => point.complete && prepared.data[index + 1]?.complete,
-          ) && <p className="text-xs text-muted-foreground">连续完整快照不足，暂无堆积走势。</p>}
+          !prepared.data.some((point, index) => point.complete && prepared.data[index + 1]?.complete) && (
+            <p className="text-xs text-muted-foreground">连续完整快照不足，暂无堆积走势。</p>
+          )}
         <ChartContextMenu chartRef={chartRef}>
           <div
             ref={container}

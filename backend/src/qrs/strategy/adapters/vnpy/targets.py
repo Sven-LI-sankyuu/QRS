@@ -44,6 +44,41 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         self.optimizer_records: list[dict[str, object]] = []
         self.target_records: list[dict[str, object]] = []
         self._last_recorded_weights: dict[str, float] | None = None
+        self.decision_records = []
+        self.current_decision_id = None
+        self.decision_context = {}
+        self._pending_decision_diagnostics = None
+
+    def record_decision(
+        self,
+        *,
+        decision_at: datetime,
+        reason_code: str | None = None,
+        summary: str | None = None,
+        context_metrics: dict | None = None,
+        instrument_id: str | None = None,
+        purpose=None,
+        bar_open_at=None,
+        bar_close_at=None,
+        trigger_timing=None,
+        reference_price=None,
+    ) -> str:
+        """先保存同次判断，再允许模板发送；可选解释不进入订单身份或请求。"""
+        from qrs.strategy.decisions import capture_decision
+
+        return capture_decision(
+            self,
+            decision_at=decision_at,
+            reason_code=reason_code,
+            summary=summary,
+            context_metrics=context_metrics,
+            instrument_id=instrument_id,
+            purpose=purpose,
+            bar_open_at=bar_open_at,
+            bar_close_at=bar_close_at,
+            trigger_timing=trigger_timing,
+            reference_price=reference_price,
+        )
 
     def record_target_snapshot(
         self,
@@ -189,12 +224,31 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             )
             self._last_recorded_weights = normalized_weights
         if diagnostics is not None:
-            self.optimizer_records.append(
-                {
-                    "datetime": min(bar.datetime for bar in bars.values()),
-                    **diagnostics,
-                }
-            )
+            row = {
+                "datetime": min(bar.datetime for bar in bars.values()),
+                **diagnostics,
+            }
+            self.optimizer_records.append(row)
+            self._pending_decision_diagnostics = row
+        self.decision_context.update(
+            reason_code=(diagnostics or {}).get("reason"),
+            summary=(diagnostics or {}).get("summary"),
+            context_metrics={
+                **self.decision_context.get("context_metrics", {}),
+                "目标总敞口": gross,
+                "目标净敞口": net,
+                "换算权益": base_equity,
+                "目标标的数": sum(value != 0 for value in targets.values()),
+                **(
+                    {
+                        "诊断工件": "optimizer_diagnostics.parquet",
+                        "诊断时刻": decision_at.isoformat(),
+                    }
+                    if diagnostics is not None
+                    else {}
+                ),
+            },
+        )
         self.apply_targets(bars, targets, signal)
 
     def apply_targets(
@@ -202,6 +256,10 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         bars: dict[str, BarData],
         targets: dict[str, int],
         signal: str,
+        *,
+        context_metrics: dict | None = None,
+        reason_code: str | None = None,
+        summary: str | None = None,
     ) -> None:
         """记录并执行当前切片的完整目标仓位。"""
         if set(targets) != set(self.vt_symbols):
@@ -209,6 +267,52 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         missing = sorted(set(self.vt_symbols) - set(bars))
         if missing:
             raise RuntimeError(f"调仓切片缺少标的: {missing}")
+        bar = next(iter(bars.values()))
+        bar_context = {
+            key: (bar.extra or {})[key]
+            for key in ("bar_open_at", "bar_close_at", "trigger_timing")
+            if key in (bar.extra or {})
+        }
+        if getattr(bar.interval, "value", None) == "d":
+            from qrs.data.instruments.calendar import calendar_from, session_date
+
+            name = getattr(self.strategy_engine, "decision_calendar", "XNYS")
+            zone = getattr(
+                self.strategy_engine, "decision_timezone", "America/New_York"
+            )
+            day = session_date(bar.datetime.isoformat(), name, zone)
+            calendar = calendar_from(name, day)
+            if calendar.is_session(day):
+                closed = calendar.session_close(day)
+                if bar.datetime >= closed:
+                    bar_context = dict(
+                        bar_open_at=calendar.session_open(day),
+                        bar_close_at=closed,
+                        trigger_timing="bar_close",
+                    )
+        self.record_decision(
+            decision_at=next(iter(bars.values())).datetime,
+            reason_code=reason_code
+            or self.decision_context.get("reason_code")
+            or signal,
+            summary=summary
+            or self.decision_context.get("summary")
+            or getattr(self, "decision_summary", None),
+            context_metrics=context_metrics,
+            purpose="rebalance"
+            if any(targets[s] != self.get_pos(s) for s in targets)
+            else None,
+            instrument_id=self.vt_symbols[0] if len(self.vt_symbols) == 1 else None,
+            reference_price=bar.close_price if len(self.vt_symbols) == 1 else None,
+            **bar_context,
+        )
+        if self._pending_decision_diagnostics is not None:
+            diagnostic = self._pending_decision_diagnostics
+            diagnostic["decision_id"] = self.current_decision_id
+            sink = getattr(self.strategy_engine, "record_diagnostics", None)
+            if sink is not None:
+                sink(self, diagnostic)
+            self._pending_decision_diagnostics = None
         for vt_symbol in self.vt_symbols:
             target = targets[vt_symbol]
             if target < 0 and not self.allow_short:
@@ -223,7 +327,10 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
                     "reference_price": bars[vt_symbol].close_price,
                 }
             )
-        self.rebalance_portfolio(bars)
+        try:
+            self.rebalance_portfolio(bars)
+        finally:
+            self.current_decision_id = None
 
     def calculate_price(
         self, vt_symbol: str, direction: Direction, reference: float

@@ -109,13 +109,12 @@ def daily_metrics(
     return result
 
 
-def execution_metrics(
+def reconciled_executions(
     instance: Deployment,
     events: list[dict[str, Any]],
     statement_fills: tuple[StatementExecution, ...] | list[StatementExecution],
     through: datetime,
-    day_count: int,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple:
     """归并实际账户成交并拒绝身份冲突；未确定时区的官方边界日不猜测成交时刻。"""
     executions: dict[str, dict[str, Any]] = {}
     fees: dict[str, dict[str, Any]] = {}
@@ -205,6 +204,20 @@ def execution_metrics(
             raise ValueError("官方与实时成交费用冲突")
         fees[identity] = official_fee
         official_ids.add(identity)
+    return executions, fees, uncertain_ids, boundary_excluded, official_ids
+
+
+def execution_metrics(
+    instance: Deployment,
+    events: list[dict[str, Any]],
+    statement_fills: tuple[StatementExecution, ...] | list[StatementExecution],
+    through: datetime,
+    day_count: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """绩效与复盘共用成交身份、官方精度、冲突与日期边界核验。"""
+    executions, fees, uncertain_ids, boundary_excluded, official_ids = (
+        reconciled_executions(instance, events, statement_fills, through)
+    )
     fees = {key: value for key, value in fees.items() if key in executions}
     amounts = []
     for value in executions.values():

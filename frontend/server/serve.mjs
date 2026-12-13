@@ -175,7 +175,7 @@ async function handlePublicLogin(request, response) {
 
 /** 公网入口只允许现有页面使用的只读查询；新 API 默认不进入公网。 */
 const publicApiPaths = [
-  /^\/api\/(?:data-health|distribution)$/,
+  /^\/api\/(?:data-health|distribution|ops\/status|runs)$/,
   /^\/api\/(?:overview|sources|universes|datasets|data-catalog|data-jobs|data-feeds|data-pipelines|data-runs|data-ingestions|data-maintenance|trading|strategies|factors|experiments|notifications)$/,
   /^\/api\/data-feeds\/[A-Za-z0-9_.-]+$/,
   /^\/api\/market-watch\/(?:sessions|cn|us|commodities)$/,
@@ -186,6 +186,8 @@ const publicApiPaths = [
   /^\/api\/experiments\/[A-Za-z0-9_.-]+\/(?:diagnostics|weights|benchmarks|logs|factors|rehydrate)$/,
   /^\/api\/trading-archive\/runs\/[A-Za-z0-9_.-]+(?:\/owner)?$/,
   /^\/api\/(?:tradings|deployments)(?:\/[A-Za-z0-9_.-]+(?:\/(?:releases|status|performance))?)?$/,
+  /^\/api\/deployments\/[A-Za-z0-9_.-]+\/(?:allocations|benchmarks|diagnostics|history|snapshot)$/,
+  /^\/api\/deployments\/[A-Za-z0-9_.-]+\/(?:candidates|control|reports|report-preview|shadow-diff)$/,
 ]
 
 const publicApiWindowMs = 60_000

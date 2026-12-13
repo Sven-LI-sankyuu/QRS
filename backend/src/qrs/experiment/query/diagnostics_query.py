@@ -20,6 +20,30 @@ class DiagnosticsQuery(BenchmarkQuery, RunTableReader):
     settings: Settings
     registry: Registry
 
+    def run_activity(self, run_id: str, **filters):
+        """从不可变运行工件读取窗口摘要与分页复盘。"""
+        from qrs.experiment.query.activity import run_activity
+
+        return run_activity(self, run_id, **filters)
+
+    def run_review(self, run_id: str):
+        """读取单资产同源行情和日内权益的实际能力。"""
+        from qrs.experiment.query.market_review import run_review_source
+
+        return run_review_source(self, run_id)[0]
+
+    def run_candles(self, run_id: str, **filters):
+        """按窗口读取原生或严格聚合的同源 K 线。"""
+        from qrs.experiment.query.market_review import run_review_candles
+
+        return run_review_candles(self, run_id, **filters)
+
+    def run_intraday_equity(self, run_id: str, **filters):
+        """读取真实日内权益，保持日终主绩效合同。"""
+        from qrs.experiment.query.market_review import run_intraday_equity
+
+        return run_intraday_equity(self, run_id, **filters)
+
     def _backtest_facts(self, run_id):
         """按索引打开该次运行的规范事实，核查身份和版本。"""
         path = self.registry.get_run_path(run_id)

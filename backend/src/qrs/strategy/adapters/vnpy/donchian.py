@@ -12,6 +12,7 @@ class DonchianEngineStrategy(AuditedTargetStrategy):
     entry_window = 20
     exit_window = 10
     price_add = 0.0
+    decision_summary = "按当时通道突破状态更新目标仓位"
     parameters = [
         "capital",
         "gross_exposure",
@@ -40,6 +41,10 @@ class DonchianEngineStrategy(AuditedTargetStrategy):
         )
         self.bar_count += 1
         if weights is not None:
+            if len(self.vt_symbols) == 1:
+                self.decision_context["context_metrics"] = (
+                    self.decision.last_context_metrics[self.vt_symbols[0]]
+                )
             self.apply_weights(
                 bars,
                 {s: float(w) for s, w in weights.items()},

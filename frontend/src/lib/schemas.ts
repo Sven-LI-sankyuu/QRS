@@ -141,6 +141,7 @@ export const experimentDetailSchema = z.object({
       has_daily_cost_breakdown: z.boolean().optional(),
       has_portfolio_weights: z.boolean().optional(),
       has_intraday_orders: z.boolean().optional(),
+      has_intraday_equity: z.boolean().optional(),
       has_tick_drawdown: z.boolean().optional(),
     }),
     configuration: z.array(z.object({ label: z.string(), value: z.unknown() })),

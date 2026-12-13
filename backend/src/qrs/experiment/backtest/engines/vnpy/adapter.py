@@ -26,6 +26,25 @@ class CapturingBacktestingEngine(BacktestingEngine):  # type: ignore[misc]
         """初始化回测引擎和系统日志。"""
         super().__init__()
         self.system_logs: list[str] = []
+        self.order_decisions: dict[str, str] = {}
+
+    def send_order(self, strategy, *args, **kwargs):
+        """只保存原生委托与当前决策的关联，不改变原生订单。"""
+        orders = super().send_order(strategy, *args, **kwargs)
+        decision_id = getattr(strategy, "current_decision_id", None)
+        if decision_id:
+            self.order_decisions.update(dict.fromkeys(orders, decision_id))
+        return orders
+
+    def new_bars(self, dt):
+        """每个原生行情回调清理旧解释，撮合继续交给原生引擎。"""
+        self.strategy.current_decision_id = None
+        self.strategy.decision_context = {}
+        try:
+            super().new_bars(dt)
+        finally:
+            self.strategy.current_decision_id = None
+            self.strategy.decision_context = {}
 
     def output(self, msg: object) -> None:
         """把引擎输出保存到 Run 工件。"""
@@ -143,6 +162,11 @@ def trade_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
             "offset": trade.offset.value,
             "price": trade.price,
             "volume": trade.volume,
+            "processing_reason": (trade.extra or {}).get("processing_reason"),
+            "decision_id": engine.order_decisions.get(trade.vt_orderid),
+            "execution_bar_open_at": (trade.extra or {}).get("execution_bar_open_at"),
+            "execution_bar_close_at": (trade.extra or {}).get("execution_bar_close_at"),
+            "time_precision": (trade.extra or {}).get("time_precision"),
         }
         for trade in engine.get_all_trades()
     ]
@@ -157,6 +181,11 @@ def trade_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
             "offset",
             "price",
             "volume",
+            "processing_reason",
+            "decision_id",
+            "execution_bar_open_at",
+            "execution_bar_close_at",
+            "time_precision",
         ],
     )
 
@@ -174,6 +203,8 @@ def order_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
             "volume": order.volume,
             "traded": order.traded,
             "status": order.status.value,
+            "decision_id": engine.order_decisions.get(order.vt_orderid),
+            "processing_reason": (order.extra or {}).get("processing_reason"),
         }
         for order in engine.get_all_orders()
     ]
@@ -189,6 +220,8 @@ def order_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
             "volume",
             "traded",
             "status",
+            "decision_id",
+            "processing_reason",
         ],
     )
 
@@ -331,6 +364,9 @@ def run_portfolio_backtest(
         ),
     )
     engine.add_strategy(strategy_class, config.strategy_parameters)
+    engine.input_identity = (
+        f"{config.data.feed_id or config.data.dataset_id}@{config.data.revision}"
+    )
     engine.strategy.allow_short = config.portfolio.allow_short
     engine.strategy.max_net_exposure = config.portfolio.max_net_exposure
     engine.strategy.sizing_basis = config.portfolio.sizing_basis
@@ -343,6 +379,8 @@ def run_portfolio_backtest(
         daily = empty_daily_result(engine)
     trades = trade_frame(engine)
     strategy = engine.strategy
+    from qrs.strategy.decisions import decision_frame
+
     signals = pd.DataFrame(
         getattr(strategy, "signal_records", []),
         columns=["datetime", "vt_symbol", "signal", "value", "reference_price"],
@@ -386,4 +424,9 @@ def run_portfolio_backtest(
         optimizer_diagnostics=optimizer_diagnostics,
         strategy_targets=strategy_targets,
         logs=[*engine.system_logs, *engine.logs],
+        extra_artifacts={
+            "decisions.parquet": decision_frame(
+                getattr(strategy, "decision_records", [])
+            )
+        },
     )

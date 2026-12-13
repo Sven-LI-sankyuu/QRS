@@ -1,0 +1,87 @@
+"""定义单资产复盘的来源能力、真实 K 线与权益观测，供两端只读查询共用。"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from qrs.strategy.query.activity_models import ActivityResponse
+
+
+class ReviewCapabilities(BaseModel):
+    """只有同源行情与完整单资产身份齐备时才启用专属视图。"""
+
+    source_id: str
+    revision: str
+    available: bool
+    reason: str | None = None
+    instrument_id: str | None = None
+    feed_id: str | None = None
+    feed_revision: str | None = None
+    native_interval: str | None = None
+    intervals: list[str] = Field(default_factory=list)
+    start: str | None = None
+    end: str | None = None
+    calendar: str | None = None
+    timezone: str | None = None
+    currency: str | None = None
+    price_currency: str | None = None
+    has_intraday_equity: bool = False
+    intraday_equity_reason: str | None = None
+
+
+class CandleBar(BaseModel):
+    """一根具有明确会话与半开时间区间的真实或严格聚合 K 线。"""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+    open_at: str
+    close_at: str
+    session_date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+class ReviewCandles(BaseModel):
+    """固定来源版本的有界行情页；缺失桶保持缺口。"""
+
+    source_id: str
+    revision: str
+    interval: str
+    bars: list[CandleBar]
+    has_more_before: bool
+    has_more_after: bool
+    incomplete_buckets: int = 0
+    gaps: list[str] = Field(default_factory=list)
+    window_start: str
+    window_end: str
+    activity: ActivityResponse | None = None
+
+
+class ReviewEquityPoint(BaseModel):
+    """实际账户权益观测，不插值；收益始终取同一冻结期初资金。"""
+
+    at: str
+    session_date: str | None = None
+    equity: float | None
+    cash: float | None = None
+    market_value: float | None = None
+    net_position: float | None = None
+    return_pct: float | None
+    drawdown_pct: float | None
+
+
+class ReviewEquity(BaseModel):
+    """日终基线之外的可选权益路径与取样边界。"""
+
+    source_id: str
+    revision: str
+    available: bool
+    reason: str | None = None
+    points: list[ReviewEquityPoint] = Field(default_factory=list)
+    observed_count: int = 0
+    sampled: bool = False
+    max_drawdown_pct: float | None = None
+    daily_max_drawdown_pct: float | None = None
+    daily_endpoints_covered: bool = False
+    resolution: str = "intraday"
+    return_basis: str = "investment_return"

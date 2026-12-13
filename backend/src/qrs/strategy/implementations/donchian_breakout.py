@@ -66,6 +66,7 @@ class DonchianBreakoutStrategy:
         self.parameters = DonchianBreakoutParameters(**parameters)
         self.history = {}
         self.active = set()
+        self.last_context_metrics = {}
 
     def weights(self, bars):
         """消费同一时刻的全量高低收盘价，预热结束后返回完整目标权重。"""
@@ -89,9 +90,15 @@ class DonchianBreakoutStrategy:
         for symbol, (high, low, close) in bars.items():
             highs, lows = self.history[symbol]
             if ready:
-                if close > max(highs):
+                entry_level, exit_level = max(highs), min(lows)
+                self.last_context_metrics[symbol] = {
+                    "收盘价": close,
+                    "入场通道": entry_level,
+                    "退出通道": exit_level,
+                }
+                if close > entry_level:
                     self.active.add(symbol)
-                elif close < min(lows):
+                elif close < exit_level:
                     self.active.discard(symbol)
             highs.append(high)
             lows.append(low)

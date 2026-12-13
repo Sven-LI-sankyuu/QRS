@@ -34,6 +34,40 @@ export const UNIFIED_CHART_INTERACTION = {
 
 export const SYNC_LEFT_PRICE_SCALE_WIDTH = 58
 
+/** 区分点击和拖动，触屏平移及双指操作不锁定日期。 */
+export function chartTapGuard(element: HTMLElement) {
+  let start: { x: number; y: number } | null = null
+  let moved = false
+  const down = (event: PointerEvent) => {
+    moved = start !== null
+    start = { x: event.clientX, y: event.clientY }
+  }
+  const move = (event: PointerEvent) => {
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) moved = true
+  }
+  const up = (event: PointerEvent) => {
+    move(event)
+    start = null
+  }
+  const cancel = () => {
+    moved = true
+    start = null
+  }
+  element.addEventListener('pointerdown', down, true)
+  element.addEventListener('pointermove', move, true)
+  element.addEventListener('pointerup', up, true)
+  element.addEventListener('pointercancel', cancel, true)
+  return {
+    isTap: () => !moved,
+    dispose: () => {
+      element.removeEventListener('pointerdown', down, true)
+      element.removeEventListener('pointermove', move, true)
+      element.removeEventListener('pointerup', up, true)
+      element.removeEventListener('pointercancel', cancel, true)
+    },
+  }
+}
+
 export type ChartSyncOptions = {
   visibleTimeRange?: ChartTimeRange | null
   onVisibleTimeRangeChange?: (range: ChartTimeRange | null) => void
@@ -60,17 +94,17 @@ export function formatChartTime(time: Time | undefined): string | null {
 
 /** 按时间边界比较区间，阻止各图之间的重复回传。 */
 function sameRange(a: ChartTimeRange | null, b: ChartTimeRange | null): boolean {
-  return (
-    a === b ||
-    Boolean(
-      a &&
-      b &&
-      formatChartTime(a.from) === formatChartTime(b.from) &&
-      formatChartTime(a.to) === formatChartTime(b.to) &&
-      a.logicalRange?.from === b.logicalRange?.from &&
-      a.logicalRange?.to === b.logicalRange?.to &&
-      a.timelineKey === b.timelineKey,
+  if (a === b) return true
+  if (!a || !b) return false
+  if (a.timelineKey && a.timelineKey === b.timelineKey && a.logicalRange && b.logicalRange) {
+    // 坐标换算会产生浮点尾差；同一像素内的尾差无需再次写回三个视口。
+    return (
+      Math.abs(a.logicalRange.from - b.logicalRange.from) < 1e-7 &&
+      Math.abs(a.logicalRange.to - b.logicalRange.to) < 1e-7
     )
+  }
+  return (
+    formatChartTime(a.from) === formatChartTime(b.from) && formatChartTime(a.to) === formatChartTime(b.to)
   )
 }
 
@@ -100,9 +134,7 @@ export function useChartSync(options: ChartSyncOptions) {
       const readRange = (): ChartTimeRange | null => {
         const range = chart.timeScale().getVisibleRange()
         const logicalRange = chart.timeScale().getVisibleLogicalRange()
-        return range && logicalRange && timelineKey
-          ? { ...range, logicalRange, timelineKey }
-          : range
+        return range && logicalRange && timelineKey ? { ...range, logicalRange, timelineKey } : range
       }
       const markGesture = () => {
         gestureUntil = Date.now() + 1200
@@ -120,9 +152,10 @@ export function useChartSync(options: ChartSyncOptions) {
           const left = chart.priceScale('left').width()
           const width = element.clientWidth - left - chart.priceScale('right').width()
           if (width <= 0) return
-          const ratio = Math.max(0, Math.min(1,
-            (event.clientX - element.getBoundingClientRect().left - left) / width,
-          ))
+          const ratio = Math.max(
+            0,
+            Math.min(1, (event.clientX - element.getBoundingClientRect().left - left) / width),
+          )
           const anchor = range.from + (range.to - range.from) * ratio
           const zoomFactor = Math.exp(Math.max(-1, Math.min(1, event.deltaY * 0.005)))
           const span = (range.to - range.from) * zoomFactor
@@ -188,10 +221,14 @@ export function useChartSync(options: ChartSyncOptions) {
       applyHover(optionsRef.current.hoveredDate)
 
       // 自动尺寸只改变画布宽度；重用当前视口，避免窄屏截掉原本可见的日期。
+      let width = element.clientWidth
+      let height = element.clientHeight
       const resizeObserver = new ResizeObserver(() => {
-        const range = optionsRef.current.visibleTimeRange ?? savedRangeRef.current
+        if (width === element.clientWidth && height === element.clientHeight) return
+        width = element.clientWidth
+        height = element.clientHeight
+        const range = optionsRef.current.visibleTimeRange ?? savedRangeRef.current ?? lastRange
         if (range) applyRange(range)
-        else fit()
       })
       resizeObserver.observe(element)
 

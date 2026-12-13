@@ -66,6 +66,8 @@ flowchart LR
 | `has_intraday_orders` | `orders.parquet` | 控制诊断区“风险与执行”中的委托统计是否展开 |
 | `has_tick_drawdown` | `native_metrics` | 与 QRS 统一日终回撤并列展示，分别注明取样频率（逐 tick 与日终收盘） |
 
+`intraday_equity.parquet` 是可选的真实权益观测，包含带时区的 `at`、实际 `equity`，以及已有证据支持的 `cash/market_value/net_position`。适配器在真实行情或实际估值事件之后记录，不由日终净值插值；`has_intraday_equity` 依据实际时间分辨率声明。日终收益、年化和日终回撤继续沿用原工件。只有同一范围内的日终端点均存在且金额一致时，才核对已观测盘中回撤绝对值不小于日终回撤绝对值；覆盖不足时分别报告并说明原因。极值采样只返回原观测，并保留仓位变化前后的真实点；变化数超过返回上限时要求缩小窗口。
+
 ### 第三层：读时兼容适配层
 
 `BacktestEngineAdapter` 为两类存量目录与新规范包提供统一读时投影：

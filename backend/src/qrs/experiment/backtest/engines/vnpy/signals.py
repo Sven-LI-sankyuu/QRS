@@ -74,6 +74,10 @@ class HistoricalOrders:
         else:
             raise ValueError("历史信号引擎需要已实现的订单类型")
         self.requests[ticket] = request
+        if request.client_order_id in engine.action_decisions:
+            engine.order_decisions[ticket] = engine.action_decisions[
+                request.client_order_id
+            ]
         return BrokerOrderStatus(
             order_id=ticket, request=request, state="open", submitted_at=self.now()
         )
@@ -95,12 +99,14 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         self.working = WorkingInstructions({})
         self.port = HistoricalOrders(self)
         self.decisions = []
+        self.action_decisions = {}
 
     def stage_actions(self, strategy, actions):
         """把当前原生回调产生的金融动作纳入有效期检查。"""
         if strategy is not self.strategy:
             raise ValueError("历史动作不属于本次实验")
         for intent in self.working.add(actions):
+            self.action_decisions[intent.client_order_id] = strategy.current_decision_id
             self.decisions.append(
                 {"datetime": self.datetime, **intent.model_dump(mode="json")}
             )
@@ -218,6 +224,7 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
     def result(self):
         """由原生逐日盈亏、成交和持仓生成标准工件，并验算最后一日现金。"""
         from qrs.experiment.backtest.contracts import BacktestResult
+        from qrs.strategy.decisions import decision_frame
 
         from .adapter import (
             empty_daily_result,
@@ -245,4 +252,11 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
             optimizer_diagnostics=pd.DataFrame(),
             strategy_targets=pd.DataFrame(),
             logs=self.system_logs,
+            extra_artifacts={
+                "decisions.parquet": decision_frame(self.strategy.decision_records),
+                "intraday_equity.parquet": pd.DataFrame(
+                    self.intraday_observations,
+                    columns=["at", "equity", "cash", "market_value", "net_position"],
+                ),
+            },
         )

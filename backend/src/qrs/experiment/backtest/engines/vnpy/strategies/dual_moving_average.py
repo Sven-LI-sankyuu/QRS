@@ -61,6 +61,9 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
     slow_window = 100
     rebalance_interval = 1
     price_add = 0.0
+    decision_summary = (
+        "快均线高于慢均线时等额持有，其他标的退出；无符合条件的标的时持有现金"
+    )
     parameters = [
         "capital",
         "gross_exposure",
@@ -78,9 +81,18 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
         """在收盘形成交叉状态，并生成下一根 Bar 执行的权重。"""
         if not self.trading or not self.update_closes(bars):
             return
+        histories = {symbol: list(values) for symbol, values in self.closes.items()}
         component = dual_moving_average_weights(
-            self.closes, int(self.fast_window), int(self.slow_window)
+            histories, int(self.fast_window), int(self.slow_window)
         )
+        if len(self.vt_symbols) == 1:
+            values = histories[self.vt_symbols[0]]
+            self.decision_context["context_metrics"] = {
+                "快均线": sum(values[-self.fast_window :]) / self.fast_window,
+                "慢均线": sum(values[-self.slow_window :]) / self.slow_window,
+                "快线窗口": self.fast_window,
+                "慢线窗口": self.slow_window,
+            }
         self.apply_weights(
             bars,
             {

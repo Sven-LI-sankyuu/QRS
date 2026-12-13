@@ -70,6 +70,7 @@ def account_performance(
     statement_fills: tuple[StatementExecution, ...] | list[StatementExecution] = (),
     return_periods=None,
     expected_day: calendar_date | None = None,
+    include_observation_points: bool = False,
 ) -> dict[str, Any]:
     """完整计算已观测账户表现，图表采样保留缺口，资金基数跨 Run 保持连续。"""
 
@@ -335,7 +336,9 @@ def account_performance(
         "return_verified": verified,
         "cash_flow_verification": verification,
         "source_count": len(snapshots),
-        "points": [r for r in all_points if r["at"] in keep],
+        "points": all_points
+        if include_observation_points
+        else [r for r in all_points if r["at"] in keep],
         "daily_points": [daily_points[day] for day in sorted(daily_points)],
         **({"allocations": allocations} if include_allocations else {}),
         "missing_sessions": missing,

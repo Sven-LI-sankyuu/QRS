@@ -1,12 +1,15 @@
 /** 基于 TradingView Lightweight Charts 的金融时序折线/面积图，支持多图时间轴与十字线联动。 */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BaselineSeries,
   ColorType,
   LineSeries,
   LineStyle,
+  LineType,
   PriceScaleMode,
   createChart,
+  createSeriesMarkers,
+  type ISeriesMarkersPluginApi,
   type BaselineData,
   type IChartApi,
   type IPriceLine,
@@ -15,12 +18,14 @@ import {
   type Time,
   type WhitespaceData,
 } from 'lightweight-charts'
+import { ChartChoice } from '@/components/chart-choice'
 import { ChartContextMenu } from '@/components/chart-context-menu'
 import { useAppearance } from '@/components/themes/theme-provider'
 import { formatNumber } from '@/lib/format'
 import { readMarketPalette } from '@/lib/market-colors'
 import {
   formatChartTime,
+  chartTapGuard,
   UNIFIED_CHART_INTERACTION,
   useChartSync,
   type ChartTimeRange,
@@ -34,8 +39,10 @@ import {
   type TimeResolution,
 } from '@/lib/chart-window'
 import { ScaleModeControl, type ChartScaleMode } from '@/components/time-range-bar'
+import type { ActivityMarker } from '@/lib/activity'
 
 export type { ChartTimeRange } from '@/lib/chart-sync'
+const EMPTY_MARKERS: ActivityMarker[] = []
 
 export type ChartSeries = {
   id?: string
@@ -47,12 +54,13 @@ export type ChartSeries = {
   lastValueVisible?: boolean
   priceLineVisible?: boolean
   precision?: number
+  steps?: boolean
   resolution?: TimeResolution
   data: Array<{ date: string; value: number | null }>
 }
 
 export function TradingChart({
-  series,
+  series: inputSeries,
   height = 320,
   fillHeight = false,
   minHeight,
@@ -61,7 +69,10 @@ export function TradingChart({
   correlation = false,
   intraday = false,
   tradeSequence = false,
+  timezone,
   onPointSelect,
+  onDateSelect,
+  markers = EMPTY_MARKERS,
   scaleMargins,
   showCrosshairValues = false,
   hideTimeScale = false,
@@ -78,7 +89,8 @@ export function TradingChart({
   resolution,
   scaleMode,
   onScaleModeChange,
-  showScaleControl = true,
+  showScaleControl = false,
+  showVisibleEndLabel = false,
   window,
 }: {
   series: ChartSeries[]
@@ -90,7 +102,10 @@ export function TradingChart({
   correlation?: boolean
   intraday?: boolean
   tradeSequence?: boolean
+  timezone?: string
   onPointSelect?: (date: string) => void
+  onDateSelect?: (date: string) => void
+  markers?: ActivityMarker[]
   scaleMargins?: { top: number; bottom: number }
   showCrosshairValues?: boolean
   hideTimeScale?: boolean
@@ -108,11 +123,20 @@ export function TradingChart({
   scaleMode?: ChartScaleMode
   onScaleModeChange?: (value: ChartScaleMode) => void
   showScaleControl?: boolean
+  showVisibleEndLabel?: boolean
   window?: ChartWindow | null
 }) {
+  // 调用方可重建等值数组；交互只更新十字线，不重新配置或重连数据层。
+  const seriesSignature = JSON.stringify(inputSeries)
+  const series = useMemo<ChartSeries[]>(() => JSON.parse(seriesSignature), [seriesSignature])
+  const callbacks = useRef({ onPointSelect, onDateSelect })
+  useEffect(() => {
+    callbacks.current = { onPointSelect, onDateSelect }
+  }, [onPointSelect, onDateSelect])
   const container = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const timelineRef = useRef<ReturnType<IChartApi['addSeries']> | null>(null)
+  const timelineSignatureRef = useRef<string | null>(null)
   const plottedRef = useRef(
     new Map<
       string,
@@ -122,10 +146,12 @@ export function TradingChart({
         color: string
         signature: string
         zero?: IPriceLine
+        markers?: ISeriesMarkersPluginApi<Time>
       }
     >(),
   )
   const disconnectRef = useRef<(() => void) | null>(null)
+  const pointSelection = Boolean(onPointSelect)
   const marginTop = scaleMargins?.top
   const marginBottom = scaleMargins?.bottom
   const [hidden, setHidden] = useState<number[]>([])
@@ -135,10 +161,15 @@ export function TradingChart({
   } | null>(null)
   const { resolvedTheme, marketColorConvention } = useAppearance()
   const [localScaleMode, setLocalScaleMode] = useState<ChartScaleMode>('linear')
-  const activeScaleMode = scaleMode ?? localScaleMode
-  const inferred = tradeSequence
-    ? 'day'
-    : inferResolution(series[0]?.data.map((point) => point.date) ?? [])
+  const allowsLog =
+    !percentage &&
+    !zeroLine &&
+    !underwaterFill &&
+    !correlation &&
+    series.some((item) => item.data.length > 0) &&
+    series.every((item) => item.data.every((point) => point.value == null || point.value > 0))
+  const activeScaleMode = allowsLog ? (scaleMode ?? localScaleMode) : 'linear'
+  const inferred = tradeSequence ? 'day' : inferResolution(series[0]?.data.map((point) => point.date) ?? [])
   const effectiveResolution = resolution ?? (intraday && inferred === 'day' ? 'minute' : inferred)
 
   const connectSync = useChartSync({
@@ -167,6 +198,7 @@ export function TradingChart({
       disconnectRef.current = null
       chartRef.current = null
       timelineRef.current = null
+      timelineSignatureRef.current = null
       plotted.clear()
       chart.remove()
     }
@@ -191,9 +223,7 @@ export function TradingChart({
       rightPriceScale: {
         borderColor: dark ? '#3f3f46' : '#e4e4e7',
         scaleMargins:
-          marginTop != null && marginBottom != null
-            ? { top: marginTop, bottom: marginBottom }
-            : undefined,
+          marginTop != null && marginBottom != null ? { top: marginTop, bottom: marginBottom } : undefined,
         minimumWidth: rightPriceScaleWidth,
       },
       leftPriceScale: {
@@ -202,9 +232,7 @@ export function TradingChart({
         ticksVisible: false,
         borderColor: dark ? '#3f3f46' : '#e4e4e7',
         scaleMargins:
-          marginTop != null && marginBottom != null
-            ? { top: marginTop, bottom: marginBottom }
-            : undefined,
+          marginTop != null && marginBottom != null ? { top: marginTop, bottom: marginBottom } : undefined,
       },
       timeScale: {
         visible: !hideTimeScale,
@@ -213,7 +241,19 @@ export function TradingChart({
         secondsVisible: effectiveResolution === 'second',
         rightOffset: 2,
         minBarSpacing: 0.001,
-        tickMarkFormatter: tradeSequence ? (value: Time) => String(value) : undefined,
+        tickMarkFormatter: tradeSequence
+          ? (value: Time) => String(value)
+          : timezone && effectiveResolution !== 'day'
+            ? (value: Time, type: number) =>
+                typeof value === 'number'
+                  ? new Intl.DateTimeFormat('zh-CN', {
+                      timeZone: timezone,
+                      ...(type >= 3
+                        ? { hour: '2-digit', minute: '2-digit', hour12: false }
+                        : { month: '2-digit', day: '2-digit' }),
+                    }).format(new Date(Number(value) * 1000))
+                  : (formatChartTime(value) ?? '')
+            : undefined,
       },
       crosshair: {
         vertLine: { labelBackgroundColor: dark ? '#fafafa' : '#18181b' },
@@ -222,7 +262,21 @@ export function TradingChart({
       ...UNIFIED_CHART_INTERACTION,
       localization: {
         priceFormatter: percentage ? (value: number) => `${value.toFixed(2)}%` : undefined,
-        timeFormatter: tradeSequence ? (value: Time) => `第 ${String(value)} 笔交易` : undefined,
+        timeFormatter: tradeSequence
+          ? (value: Time) => `第 ${String(value)} 笔交易`
+          : timezone && effectiveResolution !== 'day'
+            ? (value: Time) =>
+                typeof value === 'number'
+                  ? new Intl.DateTimeFormat('zh-CN', {
+                      timeZone: timezone,
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    }).format(new Date(Number(value) * 1000))
+                  : (formatChartTime(value) ?? '')
+            : undefined,
       },
     })
   }, [
@@ -230,6 +284,7 @@ export function TradingChart({
     percentage,
     effectiveResolution,
     tradeSequence,
+    timezone,
     resolvedTheme,
     marginTop,
     marginBottom,
@@ -258,17 +313,25 @@ export function TradingChart({
         minimumWidth: syncLeftPriceScaleWidth,
       },
     })
-    const timeline = timelineRef.current ?? chart.addSeries(LineSeries, {
-      lastValueVisible: false,
-      priceLineVisible: false,
-      crosshairMarkerVisible: false,
-    })
+    const timeline =
+      timelineRef.current ??
+      chart.addSeries(LineSeries, {
+        lastValueVisible: false,
+        priceLineVisible: false,
+        crosshairMarkerVisible: false,
+      })
     timelineRef.current = timeline
     timeline.applyOptions({ priceScaleId: syncLeftPriceScaleWidth > 0 ? 'left' : 'right' })
-    timeline.setData((syncTimeline ?? []).map((date) => ({
+    const timelineData = (syncTimeline ?? []).map((date) => ({
       time: chartTime(date, effectiveResolution) as Time,
-    })))
+    }))
+    const timelineSignature = JSON.stringify(timelineData)
+    if (timelineSignatureRef.current !== timelineSignature) {
+      timeline.setData(timelineData)
+      timelineSignatureRef.current = timelineSignature
+    }
     const seriesIndices = new Map<ReturnType<typeof chart.addSeries>, number>()
+    const markerCleanups: Array<() => void> = []
     let zeroLineAdded = false
 
     series.forEach((item, index) => {
@@ -282,9 +345,7 @@ export function TradingChart({
       const chunks: Array<Array<LineData<Time> | WhitespaceData<Time>>> = [[]]
       const data = index === 0 && !tradeSequence ? withWindowBounds(item.data, window) : item.data
       data.forEach((point) => {
-        const time = (
-          tradeSequence ? Number(point.date) : chartTime(point.date, effectiveResolution)
-        ) as Time
+        const time = (tradeSequence ? Number(point.date) : chartTime(point.date, effectiveResolution)) as Time
         if (point.value === null) {
           chunks[chunks.length - 1].push({ time })
           if (chunks[chunks.length - 1].some((entry) => 'value' in entry)) chunks.push([])
@@ -299,19 +360,21 @@ export function TradingChart({
       chunks.forEach((data, chunkIndex) => {
         if (!data.length) return
         const commonOptions = {
-          title: chunkIndex === lastPricedChunk && item.lastValueVisible !== false ? item.name : '',
-          lastValueVisible: chunkIndex === lastPricedChunk && (item.lastValueVisible ?? true),
-          priceLineVisible: chunkIndex === lastPricedChunk && (item.priceLineVisible ?? true),
+          title:
+            !showVisibleEndLabel && chunkIndex === lastPricedChunk && item.lastValueVisible !== false
+              ? item.name
+              : '',
+          lastValueVisible:
+            !showVisibleEndLabel && chunkIndex === lastPricedChunk && (item.lastValueVisible ?? true),
+          priceLineVisible:
+            !showVisibleEndLabel && chunkIndex === lastPricedChunk && (item.priceLineVisible ?? true),
           priceScaleId: item.priceScaleId ?? 'right',
-          pointMarkersVisible:
-            Boolean(onPointSelect) || data.filter((point) => 'value' in point).length === 1,
+          pointMarkersVisible: pointSelection || data.filter((point) => 'value' in point).length === 1,
           autoscaleInfoProvider:
             correlation && item.priceScaleId !== 'left'
               ? () => ({ priceRange: { minValue: -1, maxValue: 1 } })
               : underwaterFill && index === 0
-                ? (
-                    original: () => { priceRange: { minValue: number; maxValue: number } } | null,
-                  ) => {
+                ? (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
                     const res = original()
                     if (!res) return res
                     return {
@@ -341,6 +404,7 @@ export function TradingChart({
         const kind = underwaterFill && index === 0 ? 'area' : 'line'
         let previous = plottedRef.current.get(key)
         if (previous && previous.kind !== kind) {
+          previous.markers?.detach()
           chart.removeSeries(previous.line)
           previous = undefined
         }
@@ -364,6 +428,7 @@ export function TradingChart({
                 color,
                 lineWidth: 2,
                 lineStyle: item.dashed ? LineStyle.Dashed : LineStyle.Solid,
+                lineType: item.steps ? LineType.WithSteps : LineType.Simple,
               }))
         seriesIndices.set(plotted, index)
         plotted.applyOptions({
@@ -378,7 +443,7 @@ export function TradingChart({
                 bottomFillColor1: palette.downAreaTop,
                 bottomFillColor2: palette.downAreaBottom,
               }
-            : { color }),
+            : { color, lineType: item.steps ? LineType.WithSteps : LineType.Simple }),
         })
         const signature = JSON.stringify(data)
         if (!previous || previous.signature !== signature) {
@@ -388,6 +453,105 @@ export function TradingChart({
         entry.signature = signature
         entry.color = item.color
         plottedRef.current.set(key, entry)
+        if (showVisibleEndLabel && item.lastValueVisible !== false && data.some((p) => 'value' in p)) {
+          let endLine: IPriceLine | undefined
+          const updateEnd = () => {
+            const range = chart.timeScale().getVisibleRange()
+            const until = range ? formatChartTime(range.to) : null
+            const since = range ? formatChartTime(range.from) : null
+            const last = item.data
+              .filter(
+                (point) =>
+                  point.value != null &&
+                  (!until || toEpochSec(point.date) <= toEpochSec(until)) &&
+                  (!since || toEpochSec(point.date) >= toEpochSec(since)),
+              )
+              .at(-1)
+            const inChunk =
+              last &&
+              data.some(
+                (point) =>
+                  'value' in point &&
+                  String(point.time) === String(chartTime(last.date, effectiveResolution)),
+              )
+            if (!last || !inChunk) {
+              if (endLine) {
+                plotted.removePriceLine(endLine)
+                endLine = undefined
+              }
+              return
+            }
+            const options = {
+              price: last.value!,
+              title: `${item.name} ${last.date.slice(0, 10)}`,
+              color,
+              axisLabelVisible: true,
+              lineVisible: false,
+            }
+            if (endLine) endLine.applyOptions(options)
+            else endLine = plotted.createPriceLine(options)
+          }
+          updateEnd()
+          chart.timeScale().subscribeVisibleTimeRangeChange(updateEnd)
+          markerCleanups.push(() => {
+            chart.timeScale().unsubscribeVisibleTimeRangeChange(updateEnd)
+            if (endLine) plotted.removePriceLine(endLine)
+          })
+        }
+        const validTimes = new Set(
+          data.filter((point) => 'value' in point).map((point) => String(point.time)),
+        )
+        const anchors =
+          index === 0
+            ? markers
+                .filter((marker) => validTimes.has(String(chartTime(marker.date, effectiveResolution))))
+                .sort((left, right) => toEpochSec(left.date) - toEpochSec(right.date))
+            : []
+        if (anchors.length || entry.markers) {
+          entry.markers ??= createSeriesMarkers(plotted, [], { autoScale: false })
+          const updateMarkers = () => {
+            let previousX = -Infinity
+            entry.markers!.setMarkers(
+              anchors.map((marker) => {
+                const time = chartTime(marker.date, effectiveResolution) as Time
+                const x = chart.timeScale().timeToCoordinate(time)
+                const textWidth = [...marker.text].reduce(
+                  (width, letter) => width + (letter.charCodeAt(0) > 127 ? 14 : 7),
+                  0,
+                )
+                const showText = x !== null && x - previousX >= Math.max(46, textWidth)
+                if (showText && x !== null) previousX = x
+                const shape =
+                  marker.kind === 'buy'
+                    ? ('arrowUp' as const)
+                    : marker.kind === 'sell'
+                      ? ('arrowDown' as const)
+                      : ('circle' as const)
+                return {
+                  time,
+                  position: marker.kind === 'buy' ? ('belowBar' as const) : ('aboveBar' as const),
+                  shape,
+                  color:
+                    marker.kind === 'buy'
+                      ? palette.up
+                      : marker.kind === 'sell'
+                        ? palette.down
+                        : dark
+                          ? '#d4d4d8'
+                          : '#52525b',
+                  size: showText ? 0.6 : 0.25,
+                  text: showText ? marker.text : '',
+                }
+              }),
+            )
+          }
+          updateMarkers()
+          chart.timeScale().subscribeVisibleLogicalRangeChange(updateMarkers)
+          markerCleanups.push(() => chart.timeScale().unsubscribeVisibleLogicalRangeChange(updateMarkers))
+          const resize = new ResizeObserver(updateMarkers)
+          resize.observe(chart.chartElement())
+          markerCleanups.push(() => resize.disconnect())
+        }
         if (entry.zero && (!zeroLine || chunkIndex !== lastPricedChunk)) {
           plotted.removePriceLine(entry.zero)
           delete entry.zero
@@ -409,6 +573,7 @@ export function TradingChart({
 
     for (const [key, entry] of plottedRef.current) {
       if (!used.has(key)) {
+        entry.markers?.detach()
         chart.removeSeries(entry.line)
         plottedRef.current.delete(key)
       }
@@ -442,10 +607,13 @@ export function TradingChart({
       },
     )
 
+    const tap = chartTapGuard(chart.chartElement())
     const handleClick = (event: MouseEventParams<Time>) => {
+      if (!tap.isTap()) return
       if (!event.time || event.seriesData.size === 0) return
       const day = formatChartTime(event.time)
-      if (day) onPointSelect?.(day)
+      if (day) callbacks.current.onPointSelect?.(day)
+      if (day) callbacks.current.onDateSelect?.(day)
     }
     chart.subscribeClick(handleClick)
     let cleaned = false
@@ -453,6 +621,8 @@ export function TradingChart({
       if (cleaned) return
       cleaned = true
       disconnectSync()
+      tap.dispose()
+      markerCleanups.forEach((cleanup) => cleanup())
       chart.unsubscribeClick(handleClick)
       if (disconnectRef.current === disconnect) disconnectRef.current = null
     }
@@ -466,10 +636,13 @@ export function TradingChart({
     effectiveResolution,
     window,
     tradeSequence,
+    timezone,
     resolvedTheme,
     series,
     hidden,
-    onPointSelect,
+    showVisibleEndLabel,
+    pointSelection,
+    markers,
     marginTop,
     marginBottom,
     showCrosshairValues,
@@ -481,6 +654,7 @@ export function TradingChart({
     underwaterFill,
     fillHeight,
     connectSync,
+    marketColorConvention,
   ])
 
   useEffect(() => {
@@ -506,28 +680,21 @@ export function TradingChart({
 
   return (
     <div className={fillHeight ? 'flex min-h-0 flex-1 flex-col' : undefined}>
-      {showScaleControl && (scaleMode === undefined || onScaleModeChange) && (
+      {showScaleControl && allowsLog && (scaleMode === undefined || onScaleModeChange) && (
         <div className="mb-1 flex shrink-0 justify-end">
-          <ScaleModeControl
-            value={activeScaleMode}
-            onChange={onScaleModeChange ?? setLocalScaleMode}
-          />
+          <ScaleModeControl value={activeScaleMode} onChange={onScaleModeChange ?? setLocalScaleMode} />
         </div>
       )}
       {showLegend && (
-        <div className="mb-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
+        <div className="mb-1 flex flex-wrap gap-1 text-xs text-muted-foreground">
           {series.map((item, index) => (
-            <button
-              type="button"
-              aria-pressed={!hidden.includes(index)}
+            <ChartChoice
+              selected={!hidden.includes(index)}
               onClick={() =>
                 setHidden(
-                  hidden.includes(index)
-                    ? hidden.filter((value) => value !== index)
-                    : [...hidden, index],
+                  hidden.includes(index) ? hidden.filter((value) => value !== index) : [...hidden, index],
                 )
               }
-              className={`flex items-center gap-1.5 ${hidden.includes(index) ? 'opacity-40' : ''}`}
               key={item.id ?? `${item.name}-${index}`}
             >
               <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
@@ -538,14 +705,18 @@ export function TradingChart({
                   {item.unit}
                 </span>
               )}
-            </button>
+            </ChartChoice>
           ))}
         </div>
       )}
       <ChartContextMenu
         chartRef={chartRef}
-        className={fillHeight ? 'min-h-0 flex-1' : undefined}
-        style={fillHeight ? { minHeight: minHeight ?? height } : { height }}
+        className={fillHeight ? 'min-h-[var(--chart-min-height)] flex-1 xl:min-h-0' : undefined}
+        style={
+          fillHeight
+            ? ({ '--chart-min-height': `${minHeight ?? height}px` } as React.CSSProperties)
+            : { height }
+        }
       >
         {/* 绘图区先由布局定高；画布脱离文档流，避免自动尺寸反过来撑高父容器。 */}
         <div ref={container} className="absolute inset-0" />

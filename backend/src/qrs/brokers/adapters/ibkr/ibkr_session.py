@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -124,6 +124,7 @@ class BrokerSession(MarketApi):
         self.thread: threading.Thread | None = None
         self.request_sequence = 10000
         self.account_refreshing = False
+        self.snapshot_failure: BaseException | None = None
         self.market_provider: Any = None
         self.transport_lost = False
         self.closing = False
@@ -374,16 +375,56 @@ class BrokerSession(MarketApi):
 
         默认继续要求已结束订单屏障。纯期货观察调用方必须先核对冻结运行合同，
         未请求的历史在账户证据中明确标记，不能用于恢复本地订单或成交归属。
+        仅缺成交结束回报时用新编号重试一次；最终失败后须使用新连接核验账户。
         """
         request = self.begin_snapshot(include_completed_orders=include_completed_orders)
-        self.wait_for(request.required, request.deadline)
-        self.wait_for_portfolio(request.deadline)
-        return self._snapshot_result(request)
+        try:
+            try:
+                self.wait_for(request.required, request.deadline)
+            except TimeoutError:
+                with self.condition:
+                    if (
+                        self.failure is not None
+                        or not self.client.isConnected()
+                        or request.required - self.ready != {"executions"}
+                    ):
+                        raise
+                    self.execution_request += 1
+                    retry_id = self.execution_request
+                request = replace(request, deadline=time.monotonic() + 30)
+                self.emit(
+                    "account_snapshot_retry",
+                    {
+                        "query": "executions",
+                        "request": retry_id,
+                        "attempt": 2,
+                        "started_at": request.started.isoformat(),
+                    },
+                )
+                filt = ExecutionFilter()
+                filt.acctCode = self.account
+                self.client.reqExecutions(retry_id, filt)
+                self.wait_for(request.required, request.deadline)
+            self.wait_for_portfolio(request.deadline)
+            return self._snapshot_result(request)
+        except BaseException as exc:
+            self._fail_snapshot(exc)
+            raise
+
+    def _fail_snapshot(self, error: BaseException) -> None:
+        """保留不完整读取的原始错误；无身份回调未收齐时只允许新连接恢复。"""
+        with self.condition:
+            self.account_refreshing = False
+            self.snapshot_failure = error
 
     def begin_snapshot(
         self, *, include_completed_orders: bool = True
     ) -> AccountSnapshotRequest:
         """只发起独立请求，账户循环可继续处理已到达的事实。"""
+        if self.snapshot_failure is not None:
+            raise RuntimeError(
+                "上次账户查询失败，须新建连接重新核验账户"
+            ) from self.snapshot_failure
         if self.account_refreshing:
             raise RuntimeError("账户快照仍在收集，不能重叠发起")
         if not include_completed_orders and (
@@ -410,16 +451,20 @@ class BrokerSession(MarketApi):
             self.completed_orders.clear()
             self.execution_request += 1
         self.account_refreshing = True
-        self.client.reqAccountUpdates(False, self.account)
-        self.client.cancelPositions()
-        self.client.reqAccountUpdates(True, self.account)
-        self.client.reqPositions()
-        self.client.reqAllOpenOrders()
-        if include_completed_orders:
-            self.client.reqCompletedOrders(False)
-        filt = ExecutionFilter()
-        filt.acctCode = self.account
-        self.client.reqExecutions(self.execution_request, filt)
+        try:
+            self.client.reqAccountUpdates(False, self.account)
+            self.client.cancelPositions()
+            self.client.reqAccountUpdates(True, self.account)
+            self.client.reqPositions()
+            self.client.reqAllOpenOrders()
+            if include_completed_orders:
+                self.client.reqCompletedOrders(False)
+            filt = ExecutionFilter()
+            filt.acctCode = self.account
+            self.client.reqExecutions(self.execution_request, filt)
+        except BaseException as exc:
+            self._fail_snapshot(exc)
+            raise
         required = {"account", "positions", "orders", "executions"}
         if include_completed_orders:
             required.add("completed_orders")
@@ -431,11 +476,19 @@ class BrokerSession(MarketApi):
         try:
             self.wait_for(request.required, deadline)
             self.wait_for_portfolio(deadline)
-        except TimeoutError:
+        except TimeoutError as exc:
             if time.monotonic() >= request.deadline:
+                self._fail_snapshot(exc)
                 raise
             return None
-        return self._snapshot_result(request)
+        except BaseException as exc:
+            self._fail_snapshot(exc)
+            raise
+        try:
+            return self._snapshot_result(request)
+        except BaseException as exc:
+            self._fail_snapshot(exc)
+            raise
 
     def _snapshot_result(self, request: AccountSnapshotRequest) -> dict[str, Any]:
         """复制已收齐的同一次账户事实。"""

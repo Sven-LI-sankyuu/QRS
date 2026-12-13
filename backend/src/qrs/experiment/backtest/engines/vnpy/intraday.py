@@ -75,11 +75,11 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
         self.protective_stops: dict[str, TriggerOrder] = {}
         self.profit_targets: dict[str, TriggerOrder] = {}
         self.custom_orders: dict[str, OrderData] = {}
-        self.order_reasons: dict[str, str] = {}
-        self.trade_reasons: dict[str, str] = {}
         self.valuation_prices: dict[datetime, dict[str, float]] = {}
         self.session_close_dates: dict[datetime, date] = {}
         self.history_by_datetime: dict[datetime, dict[str, BarData]] = {}
+        self.intraday_observations: list[dict] = []
+        self.matching_bars: dict[str, BarData] = {}
 
     def add_history_bar(self, bar: BarData) -> None:
         """同时登记兼容 VN.py 的历史键和按时刻稀疏索引。"""
@@ -152,8 +152,31 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             gateway_name=self.gateway_name,
         )
         self.custom_orders[order.vt_orderid] = order
-        self.order_reasons[order.vt_orderid] = reason
+        decision_id = getattr(self.strategy, "current_decision_id", None)
+        if decision_id:
+            self.order_decisions[order.vt_orderid] = decision_id
+        order.extra = {"processing_reason": reason}
         return order
+
+    def _strategy_callback(self, name, value):
+        """每个原生回调独立记录依据，后续事件不能继承上次解释。"""
+        identity = (
+            getattr(value, "vt_tradeid", None)
+            or getattr(value, "vt_orderid", None)
+            or self.datetime.isoformat()
+        )
+        self.strategy.current_decision_id = None
+        self.strategy.decision_context = {
+            "decision_at": self.datetime,
+            "available_at": self.datetime,
+            "input_event_id": f"{name}:{identity}:{self.datetime.isoformat()}",
+            "input_version": getattr(self, "input_identity", None),
+        }
+        try:
+            getattr(self.strategy, name)(value)
+        finally:
+            self.strategy.current_decision_id = None
+            self.strategy.decision_context = {}
 
     def send_scheduled_market_order(
         self,
@@ -323,7 +346,7 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             return
         order = self.custom_orders[vt_orderid]
         order.status = Status.CANCELLED
-        self.strategy.update_order(order)
+        self._strategy_callback("update_order", order)
 
     def replace_stop_volume(self, vt_orderid: str, volume: int) -> None:
         """在部分止盈后把现有保护性止损数量缩减为剩余仓位。"""
@@ -338,14 +361,14 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
         """在首次处理前发送未成交状态。"""
         if order.status is Status.SUBMITTING:
             order.status = Status.NOTTRADED
-            self.strategy.update_order(order)
+            self._strategy_callback("update_order", order)
 
     def _fill(self, order: OrderData, price: float, reason: str) -> None:
         """以标准 VN.py 订单和成交对象完成一次全量成交。"""
         self._notify_pending(order)
         order.traded = order.volume
         order.status = Status.ALLTRADED
-        self.strategy.update_order(order)
+        self._strategy_callback("update_order", order)
         self.trade_count += 1
         trade = TradeData(
             symbol=order.symbol,
@@ -359,9 +382,20 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             datetime=self.datetime,
             gateway_name=self.gateway_name,
         )
-        self.trade_reasons[trade.vt_tradeid] = reason
-        self.strategy.update_trade(trade)
+        trade.extra = {"processing_reason": reason}
+        bar = self.matching_bars.get(order.vt_symbol)
+        if (
+            bar
+            and (bar.extra or {}).get("bar_open_at")
+            and (bar.extra or {}).get("bar_close_at")
+        ):
+            trade.extra.update(
+                execution_bar_open_at=bar.extra["bar_open_at"],
+                execution_bar_close_at=bar.extra["bar_close_at"],
+                time_precision="bar",
+            )
         self.trades[trade.vt_tradeid] = trade
+        self._strategy_callback("update_trade", trade)
 
     def _entry_fill_allowed(self, order: OrderData, price: float) -> bool:
         """在开仓成交前调用策略的可选跳空预算检查。"""
@@ -374,7 +408,10 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
         if not isinstance(allowed, bool):
             raise TypeError("allow_entry_fill 必须返回 bool")
         if not allowed:
-            self.order_reasons[order.vt_orderid] = "entry_gap_budget_rejected"
+            order.extra = {
+                **(order.extra or {}),
+                "processing_reason": "entry_gap_budget_rejected",
+            }
             self.cancel_custom_order(order.vt_orderid)
         return allowed
 
@@ -471,6 +508,7 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             if supplied_bars is not None
             else self.history_by_datetime.get(dt, {})
         )
+        self.matching_bars = bars
         self.bars.update(
             {
                 symbol: replace(bar, close_price=bar.open_price)
@@ -509,14 +547,27 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
         for condition_id, condition in list(self.entry_conditions.items()):
             if self.datetime >= condition.expires_at:
                 self.cancel_entry_condition(condition_id, "condition_expired")
-        self.strategy.on_bars(bars)
+        self._strategy_callback("on_bars", bars)
         if dt in self.session_close_dates:
             callback = getattr(self.strategy, "on_session_close", None)
             if callback is None:
                 raise RuntimeError("日内策略缺少 on_session_close 回调")
-            callback(self.session_close_dates[dt])
+            self._strategy_callback("on_session_close", self.session_close_dates[dt])
         if self.strategy.inited:
             self.update_daily_close(self.bars, dt)
+            if bars or self.valuation_prices.get(dt):
+                snapshot = self.account_snapshot()
+                self.intraday_observations.append(
+                    {
+                        "at": dt.isoformat(),
+                        "equity": snapshot["equity"],
+                        "cash": snapshot["cash"],
+                        "market_value": snapshot["equity"] - snapshot["cash"],
+                        "net_position": next(iter(snapshot["positions"].values()))
+                        if len(self.vt_symbols) == 1
+                        else None,
+                    }
+                )
 
     def run_backtesting(self) -> None:
         """从第一根 Bar 开始交易，策略预热由冻结日线输入提供。"""
@@ -585,12 +636,14 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
         return [*super().get_all_orders(), *self.custom_orders.values()]
 
     def get_order_reason(self, vt_orderid: str) -> str | None:
-        """返回订单的业务原因。"""
-        return self.order_reasons.get(vt_orderid)
+        """返回原生订单保存的处理结果。"""
+        order = self.custom_orders.get(vt_orderid) or self.limit_orders.get(vt_orderid)
+        return (order.extra or {}).get("processing_reason") if order else None
 
     def get_trade_reason(self, vt_tradeid: str) -> str | None:
-        """返回成交的业务原因。"""
-        return self.trade_reasons.get(vt_tradeid)
+        """返回原生成交保存的执行处理原因。"""
+        trade = self.trades.get(vt_tradeid)
+        return (trade.extra or {}).get("processing_reason") if trade else None
 
     def account_snapshot(self) -> dict[str, Any]:
         """返回当前权益、现金、总敞口和持仓，供风险定仓使用。"""

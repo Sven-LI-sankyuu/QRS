@@ -110,8 +110,16 @@ class IBKRBrokerAdapter:
     def health(self):
         """由原会话实际连接状态投影健康。"""
         connected = self.session.client.isConnected()
+        failed = getattr(self.session, "failure", None) or getattr(
+            self.session, "snapshot_failure", None
+        )
         return BrokerHealth(
-            healthy=connected, state="connected" if connected else "disconnected"
+            healthy=connected and not failed,
+            state="unavailable"
+            if failed
+            else "connected"
+            if connected
+            else "disconnected",
         )
 
     def symbol_spec(self, symbol):

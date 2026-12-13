@@ -11,6 +11,7 @@ import json
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from threading import Lock, Thread
 from typing import Annotated, Any
 
@@ -55,9 +56,15 @@ from qrs.preferences import (
     save_preferences,
 )
 from qrs.strategy.definition.registry import StrategyNotFoundError
+from qrs.strategy.query.activity_models import ActivityResponse
 from qrs.strategy.query.models import StrategyDetail, StrategySummary
+from qrs.strategy.query.review_models import (
+    ReviewCandles,
+    ReviewCapabilities,
+    ReviewEquity,
+)
 
-from .access import public_readonly, readonly_guard
+from .access import full_workspace_reader, public_readonly, readonly_guard
 from .deployment_schemas import (
     AccountControl,
     DeploymentDirectoryEntry,
@@ -74,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     deployment_queries: DeploymentHistoryQuery
     notification_query: NotificationQuery
     startup_lock = Lock()
+    full_reader = full_workspace_reader()
 
     def bind_workspace() -> None:
         """服务首次启动或直接接收请求时绑定工作区；并发入口共用一次初始化。"""
@@ -137,22 +145,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def published_scope(request: Request, call_next):
-        """公开请求在接触业务查询之前按发布范围分派。"""
+        """公网始终禁止写入与缓存，按服务配置选择已发布资料或工作区查询。"""
         if not hasattr(application.state, "settings"):
             bind_workspace()
         request.state.deployments = None
         if public_readonly(request):
             from .public_view import public_response
 
-            result = public_response(request, active_settings)
-            if result is not None:
-                result.headers["Cache-Control"] = "private, no-store"
-                return result
-        if (
-            not public_readonly(request)
-            and request.method == "GET"
-            and request.url.path in {"/api/strategies", "/api/factors"}
-        ):
+            result = public_response(request, full_workspace=full_reader)
+            if result is None:
+                result = await call_next(request)
+            result.headers["Cache-Control"] = "private, no-store"
+            return result
+        if request.method == "GET" and request.url.path in {
+            "/api/strategies",
+            "/api/factors",
+        }:
             from .queries.catalog_identity import catalog_identity, registry_identity
 
             identity = (
@@ -379,6 +387,97 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 revision,
                 instrument_id,
                 include_execution=include_execution,
+            )
+        )
+
+    @application.get(
+        "/api/deployments/{deployment_id}/activity", response_model=ActivityResponse
+    )
+    def deployment_activity(
+        deployment_id: str,
+        revision: int | None = Query(None, ge=1),
+        through: datetime | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        day: str | None = None,
+        instrument_id: str | None = None,
+        detail: bool = False,
+        fills_only: bool = False,
+        cursor: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=500),
+    ):
+        """固定观察版本的复盘查询只读取本地标准事实。"""
+        return observe_read(
+            lambda: deployment_queries.activity(
+                deployment_id,
+                revision,
+                through,
+                start=start,
+                end=end,
+                day=day,
+                instrument_id=instrument_id,
+                detail=detail,
+                fills_only=fills_only,
+                cursor=cursor,
+                limit=limit,
+            )
+        )
+
+    @application.get(
+        "/api/deployments/{deployment_id}/market-review",
+        response_model=ReviewCapabilities,
+    )
+    def deployment_market_review(
+        deployment_id: str, revision: int | None = Query(None, ge=1)
+    ):
+        """读取固定观察代的单资产复盘能力。"""
+        return observe_read(lambda: deployment_queries.review(deployment_id, revision))
+
+    @application.get(
+        "/api/deployments/{deployment_id}/candles", response_model=ReviewCandles
+    )
+    def deployment_candles(
+        deployment_id: str,
+        interval: str,
+        direction: str = "backward",
+        revision: int | None = Query(None, ge=1),
+        start: str | None = None,
+        end: str | None = None,
+        limit: int = Query(1000, ge=1, le=2000),
+    ):
+        """只读本代消费来源的有界同源 K 线。"""
+        return observe_read(
+            lambda: deployment_queries.candles(
+                deployment_id,
+                revision,
+                interval=interval,
+                direction=direction,
+                start=start,
+                end=end,
+                limit=limit,
+            )
+        )
+
+    @application.get(
+        "/api/deployments/{deployment_id}/review-equity", response_model=ReviewEquity
+    )
+    def deployment_review_equity(
+        deployment_id: str,
+        revision: int | None = Query(None, ge=1),
+        resolution: str = "intraday",
+        start: str | None = None,
+        end: str | None = None,
+        limit: int = Query(5000, ge=4, le=10000),
+    ):
+        """读取已观测权益和原资金流核验后的收益。"""
+        return observe_read(
+            lambda: deployment_queries.review_equity(
+                deployment_id,
+                revision,
+                resolution=resolution,
+                start=start,
+                end=end,
+                limit=limit,
             )
         )
 
@@ -907,6 +1006,95 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """直接读取实验所选方案的标准诊断。"""
         return run_diagnostics(
             experiment_run(experiment_id, variant), view, offset, limit
+        )
+
+    @application.get(
+        "/api/experiments/{experiment_id}/activity", response_model=ActivityResponse
+    )
+    def experiment_activity(
+        experiment_id: str,
+        variant: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        day: str | None = None,
+        instrument_id: str | None = None,
+        detail: bool = False,
+        fills_only: bool = False,
+        cursor: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=500),
+    ):
+        """从实验选中的成功运行读取摘要与日期明细，不触发恢复。"""
+        try:
+            return query_service.run_activity(
+                experiment_run(experiment_id, variant),
+                start=start,
+                end=end,
+                day=day,
+                instrument_id=instrument_id,
+                detail=detail,
+                fills_only=fills_only,
+                cursor=cursor,
+                limit=limit,
+            )
+        except (KeyError, FileNotFoundError) as error:
+            raise HTTPException(404, str(error)) from error
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(409, str(error)) from error
+
+    @application.get(
+        "/api/experiments/{experiment_id}/market-review",
+        response_model=ReviewCapabilities,
+    )
+    def experiment_market_review(experiment_id: str, variant: str | None = None):
+        """按已选成功运行核对原始行情和权益能力。"""
+        return observe_read(
+            lambda: query_service.run_review(experiment_run(experiment_id, variant))
+        )
+
+    @application.get(
+        "/api/experiments/{experiment_id}/candles", response_model=ReviewCandles
+    )
+    def experiment_candles(
+        experiment_id: str,
+        interval: str,
+        direction: str = "backward",
+        variant: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        limit: int = Query(1000, ge=1, le=2000),
+    ):
+        """从冻结数据池按窗口读取完整 OHLCV，保持原有收益口径。"""
+        return observe_read(
+            lambda: query_service.run_candles(
+                experiment_run(experiment_id, variant),
+                interval=interval,
+                direction=direction,
+                start=start,
+                end=end,
+                limit=limit,
+            )
+        )
+
+    @application.get(
+        "/api/experiments/{experiment_id}/review-equity", response_model=ReviewEquity
+    )
+    def experiment_review_equity(
+        experiment_id: str,
+        variant: str | None = None,
+        resolution: str = "intraday",
+        start: str | None = None,
+        end: str | None = None,
+        limit: int = Query(5000, ge=4, le=10000),
+    ):
+        """从实际权益观测读取日终或日内路径，不插值。"""
+        return observe_read(
+            lambda: query_service.run_intraday_equity(
+                experiment_run(experiment_id, variant),
+                resolution=resolution,
+                start=start,
+                end=end,
+                limit=limit,
+            )
         )
 
     @application.get("/api/experiments/{experiment_id}/weights")

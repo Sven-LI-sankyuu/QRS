@@ -287,6 +287,7 @@ def _write_success_artifacts(
     factor: StrategyFactorArtifacts | None,
     *,
     artifact_profile: str | None = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """写入成功结果、核对财务关系并生成带哈希的 manifest。"""
     metrics = _normalized_metrics(result.metrics)
@@ -351,7 +352,11 @@ def _write_success_artifacts(
         names.append("logs.txt")
     from qrs.experiment.artifacts.result_facts import write_portfolio_facts
 
-    names.extend(write_portfolio_facts(directory, record, metrics, result, compact))
+    names.extend(
+        write_portfolio_facts(
+            directory, record, metrics, result, compact, settings=settings
+        )
+    )
     _manifest(directory, record.run_id, names, rows, mode=RunMode.BACKTEST)
     if compact:
         deferred = (
@@ -676,7 +681,7 @@ def _execute_experiment(
                 )
             else:
                 metrics = _write_success_artifacts(
-                    temporary, record, result, benchmark, factor
+                    temporary, record, result, benchmark, factor, settings=settings
                 )
             temporary.rename(final)
             registry.finish_run(record, final, metrics)
