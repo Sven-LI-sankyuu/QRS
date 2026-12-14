@@ -5,7 +5,13 @@
   "manual.searchFailed": "検索に失敗しました：{{v0}}",
   "manual.noResults": "該当なし",
   "manual.introduction": "序章",
+  "manual.note": "注記",
+  "manual.tip": "ヒント",
+  "manual.important": "重要",
   "manual.copyCode": "コードをコピー",
+  "manual.chartRenderingFailed": "図表の描画に失敗しました：{{v0}}",
+  "manual.loadingChart": "図表を読み込み中…",
+  "manual.mermaidDiagram": "Mermaid 図表",
   "manual.onThisPage": "このページの目次",
   "manual.previousChapter": "前の章",
   "manual.nextChapter": "次の章",
@@ -16,5 +22,9 @@
   "manual.manualFailedToLoad": "マニュアルを読み込めません：{{v0}}",
   "manual.loadingChapter": "章を読み込み中…",
   "manual.continueReading": "続けて読む",
-  "manual.backToTop": "先頭へ"
+  "manual.backToTop": "先頭へ",
+  "manual.chapterNotFound2": "章が見つかりません：{{v0}}",
+  "manual.missingManualFileMd": "マニュアルファイルが見つかりません：{{v0}}.md",
+  "manual.mermaidUnavailable": "Mermaid エンジンが利用できません",
+  "manual.failedToLoadMermaid": "Mermaid エンジンの読み込みに失敗しました"
 }

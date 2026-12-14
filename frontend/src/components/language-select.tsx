@@ -22,7 +22,7 @@ export function LanguageSelect({ compact = false, brand = false }: { compact?: b
           {compact ? (
             <>
               <Languages aria-hidden className="size-4" />
-              {brand && <span className="text-xs">{selected === 'en-US' ? '简体中文' : 'English'}</span>}
+              {brand && <span className="text-xs">{selected === 'zh-Hans' ? '简体中文' : languages[selected]}</span>}
             </>
           ) : (
             <SelectValue />

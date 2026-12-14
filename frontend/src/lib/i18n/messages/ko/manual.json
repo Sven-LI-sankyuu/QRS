@@ -5,7 +5,13 @@
   "manual.searchFailed": "검색 실패: {{v0}}",
   "manual.noResults": "검색 결과 없음",
   "manual.introduction": "서문",
+  "manual.note": "참고",
+  "manual.tip": "팁",
+  "manual.important": "중요",
   "manual.copyCode": "코드 복사",
+  "manual.chartRenderingFailed": "차트 렌더링 실패: {{v0}}",
+  "manual.loadingChart": "차트 불러오는 중…",
+  "manual.mermaidDiagram": "Mermaid 다이어그램",
   "manual.onThisPage": "이 페이지의 목차",
   "manual.previousChapter": "이전 장",
   "manual.nextChapter": "다음 장",
@@ -16,5 +22,9 @@
   "manual.manualFailedToLoad": "설명서 불러오기 실패: {{v0}}",
   "manual.loadingChapter": "장 불러오는 중…",
   "manual.continueReading": "계속 읽기",
-  "manual.backToTop": "맨 위로"
+  "manual.backToTop": "맨 위로",
+  "manual.chapterNotFound2": "장을 찾을 수 없습니다: {{v0}}",
+  "manual.missingManualFileMd": "매뉴얼 파일 누락: {{v0}}.md",
+  "manual.mermaidUnavailable": "Mermaid 엔진을 사용할 수 없습니다",
+  "manual.failedToLoadMermaid": "Mermaid 엔진 불러오기 실패"
 }

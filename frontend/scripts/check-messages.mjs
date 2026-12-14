@@ -24,6 +24,7 @@ const sharedJapanese = new Set([
   '免除',
   '研究',
   '序章',
+  '重要',
   '警告',
   '操作者',
   '因子',
