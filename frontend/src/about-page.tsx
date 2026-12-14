@@ -1457,7 +1457,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
         <section className="mx-auto w-full max-w-6xl space-y-16 px-6 pb-16 pt-24 lg:px-10">
           <div className="space-y-6">
             <div className="font-mono text-xs uppercase tracking-[0.16em] text-muted-foreground">
-              04 / DESIGN CHOICES
+              04 / WHAT YOU CAN DO
             </div>
             <div className="divide-y border-y">
               {CORE_CHOICES.map((choice) => (
