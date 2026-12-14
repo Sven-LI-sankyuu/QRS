@@ -216,7 +216,7 @@ _CATALOG = (
 
 def _check(item: AccessItem, values: dict[str, str] | None) -> AccessCheck:
     """按实际读取位置检查必填项，校验失败不输出原始异常。"""
-    # 仅查找顶层模块路径，避免触发交易引擎的导入钩子。ibapi 随 vnpy-ib 分发。
+    # 仅查找顶层模块路径，避免触发交易引擎的导入钩子。
     packages = tuple(
         name for name in item.packages if PathFinder.find_spec(name) is None
     )
