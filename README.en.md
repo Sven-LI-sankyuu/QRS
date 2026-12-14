@@ -24,10 +24,10 @@
 
 <p align="center">
   <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">
-    <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: factor evaluation, frozen K-line trade review, and intraday drawdown comparison (Public Demo)" width="100%" />
+    <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
   </a>
   <br />
-  <sub>▶ 90-second demo with audio · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
+  <sub>▶ 78-second demo with audio · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
 </p>
 
 ---

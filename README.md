@@ -24,10 +24,10 @@
 
 <p align="center">
   <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">
-    <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20 秒产品精华演示：因子验真、K 线买卖复盘与盘中回撤对比（公开示例）" width="100%" />
+    <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20 秒产品精华演示：数据接入、热门指标实测、K 线成交复盘与盘中回撤对比（公开示例）" width="100%" />
   </a>
   <br />
-  <sub>▶ 约 90 秒有声演示 · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a> · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a></sub>
+  <sub>▶ 约 78 秒有声演示 · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a> · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a></sub>
 </p>
 
 ---

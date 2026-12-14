@@ -24,10 +24,10 @@
 
 <p align="center">
   <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">
-    <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20 秒プロダクトダイジェスト：因子検証、ローソク足トレード振り返り、日中ドローダウン比較（公開サンプル）" width="100%" />
+    <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
   </a>
   <br />
-  <sub>▶ 音声付きの 約 90 秒の公式デモ動画：<a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">English（MP4）</a> · <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">中文版（MP4）</a></sub>
+  <sub>▶ 音声付き公式デモ動画（約78秒）：English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
 </p>
 
 ---

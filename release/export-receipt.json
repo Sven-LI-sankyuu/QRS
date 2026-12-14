@@ -282,19 +282,19 @@
     },
     {
       "path": "README.en.md",
-      "sha256": "48299917ecc070600ce7d89d18725eb4a62d704d2df648ac26fe008b45bf5f93"
+      "sha256": "a3cc598a9da3acedfa378d9a4b657ad2fb9b42c4de8a9511f20315f20ef75287"
     },
     {
       "path": "README.ja.md",
-      "sha256": "ffd5f2e1d2b1497633109529ce264434f9daf6b28cae1a603d3891234172e5a1"
+      "sha256": "cb1792af33702fa6a8f4472e7c216dd23cd72fe0c5bfc93a8b10cb4440de675b"
     },
     {
       "path": "README.ko.md",
-      "sha256": "22e7f62061a5f7f862b444035520bfd0fbcb067db8f470ce761e97b2f0824c4d"
+      "sha256": "709aea6b343de3f05ec9a33b5097144b743c1725ed81a2cd207831d36b67ab55"
     },
     {
       "path": "README.md",
-      "sha256": "01d107d8b88800a447682f0fe52f091e92b57fc499cfda3b774d916a1fe8012a"
+      "sha256": "8c6b04e547d5f8625583ace044901756c5d8c56664dc066370b53061745e96b8"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -2450,27 +2450,27 @@
     },
     {
       "path": "docs/assets/qrs-launch-en.mp4",
-      "sha256": "6dfddd12f80ed65afd67bb6cf3bb6987e731161fcf4e381077e7717eb04d0c8e"
+      "sha256": "1937c5be1bbedd5e3f9feff3ec5fc1674740a1b6fdae52d25c4873117d57132c"
     },
     {
       "path": "docs/assets/qrs-launch-en.webm",
-      "sha256": "b06c7b0a986d5c988f5fba1b1382e48dcadb0555ca90085032b332a561099012"
+      "sha256": "449c511e9cee3ba42bb9a96ab03ab442ad51a470fb270e787ace939d1a4aa260"
     },
     {
       "path": "docs/assets/qrs-launch-zh.mp4",
-      "sha256": "89de8dd907208db472f91d7991d426a06fc154e74cdb99f60ae80b2aaf4a8766"
+      "sha256": "4b705b98c781e57c4ca59f39151aa1e0253fa54fc3f2bfefaef3923c412c9e0a"
     },
     {
       "path": "docs/assets/qrs-launch-zh.webm",
-      "sha256": "44533600a62a53316f51c3f3dc3dcbc189e984df2eabb5dd4d6583a12097b0e3"
+      "sha256": "a73d81859a2ddc8cdc5609497343f25042f15a4da0a23c57b16c9febb1f47b27"
     },
     {
       "path": "docs/assets/qrs-teaser-20s.gif",
-      "sha256": "7388f8408c23261d0110d662b42f5dc4fb45353d2ee02f71331119e41883666f"
+      "sha256": "2324e36a4c0f05ba4fb98d5ffe5cc2c0957a94f7f16daca6772e55a075a0370a"
     },
     {
       "path": "docs/assets/qrs-teaser-en-20s.gif",
-      "sha256": "754a37e612a608e9599a64a4c0b3f6e5cd9cbed01c90ff606379181ff3bab949"
+      "sha256": "84ab92df188fecf9ee968144ef6380eded0de8b72d22e5f91f665454745b397b"
     },
     {
       "path": "docs/design/BacktestEngineCanonical.md",
