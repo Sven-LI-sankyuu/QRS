@@ -15,10 +15,10 @@
 </p>
 
 <p align="center">
-  🌐 <a href="https://qrs.sven-li.com/"><strong>公式サイト</strong></a> ·
+  🌐 <a href="https://qrs.sven-li.com/en/"><strong>公式サイト</strong></a> ·
   🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4"><strong>デモ動画</strong></a> ·
-  📖 <a href="https://qrs.sven-li.com/docs/tldr"><strong>ドキュメント</strong></a> ·
-  🤖 <a href="https://qrs.sven-li.com/llms.txt"><strong>llms.txt</strong></a> ·
+  📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>ドキュメント</strong></a> ·
+  📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>データソース</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>貢献ガイド</strong></a>
 </p>
 
@@ -43,7 +43,7 @@ https://github.com/Sven-LI-sankyuu/QRS をローカル環境にセットアッ�
 
 同梱のオフライン合成サンプルは API キーやブローカー認証情報なしで因子評価・VN.py バックテスト・ローカル模擬運用まで動作します。戦略コード、独自データ、口座認証情報はすべて手元の独立ワークスペースに留まります。
 
-> **分からない点はそのまま AI にリポジトリを読ませる**：`https://github.com/Sven-LI-sankyuu/QRS` と `https://qrs.sven-li.com/llms.txt` を ChatGPT、Claude、DeepSeek、WorkBuddy に渡して質問できます。
+> **分からない点はそのまま AI に質問**：公式サイト `https://qrs.sven-li.com` またはリポジトリ `https://github.com/Sven-LI-sankyuu/QRS` を ChatGPT、Claude、DeepSeek、WorkBuddy に渡して質問できます。
 
 ---
 
@@ -52,7 +52,7 @@ https://github.com/Sven-LI-sankyuu/QRS をローカル環境にセットアッ�
 - **気になった戦略や人気指標を、自分の Agent ですぐ検証**：TradingView の公開指標や売買アイデアを未来データ防止付きの Python へ変換し、数分でアウトオブサンプルと手数料・スリッページ込みの真価を確認できます。
 - **TradingView 同系のローソク足・指標振り返り**：TradingView Lightweight Charts を採用し、全画面集中モード、3 段パネル比率調整、日中・終値ドローダウン比較に対応。発注時点の凍結チャネルをローソク足に重ね描きし、各約定の売買根拠もワンクリックで確認できます。
 - **ワンストップの指標・因子研究**：369 種の公開式（[論文](https://arxiv.org/abs/1601.00991)に基づき再現した **Alpha101**・**Alpha158**・**FactorMiner**）と定番因子を内蔵。分位別累積 NAV、往復回転率、ロール Rank IC を同画面比較でき、Polars・LightGBM / scikit-learn・PyTorch CUDA にも対応します。
-- **無料・プラン別のデータソース** · 登録済みの版を先に確認。合成サンプルと Binance の履歴はキー不要です。SEC には連絡先、FRED にはキーが必要です。米国株分足、MT5 取込、IBKR の条件は用途ごとに確認します。 [データソースと設定](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)
+- **無料・低コストの多市場データ基盤**：クオンツ研究で最も手間がかかるデータ収集・整形・未来データ防止を一括整理。合成サンプル、公開日足、Binance 履歴アーカイブ、独自 CSV / Parquet はキー不要で始められ、SEC 財務開示、FRED マクロ指標、Alpaca・Massive 分足と証券マスター、MT5 取込、IBKR へ段階拡張できます。4 段階監査とソース別プロキシ対応（[データソースと設定](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)）。
 - **検証から模擬・本番運用まで、すべてローカルで完結**：既定で **VN.py** を再利用し、**MT5** 外部バックテストの標準照合にも対応。Feishu / Webhook 通知を備え、運用 Web 画面は厳格な読み取り専用（発注は既定オフ）です。
 
 ---
@@ -173,7 +173,7 @@ cd frontend
 pnpm start
 ```
 
-選択可能な Python 追加機能：`vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full`。全コマンドは `qrs --help`、ローカル CI 検証は `bash scripts/check-ci.sh all` を参照してください。
+選択可能な Python 追加機能：`vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full`。全コマンドは `qrs --help`、プッシュ前の簡易チェックは `python3 scripts/ci/pre_push.py --quick`、ローカル CI の全項目は `bash scripts/check-ci.sh all` で実行できます。
 
 </details>
 

@@ -3,8 +3,6 @@
 import hashlib
 from datetime import UTC, datetime
 
-import pytest
-
 from qrs.brokers.adapters.simulated.broker import PaperSimBroker
 from qrs.brokers.contracts import BrokerQuote, BrokerSymbolSpec
 from qrs.config import Settings
@@ -42,7 +40,6 @@ def quote(symbol="A", price=100, at=AT, volume=None):
     )
 
 
-@pytest.fixture
 def runtime_factory(tmp_path, replay_strategy):
     """每次调用生成独立的正式模拟部署与 TradingStateStore。"""
 
@@ -117,7 +114,6 @@ def runtime_factory(tmp_path, replay_strategy):
 _FULL_RESEARCH = None
 
 
-@pytest.fixture(scope="session")
 def full_research_cases(tmp_path_factory):
     """四组真实正式研究共用一个只读结果，整个执行期间拒绝TCP网络连接。"""
     global _FULL_RESEARCH

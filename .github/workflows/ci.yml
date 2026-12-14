@@ -24,12 +24,8 @@ jobs:
         if: always()
         with:
           name: minimal-wheel-evidence
-          path: |
-            temp/ci-minimal-wheel/**/*.log
-            temp/ci-minimal-wheel/**/*.xml
-            temp/ci-minimal-wheel/**/*.json
-            temp/ci-minimal-wheel/**/*.txt
-            temp/ci-minimal-wheel/**/*.whl
+          path: temp/ci-minimal-wheel/report/
+          if-no-files-found: error
           retention-days: 7
 
   core-tests:
@@ -47,12 +43,8 @@ jobs:
         if: always()
         with:
           name: core-tests-evidence
-          path: |
-            temp/ci-core-tests/**/*.log
-            temp/ci-core-tests/**/*.xml
-            temp/ci-core-tests/**/*.json
-            temp/ci-core-tests/**/*.txt
-            temp/ci-core-tests/**/*.whl
+          path: temp/ci-core-tests/report/
+          if-no-files-found: error
           retention-days: 7
 
   python-style:
@@ -70,12 +62,8 @@ jobs:
         if: always()
         with:
           name: python-style-evidence
-          path: |
-            temp/ci-python-style/**/*.log
-            temp/ci-python-style/**/*.xml
-            temp/ci-python-style/**/*.json
-            temp/ci-python-style/**/*.txt
-            temp/ci-python-style/**/*.whl
+          path: temp/ci-python-style/report/
+          if-no-files-found: error
           retention-days: 7
 
   frontend:
@@ -95,10 +83,6 @@ jobs:
         if: always()
         with:
           name: frontend-evidence
-          path: |
-            temp/ci-frontend/**/*.log
-            temp/ci-frontend/**/*.xml
-            temp/ci-frontend/**/*.json
-            temp/ci-frontend/**/*.txt
-            temp/ci-frontend/**/*.whl
+          path: temp/ci-frontend/report/
+          if-no-files-found: error
           retention-days: 7

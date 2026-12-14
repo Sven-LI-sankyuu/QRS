@@ -87,10 +87,18 @@ results = {}
 
 def run(name, arguments, *, guarded=True):
     """保存完整标准输出与错误，核验退出码后再交给业务断言。"""
+    print(f'[minimal] {name}', flush=True)
     configured = dict(environment)
     if not guarded:
         configured.pop('PYTHONPATH', None)
-    result = subprocess.run(arguments, env=configured, text=True, capture_output=True, timeout=600)
+    # 消融需要逐一重算基线与所有候选，共享开发机上可能超过单条命令的十分钟上限。
+    timeout = 1800 if name == 'ablation' else 600
+    try:
+        result = subprocess.run(
+            arguments, env=configured, text=True, capture_output=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(f'{name} 超时 {timeout}s') from None
     (root / (name + '.stdout')).write_text(result.stdout)
     (root / (name + '.stderr')).write_text(result.stderr)
     if result.returncode:
@@ -102,6 +110,9 @@ def run(name, arguments, *, guarded=True):
 qrs = str(root / 'venv/bin/qrs')
 assert 'QRS' in run('help', [qrs, '--help'])
 run('init', [qrs, 'init', '--dir', environment['QRS_WORKSPACE']])
+doctor = json.loads(run('doctor', [qrs, 'data', 'doctor', '--json']))
+assert doctor['network_proxies']['status'] == 'disabled'
+assert {'vnpy', 'vnpy_ib'} <= set(doctor['access']['checks']['ibkr']['missing_packages'])
 seed = json.loads(run('seed', [qrs, 'demo', 'seed']))
 assert seed['synthetic'] is True and seed['universe'] and seed['feeds']
 screen = json.loads(run('screen', [qrs, 'factor', 'screen', '--demo', '--json']))
@@ -112,9 +123,6 @@ assert ablation['status'] == 'completed' and ablation['audit']['synthetic'] is T
 assert ablation['ablation']['baseline_keys'] and len(ablation['ablation']['candidates']) == 4
 demo_help = run('demo-help', [qrs, 'demo', '--help'])
 assert 'seed' in demo_help and 'stage3' not in demo_help
-doctor = json.loads(run('doctor', [qrs, 'data', 'doctor', '--json']))
-assert doctor['network_proxies']['status'] == 'disabled'
-assert {'vnpy', 'vnpy_ib'} <= set(doctor['access']['checks']['ibkr']['missing_packages'])
 network = json.loads(run('network', [qrs, 'network', 'status', '--json']))
 assert network['enabled'] is False and network['profiles'] == []
 probe = textwrap.dedent('''

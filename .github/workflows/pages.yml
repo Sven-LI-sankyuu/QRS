@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event.repository.name == 'QRS'
+    if: github.repository == 'Sven-LI-sankyuu/QRS' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -49,16 +49,47 @@ jobs:
         with:
           path: frontend/dist-pages
 
-  deploy:
-    needs: build
+  verify:
+    if: github.repository == 'Sven-LI-sankyuu/QRS' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/verify_run.py
+
+  deploy:
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Recheck current main and validation attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.verify.outputs.run }}
+        run: |
+          set -euo pipefail
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push"
+          current=$(gh api "$runs" --jq '.workflow_runs | max_by(.run_number) |
+            select(.status=="completed" and .conclusion=="success") |
+            "\(.id):\(.run_attempt):\(.head_sha)"')
+          test "$current" = "$EXPECTED:$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Deploy website and manual
         id: deployment
         uses: actions/deploy-pages@v5

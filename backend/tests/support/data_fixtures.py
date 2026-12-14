@@ -2,14 +2,11 @@
 
 from unittest.mock import patch
 
-import pytest
-
 from qrs.config import Settings
 from qrs.data.assets.demo.demo_fixture import seed_demo
 from qrs.data.research.pit_panel import PITDataPanel, PITPanelRequest
 
 
-@pytest.fixture(scope="session")
 def demo_settings(tmp_path_factory):
     """使用一次正式 seed 发布的只读样本，测试不得改写源文件。"""
     root = tmp_path_factory.mktemp("demo-infrastructure")

@@ -15,10 +15,10 @@
 </p>
 
 <p align="center">
-  🌐 <a href="https://qrs.sven-li.com/"><strong>Website</strong></a> ·
+  🌐 <a href="https://qrs.sven-li.com/en/"><strong>Website</strong></a> ·
   🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm"><strong>Demo Video</strong></a> ·
-  📖 <a href="https://qrs.sven-li.com/docs/tldr"><strong>Docs</strong></a> ·
-  🤖 <a href="https://qrs.sven-li.com/llms.txt"><strong>llms.txt</strong></a> ·
+  📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>Docs</strong></a> ·
+  📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>Data Sources</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>Contributing</strong></a>
 </p>
 
@@ -43,7 +43,7 @@ example end to end, start the web interface, and confirm I can view the results.
 
 The built-in synthetic example runs offline with zero API keys or broker credentials, covering factor evaluation, a VN.py backtest, and local paper simulation. Your strategies, datasets, and broker keys stay inside your own local workspace.
 
-> **Ask any AI directly about this repo**: Drop `https://github.com/Sven-LI-sankyuu/QRS` and `https://qrs.sven-li.com/llms.txt` into ChatGPT, Claude, DeepSeek, or WorkBuddy and ask in plain language.
+> **Ask any AI directly about QRS**: Drop `https://qrs.sven-li.com/en/` or `https://github.com/Sven-LI-sankyuu/QRS` into ChatGPT, Claude, DeepSeek, or WorkBuddy and ask in plain language.
 
 ---
 
@@ -52,7 +52,7 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 - **Verify strategies and indicators you discover online**: Hand any TradingView indicator formula or trading idea to your own agent to run out-of-sample tests with fees and slippage in minutes.
 - **TradingView-grade K-line and indicator replay**: Built on TradingView Lightweight Charts with fullscreen focus mode, resizable three-pane layouts, and intraday vs. daily drawdown views. Inspect frozen channel bands recorded at order time and click any fill for its rationale.
 - **Dedicated factor and indicator research**: Ships 369 public formulas (**Alpha101** reproduced from [arXiv:1601.00991](https://arxiv.org/abs/1601.00991), **Alpha158**, and **FactorMiner**) alongside classic factors. Compare quantile NAV, two-way turnover, and rolling Rank IC in one cockpit, with optional Polars, LightGBM / scikit-learn, and PyTorch CUDA extras.
-- **Free and tiered data sources** · Reuse published versions first. Synthetic examples and Binance archives need no key. SEC requires contact details and FRED requires a key. Check access and pricing separately for US minute bars, MT5 imports and IBKR data. [Data sources and setup](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)
+- **Curated free and low-cost multi-market data system**: Skip the most painful part of quant research: finding, cleaning, and de-leaking data. Start with zero-key offline demos, public daily feeds, Binance historical archives, and local CSV / Parquet, then expand to SEC filings, FRED macro vintages, Alpaca / Massive US minute bars and security masters, MT5 imports, and IBKR feeds. Every release passes four-stage availability auditing with per-provider proxy controls ([Data Sources and Setup](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)).
 - **From backtest to paper and live runs, 100% local**: Reuses the battle-tested **VN.py** framework across backtests and continuous deployments, reconciles external **MT5** bundles, supports Feishu / Webhook alerts, and keeps deployment dashboards strictly read-only with orders off by default.
 
 ---
@@ -174,7 +174,7 @@ cd frontend
 pnpm start
 ```
 
-Optional Python extras: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. Run `qrs --help` for full CLI documentation, or `bash scripts/check-ci.sh all` for local CI validation.
+Optional Python extras: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. Run `qrs --help` for full CLI documentation, use `python3 scripts/ci/pre_push.py --quick` before pushing, or run `bash scripts/check-ci.sh all` for full local CI validation.
 
 </details>
 

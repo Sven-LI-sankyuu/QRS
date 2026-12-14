@@ -18,7 +18,7 @@
   🌐 <a href="https://qrs.sven-li.com/"><strong>官网</strong></a> ·
   🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm"><strong>演示视频</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr"><strong>在线手册</strong></a> ·
-  🤖 <a href="https://qrs.sven-li.com/llms.txt"><strong>llms.txt</strong></a> ·
+  📦 <a href="https://qrs.sven-li.com/docs/data-sources/"><strong>数据源指南</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>贡献指南</strong></a>
 </p>
 
@@ -43,7 +43,7 @@
 
 自带的离线合成案例零密钥即可走通因子检验、VN.py 回测与本地模拟运行；你的策略代码、自有数据和券商凭据全部留在本地独立工作区。
 
-> **有疑问直接让 AI 帮你读仓库**：把 `https://github.com/Sven-LI-sankyuu/QRS` 与 `https://qrs.sven-li.com/llms.txt` 发给 ChatGPT、Claude、DeepSeek 或 WorkBuddy，用大白话直接提问即可。
+> **有疑问直接让 AI 帮你读项目**：把官网 `https://qrs.sven-li.com` 或仓库地址 `https://github.com/Sven-LI-sankyuu/QRS` 发给 ChatGPT、Claude、DeepSeek 或 WorkBuddy，用大白话直接提问即可。
 
 ---
 
@@ -52,7 +52,7 @@
 - **刷到策略或网红指标，交给你的 Agent 立刻验真**：把 TradingView 公开指标或交易思路转成防未来数据的 Python 代码，几分钟跑出样本外与扣掉手续费、滑点后的真实表现。
 - **TradingView 同源 K 线复盘体验**：基于 TradingView Lightweight Charts，支持全屏专注、自由拖动三行比例、盘中与日终回撤对照；K 线上直接叠画下单时冻结的真实通道值，点击任意成交即刻查看买卖理由。
 - **一站式指标与因子研究**：内置 369 项公开公式（按[论文](https://arxiv.org/abs/1601.00991)复现的 **Alpha101**、**Alpha158**、**FactorMiner**）与经典因子，同屏对照分层累计净值、双边换手与滚动 Rank IC；可选 Polars、LightGBM / scikit-learn 与 PyTorch CUDA 加速。
-- **免费与分级数据源** · 先复用已入池版本。合成演示和 Binance 历史归档无需密钥，SEC 要求联系信息，FRED 需申请密钥。美股分钟线、MT5 导入和 IBKR 行情按用途核对权限与费用。 [数据源与接入指南](https://qrs.sven-li.com/docs/data-sources/)
+- **整理完备的免费与低成本多市场数据体系**：帮你省去量化里最耗时的找数据、清口径和防泄漏工作。离线演示、Yahoo 公开日线、Binance 历史归档与自有 CSV / Parquet 无需密钥即可起步，按需接入 SEC 财报、FRED 宏观、Alpaca / Massive 美股分钟线与证券主档、MT5 回测包及 IBKR 通道；全部数据经四道校验冻结入池并支持按源独立代理，详见 [数据源与接入指南](https://qrs.sven-li.com/docs/data-sources/)。
 - **回测直通模拟实盘，全留自己电脑里**：默认复用成熟的 **VN.py** 交易框架，也支持验账导入 **MT5** 外部回测包；支持飞书 / Webhook 通知，部署网页严格只读且默认关闭下单门禁。
 
 ---
@@ -185,9 +185,11 @@ pnpm start
 - 公开因子输入复用：`python examples/factor_research/run.py --workspace /absolute/empty/workspace`
 - 双因子到持续模拟：`python examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
 - Binance 公开数据：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`
-- 本地开发验证（与 GitHub Actions 共用四项作业）：
+- 推送前可预览和快检。以下最后一行按需运行完整的四项作业。
   ```bash
   git config core.hooksPath .githooks
+  python3 scripts/ci/pre_push.py --preview
+  python3 scripts/ci/pre_push.py --quick
   bash scripts/check-ci.sh all
   ```
 

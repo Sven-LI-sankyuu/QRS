@@ -147,6 +147,15 @@ const CORE_CHOICES = [
       return msg('brand.eachWorkspaceTracksStrategiesFactorsAndAccount')
     },
   },
+  {
+    index: '05',
+    get title() {
+      return msg('brand.localExecutionTitle')
+    },
+    get body() {
+      return msg('brand.localExecutionBody')
+    },
+  },
 ]
 
 const PORTFOLIO_ASSETS = [
@@ -1488,14 +1497,16 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
               {msg('brand.gettingStartedOrCheckingAPopularIndicator')}
             </span>
             {msg('brand.sendTheRepositoryUrl', { v0: ' ' })}
-            <code className="font-mono text-foreground">github.com/Sven-LI-sankyuu/QRS</code>{' '}
-            {msg('brand.andIndex', { v0: ' ' })}
             <a
-              href={`${import.meta.env.BASE_URL}llms.txt`}
+              href="https://qrs.sven-li.com/"
+              target="_blank"
+              rel="noreferrer"
               className="font-mono text-foreground underline underline-offset-4"
             >
-              llms.txt
-            </a>
+              qrs.sven-li.com
+            </a>{' '}
+            {msg('brand.andIndex', { v0: ' ' })}
+            <code className="font-mono text-foreground">github.com/Sven-LI-sankyuu/QRS</code>
             {msg('brand.toChatgptClaudeDeepseekWorkbuddyOrAny', { v0: ' ' })}
           </div>
 

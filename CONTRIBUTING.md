@@ -17,12 +17,15 @@ QRS 将公共平台能力与个人研究工作区清晰隔离：
 
 ```bash
 git config core.hooksPath .githooks
-bash scripts/check-ci.sh all
+python3 scripts/ci/pre_push.py --preview
+python3 scripts/ci/pre_push.py --quick
 ```
 
-`pre-commit` 保留快速构建边界检查。`pre-push` 根据 Git 输入的待推送提交选择作业，在 `temp/pre-push-*/` 创建干净快照；未提交文件不参与验收。同一提交的多个引用合并检查，删除引用无需构建。新引用或本地缺少远端基点时检查完整树。失败会阻止推送，完整日志与目标提交在该目录保留。
+`pre-commit` 检查完整索引、工作区边界和构建清单。`pre-push` 自动执行快检。预览和快检默认使用 `origin`、当前分支及 `HEAD`。可指定远端名，例如 `python3 scripts/ci/pre_push.py upstream --preview --branch main --target HEAD`。基点取目标远端的实际分支，新分支可使用已核实的远端 `main`。本机缺少基点或远端不可读时检查全树。独立复测可用 `--base 提交` 固定比较范围，复测尚无快检入口的历史提交再加 `--historical`，使用当前检查工具。
 
-后端代码或测试变更运行完整 `python-style` 与 `core-tests`；后端依赖和打包输入另加 `minimal-wheel`。前端与人类手册变更运行 `frontend`。公开清单、许可证据、Docker 输入、共享脚本和工作流变更运行全部作业。远端继续独立执行四项检查。
+钩子从 Git 提供的实际引用提取所需文件，保留独立索引。同一提交的多个引用取并集，删除引用免构建。暂存、未暂存和额外文件不会进入源码输入。快检使用已有的 `backend/.venv` 或当前 Python 3.13 环境和 `frontend/node_modules`，不安装依赖，不要求 Docker。内部文档只核对提交边界。后端运行 Ruff、分发合同和相关单元测试，入口变更再检查命令行和查询是否越界加载交易或模型扩展。前端、手册和官网资源检查工具版本、依赖、类型、相关静态规则和资源。脚本逐文件解析，工作流可额外用已安装的 `actionlint` 检查。
+
+`temp/pre-push-*/targets.json` 记录每个目标、比较基点、选择原因和结果。必选项失败或未验证会阻止推送，独立检查继续执行。依据回执中的路径核对本地日志，补齐工具或更正代码并提交，再按相同目标复测。可选工具缺失会单列。远端每次分支推送仍运行全部四项作业。官网按目标仓库、主分支和变更路径决定是否发布，部署前校验同一提交的主分支运行与当前指向。
 
 ### 2.2 共用作业
 
@@ -31,11 +34,12 @@ bash scripts/check-ci.sh python-style
 bash scripts/check-ci.sh core-tests
 bash scripts/check-ci.sh minimal-wheel
 bash scripts/check-ci.sh frontend
+bash scripts/check-ci.sh all
 ```
 
-脚本与 `.github/workflows/ci.yml` 共用同一命令。Python 使用锁定依赖与独立环境 `temp/ci-environments/`；核心测试安装 `ibkr`、`ml` 扩展和摘要固定的官方 `ibapi==10.50.2`，缺失依赖直接失败。收集时工作区尚未初始化，执行时每个测试有独立存储和主机状态。日志包含带参数的用例标识、JUnit 结果、跳过原因与耗时，另保存原生回测／模拟案例及 wheel。
+脚本与 `.github/workflows/ci.yml` 共用同一命令。Python 使用锁定依赖与独立环境 `temp/ci-environments/`；核心测试安装 `ibkr`、`ml` 扩展和摘要固定的官方 `ibapi==10.50.2`，缺失依赖直接失败。收集时工作区尚未初始化，执行时每个测试有独立存储和主机状态。完整测试在执行前记录带参数的用例标识，优先检查可选依赖边界。默认分两组并行运行。端到端测试单独运行，其余测试完成后在同组执行原生示例。用 `QRS_CI_TEST_MODE=serial bash scripts/check-ci.sh core-tests` 可在内存受限时串行执行相同检查。作业在 `report/` 交付阶段摘要、收集清单、实际结果、含耗时和跳过原因的 JUnit 测试报告及必要的 wheel 包。原始堆栈、测试存储与虚拟环境留在本地。
 
-每次作业创建新的 `temp/ci-*/`；可用绝对路径 `QRS_CI_OUTPUT` 指定证据目录，目录须为本次新建。`QRS_CI_ENV_ROOT` 可指定依赖环境根目录。依赖下载可用 `QRS_DOWNLOAD_LAUNCHER` 或本仓 Git 配置 `qrs.downloadLauncher` 指定下载启动器，推送钩子会将该设置传入隔离检出；未配置时使用运行器网络。本机 Docker 构建默认关闭网络，需要预备基础镜像和依赖层缓存。需要安装锁定依赖时，可显式设置 `QRS_CI_DOCKER_NETWORK=host` 或 `default`，并按本机下载约定启动 Docker／BuildKit 的下载进程；该值不会改变宿主机代理。`DOCKER_HOST`、`DOCKER_CONFIG` 与 `BUILDX_BUILDER` 沿用 Docker 的正式配置，可选择已有或临时的构建器。缺 Docker、依赖安装失败或任一检查错误均返回非零退出码。
+每次作业创建新的 `temp/ci-*/`；可用绝对路径 `QRS_CI_OUTPUT` 指定证据目录，目录须为本次新建。`QRS_CI_ENV_ROOT` 可指定依赖环境根目录。依赖下载可用 `QRS_DOWNLOAD_LAUNCHER` 或本仓 Git 配置 `qrs.downloadLauncher` 指定下载启动器；未配置时使用运行器网络。本机 Docker 构建默认关闭网络，需要预备基础镜像和依赖层缓存。需要安装锁定依赖时，可显式设置 `QRS_CI_DOCKER_NETWORK=host` 或 `default`，并按本机下载约定启动 Docker／BuildKit 的下载进程；该值不会改变宿主机代理。`DOCKER_HOST`、`DOCKER_CONFIG` 与 `BUILDX_BUILDER` 沿用 Docker 的正式配置，可选择已有或临时的构建器。缺 Docker、依赖安装失败或任一检查错误均返回非零退出码。
 
 前端作业按锁文件安装，核对 Node.js 与 pnpm 版本，运行类型、lint、生产构建、Pages 构建和 Docker 前端目标。发布和部署由各自工作流管理。
 

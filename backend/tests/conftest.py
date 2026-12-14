@@ -1,9 +1,59 @@
 """测试使用隔离的主机账户登记与临时存储，避免连接开发者工作区。"""
 
+import os
+from pathlib import Path
+
 import pytest
-from support.data_fixtures import demo_settings as demo_settings
-from support.replay_fixtures import full_research_cases as full_research_cases
-from support.replay_fixtures import runtime_factory as runtime_factory
+
+
+def pytest_collection_finish(session):
+    """完整作业先执行可选依赖边界测试，运行前保存全部带参数标识。"""
+    if directory := os.getenv("QRS_CI_REPORT"):
+        session.items.sort(
+            key=lambda item: (
+                item.name
+                != "test_core_commands_and_query_do_not_import_optional_engines"
+            )
+        )
+        (Path(directory) / "collected.txt").write_text(
+            "".join(f"{item.nodeid}\n" for item in session.items)
+        )
+
+
+def pytest_runtest_logreport(report):
+    """每个测试写一次实际结果，及时记录准备阶段的失败或跳过。"""
+    if directory := os.getenv("QRS_CI_REPORT"):
+        if report.failed:
+            failure = Path(directory) / "first-failure.log"
+            if not failure.exists():
+                failure.write_text(report.longreprtext)
+        if report.when == "call" or not report.passed:
+            with (Path(directory) / "results.tsv").open("a") as stream:
+                print(report.nodeid, report.outcome, report.when, sep="\t", file=stream)
+
+
+@pytest.fixture(scope="session")
+def demo_settings(tmp_path_factory):
+    """需要演示数据时才加载生成器。"""
+    from support.data_fixtures import demo_settings
+
+    return demo_settings(tmp_path_factory)
+
+
+@pytest.fixture(scope="session")
+def full_research_cases(tmp_path_factory):
+    """按会话共享正式研究样本。"""
+    from support.replay_fixtures import full_research_cases
+
+    return full_research_cases(tmp_path_factory)
+
+
+@pytest.fixture
+def runtime_factory(tmp_path, replay_strategy):
+    """仅在回放测试中加载模拟部署。"""
+    from support.replay_fixtures import runtime_factory
+
+    return runtime_factory(tmp_path, replay_strategy)
 
 
 @pytest.fixture(autouse=True)

@@ -15,7 +15,9 @@ PLATFORM = BACKEND.parent
 @cache
 def marked(path):
     """同一次构建内复用已检查的父目录。"""
-    return (path / "qrs-workspace.json").is_file()
+    return (path / "qrs-workspace.json").is_file() or (
+        path.parent != path and marked(path.parent)
+    )
 
 
 def check_path(path):
@@ -24,11 +26,11 @@ def check_path(path):
     roots = [PLATFORM / "workspace"]
     if configured:
         roots.append(Path(configured).expanduser().resolve())
-    for tested in (path.absolute(), path.resolve()):
+    for tested in {path.absolute(), path.resolve()}:
         if (
             any(tested.is_relative_to(root) for root in roots)
             or tested.name == "qrs-workspace.json"
-            or any(marked(p) for p in (tested, *tested.parents))
+            or marked(tested)
         ):
             raise ValueError(f"平台输入引用用户工作区：{path}")
 

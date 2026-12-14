@@ -15,10 +15,10 @@
 </p>
 
 <p align="center">
-  🌐 <a href="https://qrs.sven-li.com/"><strong>공식 사이트</strong></a> ·
+  🌐 <a href="https://qrs.sven-li.com/en/"><strong>공식 사이트</strong></a> ·
   🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4"><strong>데모 영상</strong></a> ·
-  📖 <a href="https://qrs.sven-li.com/docs/tldr"><strong>문서</strong></a> ·
-  🤖 <a href="https://qrs.sven-li.com/llms.txt"><strong>llms.txt</strong></a> ·
+  📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>문서</strong></a> ·
+  📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>데이터 소스</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>기여 가이드</strong></a>
 </p>
 
@@ -43,7 +43,7 @@ https://github.com/Sven-LI-sankyuu/QRS 를 로컬에 배포하고,
 
 내장 오프라인 합성 예제는 API 키나 브로커 인증 정보 없이 팩터 평가, VN.py 백테스트, 로컬 모의 배포까지 전체 흐름을 실행합니다. 전략 코드, 보유 데이터, 브로커 키는 모두 로컬 독립 작업 공간에만 보관됩니다.
 
-> **궁금한 점은 AI에게 저장소를 바로 읽혀 물어보세요**: `https://github.com/Sven-LI-sankyuu/QRS`와 `https://qrs.sven-li.com/llms.txt`를 ChatGPT, Claude, DeepSeek, WorkBuddy에 그대로 넣고 질문하세요.
+> **궁금한 점은 AI에게 바로 물어보세요**: 공식 사이트 `https://qrs.sven-li.com` 또는 저장소 `https://github.com/Sven-LI-sankyuu/QRS`를 ChatGPT, Claude, DeepSeek, WorkBuddy에 그대로 넣고 질문하세요.
 
 ---
 
@@ -52,7 +52,7 @@ https://github.com/Sven-LI-sankyuu/QRS 를 로컬에 배포하고,
 - **눈에 띈 전략과 인기 지표, 내 Agent로 바로 검증**: TradingView 인기 지표나 매매 아이디어를 미래 참조 방지 검증이 적용된 Python 코드로 변환해 몇 분 만에 표본 외·수수료 반영 성과를 확인합니다.
 - **TradingView 기반 캔들·지표 복기 경험**: TradingView Lightweight Charts 기반으로 전체 화면 집중 모드, 3단 패널 비율 조절, 장중·종가 낙폭 비교를 지원합니다. 주문 시점에 고정된 실제 채널 값을 캔들에 그대로 표시하고 체결 클릭 시 매매 근거를 바로 확인합니다.
 - **지표·팩터 연구를 한곳에서**: 369개 공개 공식([논문](https://arxiv.org/abs/1601.00991) 기반 재현 **Alpha101**, **Alpha158**, **FactorMiner**)과 기본 팩터를 내장했습니다. 분위별 누적 순자산, 양방향 회전율, 롤링 Rank IC를 한 화면에서 비교하며 Polars, LightGBM / scikit-learn, PyTorch CUDA 가속도 선택할 수 있습니다.
-- **무료 및 요금제별 데이터 소스** · 등록된 버전을 먼저 확인하세요. 합성 예제와 Binance 기록은 키가 필요 없습니다. SEC는 연락처, FRED는 키가 필요합니다. 미국 주식 분봉, MT5 가져오기 및 IBKR 조건은 용도별로 확인하세요. [데이터 소스 및 설정](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)
+- **무료·저비용 멀티마켓 데이터 체계**: 퀀트 연구에서 가장 번거로운 데이터 수집·정합성 검증·미래 참조 방지를 한 번에 해결합니다. 합성 예제, 공개 일봉, Binance 히스토리 아카이브, 보유 CSV / Parquet는 키 없이 바로 시작하고 SEC 공시, FRED 거시 지표, Alpaca·Massive 미국 주식 분봉 및 종목 마스터, MT5 가져오기, IBKR로 단계 확장합니다. 4단계 감사와 소스별 프록시 제어 지원([데이터 소스 및 설정](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)).
 - **백테스트부터 모의·실거래 관찰까지 100% 로컬**: **VN.py** 프레임워크를 기본 재사용하고 **MT5** 외부 백테스트 번들 대조도 지원합니다. Feishu / Webhook 알림을 갖추었으며 배포 웹 화면은 읽기 전용(주문 기본 꺼짐)을 유지합니다.
 
 ---
@@ -173,7 +173,7 @@ cd frontend
 pnpm start
 ```
 
-선택적 Python 확장: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. 전체 CLI 문서는 `qrs --help`, 로컬 CI 검증은 `bash scripts/check-ci.sh all`을 확인하세요.
+선택적 Python 확장: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. 전체 CLI 문서는 `qrs --help`, 푸시 전 빠른 검사는 `python3 scripts/ci/pre_push.py --quick`, 전체 로컬 CI 검증은 `bash scripts/check-ci.sh all`을 실행하세요.
 
 </details>
 
