@@ -58,6 +58,11 @@ core_tests() {
 minimal_wheel() {
   run boundaries python3 backend/hatch_build.py
   run minimal bash scripts/verify-minimal-install.sh "$output/install"
+  # README 的源码安装独立解析依赖，不能沿用核心测试的锁文件或最小安装环境。
+  local python="$output/.venv/bin/python"
+  run readme-venv "${launcher[@]}" uv venv --python 3.13 "$output/.venv"
+  run readme-install "${launcher[@]}" uv pip install --python "$python" './backend[vnpy]'
+  run readme-example "$python" examples/classic_channel/run.py "$output/readme-workspace"
 }
 frontend() {
   command -v pnpm >/dev/null

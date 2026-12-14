@@ -131,8 +131,12 @@ def decision_frame(records):
         for key in DecisionRecord.model_fields
         if key not in {"context_metrics", "indicators"}
     ]
+    # 数值列和 pandas 3 的文本列都会把混合列中的 None 推断成 NaN。
+    # 保留已校验的 Python 标量，供指标冻结时逐条还原决策。
     return pd.DataFrame(
-        rows, columns=[*columns, "context_metrics_json", "indicators_json"]
+        rows,
+        columns=[*columns, "context_metrics_json", "indicators_json"],
+        dtype=object,
     )
 
 

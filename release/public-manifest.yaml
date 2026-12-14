@@ -595,6 +595,7 @@
     "backend/tests/unit/factor/test_factor_deep_evaluation.py",
     "backend/tests/unit/factor/test_factor_expression.py",
     "backend/tests/unit/factor/test_factor_neutralization.py",
+    "backend/tests/unit/strategy/test_decisions.py",
     "backend/uv.lock",
     "docker-compose.yml",
     "docs/Architecture.md",

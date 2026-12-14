@@ -60,7 +60,7 @@
 - **从成交回看决策**。在全屏工作台调整三行比例，对照行情、账户回撤与实际持仓。通道突破和双均线记录的指标直接叠在 K 线上，临时参考线单独标注。
 
 - **同源交易主线**：以 **VN.py（VeighNa）** 为主交易框架，使策略在历史回测与持续部署中复用完整交易规则；支持通过标准回测包验账导入 **MT5（MetaTrader 5）** 等外部引擎结果。
-- **内置因子库与可选加速**：内置经典因子及 **Alpha158**（158 项）、**FactorMiner**（110 项）公开目录（Alpha101 可让 Agent 参考 [arXiv:1601.00991](https://arxiv.org/abs/1601.00991) 在工作区按需复现；外部 TradingView Pine 指标公式同样可交给 Coding Agent 直接转写为防泄漏的 Python Factor 或策略规则，复用完整统计检验、回测与部署链路），支持可选 Polars、机器学习（LightGBM / scikit-learn）与 PyTorch CUDA GPU 计算后端。
+- **内置因子库与可选加速**：除经典因子外，QRS 还提供 369 项公式，包括按[论文](https://arxiv.org/abs/1601.00991)复现的 **Alpha101**（101 项）、**Alpha158**（158 项）和 **FactorMiner**（110 项）。你也可以让 Coding Agent 将 TradingView Pine 指标转写为 Python 因子或策略规则，复用可知时间校验、回测与部署流程。可选用 Polars、机器学习库（LightGBM / scikit-learn）和 PyTorch CUDA 加速。
 - **防泄漏统一数据池**：支持公开行情、券商源与自有 CSV / Parquet 文件正式入库，Excel 由 Agent 转换后导入；提供历史时点标的池（Point-in-Time Universe）、历史修订拦截与热温冷分层存储。
 - **只读观察与独立通知**：模拟与实盘部署网页保持严格只读观察，通过三维状态呈现生命周期、下单门禁与运行健康，收益展示自动剔除外部出入金影响；可选启用独立通知服务推送飞书或 Webhook 告警与收盘摘要。
 
