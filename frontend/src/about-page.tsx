@@ -1527,7 +1527,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
         </section>
       </ScrollReveal>
 
-      <SiteFooter />
+      <SiteFooter showCounter={mode === 'static'} />
     </div>
   )
 }

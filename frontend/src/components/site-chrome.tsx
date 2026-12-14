@@ -1,7 +1,7 @@
 import { msg, useLocale } from '@/lib/i18n'
 import { LanguageSelect } from '@/components/language-select'
 /** 静态官网与手册的公共导航及许可归属；仅使用本地路由和主题。 */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { BookOpen, ExternalLink } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
@@ -9,6 +9,9 @@ import { ThemeModeToggle } from '@/components/themes/theme-mode-toggle'
 import { cn } from '@/lib/utils'
 
 const repository = 'https://github.com/Sven-LI-sankyuu/QRS'
+const siteVisitCounterHref = 'https://count.getloli.com/'
+const siteVisitCounterSrc =
+  'https://count.getloli.com/@Sven-LI-sankyuu-qrs-site?name=Sven-LI-sankyuu-qrs-site&theme=moebooru&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto'
 
 export function StaticSiteHeader({
   active = 'home',
@@ -90,8 +93,9 @@ export function StaticSiteHeader({
   )
 }
 
-export function SiteFooter() {
+export function SiteFooter({ showCounter = false }: { showCounter?: boolean }) {
   useLocale()
+  const [counterFailed, setCounterFailed] = useState(false)
   const linkClass = 'transition-colors hover:text-foreground hover:underline underline-offset-4'
   return (
     <footer className="border-t bg-background">
@@ -151,6 +155,21 @@ export function SiteFooter() {
           </span>
           <span>{msg('brand.earlyPreviewContributionsWelcome')}</span>
         </p>
+        {showCounter && !counterFailed && (
+          <div className="flex justify-center pt-1">
+            <a href={siteVisitCounterHref} target="_blank" rel="noreferrer" className="inline-flex">
+              <img
+                src={siteVisitCounterSrc}
+                alt="QRS site visits"
+                className="h-auto max-h-9 max-w-full object-contain"
+                loading="lazy"
+                onError={() => {
+                  setCounterFailed(true)
+                }}
+              />
+            </a>
+          </div>
+        )}
       </div>
     </footer>
   )

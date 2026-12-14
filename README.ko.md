@@ -128,3 +128,9 @@ QRS의 주 거래 경로 기반이 된 **[VN.py / VeighNa](https://github.com/vn
 QRS 자체 코드와 문서는 [AGPL-3.0-only](LICENSE) 라이선스를 따릅니다. 별도 라이선스 문의는 [COMMERCIAL.md](COMMERCIAL.md)를 참조하세요.
 
 > **면책 고지**: 본 프로젝트는 학술 교류 목적으로만 제공됩니다. 어떠한 조직, 기관 또는 개인의 견해나 입장을 대변하지 않으며, 투자 또는 법률 자문을 구성하지 않습니다.
+
+<p align="center">
+  <a href="https://count.getloli.com/">
+    <img src="https://count.getloli.com/@Sven-LI-sankyuu-qrs-readme-ko?name=Sven-LI-sankyuu-qrs-readme-ko&theme=moebooru&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto" alt="QRS Korean README visits" height="36" />
+  </a>
+</p>

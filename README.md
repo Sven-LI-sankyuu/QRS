@@ -200,3 +200,9 @@ bash scripts/check-ci.sh all
 ```
 
 推送前检查与 GitHub Actions 共用四项作业，按待推送提交创建隔离副本。作业范围、依赖准备与测试目录见 [贡献指南](CONTRIBUTING.md)。
+
+<p align="center">
+  <a href="https://count.getloli.com/">
+    <img src="https://count.getloli.com/@Sven-LI-sankyuu-qrs-readme-zh?name=Sven-LI-sankyuu-qrs-readme-zh&theme=moebooru&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto" alt="QRS README 访问计数" height="36" />
+  </a>
+</p>

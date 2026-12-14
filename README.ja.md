@@ -128,3 +128,9 @@ QRS の主要な売買基盤が依拠する **[VN.py / VeighNa](https://github.c
 QRS の独自コードおよびドキュメントは [AGPL-3.0-only](LICENSE) ライセンスで公開しています。その他のライセンス形態については [COMMERCIAL.md](COMMERCIAL.md) をご覧ください。
 
 > **免責事項**：学術交流のみを目的としています。いかなる組織、機関、個人の見解や立場を代表するものではなく、投資助言や法的助言を構成するものではありません。
+
+<p align="center">
+  <a href="https://count.getloli.com/">
+    <img src="https://count.getloli.com/@Sven-LI-sankyuu-qrs-readme-ja?name=Sven-LI-sankyuu-qrs-readme-ja&theme=moebooru&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto" alt="QRS Japanese README visits" height="36" />
+  </a>
+</p>

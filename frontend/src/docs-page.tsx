@@ -262,7 +262,7 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
           </aside>
         </div>
       </main>
-      {mode === 'static' && <SiteFooter />}
+      {mode === 'static' && <SiteFooter showCounter />}
     </DocsModeContext.Provider>
   )
 }

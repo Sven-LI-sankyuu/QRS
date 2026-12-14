@@ -129,3 +129,9 @@ Thank you to the maintainers and contributors of **[VN.py / VeighNa](https://git
 QRS code and documentation are licensed under [AGPL-3.0-only](LICENSE). For alternative licensing options, see [COMMERCIAL.md](COMMERCIAL.md).
 
 > **Disclaimer**: For academic discussion only. Views do not represent any organization, institution or individual. No investment or legal advice is provided.
+
+<p align="center">
+  <a href="https://count.getloli.com/">
+    <img src="https://count.getloli.com/@Sven-LI-sankyuu-qrs-readme-en?name=Sven-LI-sankyuu-qrs-readme-en&theme=moebooru&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto" alt="QRS English README visits" height="36" />
+  </a>
+</p>
