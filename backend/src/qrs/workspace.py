@@ -14,31 +14,29 @@ from qrs.config import Settings, get_settings
 from qrs.io import read_yaml, write_json, write_yaml
 from qrs.workspace_git import initialize_git, provenance
 
-ENVIRONMENT_EXAMPLE = """# 数据源按需申请，空值表示未配置；合成演示无需密钥。
-# Massive: https://massive.com/dashboard/api-keys
+ENVIRONMENT_EXAMPLE = """# 零密钥源说明
+# 离线演示和本地文件无需外部密钥。公开归档仍需核对网络、使用条款和版本覆盖。
+
+# 合规标识 · SEC 通用请求填写应用名和联系邮箱，具体任务另核对 contact_email
+SEC_USER_AGENT=
+
+# 免费与分级注册 · 仅填所需用途，进程环境优先
+FRED_API_KEY=
 MASSIVE_API_KEY=
-# Alpaca: https://app.alpaca.markets/
+# Alpaca 历史行情需要成对密钥，当前资产目录另需官方 v2 端点
 ALPACA_API_KEY=
 ALPACA_API_SECRET=
 ALPACA_API_ENDPOINT=
-# FRED: https://fred.stlouisfed.org/docs/api/api_key.html
-FRED_API_KEY=
-# SEC: https://www.sec.gov/about/developer-resources
-SEC_USER_AGENT=
-# IBKR: https://www.interactivebrokers.com/en/trading/ib-api.php
-IBKR_PAPER_ACCOUNT=
-IBKR_PAPER_HOST=127.0.0.1
-IBKR_PAPER_PORT=4002
-IBKR_LIVE_ACCOUNT=
-IBKR_LIVE_HOST=127.0.0.1
-IBKR_LIVE_PORT=4001
-IBKR_FLEX_TOKEN=
-IBKR_FLEX_QUERY_ID=
-# 可选 MT5 桥接，终端和行情使用条件由供应商决定。
-MT5_LOGIN=
-MT5_PASSWORD=
-MT5_SERVER=
-# 可选飞书通知，总开关在 configs/notifications/settings.yaml。
+
+# 券商与客户端 · 下列名称仅供参考，在对应进程中设置
+# IBKR 历史行情使用模拟网关或 TWS，端口按客户端实际设置
+# QRS_IBKR_PAPER_HOST QRS_IBKR_PAPER_PORT
+# QRS_IBKR_PAPER_CLIENT_ID QRS_IBKR_PAPER_ACCOUNT
+# Alpaca 实时流在进程中读取 ALPACA_API_KEY 和 ALPACA_API_SECRET
+# MT5 已有回测包无需登录。仅桥接服务进程读取 QRS_MT5_BRIDGE_TOKEN
+# 连接档案、Flex 对账和实盘授权独立管理，勿在这里保存交易密码。
+
+# 消息通知 · 默认关闭，核对 configs/notifications 的开关和渠道引用，签名可选
 FEISHU_BOT_WEBHOOK=
 FEISHU_BOT_SECRET=
 """
@@ -90,7 +88,7 @@ source = { virtual = "." }
     )
     (directory / ".env.example").write_text(ENVIRONMENT_EXAMPLE)
     (directory / ".gitignore").write_text(
-        ".env\n.env.*\n!.env.example\n*.env\n.qrs/\n.runtime/\nstorage/\n.venv/\n__pycache__/\n*.pyc\n*.log\n*.sqlite*\n*.db\n*.pem\n*.key\n*.p12\n*.pfx\nid_rsa\nid_ed25519\nsecrets/\ncredentials/\n"
+        ".env\n.env.*\n!.env.example\n/configs/network/proxy.yaml\n*.env\n.qrs/\n.runtime/\nstorage/\n.venv/\n__pycache__/\n*.pyc\n*.log\n*.sqlite*\n*.db\n*.pem\n*.key\n*.p12\n*.pfx\nid_rsa\nid_ed25519\nsecrets/\ncredentials/\n"
     )
     write_yaml(
         directory / "configs/network/proxy.yaml.example",

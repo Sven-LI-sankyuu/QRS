@@ -23,7 +23,7 @@ The web UI defaults to `http://127.0.0.1:16888`. Use local Git for strategy code
 | Area | Current Support |
 | --- | --- |
 | **Markets and Assets** | Full native workflow for US equities and ETFs; VN.py workflow or canonical MT5 external backtest ingestion for futures, FX, and CFDs; local CSV/Parquet import and extensible feeds for A-shares and crypto |
-| **Data Cost** | Zero cost for the offline synthetic example, public daily data (Yahoo / Stooq / FRED / SEC), and local files; optional Alpaca, Massive, or IBKR accounts for intraday bars and full US security masters |
+| **Data Cost** | Synthetic examples and local files need no key. SEC filings require contact details and FRED macro series require a key. Check source, plan and coverage for US minute bars and historical security masters |
 | **Paper and Live Accounts** | Built-in local paper simulation works out of the box; IBKR, Alpaca, and MT5 routes supported, with additional brokers extensible in your workspace |
 | **Operating Systems** | Native Linux and macOS supported; on Windows, run core services in WSL2 and optionally pair with native MT5 Strategy Tester exports |
 
@@ -102,5 +102,5 @@ and a monthly return heatmap so I can read it in the browser.
 
 ## 6. Next Chapters
 
-- **Quant and systematic researchers**: Start with [Philosophy](/docs/philosophy), [Domain Model](/docs/domain-model), [Data and Storage](/docs/data-and-storage), [Strategy Research](/docs/strategy-research), [Factor Research](/docs/factor-research), and [Deployments and Ops](/docs/deployments-and-ops).
+- **Quant and systematic researchers**: Start with [Philosophy](/docs/philosophy), [Domain Model](/docs/domain-model), [Data and Storage](/docs/data-and-storage), [Data Sources and Setup](/docs/data-sources), [Strategy Research](/docs/strategy-research), [Factor Research](/docs/factor-research), and [Deployments and Ops](/docs/deployments-and-ops).
 - **Open-source contributors and developers**: Jump to [System Architecture](/docs/system-architecture), [Extending QRS](/docs/extending-qrs), and [Frontend and Skills](/docs/frontend-and-skills).

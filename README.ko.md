@@ -52,7 +52,8 @@ https://github.com/Sven-LI-sankyuu/QRS 를 로컬에 배포하고,
 - **눈에 띈 전략과 인기 지표, 내 Agent로 바로 검증**: TradingView 인기 지표나 매매 아이디어를 미래 참조 방지 검증이 적용된 Python 코드로 변환해 몇 분 만에 표본 외·수수료 반영 성과를 확인합니다.
 - **TradingView 기반 캔들·지표 복기 경험**: TradingView Lightweight Charts 기반으로 전체 화면 집중 모드, 3단 패널 비율 조절, 장중·종가 낙폭 비교를 지원합니다. 주문 시점에 고정된 실제 채널 값을 캔들에 그대로 표시하고 체결 클릭 시 매매 근거를 바로 확인합니다.
 - **지표·팩터 연구를 한곳에서**: 369개 공개 공식([논문](https://arxiv.org/abs/1601.00991) 기반 재현 **Alpha101**, **Alpha158**, **FactorMiner**)과 기본 팩터를 내장했습니다. 분위별 누적 순자산, 양방향 회전율, 롤링 Rank IC를 한 화면에서 비교하며 Polars, LightGBM / scikit-learn, PyTorch CUDA 가속도 선택할 수 있습니다.
-- **백테스트부터 모의·실거래 관찰까지 100% 로컬**: **VN.py** 프레임워크를 기본 재사용하고 **MT5** 외부 백테스트 번들 대조도 지원합니다. CSV / Parquet 적재 및 Feishu / Webhook 알림을 갖추었으며 배포 웹 화면은 읽기 전용(주문 기본 꺼짐)을 유지합니다.
+- **무료 및 요금제별 데이터 소스** · 등록된 버전을 먼저 확인하세요. 합성 예제와 Binance 기록은 키가 필요 없습니다. SEC는 연락처, FRED는 키가 필요합니다. 미국 주식 분봉, MT5 가져오기 및 IBKR 조건은 용도별로 확인하세요. [데이터 소스 및 설정](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)
+- **백테스트부터 모의·실거래 관찰까지 100% 로컬**: **VN.py** 프레임워크를 기본 재사용하고 **MT5** 외부 백테스트 번들 대조도 지원합니다. Feishu / Webhook 알림을 갖추었으며 배포 웹 화면은 읽기 전용(주문 기본 꺼짐)을 유지합니다.
 
 ---
 
@@ -180,7 +181,7 @@ pnpm start
 
 ## 링크 · 감사의 글 · 라이선스
 
-- **문서**: [공식 사이트](https://qrs.sven-li.com/) · [매뉴얼(중국어)](https://qrs.sven-li.com/docs/tldr) · [아키텍처(중국어)](https://qrs.sven-li.com/docs/system-architecture) · [시작 가이드(중국어)](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+- **문서**: [공식 사이트](https://qrs.sven-li.com/en/) · [빠른 시작(EN)](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [데이터 소스(EN)](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [아키텍처(중국어)](https://qrs.sven-li.com/docs/system-architecture) · [시작 가이드(중국어)](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
 **[VN.py / VeighNa](https://github.com/vnpy/vnpy)**의 메인테이너와 생태계 프로젝트에 감사드립니다(상세 내역은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). QRS 자체 코드와 문서는 [AGPL-3.0-only](LICENSE) 라이선스를 따르며, 별도 라이선스 문의는 [COMMERCIAL.md](COMMERCIAL.md)를 참조하세요.
 

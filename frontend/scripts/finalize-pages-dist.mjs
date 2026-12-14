@@ -95,6 +95,7 @@ for (const mediaFile of ['qrs-launch-zh.mp4', 'qrs-launch-en.mp4']) {
 }
 
 const chapterEntries = []
+const englishChapters = []
 const slugs = new Set()
 for (const chapter of chapters) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(chapter.slug) || slugs.has(chapter.slug)) {
@@ -102,6 +103,12 @@ for (const chapter of chapters) {
   }
   slugs.add(chapter.slug)
   const source = await readFile(new URL(`${chapter.slug}.md`, manual), 'utf8')
+  if (chapter.translations?.includes('en-US')) {
+    const text = await readFile(new URL(`en/${chapter.slug}.md`, manual), 'utf8')
+    const title = text.match(/^# (.+)$/m)?.[1]
+    if (!title) throw new Error(`手册译文缺少标题 ${chapter.slug}`)
+    englishChapters.push({ title, text, url: `${SITE_URL}docs/${chapter.slug}/?lang=en-US` })
+  }
   const lead = source.split(/\n\s*\n/).find((part) => !part.startsWith('#') && part.trim().length > 0)
   if (!lead) throw new Error(`手册缺少摘要：${chapter.slug}`)
   const description = stripMarkdown(lead).slice(0, 180)
@@ -145,7 +152,7 @@ await writeEntry({
   jsonLd: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'QRS', url: SITE_URL + 'en/' },
   noscriptHtml: `<main><h1>QRS · The Quant Research Workspace for Coding Agents</h1>
     <p>Run a local VN.py backtest and review the results. No API keys required for the offline example.</p>
-    <a href="${SITE_BASE}docs/tldr/?lang=en-US">Quick Start</a> · <a href="${REPO_URL}">GitHub</a></main>`,
+    <a href="${SITE_BASE}docs/tldr/?lang=en-US">Quick Start</a> · <a href="${SITE_BASE}docs/data-sources/?lang=en-US">Data Sources</a> · <a href="${REPO_URL}">GitHub</a></main>`,
 })
 
 await writeEntry({
@@ -238,6 +245,8 @@ ${chapterEntries
   .map((item) => `- [${item.title}](${SITE_URL}docs/${item.slug}/): ${item.description}`)
   .join('\n')}
 
+${englishChapters.map((item) => `- [${item.title}](${item.url})`).join('\n')}
+
 ## Core Positioning & Distinctions
 
 - **VN.py (VeighNa)**: Algorithmic trading framework reused by QRS as its primary backtest and continuous deployment engine.
@@ -257,6 +266,7 @@ await writeFile(new URL('llms.txt', output), llmsTxt)
 
 const llmsFullSections = [
   llmsTxt.trim(),
+  ...englishChapters.map((item) => `---\n\n${item.url}\n\n${item.text.trim()}`),
   ...chapterEntries.map((item) => `---\n\n# ${item.title} (${SITE_URL}docs/${item.slug}/)\n\n${item.source.trim()}`),
 ]
 await writeFile(new URL('llms-full.txt', output), `${llmsFullSections.join('\n\n')}\n`)

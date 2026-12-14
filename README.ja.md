@@ -52,7 +52,8 @@ https://github.com/Sven-LI-sankyuu/QRS をローカル環境にセットアッ�
 - **気になった戦略や人気指標を、自分の Agent ですぐ検証**：TradingView の公開指標や売買アイデアを未来データ防止付きの Python へ変換し、数分でアウトオブサンプルと手数料・スリッページ込みの真価を確認できます。
 - **TradingView 同系のローソク足・指標振り返り**：TradingView Lightweight Charts を採用し、全画面集中モード、3 段パネル比率調整、日中・終値ドローダウン比較に対応。発注時点の凍結チャネルをローソク足に重ね描きし、各約定の売買根拠もワンクリックで確認できます。
 - **ワンストップの指標・因子研究**：369 種の公開式（[論文](https://arxiv.org/abs/1601.00991)に基づき再現した **Alpha101**・**Alpha158**・**FactorMiner**）と定番因子を内蔵。分位別累積 NAV、往復回転率、ロール Rank IC を同画面比較でき、Polars・LightGBM / scikit-learn・PyTorch CUDA にも対応します。
-- **検証から模擬・本番運用まで、すべてローカルで完結**：既定で **VN.py** を再利用し、**MT5** 外部バックテストの標準照合にも対応。独自 CSV / Parquet 取り込みと Feishu / Webhook 通知を備え、運用 Web 画面は厳格な読み取り専用（発注は既定オフ）です。
+- **無料・プラン別のデータソース** · 登録済みの版を先に確認。合成サンプルと Binance の履歴はキー不要です。SEC には連絡先、FRED にはキーが必要です。米国株分足、MT5 取込、IBKR の条件は用途ごとに確認します。 [データソースと設定](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)
+- **検証から模擬・本番運用まで、すべてローカルで完結**：既定で **VN.py** を再利用し、**MT5** 外部バックテストの標準照合にも対応。Feishu / Webhook 通知を備え、運用 Web 画面は厳格な読み取り専用（発注は既定オフ）です。
 
 ---
 
@@ -180,7 +181,7 @@ pnpm start
 
 ## リンク・謝辞・ライセンス
 
-- **ドキュメント**：[公式サイト](https://qrs.sven-li.com/) · [マニュアル（中国語）](https://qrs.sven-li.com/docs/tldr) · [アーキテクチャ（中国語）](https://qrs.sven-li.com/docs/system-architecture) · [導入ガイド（中国語）](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+- **ドキュメント**：[公式サイト](https://qrs.sven-li.com/en/) · [クイックスタート（EN）](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [データソース（EN）](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [アーキテクチャ（中国語）](https://qrs.sven-li.com/docs/system-architecture) · [導入ガイド（中国語）](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
 **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** のメンテナー・エコシステムに感謝いたします（詳細は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。QRS の独自コードおよびドキュメントは [AGPL-3.0-only](LICENSE) ライセンスで公開しています。商用ライセンスについては [COMMERCIAL.md](COMMERCIAL.md) をご覧ください。
 

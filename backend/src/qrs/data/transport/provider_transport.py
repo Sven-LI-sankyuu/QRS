@@ -103,6 +103,8 @@ def credentials(settings: Settings) -> dict[str, str]:
         "ALPACA_API_SECRET",
     ):
         value = os.environ.get(key, local.get(key))
+        if key == "SEC_USER_AGENT" and not value:
+            value = local.get(key)
         if value:
             result[key] = value
     return result
@@ -206,6 +208,20 @@ class MassiveHttp:
             )
             return payload
         raise RuntimeError("Massive 请求未完成")
+
+
+def alpaca_asset_url(endpoint: str) -> str:
+    """只允许把 Alpaca 凭据发送到官方交易 API 的资产目录。"""
+    parts = urlsplit(endpoint.rstrip("/"))
+    if (
+        parts.scheme != "https"
+        or parts.netloc not in {"paper-api.alpaca.markets", "api.alpaca.markets"}
+        or parts.path != "/v2"
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError("ALPACA_API_ENDPOINT 不是允许的官方 v2 端点")
+    return f"{endpoint.rstrip('/')}/assets"
 
 
 class AlpacaHttp:

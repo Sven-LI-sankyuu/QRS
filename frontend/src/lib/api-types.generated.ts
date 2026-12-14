@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/data-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Access
+         * @description 按请求选择公开目录或本机字段检查，禁止跨入口缓存。
+         */
+        get: operations["data_access_api_data_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-catalog": {
         parameters: {
             query?: never;
@@ -1528,6 +1548,102 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AccessCheck
+         * @description 只报告字段、依赖可发现性与检查范围，不推断登录、订阅或连通。
+         */
+        AccessCheck: {
+            /**
+             * Configuration
+             * @enum {string}
+             */
+            configuration: "not_required" | "missing" | "partial" | "invalid" | "configured" | "unchecked" | "disabled";
+            /**
+             * Connectivity
+             * @default unchecked
+             * @constant
+             */
+            connectivity: "unchecked";
+            /**
+             * Missing
+             * @default []
+             */
+            missing: string[];
+            /**
+             * Missing Packages
+             * @default []
+             */
+            missing_packages: string[];
+        };
+        /**
+         * AccessGuide
+         * @description 公网只提供可分发说明，通知独立于数据目录。
+         */
+        AccessGuide: {
+            /** Catalog */
+            catalog: components["schemas"]["AccessItem"][];
+            /** Checks */
+            checks?: {
+                [key: string]: components["schemas"]["AccessCheck"];
+            } | null;
+            /** Notification Url */
+            notification_url: string;
+            /** Reviewed */
+            reviewed: string;
+        };
+        /**
+         * AccessItem
+         * @description 用途标识用于翻译，键名和链接只来自平台常量。
+         */
+        AccessItem: {
+            /**
+             * Channel
+             * @default none
+             * @enum {string}
+             */
+            channel: "none" | "dotenv" | "process" | "private";
+            /** Client */
+            client?: string | null;
+            /**
+             * Cost
+             * @enum {string}
+             */
+            cost: "local" | "public" | "registration" | "plan" | "broker";
+            /**
+             * Frequencies
+             * @default []
+             */
+            frequencies: string[];
+            /**
+             * Keys
+             * @default []
+             */
+            keys: string[];
+            /** Official Url */
+            official_url?: string | null;
+            /**
+             * Packages
+             * @default []
+             */
+            packages: string[];
+            /** Provider */
+            provider: string;
+            /**
+             * Proxy Policy
+             * @default false
+             */
+            proxy_policy: boolean;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "demo" | "files" | "yahoo_finance" | "eastmoney" | "stooq" | "openbb_yfinance" | "binance" | "deribit" | "sec" | "fred" | "alpaca" | "alpaca_assets" | "alpaca_stream" | "massive" | "ibkr" | "ibkr_flex" | "mt5_import" | "mt5_bridge";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "open" | "identity" | "signup" | "client";
+        };
         /**
          * AccountControl
          * @description 账户停单与运行器下单权限分别表达。
@@ -3929,6 +4045,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    data_access_api_data_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessGuide"];
+                };
+            };
+        };
+    };
     data_catalog_api_data_catalog_get: {
         parameters: {
             query?: never;

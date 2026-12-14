@@ -33,7 +33,7 @@ __all__ = [
 ]
 
 
-def alpaca_credentials() -> tuple[str, str]:
+def stream_keys() -> tuple[str | None, str | None]:
     """只从本地环境获取密钥，错误和日志不包含密钥值。"""
     key = os.getenv("ALPACA_API_KEY") or os.getenv("APCA_API_KEY_ID")
     secret = (
@@ -41,6 +41,12 @@ def alpaca_credentials() -> tuple[str, str]:
         or os.getenv("ALPACA_SECRET_KEY")
         or os.getenv("APCA_API_SECRET_KEY")
     )
+    return key, secret
+
+
+def alpaca_credentials() -> tuple[str, str]:
+    """订阅和补齐都要求完整的进程凭据。"""
+    key, secret = stream_keys()
     if not key or not secret:
         raise ValueError("缺少 Alpaca 行情凭据环境变量")
     return key, secret

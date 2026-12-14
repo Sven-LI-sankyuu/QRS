@@ -181,11 +181,9 @@ async function handlePublicLogin(request, response) {
 const publicApiPaths = [
   /^\/api\/lineage\/(?:strategy|deployment|run)\/[A-Za-z0-9_.-]+$/,
   /^\/api\/(?:experiments|deployments)\/[A-Za-z0-9_.-]+\/(?:activity|market-review|candles|review-equity|review-positions|review-indicators|review-prices)$/,
-  /^\/api\/(?:data-health|distribution|ops\/status|runs)$/,
-  /^\/api\/(?:overview|sources|universes|datasets|data-catalog|data-jobs|data-feeds|data-pipelines|data-runs|data-ingestions|data-maintenance|trading|strategies|factors|experiments|notifications)$/,
-  /^\/api\/data-feeds\/[A-Za-z0-9_.-]+$/,
+  /^\/api\/(?:data-access|distribution|ops\/status|runs)$/,
+  /^\/api\/(?:overview|trading|strategies|factors|experiments|notifications)$/,
   /^\/api\/market-watch\/(?:sessions|cn|us|commodities)$/,
-  /^\/api\/datasets\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/sample)?$/,
   /^\/api\/(?:strategies|factors|experiments)\/[A-Za-z0-9_.-]+$/,
   /^\/api\/results\/compare$/,
   /^\/api\/runs\/[A-Za-z0-9_.-]+(?:\/(?:equity|diagnostics|benchmarks|factors|weights|optimizer-diagnostics))?$/,

@@ -403,9 +403,14 @@ class BridgeBackend:
         return self.native_write(native)
 
 
+def valid_token(token):
+    """桥接服务与离线配置检查共用令牌长度约束。"""
+    return isinstance(token, str) and len(token) >= 24
+
+
 def create_server(backend, token, port=0, host="127.0.0.1"):
     """构造只监听回环的真实 HTTP 服务，测试可注入假官方后端。"""
-    if host != "127.0.0.1" or not isinstance(token, str) or len(token) < 24:
+    if host != "127.0.0.1" or not valid_token(token):
         raise ValueError("桥接必须绑定回环及至少 24 字符令牌")
 
     class Handler(BaseHTTPRequestHandler):

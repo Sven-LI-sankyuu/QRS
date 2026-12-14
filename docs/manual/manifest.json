@@ -21,6 +21,12 @@
     "volume": "卷一：核心概念"
   },
   {
+    "slug": "data-sources",
+    "translations": ["en-US"],
+    "title": "数据源与接入",
+    "volume": "卷一：核心概念"
+  },
+  {
     "slug": "strategy-research",
     "title": "策略研究",
     "volume": "卷二：研究实践"

@@ -1,0 +1,39 @@
+# 数据源选型、凭据引导与国际网络排查参考
+
+本参考隶属 `$qrs-data`，供选源与国际网络排查时查阅。先核对已有版本、覆盖、可知时间和研究资格，按需补缺。费用、地区和开户条件见 [接入指南](../../../../docs/manual/data-sources.md) 的官方链接，核对于 2026-12-14。
+
+## 一、按研究目标选源
+
+| 用户目标 | 首选来源 | 门槛与凭据 | Agent 动作 |
+| --- | --- | --- | --- |
+| 首次跑通流程 / 离线自检 | `qrs demo seed` 或 `examples/classic_channel/run.py` | 零网络、零密钥 | 全自动完成，无需向用户索要任何凭据 |
+| 美股与 ETF 日线 | Yahoo Finance | 免密钥，OpenBB 路径另需 data 扩展 | 审计交易日和复权口径。Stooq 仅作显式展示备用，东方财富用于 A 股核心看盘 |
+| 加密现货与 USDT 永续历史 | Binance 归档 | 无需密钥 | 区分成交、标记价与结算费率事件，核对覆盖 |
+| 比特币反向期权 | Deribit 当前链 | 无需密钥 | 只做单点核验，禁止充当历史回测输入 |
+| 用户自有表格或行情 | CSV / Parquet（Excel 先转格式） | 无需外部密钥 | 对齐合同和 `available_at`，通过 `qrs data merge` 发布 |
+| 美股财报与行业分类 | SEC EDGAR | 通用 `SEC_USER_AGENT` | 核对应用与邮箱，官方财务与行业请求还要求 `contact_email` |
+| 宏观经济指标（利率/CPI 等） | FRED | 官网免费注册领 `FRED_API_KEY` | 先用 `qrs data doctor --json` 检查状态；缺失时给出申请页并指导写入 `workspace/.env` |
+| 美股历史、目录与实时 | Alpaca | 仅模拟账户可用邮箱注册 | 历史需 `ALPACA_API_KEY` 和 `ALPACA_API_SECRET`，资产目录另校验官方 `ALPACA_API_ENDPOINT`。实时流读进程密钥对，分别确认 IEX、SIP 和交易授权 |
+| 美股高精度分钟线 / 历史时点证券主档 | Massive（原 Polygon.io） | 官网注册（含免费档与付费档），填 `MASSIVE_API_KEY` | 缺失时给出申请页并说明免费/付费档速率与按月续传策略 |
+| 终端测试和逐笔导出 | MT5 | 模拟条件按经纪商决定 | 已有标准包交给 `$qrs-backtest-ingest`，无需登录凭据。仅桥接服务进程配置 `QRS_MT5_BRIDGE_TOKEN` |
+| 美股分钟历史与报表 | IBKR | 产品订阅与附加包单独核对 | 本机模拟会话，进程读取 `QRS_IBKR_PAPER_{HOST,PORT,CLIENT_ID,ACCOUNT}`。默认模拟／实盘为 Gateway 4002／4001，TWS 7497／7496，按实际设置核对。档案、Flex 与实盘授权独立 |
+| 飞书通知 | 默认关闭 | 只在启用时核对渠道及路由 | 默认必填 `FEISHU_BOT_WEBHOOK`，签名 `FEISHU_BOT_SECRET` 可选。禁止用发送验证配置 |
+
+## 二、安全与隐私红线
+
+1. 让本人只在实际读取位置填写秘密。只读网页只复制空模板，不接收值。进程专用配置由对应服务提供。禁止在聊天、命令行、日志、异常或回复中回显值和账号。
+2. 在工作区执行 `git ls-files -- .env configs/network/proxy.yaml` 应无输出，`git check-ignore .env configs/network/proxy.yaml` 应列出两项。旧工作区在本地 `.git/info/exclude` 追加缺失规则。已跟踪时先处理跟踪及泄露风险，保留公开示例，不覆盖现有文件。
+
+## 三、国际网络连通与按源代理排查流程
+
+1. 先运行 `qrs data doctor --json`。只汇报 `access.checks` 对应用途的缺项、格式和依赖，不把字段齐全解释为授权、已入池或研究可用。
+2. 仅需排查网络时运行 `qrs data doctor --online --json`。它检查代理，并对已启用且有传输策略的来源向首个允许域名根路径发送 HEAD。空列表可能表示无覆盖，状态码只代表这次请求。
+3. 核对 `QRS_TRANSPORT_<PROVIDER>` 与 `configs/data/transport-policy.yaml` 下的 `providers`、`proxy_profile`。先完成 Git 检查，只有获得授权且实际文件缺失时才复制 `configs/network/proxy.yaml.example` 为 `configs/network/proxy.yaml`，只调整目标来源。保持系统代理不变，禁止为验证状态启用交易或通知。
+
+## 四、后续各源深度操作专题预留位
+
+后续按需在同目录下补充单供应商深度排障文档（不新增顶层 Skill）：
+- `mt5-demo-and-ticks.md`：MT5 模拟账户开立与逐笔历史导出核验。
+- `alpaca-onboarding.md`：Alpaca 模拟账户、纸面端点与 IEX/SIP 差异。
+- `ibkr-subscriptions.md`：IBKR 行情数据包选型与 TWS/Gateway 端口排查。
+- `massive-minute-and-master.md`：Massive 分钟线按月续传与历史证券主档构建。

@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from qrs.config import Settings
-from qrs.data.transport.provider_transport import credentials
+from qrs.data.query.access import access_guide
 from qrs.data.transport.transport_policy import (
     DEFAULTS,
     build_http_session,
@@ -181,16 +181,14 @@ def data_doctor(
         issues.append(
             {"code": "UNRESOLVED_HISTORICAL_REVISION_CONFLICT", "count": len(conflicts)}
         )
-    configured = credentials(settings)
-    secret_keys = [
-        "MASSIVE_API_KEY",
-        "ALPACA_API_KEY",
-        "ALPACA_API_SECRET",
-        "FRED_API_KEY",
-        "SEC_USER_AGENT",
-    ]
+    guide = access_guide(settings)
+    assert guide.checks is not None
     secret_status = {
-        key: "configured" if configured.get(key) else "missing" for key in secret_keys
+        key: "missing" if key in guide.checks[item.purpose].missing else "configured"
+        for item in guide.catalog
+        if item.channel == "dotenv"
+        for key in item.keys
+        if key != "ALPACA_API_ENDPOINT"
     }
     probes = []
     from qrs.data.transport.proxy_registry import network_status
@@ -223,6 +221,7 @@ def data_doctor(
         "storage_root": str(settings.storage_root),
         "registry_exists": registry.is_file(),
         "credentials": secret_status,
+        "access": guide.model_dump(mode="json", exclude_none=True),
         "scheduler": {
             "healthy": heartbeat_ok,
             "heartbeat_at": heartbeat["heartbeat_at"] if heartbeat else None,

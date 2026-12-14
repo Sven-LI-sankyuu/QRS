@@ -52,7 +52,8 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 - **Verify strategies and indicators you discover online**: Hand any TradingView indicator formula or trading idea to your own agent to run out-of-sample tests with fees and slippage in minutes.
 - **TradingView-grade K-line and indicator replay**: Built on TradingView Lightweight Charts with fullscreen focus mode, resizable three-pane layouts, and intraday vs. daily drawdown views. Inspect frozen channel bands recorded at order time and click any fill for its rationale.
 - **Dedicated factor and indicator research**: Ships 369 public formulas (**Alpha101** reproduced from [arXiv:1601.00991](https://arxiv.org/abs/1601.00991), **Alpha158**, and **FactorMiner**) alongside classic factors. Compare quantile NAV, two-way turnover, and rolling Rank IC in one cockpit, with optional Polars, LightGBM / scikit-learn, and PyTorch CUDA extras.
-- **From backtest to paper and live runs, 100% local**: Reuses the battle-tested **VN.py** framework across backtests and continuous deployments, reconciles external **MT5** bundles, supports CSV / Parquet ingestion and Feishu / Webhook alerts, and keeps deployment dashboards strictly read-only with orders off by default.
+- **Free and tiered data sources** · Reuse published versions first. Synthetic examples and Binance archives need no key. SEC requires contact details and FRED requires a key. Check access and pricing separately for US minute bars, MT5 imports and IBKR data. [Data sources and setup](https://qrs.sven-li.com/docs/data-sources/?lang=en-US)
+- **From backtest to paper and live runs, 100% local**: Reuses the battle-tested **VN.py** framework across backtests and continuous deployments, reconciles external **MT5** bundles, supports Feishu / Webhook alerts, and keeps deployment dashboards strictly read-only with orders off by default.
 
 ---
 
@@ -181,7 +182,7 @@ Optional Python extras: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`.
 
 ## Links, Acknowledgments & License
 
-- **Documentation**: [Website](https://qrs.sven-li.com/) · [User Manual (ZH)](https://qrs.sven-li.com/docs/tldr) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+- **Documentation**: [Website](https://qrs.sven-li.com/en/) · [Quick Start (EN)](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [Data Sources (EN)](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
 Thank you to the maintainers and contributors of **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** and its ecosystem (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). QRS code and documentation are licensed under [AGPL-3.0-only](LICENSE); for alternative licensing, see [COMMERCIAL.md](COMMERCIAL.md).
 

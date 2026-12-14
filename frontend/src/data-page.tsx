@@ -1,5 +1,7 @@
 import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
+import { DataAccess } from '@/components/data-access'
+import { runtimeConfig } from '@/lib/runtime-config'
 import { DataOperations } from '@/components/data-operations'
 import { DataFeedCatalog } from '@/components/data-feed-catalog'
 import { ViewTabs } from '@/components/view-tabs'
@@ -219,9 +221,10 @@ function DatasetDrawer({ item, source }: { item: DatasetSummary; source?: DataSo
 export function DataPage() {
   const msg = useMessages()
   const queryClient = useQueryClient()
+  const published = runtimeConfig().access_mode === 'public_readonly'
   const [selected, setSelected] = useState<DatasetSummary | null>(null)
   const [allVersions, setAllVersions] = useState(false)
-  const [secondary, setSecondary] = useState('operations')
+  const [secondary, setSecondary] = useState(published ? 'capabilities' : 'operations')
   const datasets = useQuery({
     queryKey: ['datasets', allVersions],
     placeholderData: keepPreviousData,
@@ -233,7 +236,7 @@ export function DataPage() {
     queryKey: ['data-catalog'],
     queryFn: ({ signal }) => api.dataCatalog(signal),
     staleTime: 60_000,
-    enabled: secondary !== 'operations',
+    enabled: !published && secondary !== 'operations',
   })
   const rows = (datasets.data ?? []).filter(
     (row) => row.asset_layer === (secondary === 'derived' ? 'derived' : 'legacy_slices'),
@@ -347,8 +350,10 @@ export function DataPage() {
             size="sm"
             variant="outline"
             onClick={() => {
-              void datasets.refetch()
-              void metadata.refetch()
+              void queryClient.invalidateQueries({ queryKey: ['data-access'] })
+              if (published) return
+              if (secondary === 'derived' || secondary === 'legacy') void datasets.refetch()
+              if (secondary !== 'operations') void metadata.refetch()
               void queryClient.invalidateQueries({ queryKey: ['data-pipelines'] })
               void queryClient.invalidateQueries({ queryKey: ['data-runs'] })
               void queryClient.invalidateQueries({ queryKey: ['data-feeds'] })
@@ -358,23 +363,25 @@ export function DataPage() {
           </Button>
         }
       />
-      <DataFeedCatalog />
-      <div className="overflow-x-auto">
-        <ViewTabs
-          value={secondary}
-          onChange={(value) => {
-            setSecondary(value)
-            setSelected(null)
-          }}
-          label={msg('data.dataManagementView')}
-          options={[
-            { value: 'operations', label: msg('data.scheduledAndRecentRuns') },
-            { value: 'derived', label: msg('data.derivedInputsAndUniverses') },
-            { value: 'legacy', label: msg('data.legacySnapshotsReadOnly') },
-            { value: 'capabilities', label: msg('data.providerCapabilities') },
-          ]}
-        />
-      </div>
+      {!published && (
+        <div className="overflow-x-auto">
+          <ViewTabs
+            value={secondary}
+            onChange={(value) => {
+              setSecondary(value)
+              setSelected(null)
+            }}
+            label={msg('data.dataManagementView')}
+            options={[
+              { value: 'operations', label: msg('data.scheduledAndRecentRuns') },
+              { value: 'derived', label: msg('data.derivedInputsAndUniverses') },
+              { value: 'legacy', label: msg('data.legacySnapshotsReadOnly') },
+              { value: 'capabilities', label: msg('data.accessTitle') },
+            ]}
+          />
+        </div>
+      )}
+      {secondary === 'capabilities' ? <DataAccess /> : <DataFeedCatalog />}
       {secondary === 'operations' && <DataOperations />}
       {(secondary === 'legacy' || secondary === 'derived') && (
         <Section title={secondary === 'derived' ? msg('data.derivedInputs') : msg('data.legacySnapshots')}>
@@ -411,7 +418,7 @@ export function DataPage() {
           <QueryError error={datasets.error} />
         </Section>
       )}
-      {(secondary === 'capabilities' || secondary === 'derived') && (
+      {!published && (secondary === 'capabilities' || secondary === 'derived') && (
         <div className="space-y-6">
           <QueryError error={metadata.error} />
           {metadata.isPending && <LoadingState>{msg('data.loadingProviderCatalog')}</LoadingState>}

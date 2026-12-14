@@ -139,6 +139,7 @@ const CORE_CHOICES = [
   },
   {
     index: '04',
+    slug: 'data-sources',
     get title() {
       return msg('brand.independentWorkspacesAndVisibleFailures')
     },
@@ -1469,7 +1470,14 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
                     {choice.index}
                   </span>
                   <h3 className="text-lg font-semibold tracking-tight md:col-span-4">{choice.title}</h3>
-                  <p className="text-sm leading-7 text-muted-foreground md:col-span-6">{choice.body}</p>
+                  <p className="text-sm leading-7 text-muted-foreground md:col-span-6">
+                    {choice.body}
+                    {choice.slug && (
+                      <Link className="block w-fit text-foreground underline underline-offset-4" to="/docs/$slug" params={{ slug: choice.slug }}>
+                        {msg('data.accessGuide')}
+                      </Link>
+                    )}
+                  </p>
                 </div>
               ))}
             </div>

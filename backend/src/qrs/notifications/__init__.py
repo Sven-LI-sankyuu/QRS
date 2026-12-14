@@ -45,6 +45,31 @@ def emit_notification(
     return store.emit_event(event, targets, reason=reason)
 
 
+def channel_environment(settings: Settings) -> dict[str, str | None]:
+    """通知渠道按原文读取变量，进程环境优先。"""
+    return {**dotenv_values(settings.env_path, interpolate=False), **os.environ}
+
+
+def feishu_configuration(settings: Settings) -> str:
+    """只校验总开关、渠道引用与必填地址，保留工作区自定义变量名的私密性。"""
+    from .adapters.feishu import validate_webhook
+
+    directory = settings.config_root / "notifications"
+    if not load_settings(directory).enabled:
+        return "disabled"
+    channels, _ = load_routes(directory)
+    env = channel_environment(settings)
+    targets = [
+        env.get(c.webhook_env) for c in channels if c.adapter == "feishu_webhook"
+    ]
+    for target in targets:
+        if target:
+            validate_webhook(target)
+    if not any(targets):
+        return "missing"
+    return "configured" if all(targets) else "partial"
+
+
 def build_worker(settings: Settings, config_directory: Path | None = None):
     """从宿主环境及既有私有.env装配渠道，预留适配类型明确拒绝启动。"""
     from .adapters.feishu import FeishuWebhookAdapter
@@ -57,10 +82,7 @@ def build_worker(settings: Settings, config_directory: Path | None = None):
     if not config.enabled:
         return NotificationWorker(store, [], {})
     channels, _ = load_routes(directory)
-    private = {
-        **dotenv_values(settings.env_path, interpolate=False),
-        **os.environ,
-    }
+    private = channel_environment(settings)
     adapters = {}
     errors = {}
     for channel in channels:

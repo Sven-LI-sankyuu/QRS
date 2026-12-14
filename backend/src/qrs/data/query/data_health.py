@@ -1,4 +1,4 @@
-"""将 CLI 数据诊断投影为可公开的有界摘要，排除本机路径和凭据值。"""
+"""将 CLI 数据诊断投影为本机数据管理摘要，排除本机路径和凭据值。"""
 
 from qrs.data.pipelines.doctor import data_doctor
 

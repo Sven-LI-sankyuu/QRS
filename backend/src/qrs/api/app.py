@@ -36,6 +36,7 @@ from qrs.api.queries import QueryService
 from qrs.api.queries.overview_models import OverviewSummary
 from qrs.config import Settings, get_settings
 from qrs.data.assets.market_watch import MarketWatchSnapshot, WatchMarket
+from qrs.data.query.access import AccessGuide, access_guide
 from qrs.data.query.benchmark_models import BenchmarkOverlay
 from qrs.data.query.market_watch import MarketWatchQuery
 from qrs.deployment.query.deployment_history import (
@@ -169,12 +170,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 result = await call_next(request)
                 if (
                     full_reader
+                    and request.url.path != "/api/data-access"
                     and request.method == "GET"
                     and result.status_code != 204
                 ):
                     from .public_view import workspace_projection
 
                     result = await workspace_projection(result)
+            result.headers["Cache-Control"] = "private, no-store"
+            return result
+        if request.url.path.startswith(
+            ("/api/data-", "/api/datasets", "/api/sources", "/api/universes")
+        ):
+            result = await call_next(request)
             result.headers["Cache-Control"] = "private, no-store"
             return result
         if request.method == "GET" and request.url.path in {
@@ -275,6 +283,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 active_settings, deployment_id, stored_only=True
             )
         )
+
+    @application.get("/api/data-access", response_model_exclude_none=True)
+    def data_access(request: Request) -> AccessGuide:
+        """按请求选择公开目录或本机字段检查，禁止跨入口缓存。"""
+        return access_guide(None if public_readonly(request) else active_settings)
 
     @application.get("/api/data-health")
     def read_data_health() -> Any:

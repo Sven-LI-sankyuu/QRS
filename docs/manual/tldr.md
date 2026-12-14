@@ -23,7 +23,7 @@ Agent 会初始化独立工作区、跑通自带案例并启动网页服务（�
 | 维度 | 当前支持情况 |
 | --- | --- |
 | **市场与品种** | 美股与 ETF 支持原生完整闭环；期货、外汇与差价合约支持 VN.py 路线或 MT5 外部回测包验账接入；A 股与加密货币支持自有 CSV/Parquet 导入或对应数据源接入 |
-| **行情与数据成本** | 零成本即可使用自带离线合成案例、公开日线（Yahoo / Stooq / FRED / SEC）与自有文件；分钟线与完整美股主档按需配置 Alpaca、Massive 或 IBKR 账号 |
+| **行情与数据成本** | 合成演示与自有文件无需密钥。SEC 申报需联系信息，FRED 宏观序列需密钥。美股分钟线与历史证券主档按来源、订阅和覆盖核对 |
 | **模拟与实盘通道** | 内置本地模拟账户开箱即用；外部券商已支持 IBKR（盈透证券）、Alpaca 与 MT5 路线，其余券商可在工作区扩展接入 |
 | **操作系统** | Linux 与 macOS 原生运行最顺畅；Windows 推荐在 WSL2 中运行核心服务，MT5 策略可配合本机测试器导出标准回测包 |
 
@@ -103,7 +103,7 @@ flowchart LR
 本手册按读者角色分成两条路线：
 
 - **量化与程序化交易研究员**：阅读卷一与卷二，建立完整的业务理解即可顺畅指挥 Agent 开展研究。
-  - **卷一：核心概念**：[设计理念](/docs/philosophy)、[四个核心概念](/docs/domain-model)、[数据管理](/docs/data-and-storage)
+  - **卷一：核心概念**：[设计理念](/docs/philosophy)、[四个核心概念](/docs/domain-model)、[数据管理](/docs/data-and-storage)、[数据源与接入](/docs/data-sources)
   - **卷二：研究实践**：[策略研究](/docs/strategy-research)、[因子研究](/docs/factor-research)、[策略部署](/docs/deployments-and-ops)
 - **开源开发者与二次开发工程师**：直接阅读卷三，深入了解系统分层、兼容层契约、插件扩展与 Agent 技能体系。
   - **卷三：架构与开发**：[系统架构](/docs/system-architecture)、[扩展开发](/docs/extending-qrs)、[开发规范](/docs/frontend-and-skills)

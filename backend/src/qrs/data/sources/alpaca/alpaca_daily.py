@@ -17,7 +17,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import pandas as pd
 import pyarrow as pa
@@ -29,6 +29,7 @@ from qrs.data.pipelines.ingestion import _validated_snapshot
 from qrs.data.quality.audit import expected_sessions
 from qrs.data.sources.provider_contracts import AlpacaBarsQuery, IngestRequest
 from qrs.data.transport.provider_transport import AlpacaHttp, credentials
+from qrs.data.transport.provider_transport import alpaca_asset_url as _asset_url
 from qrs.io import read_json, sha256_file, write_json
 from qrs.storage.locking import exclusive_lock
 
@@ -50,20 +51,6 @@ BAR_COLUMNS = [
     "retrieved_at",
     "available_at",
 ]
-
-
-def _asset_url(endpoint: str) -> str:
-    """只允许把 Alpaca 凭据发送到官方交易 API 的资产目录。"""
-    parts = urlsplit(endpoint.rstrip("/"))
-    if (
-        parts.scheme != "https"
-        or parts.netloc not in {"paper-api.alpaca.markets", "api.alpaca.markets"}
-        or parts.path != "/v2"
-        or parts.query
-        or parts.fragment
-    ):
-        raise ValueError("ALPACA_API_ENDPOINT 不是允许的官方 v2 端点")
-    return f"{endpoint.rstrip('/')}/assets"
 
 
 def _fetch_asset_directory(

@@ -52,7 +52,8 @@
 - **刷到策略或网红指标，交给你的 Agent 立刻验真**：把 TradingView 公开指标或交易思路转成防未来数据的 Python 代码，几分钟跑出样本外与扣掉手续费、滑点后的真实表现。
 - **TradingView 同源 K 线复盘体验**：基于 TradingView Lightweight Charts，支持全屏专注、自由拖动三行比例、盘中与日终回撤对照；K 线上直接叠画下单时冻结的真实通道值，点击任意成交即刻查看买卖理由。
 - **一站式指标与因子研究**：内置 369 项公开公式（按[论文](https://arxiv.org/abs/1601.00991)复现的 **Alpha101**、**Alpha158**、**FactorMiner**）与经典因子，同屏对照分层累计净值、双边换手与滚动 Rank IC；可选 Polars、LightGBM / scikit-learn 与 PyTorch CUDA 加速。
-- **回测直通模拟实盘，全留自己电脑里**：默认复用成熟的 **VN.py** 交易框架，也支持验账导入 **MT5** 外部回测包；支持自有 CSV / Parquet 数据入库与飞书 / Webhook 通知，部署网页严格只读且默认关闭下单门禁。
+- **免费与分级数据源** · 先复用已入池版本。合成演示和 Binance 历史归档无需密钥，SEC 要求联系信息，FRED 需申请密钥。美股分钟线、MT5 导入和 IBKR 行情按用途核对权限与费用。 [数据源与接入指南](https://qrs.sven-li.com/docs/data-sources/)
+- **回测直通模拟实盘，全留自己电脑里**：默认复用成熟的 **VN.py** 交易框架，也支持验账导入 **MT5** 外部回测包；支持飞书 / Webhook 通知，部署网页严格只读且默认关闭下单门禁。
 
 ---
 
@@ -198,7 +199,7 @@ pnpm start
 
 ## 延伸阅读与许可
 
-- **研究员手册**：[快速上手](https://qrs.sven-li.com/docs/tldr) · [设计理念](https://qrs.sven-li.com/docs/philosophy) · [策略研究](https://qrs.sven-li.com/docs/strategy-research) · [因子研究](https://qrs.sven-li.com/docs/factor-research) · [策略部署](https://qrs.sven-li.com/docs/deployments-and-ops)
+- **研究员手册**：[快速上手](https://qrs.sven-li.com/docs/tldr) · [数据源与接入](https://qrs.sven-li.com/docs/data-sources) · [设计理念](https://qrs.sven-li.com/docs/philosophy) · [策略研究](https://qrs.sven-li.com/docs/strategy-research) · [因子研究](https://qrs.sven-li.com/docs/factor-research) · [策略部署](https://qrs.sven-li.com/docs/deployments-and-ops)
 - **开发者文档**：[系统架构](https://qrs.sven-li.com/docs/system-architecture) · [核心原则](docs/Principle.md) · [总体架构](docs/Architecture.md) · [Agent 指引](.agents/skills/qrs-workflow/SKILL.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
 感谢 **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** 及其生态项目（详见 [第三方致谢](THIRD_PARTY_NOTICES.md)）。QRS 自有代码与文档采用 [AGPL-3.0-only](LICENSE)，其他授权需求见 [商业授权联系](COMMERCIAL.md)。

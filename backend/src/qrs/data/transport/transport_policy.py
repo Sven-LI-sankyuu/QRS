@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -15,13 +16,12 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import requests
-from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from qrs.config import Settings
 from qrs.io import read_json, read_yaml, write_json
 
-from .provider_transport import exclusive_lock
+from .provider_transport import credentials, exclusive_lock
 
 _evidence = ContextVar("transport_evidence", default=None)
 _budget = ContextVar("request_budget", default=None)
@@ -281,6 +281,18 @@ class ProviderSession(requests.Session):
         raise requests.TooManyRedirects("请求已用完传输预算")
 
 
+def valid_sec_identity(agent: str | None) -> bool:
+    """要求提供联系邮箱，拒绝换行和缺少域名的占位标识。"""
+    return bool(
+        agent
+        and "\n" not in agent
+        and "\r" not in agent
+        and re.search(
+            r"(?:^|[\s<])[^\s<>@]+@[^\s<>@.]+(?:\.[^\s<>@.]+)+(?=$|[\s>])", agent
+        )
+    )
+
+
 def build_http_session(
     provider_id: str, settings: Settings, *, sec_user_agent: str | None = None
 ) -> ProviderSession:
@@ -299,12 +311,8 @@ def build_http_session(
             return AuthorizedDownloadSession(path, settings=settings, policy=policy)
     session = ProviderSession(provider_id, settings, policy)
     if provider_id == "sec":
-        agent = (
-            os.environ.get("SEC_USER_AGENT")
-            or dotenv_values(settings.env_path).get("SEC_USER_AGENT")
-            or sec_user_agent
-        )
-        if not agent or "@" not in agent:
+        agent = credentials(settings).get("SEC_USER_AGENT") or sec_user_agent
+        if not valid_sec_identity(agent):
             session.close()
             raise ValueError("SEC_USER_AGENT 必须提供含联系邮箱的请求身份")
         session.headers["User-Agent"] = agent

@@ -17,6 +17,17 @@ from ..contracts import NotificationEvent, SendResult
 from .feishu_templates import render_pages as render_pages
 
 
+def validate_webhook(webhook: str) -> None:
+    """离线核对飞书机器人地址，不构造发送器。"""
+    target = urlsplit(webhook)
+    if (
+        target.scheme != "https"
+        or target.hostname != "open.feishu.cn"
+        or not target.path.startswith("/open-apis/bot/v2/hook/")
+    ):
+        raise ValueError("飞书Webhook目标无效或未配置")
+
+
 class FeishuWebhookAdapter:
     """Webhook只发送并读取业务回执，永不推断群消息已读或实际消息编号。"""
 
@@ -28,13 +39,7 @@ class FeishuWebhookAdapter:
         market_color_convention: Callable[[], MarketColorConvention] | None = None,
     ) -> None:
         """检查明确目标，凭据由配置装配边界注入。"""
-        target = urlsplit(webhook)
-        if (
-            target.scheme != "https"
-            or target.hostname != "open.feishu.cn"
-            or not target.path.startswith("/open-apis/bot/v2/hook/")
-        ):
-            raise ValueError("飞书Webhook目标无效或未配置")
+        validate_webhook(webhook)
         self.webhook, self.secret = webhook, secret
         self.market_color_convention = market_color_convention
 

@@ -162,6 +162,7 @@
 !backend/src/qrs/data/quality/feed_readiness.py
 !backend/src/qrs/data/quality/feed_validation.py
 !backend/src/qrs/data/quality/stream.py
+!backend/src/qrs/data/query/access.py
 !backend/src/qrs/data/query/benchmark_models.py
 !backend/src/qrs/data/query/benchmarks.py
 !backend/src/qrs/data/query/candles.py
@@ -484,8 +485,10 @@
 !docs/design/Notifications.md
 !docs/design/StrategyCoreParity.md
 !docs/manual/data-and-storage.md
+!docs/manual/data-sources.md
 !docs/manual/deployments-and-ops.md
 !docs/manual/domain-model.md
+!docs/manual/en/data-sources.md
 !docs/manual/en/tldr.md
 !docs/manual/extending-qrs.md
 !docs/manual/factor-research.md
@@ -542,6 +545,7 @@
 !frontend/src/components/candle-chart.tsx
 !frontend/src/components/chart-choice.tsx
 !frontend/src/components/chart-context-menu.tsx
+!frontend/src/components/data-access.tsx
 !frontend/src/components/data-feed-catalog.tsx
 !frontend/src/components/data-feed-drawer.tsx
 !frontend/src/components/data-health.tsx

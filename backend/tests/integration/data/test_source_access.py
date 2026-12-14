@@ -1,0 +1,238 @@
+"""用临时工作区核验接入模板、离线配置读取和两类公开入口的隔离。"""
+
+import json
+import socket
+
+import pytest
+from dotenv import dotenv_values
+from fastapi.testclient import TestClient
+
+from qrs.api.app import create_app
+from qrs.config import Settings
+from qrs.data.pipelines.doctor import data_doctor
+from qrs.data.query.access import access_guide
+from qrs.io import write_yaml
+from qrs.workspace import initialize_workspace
+from qrs.workspace_git import git
+
+
+@pytest.fixture
+def local(tmp_path, monkeypatch):
+    """隔离进程变量，禁止真实连接。"""
+
+    def deny(*args, **kwargs):
+        """任何联网或构造发送器的尝试都应中止测试。"""
+        raise AssertionError("离线检查不得连接或发送")
+
+    for item in access_guide().catalog:
+        for key in item.keys:
+            monkeypatch.delenv(key, raising=False)
+    for key in (
+        "APCA_API_KEY_ID",
+        "ALPACA_SECRET_KEY",
+        "APCA_API_SECRET_KEY",
+        "QRS_ACCESS_MODE",
+        "QRS_PUBLIC_SCOPE",
+        "QRS_PUBLIC_WORKSPACE",
+        "QRS_PROXY_CONFIG",
+        "FEISHU_BOT_WEBHOOK",
+        "QRS_IBKR_PAPER_ACCEPTED",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    root = tmp_path / "sample"
+    initialize_workspace(root)
+    monkeypatch.setattr(socket.socket, "connect", deny)
+    monkeypatch.setattr("qrs.notifications.build_worker", deny)
+    monkeypatch.setattr(
+        "qrs.data.transport.transport_policy.ProviderSession.__init__", deny
+    )
+    return Settings(tmp_path / "backend", root / "storage", workspace_root=root)
+
+
+def test_new_template_and_private_proxy(local):
+    """模板仅包含真正消费文件的键，实际代理和私有文件不会被首次提交。"""
+    root = local.workspace_root
+    example = root / ".env.example"
+    keys = {
+        key
+        for item in access_guide().catalog
+        if item.channel == "dotenv"
+        for key in item.keys
+    }
+    assert dotenv_values(example) == dict.fromkeys(
+        keys | {"FEISHU_BOT_WEBHOOK", "FEISHU_BOT_SECRET"}, ""
+    )
+    assert "QRS_IBKR_PAPER_CLIENT_ID" in example.read_text()
+    for name in (".env", "configs/network/proxy.yaml"):
+        assert not git(root, "check-ignore", name, check=False).returncode
+    assert git(root, "ls-files", "configs/network/proxy.yaml.example").stdout.strip()
+    local.env_path.write_text("FRED_API_KEY=preserved")
+    with pytest.raises(FileExistsError):
+        initialize_workspace(root)
+    assert local.env_path.read_text() == "FRED_API_KEY=preserved"
+
+
+def test_offline_fields_and_process_precedence(local, monkeypatch, caplog):
+    """模拟字段不足、无效端点、仅进程配置及可选开关，不启动客户端。"""
+    report = data_doctor(local)
+    assert report["status"] == "ok" and not report["online_probes"]
+    checks = report["access"]["checks"]
+    assert checks["deribit"]["configuration"] == "not_required"
+    assert checks["feishu"]["configuration"] == "disabled"
+    assert checks["ibkr_flex"]["configuration"] == "unchecked"
+    assert checks["alpaca"]["configuration"] == "missing"
+    assert data_doctor(local, online=True)["online_probes"] == []
+    local.env_path.write_text(
+        "ALPACA_API_KEY=private-marker\nSEC_USER_AGENT=bad@\n"
+        "QRS_IBKR_PAPER_HOST=private-marker\nQRS_MT5_BRIDGE_TOKEN=private-marker\n"
+    )
+    checks = access_guide(local).checks
+    assert checks["alpaca"].configuration == "partial"
+    assert checks["alpaca"].missing == ("ALPACA_API_SECRET",)
+    assert checks["sec"].configuration == "invalid"
+    assert (
+        checks["alpaca_stream"].configuration
+        == checks["ibkr"].configuration
+        == checks["mt5_bridge"].configuration
+        == "missing"
+    )
+    monkeypatch.setenv("SEC_USER_AGENT", "Research private-marker@example.org")
+    monkeypatch.setenv("ALPACA_API_SECRET", "private-marker")
+    monkeypatch.setenv("ALPACA_API_ENDPOINT", "https://private-marker.invalid/v2")
+    assert access_guide(local).checks["alpaca_assets"].configuration == "invalid"
+    monkeypatch.setenv("ALPACA_API_ENDPOINT", "https://paper-api.alpaca.markets/v2")
+    monkeypatch.setenv("APCA_API_KEY_ID", "private-marker")
+    for key, value in zip(
+        ("HOST", "PORT", "CLIENT_ID", "ACCOUNT"),
+        ("localhost", "bad", "12", "DUFIXTURE"),
+        strict=True,
+    ):
+        monkeypatch.setenv("QRS_IBKR_PAPER_" + key, value)
+    monkeypatch.setenv("QRS_MT5_BRIDGE_TOKEN", "short")
+    checks = access_guide(local).checks
+    assert (
+        checks["ibkr"].configuration == checks["mt5_bridge"].configuration == "invalid"
+    )
+    monkeypatch.setenv("QRS_IBKR_PAPER_PORT", "4002")
+    monkeypatch.setenv("QRS_MT5_BRIDGE_TOKEN", "private-marker" * 3)
+    report = data_doctor(local)
+    for purpose in (
+        "alpaca",
+        "alpaca_stream",
+        "alpaca_assets",
+        "ibkr",
+        "sec",
+        "mt5_bridge",
+    ):
+        assert report["access"]["checks"][purpose]["configuration"] == "configured"
+        assert report["access"]["checks"][purpose]["connectivity"] == "unchecked"
+    assert not report["online_probes"]
+    assert "private-marker" not in json.dumps(report) + caplog.text
+    monkeypatch.setenv("ALPACA_API_KEY", "")
+    assert access_guide(local).checks["alpaca"].missing == ("ALPACA_API_KEY",)
+
+
+def test_notification_channel_references(local, monkeypatch):
+    """飞书只按真实渠道检查必填地址，缺少可选签名不算失败。"""
+    directory = local.config_root / "notifications"
+    write_yaml(directory / "settings.yaml", {"enabled": True})
+    assert access_guide(local).checks["feishu"].configuration == "missing"
+    monkeypatch.setenv("FEISHU_BOT_WEBHOOK", "invalid")
+    assert access_guide(local).checks["feishu"].configuration == "invalid"
+    monkeypatch.setenv(
+        "FEISHU_BOT_WEBHOOK", "https://open.feishu.cn/open-apis/bot/v2/hook/fixture"
+    )
+    assert access_guide(local).checks["feishu"].configuration == "configured"
+    path = directory / "channels.yaml"
+    path.write_text(
+        path.read_text().replace("FEISHU_BOT_WEBHOOK", "CUSTOM_TEST_WEBHOOK")
+    )
+    assert access_guide(local).checks["feishu"].configuration == "missing"
+    path.write_text("channels: [")
+    assert access_guide(local).checks["feishu"].configuration == "invalid"
+    assert not (local.storage_root / "notifications.db").exists()
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_public_catalog_is_invariant(local, monkeypatch, shared):
+    """本机与公开可交错访问，公开两种模式均不能读取本机状态或旧查询。"""
+    if shared:
+        monkeypatch.setenv("QRS_PUBLIC_SCOPE", "workspace")
+    else:
+        monkeypatch.setenv("QRS_ACCESS_MODE", "public_readonly")
+    headers = {"x-quant-reader": "public"} if shared else {}
+    expected = access_guide().model_dump(mode="json", exclude_none=True)
+    with TestClient(create_app(local)) as client:
+        public = client.get("/api/data-access", headers=headers)
+        assert public.status_code == 200 and public.json() == expected
+        assert (
+            "checks" not in public.json()
+            and "no-store" in public.headers["cache-control"]
+        )
+        for marker in ("privateAlpha", "privateBravo"):
+            local.env_path.write_text("ALPACA_API_KEY=" + marker + "\n")
+            write_yaml(
+                local.config_root / "network/proxy.yaml",
+                {
+                    "enabled": True,
+                    "profiles": {marker: {"proxy_url": "http://private.invalid:8222"}},
+                },
+            )
+            if shared:
+                reply = client.get("/api/data-access")
+                assert reply.json() == data_doctor(local)["access"]
+                assert reply.json()["checks"]["alpaca"]["configuration"] == "partial"
+                assert "no-store" in reply.headers["cache-control"]
+                assert all(
+                    term not in reply.text
+                    for term in [marker, "private.invalid", str(local.workspace_root)]
+                )
+            assert (
+                client.get("/api/data-access", headers=headers).content
+                == public.content
+            )
+        local.env_path.unlink()
+        monkeypatch.setattr(
+            "qrs.data.query.access.credentials",
+            lambda _: pytest.fail("公开入口读了本机配置"),
+        )
+        assert client.get("/api/data-access", headers=headers).content == public.content
+        for path in (
+            "data-health",
+            "data-catalog",
+            "data-feeds",
+            "data-pipelines",
+            "sources",
+            "datasets",
+            "universes",
+        ):
+            assert client.get("/api/" + path, headers=headers).status_code == 404
+        assert (
+            client.post("/api/data-access", headers=headers, json={}).status_code == 403
+        )
+
+
+def test_published_purposes_follow_builtin_contracts(local, monkeypatch):
+    """按供应商实际支持的频率展示，代理标记只表示可按源配置。"""
+    from qrs.data.query import access
+
+    items = {item.purpose: item for item in access_guide().catalog}
+    assert set(items["alpaca"].frequencies) == {"1d", "1m"}
+    assert set(items["binance"].frequencies) == {"4h", "1d", "1h", "event"}
+    assert items["deribit"].frequencies == ("snapshot",)
+    assert items["alpaca_assets"].proxy_policy
+    assert not items["alpaca_stream"].proxy_policy
+    assert not items["mt5_import"].keys
+    monkeypatch.setattr(access, "find_spec", lambda name: None)
+    assert "vnpy_ib" in access_guide(local).checks["ibkr"].missing_packages
+    assert not access_guide().checks
+
+
+def test_unreadable_settings_are_not_reported_as_complete(local, caplog):
+    """不可解析的私有配置只返回无效标记，不回显异常或篡改文件。"""
+    local.env_path.write_bytes(b"ALPACA_API_KEY=private-marker\xff")
+    report = data_doctor(local)
+    assert report["access"]["checks"]["alpaca"]["configuration"] == "invalid"
+    assert report["credentials"]["ALPACA_API_KEY"] == "missing"
+    assert "private-marker" not in json.dumps(report) + caplog.text
+    assert local.env_path.read_bytes().endswith(b"\xff")

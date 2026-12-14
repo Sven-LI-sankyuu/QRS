@@ -234,6 +234,12 @@ def public_response(request, *, full_workspace: bool):
     path = request.url.path
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         return JSONResponse({"detail": "公开只读入口禁止业务写入"}, status_code=403)
+    if path == "/api/data-access":
+        return None
+    if path.startswith(
+        ("/api/data-", "/api/datasets", "/api/sources", "/api/universes")
+    ):
+        return JSONResponse({"detail": "数据管理仅供本机查询"}, status_code=404)
     if full_workspace and path.endswith("/logs"):
         return JSONResponse({"detail": "运行日志仅供本机查询"}, status_code=403)
     if not full_workspace and path.endswith(

@@ -1,6 +1,216 @@
 {
   "components": {
     "schemas": {
+      "AccessCheck": {
+        "description": "只报告字段、依赖可发现性与检查范围，不推断登录、订阅或连通。",
+        "properties": {
+          "configuration": {
+            "enum": [
+              "not_required",
+              "missing",
+              "partial",
+              "invalid",
+              "configured",
+              "unchecked",
+              "disabled"
+            ],
+            "title": "Configuration",
+            "type": "string"
+          },
+          "connectivity": {
+            "const": "unchecked",
+            "default": "unchecked",
+            "title": "Connectivity",
+            "type": "string"
+          },
+          "missing": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "missing_packages": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Packages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "configuration"
+        ],
+        "title": "AccessCheck",
+        "type": "object"
+      },
+      "AccessGuide": {
+        "description": "公网只提供可分发说明，通知独立于数据目录。",
+        "properties": {
+          "catalog": {
+            "items": {
+              "$ref": "#/components/schemas/AccessItem"
+            },
+            "title": "Catalog",
+            "type": "array"
+          },
+          "checks": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/AccessCheck"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checks"
+          },
+          "notification_url": {
+            "title": "Notification Url",
+            "type": "string"
+          },
+          "reviewed": {
+            "title": "Reviewed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "catalog",
+          "reviewed",
+          "notification_url"
+        ],
+        "title": "AccessGuide",
+        "type": "object"
+      },
+      "AccessItem": {
+        "description": "用途标识用于翻译，键名和链接只来自平台常量。",
+        "properties": {
+          "channel": {
+            "default": "none",
+            "enum": [
+              "none",
+              "dotenv",
+              "process",
+              "private"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
+          "cost": {
+            "enum": [
+              "local",
+              "public",
+              "registration",
+              "plan",
+              "broker"
+            ],
+            "title": "Cost",
+            "type": "string"
+          },
+          "frequencies": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Frequencies",
+            "type": "array"
+          },
+          "keys": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "official_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Url"
+          },
+          "packages": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "proxy_policy": {
+            "default": false,
+            "title": "Proxy Policy",
+            "type": "boolean"
+          },
+          "purpose": {
+            "enum": [
+              "demo",
+              "files",
+              "yahoo_finance",
+              "eastmoney",
+              "stooq",
+              "openbb_yfinance",
+              "binance",
+              "deribit",
+              "sec",
+              "fred",
+              "alpaca",
+              "alpaca_assets",
+              "alpaca_stream",
+              "massive",
+              "ibkr",
+              "ibkr_flex",
+              "mt5_import",
+              "mt5_bridge"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "open",
+              "identity",
+              "signup",
+              "client"
+            ],
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "provider",
+          "tier",
+          "cost"
+        ],
+        "title": "AccessItem",
+        "type": "object"
+      },
       "AccountControl": {
         "description": "账户停单与运行器下单权限分别表达。",
         "properties": {
@@ -6942,6 +7152,25 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/data-access": {
+      "get": {
+        "description": "按请求选择公开目录或本机字段检查，禁止跨入口缓存。",
+        "operationId": "data_access_api_data_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGuide"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Data Access"
+      }
+    },
     "/api/data-catalog": {
       "get": {
         "description": "一次取得来源能力与独立资产池目录。",

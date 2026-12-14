@@ -205,6 +205,36 @@ const accountControlBoundary = z.custom<components['schemas']['AccountControl']>
       .safeParse(value).success,
 )
 
+const accessCheck = z.strictObject({
+  configuration: z.enum(['not_required', 'missing', 'partial', 'invalid', 'configured', 'unchecked', 'disabled']),
+  missing: z.array(z.string()),
+  missing_packages: z.array(z.string()),
+  connectivity: z.literal('unchecked'),
+})
+const accessItem = z.strictObject({
+  purpose: z.enum([
+    'demo', 'files', 'yahoo_finance', 'eastmoney', 'stooq', 'openbb_yfinance', 'binance', 'deribit',
+    'sec', 'fred', 'alpaca', 'alpaca_assets', 'alpaca_stream', 'massive', 'ibkr', 'ibkr_flex',
+    'mt5_import', 'mt5_bridge',
+  ]),
+  provider: z.string(),
+  tier: z.enum(['open', 'identity', 'signup', 'client']),
+  cost: z.enum(['local', 'public', 'registration', 'plan', 'broker']),
+  official_url: z.url({ protocol: /^https$/ }).optional(),
+  channel: z.enum(['none', 'dotenv', 'process', 'private']),
+  keys: z.array(z.string().regex(/^[A-Z][A-Z_0-9]*$/)),
+  frequencies: z.array(z.string()),
+  packages: z.array(z.string()),
+  client: z.string().optional(),
+  proxy_policy: z.boolean(),
+})
+const publicGuide = z.strictObject({
+  catalog: z.array(accessItem),
+  reviewed: z.iso.date(),
+  notification_url: z.url({ protocol: /^https$/ }),
+})
+const localGuide = publicGuide.extend({ checks: z.record(z.string(), accessCheck) })
+
 export const api = {
   distribution: (signal?: AbortSignal) =>
     request(
@@ -239,6 +269,12 @@ export const api = {
         total_difference: z.string().optional(),
         components: z.record(z.string(), z.string()).optional(),
       }),
+      signal,
+    ),
+  dataAccess: (signal?: AbortSignal) =>
+    request<components['schemas']['AccessGuide']>(
+      '/api/data-access',
+      runtimeConfig().access_mode === 'public_readonly' ? publicGuide : localGuide,
       signal,
     ),
   dataHealth: (signal?: AbortSignal) =>
