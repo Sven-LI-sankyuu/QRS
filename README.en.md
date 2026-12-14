@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="README.md"><strong>中文</strong></a> · <strong>English (Current)</strong> · 日本語 / 한국어 (Planned)
+  🌐 <a href="README.md"><strong>🇨🇳 中文</strong></a> · <strong>🇺🇸 English</strong> · <a href="README.ja.md"><strong>🇯🇵 日本語</strong></a> · <a href="README.ko.md"><strong>🇰🇷 한국어</strong></a>
 </p>
 
-> **Early Preview**: QRS is actively evolving. Try it locally with your coding agent, open issues, or co-build with us (the web interface and full user manual are currently in Chinese, with English core guides expanding alongside).
+> **Early Preview**: QRS is actively evolving. Try it locally with your coding agent, open issues, or co-build with us (the web interface supports live ZH / EN / JA / KO switching, with the full user manual currently in Chinese).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
@@ -12,7 +12,7 @@
 
 # QRS: The Quant Research Workspace for Coding Agents
 
-[Website](https://qrs.sven-li.com/) · [Demo Video](https://qrs.sven-li.com/media/qrs-launch-en.mp4) · [User Manual (ZH)](https://qrs.sven-li.com/docs/tldr) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
+🌐 [Website](https://qrs.sven-li.com/) · 🎬 [Demo Video](https://qrs.sven-li.com/media/qrs-launch-en.mp4) · 📖 [Docs](https://qrs.sven-li.com/docs/tldr) · 🤖 [llms.txt](https://qrs.sven-li.com/llms.txt) · 🤝 [Contributing](CONTRIBUTING.md)
 
 **QRS** (*Quant Research System*) is **the deterministic multi-market quantitative research and trading workspace built for coding agents**. Turn market hypotheses into reproducible factor studies, strategy backtests, and continuous live deployments with Claude Code, Codex, DeepSeek Harness (`dsh`), WorkBuddy, Cursor, Windsurf, OpenCode, or Antigravity.
 

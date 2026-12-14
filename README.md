@@ -1,8 +1,8 @@
 <p align="center">
-  <strong>中文（当前）</strong> · <a href="README.en.md"><strong>English</strong></a> · 日本語 / 한국어（待支持）
+  🌐 <strong>🇨🇳 中文</strong> · <a href="README.en.md"><strong>🇺🇸 English</strong></a> · <a href="README.ja.md"><strong>🇯🇵 日本語</strong></a> · <a href="README.ko.md"><strong>🇰🇷 한국어</strong></a>
 </p>
 
-> **早期预览版（Early Preview）**：QRS 处于活跃演进阶段，欢迎用你的 Coding Agent 本地体验、提出 Issue 或一起参与共创（网页界面与完整手册当前提供中文版，英文核心文档与指引同步演进中）。
+> **早期预览版（Early Preview）**：QRS 处于活跃演进阶段，欢迎用你的 Coding Agent 本地体验、提出 Issue 或一起参与共创（网页界面已支持中 / 英 / 日 / 韩四语即时热切换，完整手册当前提供中文版）。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
@@ -12,7 +12,7 @@
 
 # QRS：为 Coding Agent 而构建的量化研究工作区
 
-[官网](https://qrs.sven-li.com/) · [演示视频](https://qrs.sven-li.com/media/qrs-launch-zh.mp4) · [在线手册](https://qrs.sven-li.com/docs/tldr) · [系统架构](https://qrs.sven-li.com/docs/system-architecture) · [安装与验证指南](docs/GettingStarted.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Sven-LI-sankyuu/QRS/issues) · [llms.txt](https://qrs.sven-li.com/llms.txt)
+🌐 [官网](https://qrs.sven-li.com/) · 🎬 [演示视频](https://qrs.sven-li.com/media/qrs-launch-zh.mp4) · 📖 [在线手册](https://qrs.sven-li.com/docs/tldr) · 🤖 [llms.txt](https://qrs.sven-li.com/llms.txt) · 🤝 [贡献指南](CONTRIBUTING.md)
 
 **QRS**（*Quant Research System*，量化研究系统）是**为 Coding Agent 而构建的开源量化研究与交易工作区**。使用 Claude Code、Codex、DeepSeek Harness（`dsh`）、WorkBuddy、Cursor、Windsurf、OpenCode 或 Antigravity，将市场假设转化为可复现的因子研究、策略回测与持续运行的交易策略。
 

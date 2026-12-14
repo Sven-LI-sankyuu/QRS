@@ -214,6 +214,8 @@ QRS is a deterministic, self-hosted quantitative research and trading workspace 
 - GitHub Repository: ${REPO_URL}
 - README (Chinese, primary): ${REPO_URL}/blob/main/README.md
 - README (English): ${REPO_URL}/blob/main/README.en.md
+- README (Japanese): ${REPO_URL}/blob/main/README.ja.md
+- README (Korean): ${REPO_URL}/blob/main/README.ko.md
 - Getting Started: ${REPO_URL}/blob/main/docs/GettingStarted.md
 - Core Principles: ${REPO_URL}/blob/main/docs/Principle.md
 - System Architecture: ${REPO_URL}/blob/main/docs/Architecture.md
