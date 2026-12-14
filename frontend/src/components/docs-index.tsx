@@ -12,17 +12,17 @@ import { cn } from '@/lib/utils'
 const volumes = [...new Set(chapters.map((chapter) => chapter.volume))]
 
 export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => void }) {
-  useLocale()
+  const locale = useLocale()
   const [search, setSearch] = useState('')
   const client = useQueryClient()
   const keyword = search.trim().toLocaleLowerCase()
   const index = useQuery({
-    queryKey: ['manual-fulltext-index'],
+    queryKey: ['manual-fulltext-index', locale],
     queryFn: () =>
       Promise.all(
         chapters.map(async (chapter) => ({
           ...chapter,
-          sections: parseSections(await client.fetchQuery(chapterQuery(chapter.slug))),
+          sections: parseSections(await client.fetchQuery(chapterQuery(chapter.slug, locale))),
         })),
       ),
     enabled: Boolean(keyword),

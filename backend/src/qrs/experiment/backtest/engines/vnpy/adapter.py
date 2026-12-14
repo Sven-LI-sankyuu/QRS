@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 from vnpy_portfoliostrategy.backtesting import BacktestingEngine
 
-from qrs.experiment.backtest.contracts import BacktestResult
+from qrs.experiment.backtest.contracts import BacktestResult, BudgetError
 from qrs.experiment.definition.contracts import ResolvedRunConfig
 from qrs.strategy.definition.registry import get_strategy
 from vnpy.trader.constant import Direction, Exchange, Interval
@@ -481,6 +481,8 @@ def run_portfolio_backtest(
     }
     engine.replay_calendar = calendar
     engine.run_backtesting()
+    if diagnostic := getattr(engine.strategy, "budget_failure", None):
+        raise BudgetError(diagnostic)
     if any("触发异常" in line for line in engine.system_logs):
         raise RuntimeError("VN.py 策略执行失败：" + " | ".join(engine.system_logs[-3:]))
     daily = engine.calculate_result()

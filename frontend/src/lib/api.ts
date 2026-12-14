@@ -544,9 +544,10 @@ export const api = {
     ),
   experiment: (experimentId: string, signal?: AbortSignal) =>
     request(`/api/experiments/${encodeURIComponent(experimentId)}`, experimentDetailSchema, signal),
-  comparison: (experimentIds: string[], signal?: AbortSignal) => {
+  comparison: (experimentIds: string[], signal?: AbortSignal, variants?: string[]) => {
     const query = new URLSearchParams()
     experimentIds.forEach((id) => query.append('experiment_id', id))
+    variants?.forEach((key) => query.append('variant', key))
     return request(`/api/results/compare?${query.toString()}`, comparisonSchema, signal)
   },
   run: (runId: string, signal?: AbortSignal) =>

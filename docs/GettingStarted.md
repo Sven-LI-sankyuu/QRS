@@ -42,39 +42,40 @@ export QRS_WORKSPACE="$PWD/workspace"
 
 ## 打开网页
 
-在仓库根目录准备前端：
+进入 `frontend/` 目录准备前端（在子目录中执行可确保 Corepack 准确匹配 `frontend/package.json` 指定的 pnpm 版本）：
 
 ```bash
-pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend build
+cd frontend
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
-在两个终端中分别启动后端与前端，二者从同一仓库根目录执行，并继承同一工作区：
+在两个终端中分别启动后端与前端，并显式指向同一工作区。启动前确认默认端口（前端 `16888`、后端 `18999`）未被其他旧实例占用：
 
 ```bash
-# 终端一
+# 终端一（仓库根目录）
 export QRS_WORKSPACE="$PWD/workspace"
 .venv/bin/qrs api serve
 ```
 
 ```bash
-# 终端二
-export QRS_WORKSPACE="$PWD/workspace"
-pnpm --dir frontend start
+# 终端二（frontend 目录）
+export QRS_WORKSPACE="$(cd .. && pwd)/workspace"
+pnpm start
 ```
 
-默认访问 `http://127.0.0.1:16888`。根据案例返回的身份核对策略、因子、实验与部署页面，确认图表和明细可读；向用户提供实际访问地址。API 默认监听回环地址，公开访问与账户控制另按 [部署设计](design/BrokerDeployment.md) 配置。
+默认访问 `http://127.0.0.1:16888`。根据案例返回的实验与运行身份核对策略、因子、实验与部署页面，确认当前网页连接的是本轮工作区且图表和明细可读，随后向用户提供直接可达的实验页或对比页地址。API 默认监听回环地址，公开访问与账户控制另按 [部署设计](design/BrokerDeployment.md) 配置。
 
 ## 静态官网与在线手册
 
-官网与手册共用 `frontend/` 展示组件和 `docs/manual/` 正文，静态入口不依赖后端。构建和本地预览使用：
+官网与手册共用 `frontend/` 展示组件和 `docs/manual/` 正文，静态入口不依赖后端。在 `frontend/` 目录中构建和本地预览：
 
 ```bash
-QRS_PAGES_BASE=/QRS/ pnpm --dir frontend build:pages
-QRS_PAGES_BASE=/QRS/ pnpm --dir frontend preview:pages
+QRS_PAGES_BASE=/QRS/ pnpm build:pages
+QRS_PAGES_BASE=/QRS/ pnpm preview:pages
 ```
 
-预览地址以命令实际输出为准，默认路径为 `/QRS/`；自定义域名根路径在构建与预览时均设 `QRS_PAGES_BASE=/`。产物位于 `frontend/dist-pages/`，含首页、十章手册入口与 `404.html`。主应用仍使用 `pnpm build`，本地工作区与公网只读模式继续共用同一应用产物。
+预览地址以命令实际输出为准，默认路径为 `/QRS/`；自定义域名根路径在构建与预览时均设 `QRS_PAGES_BASE=/`。产物位于 `frontend/dist-pages/`，含首页、英文入口 `/en/`、十章手册入口与 `404.html`。主应用仍使用 `pnpm build`，本地工作区与公网只读模式继续共用同一应用产物。
 
 公开仓库的 `.github/workflows/pages.yml` 在 `main` 分支的前端、手册或许可资源变化时构建部署，也支持手动触发。仓库 Pages 来源须设为 GitHub Actions；仓库变量 `QRS_PAGES_BASE` 可以覆盖默认 `/QRS/`。公开导出保留原始手册与加载器，不在构建时改写章节内容。
 

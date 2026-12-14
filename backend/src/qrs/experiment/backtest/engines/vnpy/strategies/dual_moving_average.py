@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from vnpy.trader.object import BarData
 
@@ -32,6 +34,13 @@ class DualMovingAverageParameters(BaseModel):
     slow_window: int = Field(
         default=100, ge=3, le=504, description="慢速移动平均使用的交易日窗口。"
     )
+    rebalance_mode: Literal["interval", "signal_change"] = Field(
+        default="interval",
+        description=(
+            "interval 按间隔重算。signal_change 每日检查，仅首次及入选集合变化时重算，"
+            "间隔须为 1。未成交限价单保留至成交或下次调仓撤换。"
+        ),
+    )
     rebalance_interval: int = Field(
         default=1, ge=1, le=63, description="两次计划调仓之间的交易日数。"
     )
@@ -49,6 +58,8 @@ class DualMovingAverageParameters(BaseModel):
         """保证快线窗口短于慢线窗口。"""
         if self.fast_window >= self.slow_window:
             raise ValueError("fast_window 必须小于 slow_window")
+        if self.rebalance_mode == "signal_change" and self.rebalance_interval != 1:
+            raise ValueError("signal_change 要求 rebalance_interval=1")
         return self
 
 
@@ -59,6 +70,8 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
     gross_exposure = 0.9
     fast_window = 20
     slow_window = 100
+    rebalance_mode = "interval"
+    _selection: frozenset[str] | None = None
     rebalance_interval = 1
     price_add = 0.0
     decision_summary = (
@@ -69,6 +82,7 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
         "gross_exposure",
         "fast_window",
         "slow_window",
+        "rebalance_mode",
         "rebalance_interval",
         "price_add",
     ]
@@ -85,6 +99,13 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
         component = dual_moving_average_weights(
             histories, int(self.fast_window), int(self.slow_window)
         )
+        if self.rebalance_mode == "signal_change":
+            selected = frozenset(
+                symbol for symbol, weight in component.items() if weight
+            )
+            if self._selection == selected:
+                return
+            self._selection = selected
         if len(self.vt_symbols) == 1:
             values = histories[self.vt_symbols[0]]
             self.decision_context["indicators"] = [

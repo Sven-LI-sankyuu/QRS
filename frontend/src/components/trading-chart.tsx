@@ -616,17 +616,14 @@ export function TradingChart({
 
     const disconnectSync = connectSync(
       chart,
+      timeline,
       (date) => {
-        for (const [plotted, index] of seriesIndices) {
-          const source = series[index].data.find((point) =>
-            tradeSequence ? point.date === date : toEpochSec(point.date) === toEpochSec(date),
-          )
-          if (!source || source.value === null) continue
-          const time = (tradeSequence ? Number(date) : chartTime(date, effectiveResolution)) as Time
-          const logical = chart.timeScale().timeToIndex(time)
-          const plottedPoint = logical == null ? null : plotted.dataByIndex(logical)
-          if (!plottedPoint || !('value' in plottedPoint)) continue
-          return { time, value: source.value, series: plotted }
+        const time = (tradeSequence ? Number(date) : chartTime(date, effectiveResolution)) as Time
+        const logical = chart.timeScale().timeToIndex(time)
+        if (logical === null) return null
+        for (const plotted of seriesIndices.keys()) {
+          const point = plotted.dataByIndex(logical)
+          if (point && 'value' in point) return { time, value: point.value, series: plotted }
         }
         return null
       },

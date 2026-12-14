@@ -9,6 +9,7 @@ def observe_decision_journals(settings, instance, state, collect):
     """与账户事实一同发布水位，网页始终读取同代本地历史。"""
     root = settings.storage_root / "deployments" / instance.deployment_id / "journals"
     watermarks = state.setdefault("decision_journals", {})
+    symbols = set(state.get("journal_symbols", []))
     known = {path.parent.name for path in root.glob("*/run.json")}
     if set(watermarks) - known:
         raise ValueError("已发布的策略决策日志丢失")
@@ -29,11 +30,19 @@ def observe_decision_journals(settings, instance, state, collect):
             raise ValueError("策略日志与账户期初不一致")
         journal = EventJournal(identity, path.parent, readonly=True)
         mark = watermarks.get(path.parent.name, {"sequence": 0, "digest": None})
-        while batch := journal.read_batch(mark["sequence"], mark["digest"], limit=1000):
+        inputs = {}
+        while batch := journal.read_batch(mark["sequence"], mark["digest"], limit=100):
             for event in batch:
+                if event.kind == "deployment_contract":
+                    symbols.update(event.payload.get("symbols", []))
+                if event.kind == "deployment_input":
+                    inputs[event.event_id] = event
                 if event.kind == "deployment_complete":
                     key = event.payload["event_id"]
-                    original = journal.event("input:" + key)
+                    # 同批输入已逐条验过摘要链。跨发布水位的完成事件才需回查。
+                    original = inputs.pop("input:" + key, None) or journal.event(
+                        "input:" + key
+                    )
                     if original is None:
                         raise ValueError("已完成的策略事件缺少原始输入")
                     decision = original.payload.get("decision")
@@ -85,4 +94,5 @@ def observe_decision_journals(settings, instance, state, collect):
                     )
                 mark = {"sequence": event.sequence, "digest": event.digest}
             watermarks[path.parent.name] = mark
+    state["journal_symbols"] = sorted(symbols)
     return {"journal:" + name: mark for name, mark in watermarks.items()}

@@ -6,6 +6,15 @@ from typing import Any
 import pandas as pd
 
 
+class BudgetError(RuntimeError):
+    """保留原生引擎回调失败前记录的整股预算证据。"""
+
+    def __init__(self, diagnostic: dict[str, Any]) -> None:
+        """只携带已核实的失败数据。"""
+        super().__init__("VN.py 策略执行失败：全部目标分配资金均不足以购买一股")
+        self.diagnostic = diagnostic
+
+
 @dataclass
 class BacktestResult:
     """汇集引擎回测产生的标准结果。"""

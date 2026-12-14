@@ -17,7 +17,31 @@ flowchart LR
 
 ### 1. 标准数据源（`DataFeed`，数据页的一等对象）
 
+- **唯一身份定义**：`feed_id = <provider>.<topic>.<frequency>[.<adjustment>]`（例如 `yahoo.us_equity.1d.adj`、`alpaca.us_equity.1d.raw`、`alpaca.us_equity.1m.raw`、`massive.us_security_master.1d`、`sec.us_industry_sic`、`fred.us_macro`）。
+- **命名红线**：严禁在 `feed_id` 中包含策略名（如 `martin`、`leader`）、日期片段（如 `20261202`、`october-tail`、`warmup`）、标的数（如 `top50`、`mag7`）或验收字样（如 `acceptance`、`pilot`）。
+- **核心清单映射**：既有 97 个旧数据集键归类到清晰的标准 `DataFeed`，Alpaca 的行情范围与复权口径分别登记，当前共 16 项：
+
 SIP（Securities Information Processor，证券信息处理系统）在此表示美国全市场合并行情，IEX（Investors Exchange，投资者交易所）表示单一交易所行情，两者成交量覆盖不同。
+
+| `feed_id` | 中文名称（供应商 × 主题） | 内容域与频率 | 更新模式 | 对应现存历史碎片规模 |
+|---|---|---|---|---|
+| `yahoo.us_equity.1d.adj` | Yahoo · 美股日线（复权） | 美股与 ETF 日线（`1d`） | 手工增量 / 定时 | 涵盖原 `openbb_yfinance` 6 个 + `yahoo_finance` 1 个 |
+| `market_watch.cn.1d` | Yahoo · A 股核心日线历史口径 | A 股指数日线（`1d`） | 历史只读 / 显式切回 | `cn-market-watch-1d` 的 Yahoo 原件 |
+| `eastmoney.cn_core.1d` | 东方财富 · A 股看盘核心日线 | A 股指数与基金代理（`1d`） | 默认定时维护 | 同一看盘目录中来源明确为东方财富的完整新版本 |
+| `market_watch.us.1d` | 看盘与基准 · 美股核心日线 | 美股指数日线（`1d`） | 定时维护 | `us-market-watch-1d` |
+| `market_watch.commodities.1d` | 看盘与基准 · 大宗商品日线 | 大宗商品期货代理（`1d`） | 定时维护 | `commodity-market-watch-1d`（修正原“股票行情”误标） |
+| `benchmark.global_core.1d` | 看盘与基准 · 全球核心基准 | 跨市场核心基准（`1d`） | 定时维护 | `core-global-benchmarks-1d-5y` |
+| `alpaca.us_equity.1d.raw` | Alpaca · 美股日线（原始） | 美股日线（`1d`，`raw`） | 交易日盘前定时增量 | 原 `alpaca` 日线 raw 碎片归并 |
+| `alpaca.us_equity.1d.split` | Alpaca · 美股日线（拆股调整） | 美股日线（`1d`，`split`） | 手工增量 | 原 `alpaca` 日线 split 碎片归并 |
+| `alpaca.us_equity.1m.raw` | Alpaca · 美股分钟线（全市场原始） | SIP 全市场分钟线（`1m`，`raw`） | 手工增量 | 同口径原始分钟碎片 |
+| `alpaca.us_equity.1m.split` | Alpaca · 美股分钟线（全市场拆股调整） | SIP 全市场分钟线（`1m`，`split`） | 手工增量 | 同口径拆股调整分钟碎片 |
+| `alpaca.us_equity.1m.raw_iex` | Alpaca · 美股分钟线（IEX 原始） | IEX 原始分钟线（`1m`，`raw`） | 手工增量 | 原 IEX 运行预热碎片 |
+| `massive.us_security_master.1d` | Massive · 美股证券主档 | 每日证券身份快照（`1d`） | 既有生产者 / 手工增量 | 原 **25 个** `martin-company-master-YYYYMMDD` 归入稳定目录；新请求使用同一数据集键 |
+| `sec.us_industry_sic` | SEC · 美股行业分类（SIC） | 标准行业分类（SIC）历史披露 | 手工增量 | 原 3 个策略专属 SIC 碎片合并为 1 个 |
+| `sec.us_financial_facts` | SEC · 美股财务事实 | 申报财务事实与文档 | 手工增量 | `sec-financial-p0-acceptance` 等 |
+| `fred.us_macro` | FRED · 美国宏观序列 | 宏观经济序列 | 手工增量 | 原 3 个 FRED 碎片合并为 1 个 |
+| `ibkr.market_bars.1m` | IBKR · 券商分钟行情 | 美股与期货分钟线（`1m`） | 手工增量 | 原 `ibkr` 分钟样本 |
+| `deribit.btc_options.snapshot` | Deribit · BTC 期权链快照 | 期权链快照 | 手工增量 | `btc-inverse-option-current-chain` |
 
 标准源调度使用通用 `symbols_from_feed` 引用已审计主档，并冻结目标日、标的范围和过滤条件；当前原始日线从同日美国证券主档选择有效公司证券，核心调度不调用策略专属脚本。 原始日线以 `asof="-"` 保留历史当天代码，从父版本截止日追加新日期；日线同区间最多 50 只合并请求，各证券块保留完整批次原文和实际请求范围，转换时独立检查证券身份。缺口保留由调度配置显式声明并进入标准源版本，空响应仍保留原件，消费方继续排除窗口不完整证券。用户策略的派生构建器位于工作区策略包或 `extensions/`，跨频表合同通过 `qrs.mixed_data_contracts` 插件加载，核心 `data/` 保留通用读取、审计和调度设施。
 
@@ -30,6 +54,8 @@ Yahoo 全空日线沿用同源小时线汇总，并保存完整请求、响应�
 策略复盘逐标的核对实验冻结或部署实际消费的 `feed_id@revision`，从标准池读取同源开高低收和成交量（OHLCV），不将原生分钟行情复制到 Run。一个组合可以引用多份行情。所选标的必须在当前运行的可查范围内并能唯一定位来源，禁止借用其他标的、基准或最新版本补齐。查询支持固定分钟、小时和日周期的整数倍向上聚合，按市场日历的真实会话锚定，保留午休、夜盘交易日、夏令时与连续市场 UTC 边界。缺失的原生柱导致该聚合桶保持空白。请求必须指定有效的带时区半开窗口；单页最多 2000 根，单次原生输入最多一百万条，超限明确要求缩小窗口。可引用的频率不自动授予某策略相应执行能力，策略登记和引擎兼容检查继续独立生效。
 
 ### 2. 派生输入与标的池（`DerivedInput`）
+
+策略专属的跨频特征输入包（如 `martin-momentum-input-*`、`leader-pullback-input-*`）与点时标的池（Universe）明确归类为派生资产，显式记录父级 `feed_id + revision` 血缘，在 `/data` 页面与外部标准数据源分栏展示。
 
 ### 3. 历史兼容快照（`Legacy Slices`）
 

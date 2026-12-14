@@ -322,6 +322,7 @@ class RunRecord(StrictModel):
     retry_of: str | None = None
     error: str | None = None
     failure_stage: str | None = None
+    trade_diagnostic: dict[str, object] | None = None
     artifact_profile: Literal["full", "compact"] = "full"
 
     @model_validator(mode="after")

@@ -164,6 +164,7 @@ def _register_dual_moving_average() -> tuple[StrategyDefinition, type, type[Base
             default_parameters={
                 "fast_window": 20,
                 "slow_window": 100,
+                "rebalance_mode": "interval",
                 "rebalance_interval": 1,
                 "price_add": 0.0,
             },

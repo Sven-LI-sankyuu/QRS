@@ -267,7 +267,12 @@ export function DeploymentDetailPage() {
     },
     enabled: !!status.data && !published && status.data.revision > 0,
     gcTime: 30 * 60_000,
-    staleTime: Infinity,
+    staleTime: 30_000,
+    // 只在发布代有变化时重读，避免按快照频率反复中断整页查询。
+    refetchInterval: (current) =>
+      status.data && current.state.data && status.data.revision > current.state.data.source_sequence
+        ? 30_000
+        : false,
   })
   const state = status.data
   const badges = state && (
@@ -357,7 +362,7 @@ export function DeploymentDetailPage() {
                 : msg('deployment.refreshObservation')}
             </Button>
           </div>
-          <DeploymentResult key={view.source_sequence} view={view} />
+          <DeploymentResult view={view} />
           <CollapsibleSection
             title={
               state.observation_source !== 'statement' && view.strategy_id

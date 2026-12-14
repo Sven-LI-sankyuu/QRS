@@ -1,4 +1,5 @@
 import { msg, useLocale } from '@/lib/i18n'
+import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { useDeferredValue, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -368,6 +369,25 @@ function ResearchComparisonTable({ items }: { items: ColoredComparisonItem[] }) 
   )
 }
 
+/** 只输出共同观测区间重新归一化的数值，不复制表格、名称或文档元数据。 */
+function downloadSummary(items: ComparisonItem[]) {
+  const summary = items.map(({ curve, curve_basis }) => ({
+    start: z.iso.date().parse(curve[0].date),
+    end: z.iso.date().parse(curve[curve.length - 1].date),
+    basis: z.enum(['daily_equity', 'realized_balance', 'mt5_daily_equity']).parse(curve_basis),
+    cumulative_return_percent: z.number().parse(curve[curve.length - 1].cumulative_return_percent),
+    max_drawdown_percent: curve.reduce((low, point) => Math.min(low, z.number().parse(point.drawdown_percent)), 0),
+  }))
+  const file = new Blob([JSON.stringify({ common_observations: summary }, null, 2)], {
+    type: 'application/json',
+  })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = 'qrs-summary.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
 export function ComparisonView({ comparison }: { comparison: ResultComparison }) {
   useLocale()
   const [benchmark, setBenchmark] = useState('')
@@ -402,6 +422,12 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
   }))
   return (
     <div className="space-y-8">
+      {ordered.length > 0 && ordered.every((item) => item.mode === 'backtest' && item.curve_basis &&
+        item.curve.length >= 2 && item.curve.every((point) => z.iso.date().safeParse(point.date).success)) && (
+        <Button variant="outline" size="sm" onClick={() => downloadSummary(ordered)}>
+          {msg('experiment.exportSummary')}
+        </Button>
+      )}
       {backtests.length > 1 && (
         <div className="space-y-3">
           <label className="flex items-center gap-3 text-sm">
@@ -554,9 +580,24 @@ export function ExperimentsPage() {
   return <CategoryExperimentsPage key={mode} mode={mode} />
 }
 
+/** 需要人工决定时，浏览默认项没有比较资格。 */
+function comparisonVariant(row: ExperimentSummary) {
+  if (row.integrity_status !== 'ok' || row.selection_status === 'manual_required') return null
+  return row.representative_variant ?? row.browser_variant
+}
+
+const identity = z.string().min(1).max(512)
+const selectionSchema = z.array(z.object({ id: identity, variant: identity, run: identity }))
+  .max(8)
+  .refine((items) => new Set(items.map(({ id }) => id)).size === items.length)
+
 function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
   useLocale()
-  const [selection, setSelection] = useState<RowSelectionState>({})
+  const { compare } = useSearch({ from: '/experiments' })
+  const parsed = selectionSchema.safeParse(compare === undefined ? [] : compare)
+  const choices = parsed.success ? parsed.data : []
+  const selected = choices.map(({ id }) => id)
+  const selection: RowSelectionState = Object.fromEntries(selected.map((id) => [id, true]))
   const navigate = useNavigate()
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 20 })
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
@@ -632,14 +673,38 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
       resetPage()
     },
   }
-  const selected = Object.keys(selection)
-    .filter((key) => selection[key])
-    .slice(0, 8)
+  function setSelection(next: RowSelectionState) {
+    const retained = choices.filter(({ id }) => next[id])
+    for (const id of Object.keys(next)) {
+      if (!next[id] || selection[id] || retained.length >= 8) continue
+      const row = rows.find((item) => item.experiment_id === id)
+      const variant = row && comparisonVariant(row)
+      if (!variant?.result_run_id) continue
+      retained.push({ id, variant: variant.variant_key, run: variant.result_run_id })
+    }
+    void navigate({
+      to: '/experiments',
+      search: { mode, compare: retained.length ? retained : undefined },
+      replace: true,
+      resetScroll: false,
+    })
+  }
   const comparison = useQuery({
-    queryKey: ['comparison', selected],
-    queryFn: ({ signal }) => api.comparison(selected, signal),
+    queryKey: ['comparison', mode, choices],
+    queryFn: async ({ signal }) => {
+      const result = await api.comparison(selected, signal, choices.map((item) => item.variant))
+      const matches = result.items.every((item, index) => {
+        const choice = choices[index]
+        return choice && item.mode === mode && item.selection_status !== 'manual_required' &&
+          item.experiment_id === choice.id && item.variant.variant_key === choice.variant &&
+          item.variant.result_run_id === choice.run
+      })
+      if (result.items.length !== choices.length || !matches) throw new Error(msg('experiment.reselect'))
+      return result
+    },
     enabled: selected.length > 0,
-    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+    gcTime: 0,
   })
   const toolbarFilters = (
     <>
@@ -704,9 +769,7 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
             !query.data ||
             query.data.total < 1 ||
             query.data.total > 8 ||
-            rows.some(
-              (row) => row.integrity_status !== 'ok' || !(row.representative_variant ?? row.browser_variant),
-            )
+            rows.some((row) => !comparisonVariant(row)?.result_run_id)
           }
           onClick={() => setSelection(Object.fromEntries(rows.map((row) => [row.experiment_id, true])))}
         >
@@ -758,9 +821,10 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
             searchPlaceholder={msg('experiment.searchExperimentsHypothesesOrStrategies')}
             getRowId={(row) => row.experiment_id}
             rowSelection={selection}
-            onRowSelectionChange={(next) => setSelection(Object.fromEntries(Object.entries(next).slice(-8)))}
+            onRowSelectionChange={setSelection}
             canSelectRow={(row) =>
-              row.integrity_status === 'ok' && Boolean(row.representative_variant ?? row.browser_variant)
+              Boolean(selection[row.experiment_id]) ||
+              (selected.length < 8 && Boolean(comparisonVariant(row)?.result_run_id))
             }
             onRowClick={(row) =>
               navigate({
@@ -773,6 +837,14 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
           <EmptyState>{msg('experiment.noExperimentsInThisCategory')}</EmptyState>
         )}
       </Section>
+      {compare !== undefined && (
+        <div className="flex items-center gap-2">
+          {(!parsed.success || comparison.isError) && <span role="alert">{msg('experiment.reselect')}</span>}
+          <Button size="sm" variant="outline" onClick={() => setSelection({})}>
+            {msg('experiment.resetCompare')}
+          </Button>
+        </div>
+      )}
       {selected.length >= 2 && (
         <Button
           className="fixed bottom-6 left-1/2 z-30 -translate-x-1/2 shadow-md"
@@ -784,7 +856,7 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
       {selected.length > 0 && (
         <div id="selected-comparison" className="scroll-mt-16 pb-20">
           <Section title={msg('experiment.compareResults')}>
-            {comparison.data ? (
+            {comparison.isSuccess ? (
               <ComparisonView comparison={comparison.data} />
             ) : comparison.isPending ? (
               <LoadingState>{msg('experiment.preparingComparison')}</LoadingState>

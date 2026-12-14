@@ -116,6 +116,20 @@ export function cannotSaveLanguage() {
   return storageUnavailable
 }
 
+let linkedLanguage: Choice | undefined
+let updateAddress: ((choice: Choice) => void) | undefined
+
+/** 仅静态站注册。显式链接只影响当前浏览，不写入个人偏好。 */
+export function bindLanguageAddress(update: (choice: Choice) => void) {
+  updateAddress = update
+}
+
+export function applyLinkedLanguage(value: unknown) {
+  linkedLanguage = typeof value === 'string' && valid(value) ? value : undefined
+  const choice = linkedLanguage ?? initialChoice()
+  if (engine.language !== choice) void engine.changeLanguage(choice)
+}
+
 export function selectLanguage(value: string | null) {
   if (!valid(value)) return
   try {
@@ -125,6 +139,7 @@ export function selectLanguage(value: string | null) {
     storageUnavailable = true
   }
   void engine.changeLanguage(value)
+  updateAddress?.(value)
 }
 
 function updateLanguage() {
@@ -135,6 +150,7 @@ if (typeof window !== 'undefined') {
   updateLanguage()
   engine.on('languageChanged', updateLanguage)
   window.addEventListener('storage', (event) => {
+    if (linkedLanguage) return
     if (event.key !== preference && event.key !== null) return
     if (event.storageArea !== localStorage) return
     void engine.changeLanguage(valid(event.newValue) ? event.newValue : browserChoice())

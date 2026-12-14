@@ -256,7 +256,7 @@ storage/
 
 实验目录逐项校验父策略存在，缺失定义保留该行并标记 `missing_strategy`，详情和比较返回明确错误；其余实验和策略可独立浏览。Run、合同和索引的身份冲突仍直接失败。日常结果通过 `/api/experiments/{id}/diagnostics|weights|benchmarks|logs|factors|rehydrate` 读取，`variant` 仅选择所属历史方案；旧 Run API 服务折叠执行审计。恢复接口只接受已冻结方案，不接受正文或新研究参数。
 
-源码开发通过 `qrs api serve --reload` 与 `pnpm --dir frontend dev` 分别启用后端和前端热更新；已构建网页使用 `pnpm --dir frontend start`。两个进程继承同一 `QRS_WORKSPACE`。
+源码开发通过 `qrs api serve --reload` 与 `cd frontend && pnpm dev` 分别启用后端和前端热更新；已构建网页使用 `cd frontend && pnpm start`。两个进程继承同一 `QRS_WORKSPACE`。
 
 FastAPI 提供概览、数据源、资产池、策略、因子详情及研究视图、实验、Run、数据集与交易状态查询；唯一写入例外是已有温态或冷态回测按原合同恢复，不暴露普通创建、启停、部署或下单接口。数值查询使用稳定分页、过滤及同侧排序，注明总行数与抽样规则；汇总使用完整冻结样本，不能使用截断行计算。小规模定义目录允许完整读取后本地排序。
 

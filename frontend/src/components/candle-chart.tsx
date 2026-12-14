@@ -200,7 +200,7 @@ export function CandleChart({
           }),
       )
     }
-    const disconnect = connectSync(chart, (date) => {
+    const disconnect = connectSync(chart, timelineRef.current, (date) => {
       const bar = points.get(toEpochSec(date))
       return bar
         ? {

@@ -52,6 +52,9 @@ export function OverviewPage() {
     refetchInterval: 30_000,
   })
   const overview = query.data
+  const stalePaper = overview?.deployments.some(
+    (item) => item.environment === 'paper' && item.health === 'stale',
+  )
   const keys = overview?.alerts.map((item) => item.occurrence + '/' + item.severity) ?? []
   const collapsed = keys.length > 0 && keys.every((key) => dismissed.includes(key))
   // 成功刷新后剔除已解除的对象，同一问题再次出现时重新展开。
@@ -121,6 +124,11 @@ export function OverviewPage() {
         counts && (
           <>
             <div data-testid="overview-assets">
+              {stalePaper && !!counts.backtest_experiments && (
+                <Link to="/experiments" search={{ mode: 'backtest' }} className="mb-3 block text-sm underline">
+                  {msg('experiment.paperScope')}
+                </Link>
+              )}
               <DescriptionTable
                 columns={2}
                 rows={[

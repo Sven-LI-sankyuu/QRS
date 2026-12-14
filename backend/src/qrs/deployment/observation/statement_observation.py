@@ -32,7 +32,7 @@ from qrs.storage.locking import exclusive_lock
 from .observation_history import append_history
 from .statement_sources import load_activity
 
-STATEMENT_PROJECTION_SCHEMA = 2
+STATEMENT_PROJECTION_SCHEMA = 3
 
 
 def _digest(value: Any) -> str:
@@ -214,6 +214,11 @@ def publish_statement(
             generated_at=generated,
             control=registry.control(deployment_id),
             bindings=[],
+            # 报表覆盖整户组合，不能用最后一天持仓数推断单标的策略。
+            activity_scope="portfolio",
+            review_symbols=sorted(
+                {p["symbol"] for row in ordered for p in row["positions"]}
+            ),
             source_watermarks={},
             snapshot_digests=[row["source_digest"] for row in ordered],
             execution_view=view.model_dump(mode="json"),

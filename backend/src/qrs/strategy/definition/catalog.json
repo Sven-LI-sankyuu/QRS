@@ -136,6 +136,7 @@
         "fast_window": 20,
         "price_add": 0.0,
         "rebalance_interval": 1,
+        "rebalance_mode": "interval",
         "slow_window": 100
       },
       "description": "快均线高于慢均线时持有，信号在收盘形成并于下一根 Bar 执行。",
@@ -1127,6 +1128,16 @@
           "title": "Rebalance Interval",
           "type": "integer"
         },
+        "rebalance_mode": {
+          "default": "interval",
+          "description": "interval 按间隔重算。signal_change 每日检查，仅首次及入选集合变化时重算，间隔须为 1。未成交限价单保留至成交或下次调仓撤换。",
+          "enum": [
+            "interval",
+            "signal_change"
+          ],
+          "title": "Rebalance Mode",
+          "type": "string"
+        },
         "slow_window": {
           "default": 100,
           "description": "慢速移动平均使用的交易日窗口。",
@@ -1746,5 +1757,5 @@
       "type": "object"
     }
   },
-  "registry_sha256": "f53cacead771fe84b338fe0c42d333d1c5ae59f5761fdceadec4c32125464d0a"
+  "registry_sha256": "b1046c9e35a44bed9b155a2e8318f5085dabbf157859b6987eed6d9a12846b55"
 }

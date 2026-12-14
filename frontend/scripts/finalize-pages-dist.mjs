@@ -70,6 +70,7 @@ async function writeEntry({
   await mkdir(directory, { recursive: true })
   const canonicalUrl = `${SITE_URL}${path}`
   const html = template
+    .replace('lang="zh-CN"', path === 'en/' ? 'lang="en"' : 'lang="zh-CN"')
     .replace(/<title>.*?<\/title>/, () => `<title>${escapeHtml(title)}</title>`)
     .replace(/(<meta\s+name="description"\s+content=")[^"]*/, (_, start) => `${start}${escapeHtml(description)}`)
     .replace(/(<link\s+rel="canonical"\s+href=")[^"]*/, (_, start) => `${start}${escapeHtml(canonicalUrl)}`)
@@ -135,6 +136,16 @@ await writeEntry({
     image: OG_IMAGE_URL,
   },
   noscriptHtml: `<main style="max-width:760px;margin:2rem auto;padding:0 1rem;font-family:sans-serif;line-height:1.7"><h1>${escapeHtml(HOME_TITLE)}</h1><p>${escapeHtml(HOME_DESCRIPTION)}</p><p>The Quant Research Workspace for Coding Agents (Claude Code, Codex, DeepSeek Harness, WorkBuddy, Cursor, Windsurf, OpenCode, Antigravity). Core objects: Strategy, Factor, Experiment, Deployment. Primary trading framework: VN.py (VeighNa).</p><h2>在线手册</h2><ul>${chapterListHtml}</ul><p><a href="${REPO_URL}">GitHub 仓库</a> · <a href="${REPO_URL}/blob/main/README.en.md">English README</a> · <a href="${SITE_BASE}llms.txt">llms.txt</a></p><p>仅供学术交流使用，不代表任何组织、机构或个人的观点和看法，不构成投资或法律建议。</p></main>`,
+})
+
+await writeEntry({
+  path: 'en/',
+  title: 'QRS · The Quant Research Workspace for Coding Agents',
+  description: 'Run a local VN.py backtest and inspect the results with your coding agent.',
+  jsonLd: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'QRS', url: SITE_URL + 'en/' },
+  noscriptHtml: `<main><h1>QRS · The Quant Research Workspace for Coding Agents</h1>
+    <p>Run a local VN.py backtest and review the results. No API keys required for the offline example.</p>
+    <a href="${SITE_BASE}docs/tldr/?lang=en-US">Quick Start</a> · <a href="${REPO_URL}">GitHub</a></main>`,
 })
 
 await writeEntry({
@@ -230,9 +241,17 @@ ${chapterEntries
 ## Core Positioning & Distinctions
 
 - **VN.py (VeighNa)**: Algorithmic trading framework reused by QRS as its primary backtest and continuous deployment engine.
-- **Qlib**: ML-oriented quant platform; QRS focuses on coding-agent collaboration, immutable experiment contracts, and deployment observation (also shipping public Alpha158 & FactorMiner catalogs).
+- **Qlib**: ML-oriented quant platform; QRS focuses on coding-agent collaboration, immutable experiment contracts, and deployment observation (also shipping public Alpha101, Alpha158 & FactorMiner catalogs).
 - **RD-Agent / TradingAgents / Vibe-Trading**: Built-in agent orchestration frameworks; QRS remains model- and client-agnostic as a domain-specific financial harness for your own coding agent.
-- **Privacy & Safety**: Strategies, factors, private datasets, and broker credentials stay strictly inside a local isolated workspace Git repository; web deployment views are read-only with order submission disabled by default.
+- **Privacy & Safety**: Local Git tracks strategies and non-secret configuration. Keep credentials, raw data and run storage out of version control. All web deployment views are read-only with order submission disabled by default.
+
+## Agent Quick-Answer Workflow
+
+- **Choose the right entry path**: When the user asks to install and explore QRS, run \`examples/classic_channel/run.py ./workspace\` (offline synthetic 10-day self-check, zero API keys) and start the local web UI. When the user brings a concrete trading question (for example, testing a rule on AAPL or TSLA), skip the synthetic deployment and frontend build first: initialize a clean workspace, fetch public data, run the VN.py backtest directly, return verified metrics first, and start the web UI on demand.
+- **Keep one execution engine**: Always execute backtests through QRS's official VN.py engine (or canonical MT5 ingest) so numbers match the audit ledger and future paper/live runs.
+- **Clarify trading semantics upfront**: Distinguish clearly between "trade only on signal/state change" (for example, crossover entry/exit) and "daily target-weight rebalancing". Report whole-share budget constraints and zero-signal periods separately while preserving the user's exact capital.
+- **Report real milestones and complete facts**: Share actual progress milestones (data fetched, backtest running, ledger verified) without fabricated percentages. Always report ending equity, buy-and-hold benchmark over the same window, maximum drawdown, trade count, transaction costs, and whether any position remains open at sample end.
+- **Verify local web wiring**: Before handing over a local URL, check default port conflicts (16888 / 18999), verify the active workspace matches the new experiment ID, and share the direct experiment or comparison page link.
 `
 await writeFile(new URL('llms.txt', output), llmsTxt)
 
@@ -245,7 +264,12 @@ await writeFile(new URL('llms-full.txt', output), `${llmsFullSections.join('\n\n
 const notFoundHtml = template
   .replace(/<title>.*?<\/title>/, '<title>页面不存在 · QRS</title>')
   .replace('<!--QRS_JSON_LD-->', '')
-  .replace('<!--QRS_NOSCRIPT_FALLBACK-->', '')
+  .replace(/<body>[\s\S]*<\/body>/, `<body><main>
+    <h1>404 · 页面不存在 / Page not found</h1>
+    <a href="${SITE_BASE}">官网首页</a> · <a href="${SITE_BASE}docs/tldr/">在线手册</a>
+    <p lang="en"><a href="${SITE_BASE}en/">Home</a> ·
+    <a href="${SITE_BASE}docs/tldr/?lang=en-US">Quick Start</a></p>
+    </main></body>`)
 await writeFile(new URL('404.html', output), notFoundHtml)
 await writeFile(new URL('.nojekyll', output), '')
 if (CUSTOM_DOMAIN) {
@@ -255,3 +279,11 @@ await rm(new URL('pages.html', output))
 console.log(
   `已生成官网、文档目录、${chapters.length} 章手册、SEO 元信息、sitemap.xml、robots.txt、llms.txt、llms-full.txt 与 404 入口：${fileURLToPath(output)}`,
 )
+
+for (const file of ['index.html', 'en/index.html', 'llms.txt']) {
+  const content = await readFile(new URL(file, output), 'utf8')
+  const summary = file.endsWith('.html') ? content.match(/<noscript>([\s\S]+?)<\/noscript>/)?.[1] : content
+  for (const required of ['QRS', 'Coding Agent', REPO_URL, SITE_BASE + 'docs/tldr/']) {
+    if (!summary?.includes(required)) throw new Error(`${file} 缺少 ${required}`)
+  }
+}

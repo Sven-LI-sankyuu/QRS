@@ -23,6 +23,7 @@ from qrs.contracts import RunMode
 from qrs.data.assets.contracts import DatasetRef
 from qrs.data.assets.store import benchmark_reference, load_dataset_frames
 from qrs.experiment.artifacts.lifecycle import CORE_FILES
+from qrs.experiment.backtest.contracts import BudgetError
 from qrs.experiment.definition.contracts import ResolvedRunConfig, RunRecord, RunStatus
 from qrs.experiment.definition.index import Registry
 from qrs.experiment.definition.service import expand_run_configs, load_contract
@@ -277,6 +278,36 @@ def _manifest(
         if sha256_file(directory / str(entry["path"])) != entry["sha256"]:
             raise RuntimeError(f"工件写入后哈希核对失败: {entry['path']}")
     return manifest
+
+
+def _trade_diagnostic(
+    result: BacktestResult, strategy_id: str | None
+) -> dict[str, Any] | None:
+    """只用原生订单和已评估的双均线目标解释零成交。"""
+    if not result.trades.empty:
+        return None
+    reason = "unknown"
+    if not result.orders.empty:
+        reason = "orders_unfilled"
+    elif (
+        strategy_id == "dual_moving_average"
+        and not result.weights.empty
+        and result.weights["target_weight"].eq(0).all()
+    ):
+        reason = "no_signal"
+    return {"reason": reason, "order_count": len(result.orders)}
+
+
+class ExperimentFailure(RuntimeError):
+    """向命令行交付保留在失败运行中的结构化诊断。"""
+
+    def __init__(self, failures: list[RunRecord]) -> None:
+        """保留每次失败的运行身份和阶段。"""
+        self.failures = failures
+        super().__init__(
+            "部分参数方案执行失败；已保留全部执行事实："
+            + "; ".join(f"{record.run_id}: {record.error}" for record in failures)
+        )
 
 
 def _write_success_artifacts(
@@ -649,7 +680,7 @@ def _execute_experiment(
             )
 
     completed: list[RunRecord] = []
-    failures: list[str] = []
+    failures: list[RunRecord] = []
     for config in expand_run_configs(contract):
         run_id = _run_id()
         runs_root = experiment_path / "runs"
@@ -683,6 +714,7 @@ def _execute_experiment(
                 log_lines.append("纯研究模式完成，未实例化 VN.py 或生成订单")
             else:
                 result, benchmark, factor = _calculate_run_artifacts(settings, config)
+                record.trade_diagnostic = _trade_diagnostic(result, record.strategy_id)
                 log_lines.extend(result.logs)
             record.status = RunStatus.COMPLETED
             record.finished_at = datetime.now(UTC)
@@ -705,6 +737,8 @@ def _execute_experiment(
             record.finished_at = datetime.now(UTC)
             record.error = f"{type(exc).__name__}: {exc}"
             record.failure_stage = phase
+            if isinstance(exc, BudgetError):
+                record.trade_diagnostic = exc.diagnostic
             if isinstance(exc, ResearchSampleError):
                 record.failure_stage = "evaluation_samples"
                 try:
@@ -717,9 +751,7 @@ def _execute_experiment(
                 raise RuntimeError(f"Run 最终目录意外存在: {final}") from exc
             _commit_failure(temporary, final, record, log_lines)
             registry.finish_run(record, final, None)
-            failures.append(f"{record.run_id}: {record.error}")
+            failures.append(record)
     if failures:
-        raise RuntimeError(
-            "部分参数方案执行失败；已保留全部执行事实：" + "; ".join(failures)
-        )
+        raise ExperimentFailure(failures)
     return completed

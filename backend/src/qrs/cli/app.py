@@ -1048,12 +1048,16 @@ def experiment_run(
     ),
 ) -> None:
     """顺序执行 Experiment 的全部参数组合。"""
-    from qrs.experiment.runs.service import execute_experiment
+    from qrs.experiment.runs.service import ExperimentFailure, execute_experiment
 
     settings, registry, _ = _services()
-    records = execute_experiment(
-        settings, registry, experiment_id, artifact_profile=artifact_profile
-    )
+    try:
+        records = execute_experiment(
+            settings, registry, experiment_id, artifact_profile=artifact_profile
+        )
+    except ExperimentFailure as exc:
+        _print([record.model_dump(mode="json") for record in exc.failures])
+        raise typer.Exit(code=1) from exc
     _print([record.model_dump(mode="json") for record in records])
 
 

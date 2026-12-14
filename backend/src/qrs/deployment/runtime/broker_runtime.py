@@ -286,10 +286,18 @@ class BrokerDeploymentSession(AccountOrderSession):
         if (statement_start is None) != (statement_end is None):
             raise ValueError("流水观察必须同时指定起止边界")
         snapshot = snapshot or self.broker.account_snapshot()
-        positions = self.broker.positions()
-        orders = self.broker.open_orders()
-        position_view = []
         scoped = self.broker.capabilities().positions_scoped
+        inventory = getattr(self.broker, "risk_inventory", None)
+        # 只读观察可用整户核对接口。仅查策略所属票据时不能声明整户空仓。
+        full_inventory = (
+            scoped and self.manifest.observation_only and callable(inventory)
+        )
+        if full_inventory:
+            positions, orders = inventory()
+        else:
+            positions = self.broker.positions()
+            orders = self.broker.open_orders()
+        position_view = []
         for position in positions:
             spec = self.broker.symbol_spec(position.symbol)
             if position.market_price is not None:
@@ -355,7 +363,7 @@ class BrokerDeploymentSession(AccountOrderSession):
                 release_id=self.manifest.release_id,
                 symbols=self.manifest.symbols,
                 position_view=position_view,
-                positions_complete=self.broker.adapter_id != "mt5",
+                positions_complete=not scoped or full_inventory,
                 positions=[r.model_dump(mode="json") for r in positions],
                 open_orders=[r.model_dump(mode="json") for r in orders],
             ),

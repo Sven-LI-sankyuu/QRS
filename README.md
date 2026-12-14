@@ -145,7 +145,7 @@ QRS 停用语义混杂的 “Alpha” 层，用四个正交对象串联完整研
 - **QRS 和 VN.py 是什么关系？** VN.py 是 QRS 默认复用的主回测与实盘框架；QRS 在其上层提供防泄漏数据池、实验冻结、因子统计、多引擎验账（含 MT5 标准回测包）、只读复盘界面和部署门禁。
 - **支持哪些 Coding Agent 与大模型？** 完全模型与客户端中立，Claude Code、Codex、DeepSeek Harness、WorkBuddy、Cursor、Windsurf、OpenCode、Antigravity 等均可通过内置 `.agents/skills/` 与 `qrs` CLI 直接驱动。
 - **如何防止未来数据泄漏？** 所有数据经 `DataFeed` 与 PIT（Point-in-Time）读取器进入研究，严格校验每条记录的 `available_at`、交易日历与标签成熟时刻。
-- **策略源码、私有数据和券商凭据安全吗？** 全部留在本地独立工作区 Git 仓库，QRS 纯本地运行，部署网页严格只读且默认关闭下单。
+- **策略源码、私有数据和券商凭据安全吗？** 策略和非秘密配置可纳入工作区本地 Git。凭据、原始数据和运行存储留在版本库外。部署页只读，浏览器可调整显示偏好。
 
 </details>
 
@@ -162,10 +162,13 @@ uv pip install --python .venv/bin/python './backend[vnpy]'
 .venv/bin/python examples/classic_channel/run.py ./workspace
 export QRS_WORKSPACE="$PWD/workspace"
 # 3. 构建并启动网页（默认访问 http://127.0.0.1:16888）
-pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend build
+(cd frontend && pnpm install --frozen-lockfile && pnpm build)
 .venv/bin/qrs api serve        # 终端一（继承同一 QRS_WORKSPACE）
-pnpm --dir frontend start      # 终端二（继承同一 QRS_WORKSPACE）
+
+# 终端二（继承同一 QRS_WORKSPACE）
+export QRS_WORKSPACE="$PWD/workspace"
+cd frontend
+pnpm start
 ```
 
 | 命令族 | 代表子命令 | 用途 |

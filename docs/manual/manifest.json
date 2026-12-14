@@ -1,6 +1,7 @@
 [
   {
     "slug": "tldr",
+    "translations": ["en-US"],
     "title": "快速上手",
     "volume": null
   },

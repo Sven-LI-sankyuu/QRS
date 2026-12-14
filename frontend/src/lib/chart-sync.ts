@@ -1,8 +1,10 @@
-import { zonedTime } from '@/lib/format'
 /** 共用图表联动：同步真实时间区间与十字线，重建图表时保留当前视口。 */
 import { useCallback, useEffect, useRef } from 'react'
 import type {
   IChartApi,
+  IPrimitivePaneRenderer,
+  IPrimitivePaneView,
+  ISeriesPrimitiveAxisView,
   IRange,
   ISeriesApi,
   LogicalRange,
@@ -10,6 +12,8 @@ import type {
   SeriesType,
   Time,
 } from 'lightweight-charts'
+import { chartTime } from '@/lib/chart-window'
+import { zonedTime } from '@/lib/format'
 
 export type ChartTimeRange = IRange<Time> & {
   logicalRange?: LogicalRange
@@ -79,7 +83,12 @@ export type ChartSyncOptions = {
 }
 
 // 同一工作台复用同一个时间数组。以数组身份分组，避免相同日期的独立工作台互相影响。
-type SyncGroup = { charts: Set<IChartApi>; driver?: IChartApi; moving?: boolean }
+type SyncGroup = {
+  charts: Map<IChartApi, Connection['applyHover']>
+  driver?: IChartApi
+  moving?: boolean
+  cursor?: string
+}
 const groups = new WeakMap<readonly string[], SyncGroup>()
 
 type HoverPoint = { time: Time; value: number; series: ISeriesApi<SeriesType> }
@@ -126,6 +135,66 @@ function sameRange(a: ChartTimeRange | null, b: ChartTimeRange | null): boolean 
   )
 }
 
+/** 共享时间轴上有时刻、没有观测值时，只绘制竖线与时间标签。
+ * 图表库的原生十字线需要价格锚点。此处使用同一画布的顶层，不向序列补价或吸附邻点。
+ */
+function timeGuide(chart: IChartApi, timeline: ISeriesApi<SeriesType>) {
+  const scale = chart.timeScale()
+  const {
+    crosshair: { vertLine },
+    localization,
+  } = chart.options()
+  let time: Time | null = null
+  const coordinate = () => (time === null ? null : scale.timeToCoordinate(time))
+  const renderer: IPrimitivePaneRenderer = {
+    draw(target, utils) {
+      const x = coordinate()
+      if (x === null) return
+      target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, bitmapSize }) => {
+        context.lineWidth = Math.floor(vertLine.width * horizontalPixelRatio)
+        context.strokeStyle = vertLine.color
+        utils?.setLineStyle(context, vertLine.style)
+        const pixel = Math.round(x * horizontalPixelRatio) + (context.lineWidth % 2) / 2
+        context.beginPath()
+        context.moveTo(pixel, 0)
+        context.lineTo(pixel, bitmapSize.height)
+        context.stroke()
+      })
+    },
+  }
+  const views: IPrimitivePaneView[] = [
+    { zOrder: () => 'top', renderer: () => (time === null ? null : renderer) },
+  ]
+  const line = { paneViews: () => views }
+  const label: ISeriesPrimitiveAxisView = {
+    visible: () => {
+      const x = coordinate()
+      return x !== null && x >= 0 && x < scale.width()
+    },
+    coordinate: () => coordinate() ?? 0,
+    text: () => (time === null ? '' : (localization.timeFormatter?.(time) ?? formatChartTime(time) ?? '')),
+    textColor: () => '#fff',
+    backColor: () => vertLine.labelBackgroundColor,
+  }
+  const labels = [label]
+  const axis = { ...line, timeAxisViews: () => labels }
+  const subplots = chart
+    .panes()
+    .slice(1)
+    .flatMap((pane) => pane.getSeries().slice(0, 1))
+  timeline.attachPrimitive(axis)
+  for (const series of subplots) series.attachPrimitive(line)
+  return {
+    set(date: string | null) {
+      time = date ? (chartTime(date, 'day') as Time) : null
+    },
+    dispose() {
+      timeline.detachPrimitive(axis)
+      for (const series of subplots) series.detachPrimitive(line)
+    },
+  }
+}
+
 /** 将联动行为接到已填充数据的图表，清理函数须在 chart.remove() 前调用。 */
 export function useChartSync(options: ChartSyncOptions) {
   const optionsRef = useRef(options)
@@ -139,6 +208,7 @@ export function useChartSync(options: ChartSyncOptions) {
   const connect = useCallback(
     (
       chart: IChartApi,
+      timelineSeries: ISeriesApi<SeriesType>,
       resolveHover: (date: string) => HoverPoint | null,
       onCrosshairMove?: (event: MouseEventParams<Time>) => void,
     ) => {
@@ -151,9 +221,9 @@ export function useChartSync(options: ChartSyncOptions) {
       let pressing = false
       let pending: ChartTimeRange | null = null
       const timeline = optionsRef.current.syncTimeline
-      const group: SyncGroup = (timeline && groups.get(timeline)) ?? { charts: new Set() }
+      const guide = timeline?.length ? timeGuide(chart, timelineSeries) : null
+      const group: SyncGroup = (timeline && groups.get(timeline)) ?? { charts: new Map() }
       if (timeline?.length) groups.set(timeline, group)
-      group.charts.add(chart)
       const element = chart.chartElement()
       const timelineKey = optionsRef.current.syncTimeline?.join('|')
       const readRange = (): ChartTimeRange | null => {
@@ -169,7 +239,7 @@ export function useChartSync(options: ChartSyncOptions) {
       if (timelineKey) chart.applyOptions({ handleScroll: { pressedMouseMove: false } })
       let pan: { x: number; range: LogicalRange; width: number } | null = null
       const moveTogether = (from: number, to: number) => {
-        for (const peer of group.charts) peer.timeScale().setVisibleLogicalRange({ from, to })
+        for (const peer of group.charts.keys()) peer.timeScale().setVisibleLogicalRange({ from, to })
       }
       // 隐藏时间轴的收益子图会报告轴宽为零，统一从画布扣除左右价格轴。
       const plotWidth = () =>
@@ -270,12 +340,15 @@ export function useChartSync(options: ChartSyncOptions) {
           applyingRange = false
         }
       }
-      const applyHover = (date: string | null | undefined) => {
+      const applyHover = (requested: string | null | undefined) => {
+        // 移动时优先使用本帧位置，避免较晚提交的页面状态把光标拉回上一帧。
+        const date = optionsRef.current.onHoverDate ? (group.cursor ?? requested) : requested
         if (date === undefined || date === displayedHover) return
         applyingHover = true
         try {
           displayedHover = date
           const point = date ? resolveHover(date) : null
+          guide?.set(point ? null : date)
           if (point) chart.setCrosshairPosition(point.value, point.time, point.series)
           else chart.clearCrosshairPosition()
         } finally {
@@ -294,6 +367,7 @@ export function useChartSync(options: ChartSyncOptions) {
           applyingRange = false
         }
       }
+      group.charts.set(chart, applyHover)
       const connection = { applyRange, applyHover, fit }
       connectionRef.current = connection
       const initialRange =
@@ -337,7 +411,7 @@ export function useChartSync(options: ChartSyncOptions) {
         // 拖动时由手势所在图直接驱动其余图。页面只在停下后接收最终区间，
         // 避免每个像素都重算账户、持仓和价格序列，或把上一帧的区间写回主图。
         if (!pan)
-          for (const peer of group.charts) {
+          for (const peer of group.charts.keys()) {
             if (peer === chart) continue
             const scale = peer.timeScale()
             const current = scale.getVisibleLogicalRange()
@@ -364,15 +438,27 @@ export function useChartSync(options: ChartSyncOptions) {
       }
       element.addEventListener('qrs-chart-reset', handleReset)
       const handleHover = (event: MouseEventParams<Time>) => {
-        if (applyingHover || group.moving) return
-        displayedHover = formatChartTime(event.time)
-        const locked = optionsRef.current.hoveredDate
-        if (locked && optionsRef.current.onHoverDate === undefined) {
-          applyHover(locked)
+        if (applyingHover) return
+        const { hoveredDate, onHoverDate } = optionsRef.current
+        if (!event.point) group.cursor = undefined
+        // 重排时图表库按旧像素重新命中。它只需复位到共享时刻，不能反向驱动其他图。
+        if ((hoveredDate && !onHoverDate) || (timelineKey && event.point && !event.sourceEvent)) {
+          displayedHover = formatChartTime(event.time)
+          applyHover(hoveredDate)
           return
         }
+        // 平移时由时间轴带动光标。滚轮缩放等待提交期间仍跟随鼠标。
+        if (pressing) return
+        guide?.set(null)
+        displayedHover = formatChartTime(event.time)
+        if (onHoverDate) {
+          group.cursor = displayedHover ?? undefined
+          for (const [peer, move] of group.charts) {
+            if (peer !== chart) move(displayedHover)
+          }
+        }
         onCrosshairMove?.(event)
-        optionsRef.current.onHoverDate?.(displayedHover)
+        onHoverDate?.(displayedHover)
       }
       chart.subscribeCrosshairMove(handleHover)
       const frame = requestAnimationFrame(() => {
@@ -386,6 +472,7 @@ export function useChartSync(options: ChartSyncOptions) {
         savedRangeRef.current = readRange()
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRange)
         chart.unsubscribeCrosshairMove(handleHover)
+        guide?.dispose()
         element.removeEventListener('wheel', handleWheel)
         window.clearTimeout(commitTimer)
         group.charts.delete(chart)

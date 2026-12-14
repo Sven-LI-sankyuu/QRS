@@ -325,7 +325,10 @@ def _price_trades(path, source, read_activity, bars=None, quotes=None):
                 groups.setdefault(index[row["session_date"]], []).append(row)
     for i, items in groups.items():
         for side in ("buy", "sell"):
-            quotes[i][side + "_count"] = sum(item["side"] == side for item in items)
+            field = side + "_count"
+            quotes[i][field] = quotes[i].get(field, 0) + sum(
+                item["side"] == side for item in items
+            )
     return path
 
 
@@ -371,10 +374,20 @@ def review_prices(
             at = b["close_at"]
             if b["available_at"] and pd.Timestamp(b["available_at"]) > pd.Timestamp(at):
                 at = b["available_at"]
-            key = b["session_date"] if interval == "1d" and at == b["close_at"] else at
-            if key in values:
-                raise ValueError("同一时刻有多条收盘价，无法对齐")
-            values[key] = dict(date=key, at=at, close=b["close"])
+            if b.get("input_version") in source.get("journal_contracts", {}):
+                # 网关补发的多根分钟可能同时可知。走势以秒末最新收盘价展示，
+                # 同一批共用成交计数，K 线仍逐根保留原始时钟。
+                at = key = pd.Timestamp(at).ceil("s").isoformat()
+                values.setdefault(key, dict(date=key, at=at))["close"] = b["close"]
+            else:
+                key = (
+                    b["session_date"]
+                    if interval == "1d" and at == b["close_at"]
+                    else at
+                )
+                if key in values:
+                    raise ValueError("同一时刻有多条收盘价，无法对齐")
+                values[key] = dict(date=key, at=at, close=b["close"])
             if read_activity:
                 # 行情可知时间可能晚于后续柱。按开盘顺序关联成交，再按可知时间展示。
                 bars.append(CandleBar.model_validate(b))

@@ -133,6 +133,7 @@
   "review.splitAdjusted": "주식 분할 조정",
   "review.instruments": "종목 {{v0}}／{{v1}}",
   "review.selectInstruments": "비교 종목 선택",
+  "review.recordedMarkets": "기록된 시세 (최근 보유 종목과 겹치지 않음)",
   "review.latestPositions": "최신 포지션",
   "review.meanAbsoluteWeight": "평균 절대 가중치",
   "review.alignStartingPoint": "공통 시작점 정렬",

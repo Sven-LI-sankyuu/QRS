@@ -144,7 +144,7 @@ TradingView の SuperTrend と Squeeze Momentum を未来データ防止付き P
 - **QRS と VN.py の関係は？** VN.py は QRS の標準バックテスト・継続実行フレームワークです。QRS はその上位に未来データ防止データプール、実験凍結、因子統計、MT5 含むマルチエンジン照合、閲覧専用 UI、発注ゲートを提供します。
 - **どの Coding Agent・モデルに対応していますか？** モデル・クライアント完全中立です。Claude Code、Codex、DeepSeek Harness、WorkBuddy、Cursor、Windsurf、OpenCode、Antigravity 等から `.agents/skills/` と `qrs` CLI 経由で動作します。
 - **未来データ漏洩はどう防ぎますか？** 全データは `DataFeed` と `PITDataPanel` を経由し、行ごとの `available_at`、取引カレンダー、ラベル確定時刻を厳格に検証します。
-- **戦略コードや口座認証情報は安全ですか？** すべてローカルの独立ワークスペース Git に保存され、運用画面は読み取り専用（発注は既定オフ）です。
+- **戦略コードや口座認証情報は安全ですか？** 戦略と秘密を含まない設定はローカル Git で管理できます。認証情報、元データ、実行記録は管理対象外です。運用画面は読み取り専用で、ブラウザーで表示設定を変更できます。
 
 </details>
 
@@ -163,10 +163,13 @@ uv pip install --python .venv/bin/python './backend[vnpy]'
 export QRS_WORKSPACE="$PWD/workspace"
 
 # 3. Web 画面のビルドと起動（既定 http://127.0.0.1:16888）
-pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend build
+(cd frontend && pnpm install --frozen-lockfile && pnpm build)
 .venv/bin/qrs api serve        # ターミナル 1（同じ QRS_WORKSPACE を指定）
-pnpm --dir frontend start      # ターミナル 2（同じ QRS_WORKSPACE を指定）
+
+# ターミナル 2（同じ QRS_WORKSPACE を指定）
+export QRS_WORKSPACE="$PWD/workspace"
+cd frontend
+pnpm start
 ```
 
 選択可能な Python 追加機能：`vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full`。全コマンドは `qrs --help`、ローカル CI 検証は `bash scripts/check-ci.sh all` を参照してください。

@@ -4,7 +4,10 @@ import { deploymentSummarySchema } from '@/lib/deployment-schemas'
 import { z } from 'zod'
 
 const scalarSchema = z.union([z.string(), z.number(), z.boolean()])
-export const experimentSearchSchema = z.object({ mode: z.enum(['research', 'backtest']).optional() })
+export const experimentSearchSchema = z.object({
+  mode: z.enum(['research', 'backtest']).optional(),
+  compare: z.unknown().optional(),
+})
 
 export const researchMetricSchema = z.object({
   output_key: z.string(),

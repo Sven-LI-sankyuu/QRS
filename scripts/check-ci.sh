@@ -66,13 +66,15 @@ minimal_wheel() {
 }
 frontend() {
   command -v pnpm >/dev/null
-  run pnpm-version bash -c 'test "$(pnpm --version)" = 11.7.0'
+  pushd frontend >/dev/null
+  run pnpm-version node -e 'if ("pnpm@" + require("node:child_process").execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim() !== require("./package.json").packageManager) process.exit(1)'
   run node-version node -e 'const major=+process.versions.node.split(".")[0]; const minor=+process.versions.node.split(".")[1]; if (!(major>=24 || major===22 && minor>=19)) process.exit(1)'
-  run install "${launcher[@]}" pnpm --dir frontend install --frozen-lockfile
-  run typecheck pnpm --dir frontend exec tsc -b
-  run lint pnpm --dir frontend lint
-  run build pnpm --dir frontend build
-  run pages pnpm --dir frontend build:pages
+  run install "${launcher[@]}" pnpm install --frozen-lockfile
+  run typecheck pnpm exec tsc -b
+  run lint pnpm lint
+  run build pnpm build
+  run pages pnpm build:pages
+  popd >/dev/null
   command -v docker >/dev/null || { echo '[frontend] 缺少 Docker，无法核验前端镜像。' >&2; return 1; }
   run docker-info docker info
   # Docker 下载由其守护进程执行；本机须预备基础镜像及离线依赖，禁止隐式经代理下载。

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { DocsIndex } from '@/components/docs-index'
 import { MarkdownDoc } from '@/components/markdown-doc'
-import { chapters, chapterQuery, type ManualChapter } from '@/lib/docs-loader'
+import { chapters, chapterLanguage, chapterQuery, type ManualChapter } from '@/lib/docs-loader'
 import { parseHeadings, type DocHeading } from '@/lib/docs-headings'
 import { cn } from '@/lib/utils'
 import { DocsModeContext, type DocsMode } from '@/lib/docs-mode'
@@ -138,7 +138,8 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
   const localeChoice = useLocale()
   const chapterIndex = chapters.findIndex((chapter) => chapter.slug === slug)
   const chapter = chapters[chapterIndex]
-  const document = useQuery(chapterQuery(slug))
+  const language = chapterLanguage(slug, localeChoice)
+  const document = useQuery(chapterQuery(slug, localeChoice))
   const headings = useMemo(
     () => parseHeadings(document.data ?? '').filter((heading) => [2, 3].includes(heading.depth)),
     [document.data],
@@ -232,8 +233,12 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
                   </div>
                 )}
                 <article key={slug} aria-label={chapter?.title}>
-                  <div lang="zh-CN">
-                    <span className="text-xs text-muted-foreground">{msg('common.originalInChinese')}</span>
+                  <div lang={language}>
+                    {language !== localeChoice && localeChoice !== 'zh-Hans' && (
+                      <span className="text-xs text-muted-foreground">
+                        {language === 'en-US' ? 'English' : msg('common.originalInChinese')}
+                      </span>
+                    )}
                     <MarkdownDoc source={document.data} />
                   </div>
                 </article>

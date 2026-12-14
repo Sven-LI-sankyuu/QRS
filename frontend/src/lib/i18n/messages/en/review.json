@@ -303,6 +303,7 @@
   "review.splitAdjusted": "Split adjusted",
   "review.instruments": "Instruments {{v0}}/{{v1}}",
   "review.selectInstruments": "Select instruments",
+  "review.recordedMarkets": "Recorded markets (no overlap with latest positions)",
   "review.latestPositions": "Latest positions",
   "review.meanAbsoluteWeight": "Mean absolute weight",
   "review.verifiedTradedValueInSameCurrency": "Verified traded value in same currency",

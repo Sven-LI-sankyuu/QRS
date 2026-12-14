@@ -254,6 +254,14 @@ def sync_once(
                 else publish_statement_source
             )
             imported = publish(settings, deployment_id, Path(receipt["xml_path"]))
+            # 暂停执行期间可能没有常驻观察进程。复用同一观察锁与水位，只投影本地事实。
+            if (
+                instance.metadata.get("observation_source") == "execution"
+                and Deployments(settings).control(deployment_id)["state"] == "paused"
+            ):
+                from .broker_observation import publish_broker_observation
+
+                publish_broker_observation(settings, deployment_id)
             through, digests = published_through(settings, instance)
             status = "succeeded" if receipt["sha256"] in digests else "waiting_observer"
             return save_state(

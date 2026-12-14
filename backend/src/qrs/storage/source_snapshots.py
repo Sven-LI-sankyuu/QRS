@@ -67,6 +67,21 @@ def frozen_source_tree(settings, experiment: Path, revision: str, **options):
             )
 
 
+def _check_snapshot(source: Path, digest: str, *, publishing: bool = False) -> None:
+    """仅发布锁持有者可补完中断的根目录设权，内容和内部权限必须先完整。"""
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("冻结源码目录无效")
+    for path in source.rglob("*"):
+        if path.is_symlink() or path.stat().st_mode & 0o222:
+            raise ValueError("冻结源码包含链接或可写内容")
+    if source_digest(source) != digest:
+        raise ValueError("冻结源码摘要不一致")
+    if publishing and source.stat().st_mode & 0o222:
+        source.chmod(0o555)
+    if source.stat().st_mode & 0o222:
+        raise ValueError("冻结源码目录仍可写")
+
+
 def write_source_reference(
     settings: Settings,
     experiment: Path,
@@ -104,7 +119,7 @@ def write_source_reference(
         destination = root / digest
         with (root / ".publish.lock").open("a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if not destination.exists():
+            if not destination.exists() and not destination.is_symlink():
                 temporary = Path(tempfile.mkdtemp(prefix=".pending-", dir=root))
                 try:
                     for source in source_files(settings.backend_root):
@@ -117,16 +132,18 @@ def write_source_reference(
                         raise RuntimeError("冻结期间工作区源码发生变化，拒绝发布")
                     for path in temporary.rglob("*"):
                         path.chmod(0o555 if path.is_dir() else 0o444)
-                    temporary.chmod(0o555)
                     temporary.rename(destination)
+                    temporary = destination
+                    _check_snapshot(destination, digest, publishing=True)
+                    temporary = None
                 finally:
-                    if temporary.exists():
+                    if temporary is not None and temporary.exists():
                         for path in [temporary, *temporary.rglob("*")]:
                             if path.is_dir():
                                 path.chmod(0o755)
                         shutil.rmtree(temporary)
-            if destination.is_symlink() or source_digest(destination) != digest:
-                raise RuntimeError("共享源码快照摘要不一致")
+            else:
+                _check_snapshot(destination, digest, publishing=True)
         reference.update(kind="shared_snapshot", source_sha256=digest)
     write_json(experiment / "source_ref.json", reference)
     resolve_source(settings, experiment, revision)
@@ -234,9 +251,7 @@ def resolve_source(
         and sha256_file(source / "uv.lock") != expected_lock_sha256
     ):
         raise ValueError("冻结 uv.lock 与可用运行环境不一致，须先配置对应依赖环境")
-    valid = source_digest(source) == digest
-    if source.is_symlink() or not valid:
-        raise ValueError("冻结源码摘要不一致")
+    _check_snapshot(source, digest)
     if (
         reference is not None
         and sha256_file(source / "uv.lock") != reference["uv_lock_sha256"]

@@ -133,6 +133,7 @@
   "review.splitAdjusted": "株式分割調整",
   "review.instruments": "銘柄 {{v0}}／{{v1}}",
   "review.selectInstruments": "比較銘柄を選択",
+  "review.recordedMarkets": "記録済みの相場（最新の保有銘柄と重複なし）",
   "review.latestPositions": "最新ポジション",
   "review.meanAbsoluteWeight": "平均絶対ウェイト",
   "review.alignStartingPoint": "共通の起点に揃える",

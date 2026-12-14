@@ -256,6 +256,44 @@ function ResultOverview({
       ]
     : undefined
 
+  const metrics = variant.metrics
+  const days = metrics?.total_days ?? account.data?.summary.trading_days
+  const ending = metrics?.end_balance ?? account.data?.summary.ending_balance
+  const shortSample = typeof days === 'number' && days > 0 && days < 30
+  const shortHeadlines: HeadlineMetric[] | undefined = shortSample && metrics
+    ? [
+        {
+          key: 'total_return',
+          label: msg('terms.cumulativeReturn'),
+          value: formatPercent(metrics.total_return),
+        },
+        {
+          label: msg('experiment.ending'),
+          value: formatMetric(typeof ending === 'number' ? ending : null, 'money', metrics.currency ?? null),
+        },
+        {
+          key: 'max_ddpercent',
+          label: sampledAccount ? msg('experiment.endOfDayMaxDrawdown') : msg('terms.maximumDrawdown'),
+          value: formatPercent(metrics.max_ddpercent),
+        },
+        {
+          label: msg('experiment.breakEven'),
+          value: metrics.total_net_pnl == null
+            ? '—'
+            : metrics.total_net_pnl >= 0 ? msg('common.yes') : msg('common.no'),
+        },
+        {
+          key: metrics.total_trade_count != null ? 'total_trade_count' : 'completed_trade_count',
+          label: metrics.total_trade_count != null ? msg('common.totalFills') : msg('experiment.closedTradeCount'),
+          value: formatNumber(metrics.total_trade_count ?? metrics.completed_trade_count, 0),
+        },
+        {
+          key: 'total_transaction_cost',
+          label: externalCosts ? msg('experiment.knownTransactionCosts') : msg('common.totalTransactionCosts'),
+          value: formatMetric(metrics.total_transaction_cost, 'money', metrics.currency ?? null),
+        },
+      ]
+    : undefined
   const curvesLoading = account.isPending && !account.data
   const hasObservedAllocations = account.data?.observed_allocations !== undefined
   return (
@@ -271,16 +309,15 @@ function ResultOverview({
             : 0
         }
         metrics={variant.metrics}
-        headlineMetrics={externalHeadlines}
+        headlineMetrics={shortHeadlines ?? externalHeadlines}
         availableOnlyMetrics={externalCosts}
-        metricLabelOverrides={
-          sampledAccount
-            ? {
-                total_transaction_cost: msg('experiment.knownTransactionCosts'),
-                max_ddpercent: msg('experiment.endOfDayMaxDrawdown'),
-              }
-            : undefined
-        }
+        metricLabelOverrides={{
+          ...(sampledAccount && {
+            total_transaction_cost: msg('experiment.knownTransactionCosts'),
+            max_ddpercent: msg('experiment.endOfDayMaxDrawdown'),
+          }),
+          ...(shortSample && { annual_return: msg('experiment.shortAnnual') }),
+        }}
         extraReturnRows={nativeMetrics.length > 0 ? nativeMetrics : undefined}
         returns={returnSeries}
         drawdowns={drawdownSeries}
@@ -458,6 +495,20 @@ export function ExperimentDetailPage() {
       {factor.name}
     </Link>
   ))
+  const params = selected?.parameters
+  const basis = experiment?.portfolio?.sizing_basis
+  const rule = experiment?.strategy_id === 'dual_moving_average' && params
+    ? [
+        params.rebalance_mode === 'signal_change'
+          ? msg('experiment.signalChange')
+          : msg('experiment.interval', { n: String(params.rebalance_interval ?? '—') }),
+        msg('experiment.limitRule', {
+          basis: basis === 'initial_capital' ? msg('experiment.initial')
+            : basis === 'current_equity' ? msg('experiment.current') : '—',
+          offset: String(params.price_add ?? '—'),
+        }),
+      ].join(' · ')
+    : null
   const contractRows: Array<[string, ReactNode]> = experiment
     ? [
         ...(experiment.description
@@ -668,6 +719,7 @@ export function ExperimentDetailPage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {rule && <span className="text-xs text-muted-foreground">{rule}</span>}
                   {selected?.result_run_id && <Lineage kind="run" identity={selected.result_run_id} />}
                   <Button
                     type="button"
@@ -830,6 +882,7 @@ export function ExperimentDetailPage() {
                 v0: Object.keys(selected.parameters).length,
               })}
             >
+              {rule && <p className="mb-2 text-sm">{rule}</p>}
               <RecordTable value={selected.parameters} />
             </CollapsibleSection>
           )}

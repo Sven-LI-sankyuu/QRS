@@ -249,6 +249,11 @@ def publish_broker_observation(settings, deployment_id):
             append_history(directory / "history" / f"{partition}.parquet", rows)
         generated = datetime.now(UTC).isoformat()
         revision = (previous["revision"] if previous else 0) + 1
+        # 保留历史发布的交易范围，只有旧快照缺少范围时也能从已验合同恢复。
+        symbols = sorted(
+            set(state["journal_symbols"])
+            | set(latest.get("symbols") or (previous or {}).get("review_symbols", []))
+        )
         view = ObservationView(
             view_id=str(revision),
             run_id=None,
@@ -298,11 +303,10 @@ def publish_broker_observation(settings, deployment_id):
                 "broker-statements": {"sequence": state["statements"], "digest": None},
                 **journal_watermarks,
             },
-            review_symbols=latest.get("symbols")
-            or (previous or {}).get("review_symbols", []),
-            activity_scope=("single" if len(latest["symbols"]) == 1 else "portfolio")
-            if latest.get("symbols")
-            else (previous or {}).get("activity_scope", "unknown"),
+            review_symbols=symbols,
+            activity_scope=("single" if len(symbols) == 1 else "portfolio")
+            if symbols
+            else "unknown",
             snapshot_digests=official["digests"],
             execution_view=view.model_dump(mode="json"),
             orders=[],

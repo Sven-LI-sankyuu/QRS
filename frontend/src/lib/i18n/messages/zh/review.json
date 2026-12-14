@@ -303,6 +303,7 @@
   "review.splitAdjusted": "拆股复权",
   "review.instruments": "标的 {{v0}}/{{v1}}",
   "review.selectInstruments": "选择走势标的",
+  "review.recordedMarkets": "已记录行情（与最新持仓无重合）",
   "review.latestPositions": "最新实仓",
   "review.meanAbsoluteWeight": "平均绝对权重",
   "review.verifiedTradedValueInSameCurrency": "同币种已核对成交额",

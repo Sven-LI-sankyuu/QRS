@@ -1,6 +1,6 @@
 """按冻结数据版本读取单资产行情，按交易会话向上聚合并保留真实缺口。
 
-查询只读取标准数据池的已验账对象；每次仅保留请求标的和窗口的列，不复制行情。
+查询只读取标准数据池或已核验的部署原始分钟；每次仅保留请求标的和窗口的列，不复制行情。
 聚合以会话或休市分段的开盘为锚点，缺少原生柱的桶不生成完整 K 线。
 """
 
@@ -445,6 +445,7 @@ def feed_candles(
     if direction not in {"backward", "forward"}:
         raise ValueError("K 线读取方向须为 backward 或 forward")
     scope = source.get("minute_scope")
+    journal = source.get("journal_contracts", {})
     actual = {}
     evidence = None
     if "evidence" in source:
@@ -471,6 +472,8 @@ def feed_candles(
             timezone=source["timezone"],
             data_kind="cross_frequency_bars",
         )
+    elif versions[0] in journal:
+        contract = journal[versions[0]]
     else:
         contract, manifest = frozen_feed_contract(
             settings,
@@ -518,10 +521,30 @@ def feed_candles(
         if evidence is not None:
             if version not in active:
                 continue
-            contract, manifest = frozen_feed_contract(
-                settings, version, require_research=False
+            if version in journal:
+                contract = journal[version]
+            else:
+                contract, manifest = frozen_feed_contract(
+                    settings, version, require_research=False
+                )
+        if version in journal:
+            frame = pd.DataFrame.from_records(
+                [
+                    (t, *actual[t], claim[3])
+                    for t, claim in evidence.items()
+                    if claim[1] == version and scan_first <= t < scan_last
+                ],
+                columns=[
+                    "timestamp",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "volume",
+                    "available_at",
+                ],
             )
-        if scope is not None:
+        elif scope is not None:
             # 同一次走势请求的后续页可能完全落在上一页已校验的扫描区间。
             # 只暂存当前请求、当前标的的一批原始分钟，不跨请求缓存价格。
             if (

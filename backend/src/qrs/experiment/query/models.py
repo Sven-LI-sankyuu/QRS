@@ -13,6 +13,8 @@ class MetricSummary(QueryModel):
     """保存列表与比较页面需要的公共绩效指标。"""
 
     currency: str | None = None
+    total_days: int | None = None
+    end_balance: float | None = None
     total_return: float | None = None
     total_net_pnl: float | None = None
     annual_return: float | None = None

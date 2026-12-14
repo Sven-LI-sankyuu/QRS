@@ -213,6 +213,26 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             targets[vt_symbol] = target
             reference_prices[vt_symbol] = price
         if gross > 0 and not any(targets.values()):
+            if any(
+                abs(base_equity * weights[s]) >= bars[s].close_price
+                for s in weights
+                if s in retained
+            ):
+                raise RuntimeError("保留持仓约束使全部目标为零")
+            self.budget_failure = {
+                "reason": "insufficient_budget",
+                "sizing_equity": base_equity,
+                "unit": 1,
+                "targets": [
+                    dict(
+                        symbol=s,
+                        budget=abs(base_equity * w),
+                        reference_price=reference_prices[s],
+                    )
+                    for s, w in weights.items()
+                    if w
+                ],
+            }
             raise RuntimeError("全部目标分配资金均不足以购买一股")
         decision_times = {bars[symbol].datetime for symbol in self.vt_symbols}
         if len(decision_times) != 1:
@@ -302,7 +322,10 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
                 self.strategy_engine, "decision_timezone", "America/New_York"
             )
             day = session_date(bar.datetime.isoformat(), name, zone)
-            calendar = calendar_from(name, day)
+            # 原生日线回放已按完整实验区间构造 XNYS 日历。
+            calendar = getattr(self.strategy_engine, "replay_calendar", None)
+            if name != "XNYS" or calendar is None or calendar.name != name:
+                calendar = calendar_from(name, day)
             if calendar.is_session(day):
                 closed = calendar.session_close(day)
                 if bar.datetime >= closed:

@@ -111,6 +111,7 @@ export const experimentCompareColumn: ColumnDef<ExperimentSummary> = {
     <Checkbox
       aria-label={msg('experiment.select', { v0: row.original.name })}
       disabled={
+        !row.getCanSelect() ||
         row.original.integrity_status !== 'ok' ||
         !(row.original.representative_variant ?? row.original.browser_variant)
       }

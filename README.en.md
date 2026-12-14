@@ -145,7 +145,7 @@ Dropping the ambiguous "alpha" layer, QRS organizes research into four orthogona
 - **How does QRS relate to VN.py?** VN.py is the default backtest and live execution framework reused by QRS. QRS adds a leakage-safe `DataFeed` pool, immutable experiment registration, factor statistics, canonical multi-engine ingestion (including MT5), read-only cockpits, and guarded deployment controls.
 - **Which coding agents and models work with QRS?** Fully model- and client-agnostic. Any local coding agent (Claude Code, Codex, DeepSeek Harness, WorkBuddy, Cursor, Windsurf, OpenCode, Antigravity) works directly via `.agents/skills/` and the `qrs` CLI.
 - **How does QRS prevent look-ahead bias?** All datasets flow through versioned `DataFeed` snapshots and `PITDataPanel`, enforcing per-row `available_at`, exchange calendars, and label maturity timestamps.
-- **Where do my strategies, private data, and broker keys stay?** Everything stays locally inside your isolated workspace Git repository. Web deployment views stay strictly read-only with order submission disabled by default.
+- **Where do my strategies, private data, and broker keys stay?** Use local Git for strategy code and non-secret configuration. Keep credentials, raw data and run storage out of version control. Deployment views are read-only. You can change display preferences in your browser.
 
 </details>
 
@@ -164,10 +164,13 @@ uv pip install --python .venv/bin/python './backend[vnpy]'
 export QRS_WORKSPACE="$PWD/workspace"
 
 # 3. Build and start the web interface (default http://127.0.0.1:16888)
-pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend build
+(cd frontend && pnpm install --frozen-lockfile && pnpm build)
 .venv/bin/qrs api serve        # Terminal 1 (with QRS_WORKSPACE set)
-pnpm --dir frontend start      # Terminal 2 (with the same QRS_WORKSPACE)
+
+# Terminal 2 (with the same QRS_WORKSPACE)
+export QRS_WORKSPACE="$PWD/workspace"
+cd frontend
+pnpm start
 ```
 
 Optional Python extras: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. Run `qrs --help` for full CLI documentation, or `bash scripts/check-ci.sh all` for local CI validation.

@@ -435,7 +435,7 @@ export function AllocationChart({
         priceRange: { minValue: hasShort ? -bound : 0, maxValue: bound },
       }),
     }
-    const netSeriesByDate = new Map<number, ISeriesApi<'Line'>>()
+    const netByDate = new Map<number, { series: ISeriesApi<'Line'>; value: number }>()
     const netLines: ISeriesApi<'Line'>[] = []
     for (const segment of segments.filter((items) => items.length)) {
       const net = chart.addSeries(LineSeries, {
@@ -449,7 +449,9 @@ export function AllocationChart({
           value: point.net * 100,
         })),
       )
-      segment.forEach((point) => netSeriesByDate.set(toEpochSec(point.date), net))
+      for (const point of segment) {
+        netByDate.set(toEpochSec(point.date), { series: net, value: point.net * 100 })
+      }
     }
     const timeline = timelineRef.current ?? chart.addSeries(LineSeries, netOptions)
     timelineRef.current = timeline
@@ -550,12 +552,10 @@ export function AllocationChart({
     applyLayers.current()
     const disconnectSync = connectSync(
       chart,
+      timeline,
       (date) => {
-        const point = prepared.data.find((item) => toEpochSec(item.date) === toEpochSec(date))
-        const series = netSeriesByDate.get(toEpochSec(date))
-        return point?.complete && series
-          ? { time: chartTime(date, resolution) as Time, value: point.net * 100, series }
-          : null
+        const point = netByDate.get(toEpochSec(date))
+        return point ? { time: chartTime(date, resolution) as Time, ...point } : null
       },
       (event) => {
         const hoveredDay = formatChartTime(event.time)

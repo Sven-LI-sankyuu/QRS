@@ -154,3 +154,67 @@ def test_git_source_restores_old_commit_and_shared_tools(tmp_path):
     assert git("rev-parse", "HEAD") == current
     assert "VERSION = 2" in service.read_text()
     assert git("worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_snapshot_publish_and_recovery(tmp_path, monkeypatch):
+    """模拟重命名权限约束、设权失败、断电残留及并发复用。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from qrs.io import source_digest, write_yaml
+    from qrs.storage.source_snapshots import resolve_source, write_source_reference
+
+    backend = tmp_path / "backend"
+    (backend / "src").mkdir(parents=True)
+    for name in ("pyproject.toml", "uv.lock", "src/fixture.py"):
+        (backend / name).write_text("# fixture")
+    settings = Settings(backend, tmp_path / "storage")
+    settings.ensure_directories()
+    digest = source_digest(backend)
+    revision = "source-sha256:" + digest
+    target = settings.storage_root / "source_snapshots" / digest
+    rename, chmod = Path.rename, Path.chmod
+    published = []
+
+    def move(path, destination):
+        """普通用户须从可写根目录发布。"""
+        if destination == target:
+            assert path.stat().st_mode & 0o200
+            published.append(path)
+        return rename(path, destination)
+
+    def fail(path, mode):
+        """模拟重命名成功后的异常。"""
+        if path == target and mode == 0o555:
+            raise PermissionError("fixture")
+        chmod(path, mode)
+
+    def publish(index):
+        """每个实验写入独立指针。"""
+        folder = tmp_path / str(index)
+        write_yaml(folder / "experiment.yaml", {})
+        write_source_reference(settings, folder, revision)
+        return resolve_source(settings, folder, revision)
+
+    monkeypatch.setattr(Path, "rename", move)
+    monkeypatch.setattr(Path, "chmod", fail)
+    with pytest.raises(PermissionError):
+        publish(0)
+    assert not target.exists()
+    assert not (tmp_path / "0/source_ref.json").exists()
+    monkeypatch.setattr(Path, "chmod", chmod)
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(publish, [1, 2])) == [target, target]
+    assert len(published) == 2
+    target.chmod(0o700)
+    with pytest.raises(ValueError, match="可写"):
+        resolve_source(settings, tmp_path / "1", revision)
+    assert publish(3) == target
+    assert not target.stat().st_mode & 0o222
+    member = target / "src/fixture.py"
+    member.chmod(0o644)
+    with pytest.raises(ValueError, match="可写"):
+        publish(4)
+    assert member.read_text() == "# fixture"
+    for path in (target, target / "src"):
+        path.chmod(0o755)

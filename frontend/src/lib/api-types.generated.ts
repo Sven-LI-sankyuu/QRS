@@ -3045,6 +3045,8 @@ export interface components {
             daily_trade_count?: number | null;
             /** Daily Turnover */
             daily_turnover?: number | null;
+            /** End Balance */
+            end_balance?: number | null;
             /** End Date */
             end_date?: string | null;
             /** Evaluation Periods */
@@ -3073,6 +3075,8 @@ export interface components {
             start_date?: string | null;
             /** Total Commission */
             total_commission?: number | null;
+            /** Total Days */
+            total_days?: number | null;
             /** Total Net Pnl */
             total_net_pnl?: number | null;
             /** Total Return */

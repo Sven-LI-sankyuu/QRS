@@ -4342,6 +4342,17 @@
             ],
             "title": "Daily Turnover"
           },
+          "end_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Balance"
+          },
           "end_date": {
             "anyOf": [
               {
@@ -4478,6 +4489,17 @@
               }
             ],
             "title": "Total Commission"
+          },
+          "total_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Days"
           },
           "total_net_pnl": {
             "anyOf": [

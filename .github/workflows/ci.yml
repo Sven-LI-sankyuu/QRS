@@ -87,7 +87,7 @@ jobs:
           node-version: '24'
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.7.0
+          package_json_file: frontend/package.json
       - run: bash scripts/check-ci.sh frontend
         env:
           QRS_CI_OUTPUT: ${{ github.workspace }}/temp/ci-frontend
