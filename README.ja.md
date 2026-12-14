@@ -27,7 +27,7 @@
     <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20 秒プロダクトダイジェスト：因子検証、ローソク足トレード振り返り、日中ドローダウン比較（公開サンプル）" width="100%" />
   </a>
   <br />
-  <sub>▶ 音声付きの 88 秒公式デモ動画：<a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">English（MP4）</a> · <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">中文版（MP4）</a></sub>
+  <sub>▶ 音声付きの 約 90 秒の公式デモ動画：<a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">English（MP4）</a> · <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">中文版（MP4）</a></sub>
 </p>
 
 ---

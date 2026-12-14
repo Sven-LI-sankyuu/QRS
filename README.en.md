@@ -16,18 +16,18 @@
 
 <p align="center">
   🌐 <a href="https://qrs.sven-li.com/"><strong>Website</strong></a> ·
-  🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4"><strong>Demo Video</strong></a> ·
+  🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm"><strong>Demo Video</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr"><strong>Docs</strong></a> ·
   🤖 <a href="https://qrs.sven-li.com/llms.txt"><strong>llms.txt</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>Contributing</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">
+  <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">
     <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: factor evaluation, frozen K-line trade review, and intraday drawdown comparison (Public Demo)" width="100%" />
   </a>
   <br />
-  <sub>▶ Watch the full 88-second product launch film with audio: <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">English (MP4)</a> · <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">中文版 (MP4)</a></sub>
+  <sub>▶ 90-second demo with audio · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
 </p>
 
 ---

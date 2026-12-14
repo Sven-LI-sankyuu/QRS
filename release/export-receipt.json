@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "29db8f064beaadfbf0a59dd8d3de1d3ea78de315b50c61ec1c5222c2430c4fde",
+  "manifest_sha256": "96c7568cf852866b6c7eb5b9b1ac911839466f3e4858535ff780ed49765d2bb1",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -230,7 +230,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "e94f64c7fbf991bf7b5735eac4634900e0c723c6335153f6fdf22ea09a7d4ed9"
+      "sha256": "7ed6a88a3828260709a731569c74616759fc5cbfb4a758c1283a6fc23457fb36"
     },
     {
       "path": ".githooks/pre-commit",
@@ -282,19 +282,19 @@
     },
     {
       "path": "README.en.md",
-      "sha256": "d5d47dfd3af2bf64a3995145b8c6af74ea64af9283a6051adb837c68089ea16c"
+      "sha256": "04dab6ab81992d8bcd43d101debf5c71dc23c69334e4ea6067044850c6f64308"
     },
     {
       "path": "README.ja.md",
-      "sha256": "65b9252ca9e4dec652de443a821260610e1cd2a5ae280e8e78a3199049b98aa1"
+      "sha256": "aa6796cd530cd71f4b450f84da08fa713df63e78c2b6ace4d7ef228441a97347"
     },
     {
       "path": "README.ko.md",
-      "sha256": "2a992f77edfa4e356f5154c8417e51ca0fc307bf3998cddea480ad20fc5ee9e9"
+      "sha256": "33748a939548d70e78fe9efedaea62276760b14f9e740a204af7c88ab5210f4f"
     },
     {
       "path": "README.md",
-      "sha256": "39052b2a94b6d9afafdf1c6a5da866a96708e2ae75cd58d6f198675fbe7fb9f4"
+      "sha256": "8ebc13bf7baa177a4237da3b761f944777ae6a45fd6cb8a459b4ca5a93738305"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -2450,19 +2450,27 @@
     },
     {
       "path": "docs/assets/qrs-launch-en.mp4",
-      "sha256": "21bbe2dada32b84ee558fc157d70cece4ed23d5f4e5d57babec5b02b2b3feae3"
+      "sha256": "6dfddd12f80ed65afd67bb6cf3bb6987e731161fcf4e381077e7717eb04d0c8e"
+    },
+    {
+      "path": "docs/assets/qrs-launch-en.webm",
+      "sha256": "b06c7b0a986d5c988f5fba1b1382e48dcadb0555ca90085032b332a561099012"
     },
     {
       "path": "docs/assets/qrs-launch-zh.mp4",
-      "sha256": "6400cf1a9a2a2be37712a3da1622057239b145c71caa2baf7c13a2b665dbd09a"
+      "sha256": "89de8dd907208db472f91d7991d426a06fc154e74cdb99f60ae80b2aaf4a8766"
+    },
+    {
+      "path": "docs/assets/qrs-launch-zh.webm",
+      "sha256": "44533600a62a53316f51c3f3dc3dcbc189e984df2eabb5dd4d6583a12097b0e3"
     },
     {
       "path": "docs/assets/qrs-teaser-20s.gif",
-      "sha256": "e7f455f596d078ff17e78a073c36964396dfb94b47afbe3d5a414f070070bb5f"
+      "sha256": "7388f8408c23261d0110d662b42f5dc4fb45353d2ee02f71331119e41883666f"
     },
     {
       "path": "docs/assets/qrs-teaser-en-20s.gif",
-      "sha256": "eced09f4d5b72e79c2dd05f035b1c7d098061457242db7565741f8852bb236fe"
+      "sha256": "754a37e612a608e9599a64a4c0b3f6e5cd9cbed01c90ff606379181ff3bab949"
     },
     {
       "path": "docs/design/BacktestEngineCanonical.md",
@@ -2662,7 +2670,7 @@
     },
     {
       "path": "frontend/scripts/finalize-pages-dist.mjs",
-      "sha256": "9018e2611569fd09a747158dda36914e9ef5713f99b8546a849b8c467664dc02"
+      "sha256": "0959b814f787b33b0d3735448facc2378b09283f6ad42aa6830398b342f8a665"
     },
     {
       "path": "frontend/scripts/pages-base.d.mts",
@@ -6610,7 +6618,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "29db8f064beaadfbf0a59dd8d3de1d3ea78de315b50c61ec1c5222c2430c4fde"
+      "sha256": "96c7568cf852866b6c7eb5b9b1ac911839466f3e4858535ff780ed49765d2bb1"
     },
     {
       "path": "release/rights-review.json",

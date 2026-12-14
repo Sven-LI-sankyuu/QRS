@@ -90,7 +90,7 @@ async function writeEntry({
 await copyFile(new URL('docs/assets/preview-backtest.png', repoRoot), new URL('og-preview.png', output))
 const mediaOutput = new URL('media/', output)
 await mkdir(mediaOutput, { recursive: true })
-for (const mediaFile of ['qrs-launch-zh.mp4', 'qrs-launch-en.mp4']) {
+for (const mediaFile of ['qrs-launch-zh.webm', 'qrs-launch-en.webm', 'qrs-launch-zh.mp4', 'qrs-launch-en.mp4']) {
   await copyFile(new URL(`docs/assets/${mediaFile}`, repoRoot), new URL(mediaFile, mediaOutput))
 }
 

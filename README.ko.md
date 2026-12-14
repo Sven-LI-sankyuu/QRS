@@ -27,7 +27,7 @@
     <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20초 제품 핵심 미리보기: 팩터 검증, 캔들 매매 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
   </a>
   <br />
-  <sub>▶ 음성 포함 88초 공식 데모 영상 전체 보기: <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">English (MP4)</a> · <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">中文版 (MP4)</a></sub>
+  <sub>▶ 음성 포함 약 90초 공식 데모 영상 전체 보기: <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">English (MP4)</a> · <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">中文版 (MP4)</a></sub>
 </p>
 
 ---
