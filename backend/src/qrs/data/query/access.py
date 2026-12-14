@@ -1,7 +1,7 @@
 """按用途合并内置能力与接入说明。仅本机读取必要字段，结果不携带配置值。"""
 
 import os
-from importlib.util import find_spec
+from importlib.machinery import PathFinder
 from typing import Literal
 
 import yaml
@@ -216,7 +216,10 @@ _CATALOG = (
 
 def _check(item: AccessItem, values: dict[str, str] | None) -> AccessCheck:
     """按实际读取位置检查必填项，校验失败不输出原始异常。"""
-    packages = tuple(name for name in item.packages if find_spec(name) is None)
+    # 仅查找顶层模块路径，避免触发交易引擎的导入钩子。ibapi 随 vnpy-ib 分发。
+    packages = tuple(
+        name for name in item.packages if PathFinder.find_spec(name) is None
+    )
     if item.channel == "none":
         return AccessCheck(configuration="not_required", missing_packages=packages)
     if item.channel == "private":

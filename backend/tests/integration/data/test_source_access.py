@@ -2,6 +2,7 @@
 
 import json
 import socket
+import sys
 
 import pytest
 from dotenv import dotenv_values
@@ -212,10 +213,8 @@ def test_public_catalog_is_invariant(local, monkeypatch, shared):
         )
 
 
-def test_published_purposes_follow_builtin_contracts(local, monkeypatch):
+def test_published_purposes_follow_builtin_contracts():
     """按供应商实际支持的频率展示，代理标记只表示可按源配置。"""
-    from qrs.data.query import access
-
     items = {item.purpose: item for item in access_guide().catalog}
     assert set(items["alpaca"].frequencies) == {"1d", "1m"}
     assert set(items["binance"].frequencies) == {"4h", "1d", "1h", "event"}
@@ -223,9 +222,19 @@ def test_published_purposes_follow_builtin_contracts(local, monkeypatch):
     assert items["alpaca_assets"].proxy_policy
     assert not items["alpaca_stream"].proxy_policy
     assert not items["mt5_import"].keys
-    monkeypatch.setattr(access, "find_spec", lambda name: None)
-    assert "vnpy_ib" in access_guide(local).checks["ibkr"].missing_packages
     assert not access_guide().checks
+
+
+def test_package_check_only_inspects_module_paths(tmp_path, monkeypatch):
+    """只按可见的顶层模块报告缺失项，不执行模块代码。"""
+    from qrs.data.query.access import _check
+
+    item = next(item for item in access_guide().catalog if item.purpose == "ibkr")
+    (tmp_path / "ibapi.py").write_text("raise AssertionError('不可导入')")
+    for key in item.keys:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(sys, "path", [str(tmp_path)])
+    assert _check(item, {}).missing_packages == ("vnpy", "vnpy_ib")
 
 
 def test_unreadable_settings_are_not_reported_as_complete(local, caplog):

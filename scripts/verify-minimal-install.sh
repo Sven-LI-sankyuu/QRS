@@ -114,6 +114,7 @@ demo_help = run('demo-help', [qrs, 'demo', '--help'])
 assert 'seed' in demo_help and 'stage3' not in demo_help
 doctor = json.loads(run('doctor', [qrs, 'data', 'doctor', '--json']))
 assert doctor['network_proxies']['status'] == 'disabled'
+assert {'vnpy', 'vnpy_ib'} <= set(doctor['access']['checks']['ibkr']['missing_packages'])
 network = json.loads(run('network', [qrs, 'network', 'status', '--json']))
 assert network['enabled'] is False and network['profiles'] == []
 probe = textwrap.dedent('''
