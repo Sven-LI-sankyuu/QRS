@@ -2532,6 +2532,7 @@ export interface components {
              * @enum {string}
              */
             observation_source: "execution" | "statement" | "broker";
+            readiness?: components["schemas"]["SessionReadiness"] | null;
             /** Revision */
             revision: number;
             /** Strategy Id */
@@ -3527,6 +3528,30 @@ export interface components {
             market_color_convention: "green_up" | "red_up";
         };
         /**
+         * ReadinessCheck
+         * @description 本地核验的归属、时刻和原始证据。
+         */
+        ReadinessCheck: {
+            /** At */
+            at?: string | null;
+            /** Evidence */
+            evidence?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Owner
+             * @enum {string}
+             */
+            owner: "data" | "strategy" | "operations" | "account";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "missing" | "pending" | "failed" | "verified" | "unknown" | "mismatch" | "expired" | "blocked" | "stale";
+            /** Version */
+            version?: string | null;
+        };
+        /**
          * RecentExperimentSummary
          * @description 保存首页近期实验表真正展示的字段。
          */
@@ -3900,6 +3925,33 @@ export interface components {
              * @enum {string}
              */
             market_color_convention: "green_up" | "red_up";
+        };
+        /**
+         * SessionReadiness
+         * @description 时间和检查结果仅供展示。
+         */
+        SessionReadiness: {
+            /** As Of */
+            as_of?: string | null;
+            /** Checks */
+            checks: components["schemas"]["ReadinessCheck"][];
+            /** Deadline */
+            deadline?: string | null;
+            /** Entry End */
+            entry_end?: string | null;
+            /** Entry Start */
+            entry_start?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "preparing" | "entry" | "outside" | "rest" | "closed" | "unknown";
+            /** Session */
+            session?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
         };
         /**
          * StrategyDetail

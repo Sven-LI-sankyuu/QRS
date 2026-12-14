@@ -86,6 +86,24 @@ class HealthProbe:
             status = self.query.status(deployment_id, include_probe=False)
             health = status["health"]
             issues = list(health["active_issues"])
+            report = status.get("readiness") or {}
+            if report.get("alerts"):
+                for check in report["checks"]:
+                    if check["state"] in {
+                        "failed",
+                        "unknown",
+                        "expired",
+                        "mismatch",
+                    } or (report["phase"] == "entry" and check["state"] != "verified"):
+                        issues.append(
+                            dict(
+                                source="readiness",
+                                code="preparation",
+                                severity="warning",
+                                message="时段准备待核对 " + check["name"],
+                            )
+                        )
+                        break
             readable = health.get("observation_readable", True)
             checked = health.get("checked_codes")
             gate = status["execution_gate"]["state"]

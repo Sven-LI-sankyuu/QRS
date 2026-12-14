@@ -20,6 +20,7 @@ import requests
 from dotenv import dotenv_values
 
 from qrs.config import Settings
+from qrs.data.pipelines.timing import stage as measure_stage
 from qrs.io import read_json, write_json
 from qrs.storage.locking import exclusive_lock
 
@@ -122,6 +123,7 @@ def safe_error(exc: Exception, secrets: dict[str, str]) -> str:
     return f"{type(exc).__name__}: {redact_provider_text(str(exc), secrets)}"
 
 
+@measure_stage("rate_limit")
 def wait_for_slot(settings: Settings, source: str, interval: float) -> None:
     """序列化工作区内的来源请求，保守限制请求开始时间。"""
     root = settings.runtime_root / "provider-limits"
@@ -158,13 +160,15 @@ class MassiveHttp:
         for attempt in range(self.max_attempts):
             wait_for_slot(self.settings, "massive", MASSIVE_REQUEST_INTERVAL_SECONDS)
             try:
-                response = self.session.get(
-                    url, params=params, timeout=self.timeout, allow_redirects=False
-                )
+                with measure_stage("http"):
+                    response = self.session.get(
+                        url, params=params, timeout=self.timeout, allow_redirects=False
+                    )
             except (requests.Timeout, requests.ConnectionError):
                 if attempt + 1 == self.max_attempts:
                     raise RuntimeError("Massive 网络请求达到重试上限") from None
-                time.sleep(min(2**attempt, 30))
+                with measure_stage("retry_wait"):
+                    time.sleep(min(2**attempt, 30))
                 continue
             if response.status_code == 429 or response.status_code in (
                 500,
@@ -188,7 +192,8 @@ class MassiveHttp:
                     raise RuntimeError(
                         "Massive 要求等待超过 300 秒，请稍后显式恢复任务"
                     )
-                time.sleep(delay)
+                with measure_stage("retry_wait"):
+                    time.sleep(delay)
                 continue
             if response.status_code != 200:
                 raise RuntimeError(
@@ -277,13 +282,15 @@ class AlpacaHttp:
         for attempt in range(self.max_attempts):
             wait_for_slot(self.settings, "alpaca", 0.31)
             try:
-                response = self.session.get(
-                    url, params=params, timeout=self.timeout, allow_redirects=False
-                )
+                with measure_stage("http"):
+                    response = self.session.get(
+                        url, params=params, timeout=self.timeout, allow_redirects=False
+                    )
             except (requests.Timeout, requests.ConnectionError):
                 if attempt + 1 == self.max_attempts:
                     raise RuntimeError("Alpaca 网络请求达到重试上限") from None
-                time.sleep(min(2**attempt, 30))
+                with measure_stage("retry_wait"):
+                    time.sleep(min(2**attempt, 30))
                 continue
             if response.status_code == 429 or response.status_code in (
                 500,
@@ -305,7 +312,8 @@ class AlpacaHttp:
                         delay = max(delay, (moment - datetime.now(UTC)).total_seconds())
                 if delay > 300:
                     raise RuntimeError("Alpaca 要求等待超过 300 秒，请稍后显式恢复任务")
-                time.sleep(delay)
+                with measure_stage("retry_wait"):
+                    time.sleep(delay)
                 continue
             if response.status_code != 200:
                 raise RuntimeError(

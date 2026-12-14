@@ -85,6 +85,8 @@ def start_run(
     trigger: str = "scheduled",
     full_rebuild: bool = False,
     target_date: str | None = None,
+    planned_at: str | None = None,
+    waiting_since: str | None = None,
     download_authorization: Path | None = None,
 ) -> tuple[str, subprocess.Popen]:
     """先登记运行，再启动独立直连子进程；输出归本次证据目录。"""
@@ -118,6 +120,8 @@ def start_run(
         target_date=target,
         metadata={
             "pipeline": pipeline,
+            "planned_at": planned_at,
+            "waiting_since": waiting_since,
             "full_rebuild": full_rebuild,
             "download_authorization": str(download_authorization)
             if download_authorization is not None
@@ -402,11 +406,21 @@ def maintain_all(
                             latest["next_retry_at"]
                         ) > datetime.now(UTC):
                             continue
+                    with store.connect(readonly=True) as db:
+                        waiting = db.execute(
+                            "SELECT waiting_since FROM data_dependency_waits "
+                            "WHERE pipeline_id=? AND target_date=?",
+                            (pipeline_id, target),
+                        ).fetchone()
                     if not dependencies_ready(store, pipeline, target):
                         continue
                     try:
                         active[pipeline_id] = start_run(
-                            store, pipeline, target_date=target
+                            store,
+                            pipeline,
+                            target_date=target,
+                            planned_at=window["due_at"],
+                            waiting_since=waiting[0] if waiting else None,
                         )
                     except Exception:
                         # 具体启动错误已入账，其余流水线继续获得执行机会。

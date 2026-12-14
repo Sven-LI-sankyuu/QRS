@@ -198,6 +198,16 @@ def validate_public_view(objects):
                         )
                         else []
                     )
+                if domain == "deployments" and kind == "summary":
+                    status = body.get("status")
+                    if isinstance(status, dict):
+                        # 公开副本只保留枚举时段，私有证据及运行安排不随副本发布。
+                        report = status.get("readiness")
+                        if isinstance(report, dict):
+                            status["readiness"] = {
+                                "phase": report.get("phase"),
+                                "checks": [],
+                            }
                 verify(body)
                 validated = model.model_validate(body)
                 row[kind] = validated.model_dump(mode="json")

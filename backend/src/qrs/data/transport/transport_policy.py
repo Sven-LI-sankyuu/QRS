@@ -19,6 +19,7 @@ import requests
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from qrs.config import Settings
+from qrs.data.pipelines.timing import stage as measure_stage
 from qrs.io import read_json, read_yaml, write_json
 
 from .provider_transport import credentials, exclusive_lock
@@ -236,7 +237,8 @@ class ProviderSession(requests.Session):
         import json
 
         while budget["remaining"]:
-            self._take_token()
+            with measure_stage("rate_limit"):
+                self._take_token()
             budget["remaining"] -= 1
             budget["attempts"] += 1
             attempt = budget["attempts"]
@@ -245,7 +247,8 @@ class ProviderSession(requests.Session):
             stage = "request"
             delay = 0
             try:
-                response = super().send(request, **kwargs)
+                with measure_stage("http"):
+                    response = super().send(request, **kwargs)
                 status = response.status_code
                 stage = "response"
                 if status not in {429, 500, 502, 503, 504} or not budget["remaining"]:
@@ -275,9 +278,12 @@ class ProviderSession(requests.Session):
                             ),
                             file=stream,
                         )
-            time.sleep(
-                max(delay, min(60, self.policy.backoff_seconds * 2 ** (attempt - 1)))
-            )
+            with measure_stage("retry_wait"):
+                time.sleep(
+                    max(
+                        delay, min(60, self.policy.backoff_seconds * 2 ** (attempt - 1))
+                    )
+                )
         raise requests.TooManyRedirects("请求已用完传输预算")
 
 

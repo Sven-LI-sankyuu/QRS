@@ -9,8 +9,8 @@ from qrs.config import Settings
 from qrs.data.assets.feed_index import feed_version
 from qrs.data.assets.feeds import get_feed, register_feed_definitions
 from qrs.data.assets.index import DataIndex
-from qrs.data.sources.provider_contracts import IngestRequest
-from qrs.io import read_yaml
+from qrs.data.sources.provider_contracts import IngestRequest, ingestion_request_hash
+from qrs.io import read_json, read_yaml
 
 from .ingestion import _validated_snapshot, audit_snapshot, ingest_dataset
 from .pipeline_catalog import feed_pipeline_config
@@ -120,7 +120,7 @@ def refresh_feed(settings: Settings, feed_id: str, target: str) -> dict[str, Any
                 f"FEED_DEPENDENCY_NOT_READY：依赖缺少已审计版本：{dependency}"
             )
         row = latest_feed(registry, dependency)
-        if row["end_exclusive"] <= target:
+        if not row["start"] <= target < row["end_exclusive"]:
             raise ValueError(
                 f"FEED_DEPENDENCY_NOT_READY：盘前依赖尚未覆盖目标日：{dependency}"
             )
@@ -159,32 +159,42 @@ def refresh_feed(settings: Settings, feed_id: str, target: str) -> dict[str, Any
             "reused_bytes": result["reused_bytes"],
         }
     request = scheduled_request(settings, feed_id, target)
-    result = ingest_dataset(settings, request)
+    # 仅恢复与本轮完全相同且已登记通过的原件，不回退到旧请求。
+    candidates = registry._rows(
+        "SELECT revision,path FROM datasets WHERE source_id=? AND dataset_id=? "
+        "AND status='passed' ORDER BY created_at DESC LIMIT 1",
+        (request.source_id, request.dataset_id),
+    )
+    resume = None
+    if candidates:
+        candidate = candidates[0]
+        path = Path(candidate["path"])
+        if (path / "manifest.json").is_file() and read_json(path / "manifest.json").get(
+            "request_hash"
+        ) == ingestion_request_hash(request.model_dump(mode="json")):
+            resume = candidate["revision"]
+    result = ingest_dataset(settings, request, resume=resume)
     if result["status"] != "published":
         raise RuntimeError("标准源获取尚未完整发布")
     path = Path(result["path"])
-    report = (
-        _validated_snapshot(path)[1]
-        if (path / "quality_report.json").exists()
-        else audit_snapshot(path)
-    )
-    registry.register_dataset(
+    from .timing import stage
+
+    with stage("audit"):
+        report = (
+            _validated_snapshot(path)[1]
+            if (path / "quality_report.json").exists()
+            else audit_snapshot(path)
+        )
+    receipt = registry.register_dataset(
         result["manifest"], report["status"], path, preserve_daily_gaps=preserve_gaps
     )
     if report["status"] != "passed":
         raise ValueError(f"标准源来源审计未通过：{report['errors']}")
-    rows = registry._rows(
-        "SELECT revision FROM feed_revisions "
-        "WHERE feed_id=? "
-        "AND storage_kind='partitioned' "
-        "ORDER BY created_at DESC LIMIT 1",
-        (feed_id,),
-    )
-    if not rows:
-        raise ValueError("标准源审计后未产生四门禁合并版本")
-    row = feed_version(registry, feed_id, rows[0]["revision"])
+    if not receipt or receipt["feed_id"] != feed_id:
+        raise ValueError("标准源缺少本次合并回执")
+    row = feed_version(registry, feed_id, receipt["revision"])
     if row["audit_state"] != "passed":
         raise ValueError("标准源合并版本未通过审计")
-    if row["end_exclusive"] <= target:
+    if not row["start"] <= target < row["end_exclusive"]:
         raise ValueError("标准源合并后仍未覆盖请求目标日")
     return {"feed_id": get_feed(feed_id).feed_id, "feed_revision": row["revision"]}

@@ -198,7 +198,23 @@ def test_published_deployment_sections(workspace, tmp_path, monkeypatch):
         initial_equity=1000,
         latest_fact_at=stamp,
     )
-    summary["status"].update(revision=1, data_revision="published-1")
+    summary["status"].update(
+        revision=1,
+        data_revision="published-1",
+        readiness=dict(
+            phase="preparing",
+            alerts=True,
+            checks=[
+                dict(
+                    name="private_source",
+                    owner="data",
+                    state="failed",
+                    evidence="/private/job-log",
+                    version="sensitive-reference",
+                )
+            ],
+        ),
+    )
     detail = dict(
         deployment_id="first",
         view_id="review-1",
@@ -231,6 +247,11 @@ def test_published_deployment_sections(workspace, tmp_path, monkeypatch):
     with TestClient(create_app(settings)) as reader:
         base = "/api/deployments/first"
         status = reader.get(base + "/status").json()
+        assert status["readiness"]["phase"] == "preparing"
+        assert status["readiness"]["checks"] == []
+        for secret in ("private_source", "private/job-log", "sensitive-reference"):
+            assert secret not in reader.get(base + "/status").text
+            assert secret not in reader.get("/api/deployments").text
         assert status["capabilities"]["public_sections"] == [
             "observation",
             "performance",

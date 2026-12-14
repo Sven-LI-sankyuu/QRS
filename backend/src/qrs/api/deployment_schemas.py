@@ -118,6 +118,41 @@ class DeploymentCapabilities(BaseModel):
     )
 
 
+class ReadinessCheck(BaseModel):
+    """本地核验的归属、时刻和原始证据。"""
+
+    owner: Literal["data", "strategy", "operations", "account"]
+    name: str
+    state: Literal[
+        "missing",
+        "pending",
+        "failed",
+        "verified",
+        "unknown",
+        "mismatch",
+        "expired",
+        "blocked",
+        "stale",
+    ]
+    at: str | None = None
+    evidence: str | None = None
+    version: str | None = None
+
+
+class SessionReadiness(BaseModel):
+    """时间和检查结果仅供展示。"""
+
+    phase: Literal["preparing", "entry", "outside", "rest", "closed", "unknown"]
+    as_of: str | None = None
+    session: str | None = None
+    deadline: str | None = None
+    entry_start: str | None = None
+    entry_end: str | None = None
+    expires_at: str | None = None
+    submitted_at: str | None = None
+    checks: list[ReadinessCheck]
+
+
 class DeploymentStatus(BaseModel):
     """高频状态只返回身份、权限、健康及内容版本，不携带历史明细。"""
 
@@ -130,6 +165,7 @@ class DeploymentStatus(BaseModel):
     lifecycle: Literal["active", "paused", "ended"]
     execution_gate: ExecutionGate
     health: DeploymentHealth
+    readiness: SessionReadiness | None = None
     revision: int
     data_revision: str
     view_revision: str

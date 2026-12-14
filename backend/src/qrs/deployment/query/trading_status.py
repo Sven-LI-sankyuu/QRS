@@ -117,9 +117,19 @@ class TradingStatusQuery:
             result = self._unpublished(
                 instance, f"观察核验中断（{type(exc).__name__}）"
             )
-        return account_status(
+        result = account_status(
             self.settings, self.registry, result, instance, include_probe=include_probe
         )
+
+        from .readiness import ERRORS, readiness
+
+        try:
+            report = readiness(self.settings, instance, result)
+        except ERRORS:
+            report = dict(phase="unknown", alerts=False, checks=[])
+        if report is not None:
+            result["readiness"] = report
+        return result
 
     def _observation(self, instance):
         """核对发布身份并读取观察，账户账本由外层独立核对。"""

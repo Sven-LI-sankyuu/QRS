@@ -354,3 +354,32 @@ def dataset_detail(row: dict[str, Any]) -> dict[str, Any]:
             and projection["eligibility"] == Eligibility.RESEARCH,
         }
     )
+
+
+def catalog_item(row, *, expected=None):
+    """校验当前原件与调用方声明。目录缓存仅用于非登记读取。"""
+    path = Path(row["path"])
+    before = _metadata_identity(path)
+    identity = "data-catalog-2:" + json.dumps(before)
+    if (
+        expected is None
+        and row.get("list_json")
+        and row.get("metadata_identity") == identity
+    ):
+        return None
+    if expected is not None:
+        manifest = read_json(path / "manifest.json")
+        if manifest != json.loads(json.dumps(expected, default=str)):
+            raise ValueError("登记清单与发布原件不一致")
+    detail = dataset_summary(row)
+    payload = dataset_projection(detail)
+    if (
+        expected is not None
+        and row["status"] == "passed"
+        and (before[1] or manifest.get("schema_version") == SNAPSHOT_SCHEMA)
+        and payload["audit_state"] != "passed"
+    ):
+        raise ValueError("数据来源未通过审计")
+    if _metadata_identity(path) != before:
+        raise ValueError("数据清单在目录构建期间变化")
+    return payload, identity

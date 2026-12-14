@@ -398,6 +398,17 @@ def data_ingest(
         raise typer.Exit(code=3)
 
 
+@data_app.command("catalog-check")
+def check_dataset_catalog(full: bool = typer.Option(False, "--full")) -> None:
+    """只读列出已核销版本和重建障碍。全量检查另行重算所有归档文件摘要。"""
+    from qrs.data.assets.index import audit_catalog
+
+    rows, archived, errors = audit_catalog(get_settings(), full=full)
+    _print(dict(scanned=len(rows), archived=archived, errors=errors, full=full))
+    if errors:
+        raise typer.Exit(code=1)
+
+
 @data_app.command("ingest-status")
 def data_ingest_status(
     config: Path,

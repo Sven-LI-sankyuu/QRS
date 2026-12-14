@@ -26,6 +26,79 @@ import { formatBeijingTime, formatNumber, formatScalar } from '@/lib/format'
 import { lifecycleLabels, gateLabels, healthLabels } from '@/lib/deployment-labels'
 import type { BrokerView, DeploymentStatus } from '@/lib/deployment-schemas'
 
+function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['readiness']> }) {
+  useLocale()
+  const messages: Record<string, string> = {
+    service: msg('deployment.readiness.service'),
+    activity: msg('deployment.readiness.activity'),
+    title: msg('deployment.readiness.title'),
+    preparing: msg('deployment.readiness.preparing'),
+    entry: msg('deployment.readiness.entry'),
+    outside: msg('deployment.readiness.outside'),
+    rest: msg('deployment.readiness.rest'),
+    closed: msg('deployment.readiness.closed'),
+    unknown: msg('deployment.readiness.unknown'),
+    deadline: msg('deployment.readiness.deadline'),
+    window: msg('deployment.readiness.window'),
+    submitted: msg('deployment.readiness.submitted'),
+    expiry: msg('deployment.readiness.expiry'),
+    data: msg('deployment.readiness.data'),
+    strategy: msg('deployment.readiness.strategy'),
+    operations: msg('deployment.readiness.operations'),
+    account: msg('deployment.readiness.account'),
+    collect: msg('deployment.readiness.collect'),
+    prepare: msg('deployment.readiness.prepare'),
+    qualify: msg('deployment.readiness.qualify'),
+    input: msg('deployment.readiness.input'),
+    release: msg('deployment.readiness.release'),
+    authorization: msg('deployment.readiness.authorization'),
+    observation: msg('deployment.readiness.observation'),
+    execution: msg('deployment.readiness.execution'),
+    missing: msg('deployment.readiness.missing'),
+    pending: msg('deployment.readiness.pending'),
+    failed: msg('deployment.readiness.failed'),
+    verified: msg('deployment.readiness.verified'),
+    mismatch: msg('deployment.readiness.mismatch'),
+    expired: msg('deployment.readiness.expired'),
+    blocked: msg('deployment.readiness.blocked'),
+    stale: msg('deployment.readiness.stale'),
+  }
+  const label = (key: string) => messages[key] ?? key
+  const secondsLeft = report.as_of && report.deadline
+    ? Math.ceil((Date.parse(report.deadline) - Date.parse(report.as_of)) / 1000)
+    : 0
+  const problems = report.checks.filter((item) => item.state !== 'verified')
+  const checks = [...problems, ...report.checks.filter((item) => item.state === 'verified')]
+  return (
+    <details className="rounded-md border px-3 py-2 text-sm" data-testid="session-readiness">
+      <summary className="cursor-pointer">
+        <strong>{label('title')} · {label(report.phase)}</strong>
+        {report.deadline && <span className="ml-3">{label('deadline')} {formatBeijingTime(report.deadline)}</span>}
+        {secondsLeft > 0 && <span className="ml-3">{msg('deployment.readiness.remaining', { seconds: secondsLeft })}</span>}
+        {problems.length > 0 && (
+          <span className="ml-3 text-amber-700 dark:text-amber-400">
+            {problems.map((item) => item.owner === 'data' ? item.name : label(item.name)).join(' · ')}
+          </span>
+        )}
+      </summary>
+      <div className="my-2 flex flex-wrap gap-x-5 gap-y-1">
+        {report.entry_end && <span>{label('window')} {formatBeijingTime(report.entry_start!)} – {formatBeijingTime(report.entry_end)}</span>}
+        {report.submitted_at && <span>{label('submitted')} {formatBeijingTime(report.submitted_at)}</span>}
+        {report.expires_at && <span>{label('expiry')} {formatBeijingTime(report.expires_at)}</span>}
+      </div>
+      {checks.map((item) => (
+        <div key={item.owner + item.name + (item.evidence ?? "")} className="flex flex-wrap items-baseline gap-x-3 border-t py-1">
+          <span>{label(item.owner)}</span>
+          <strong>{item.owner === 'data' ? item.name : label(item.name)}</strong>
+          <span>{label(item.state)}</span>
+          {item.at && <time>{formatBeijingTime(item.at)}</time>}
+          {item.evidence && <code className="break-all text-xs text-muted-foreground">{item.evidence}</code>}
+        </div>
+      ))}
+    </details>
+  )
+}
+
 function ReleaseAudit({ view }: { view: BrokerView }) {
   useLocale()
   const id = view.deployment_id!
@@ -317,6 +390,7 @@ export function DeploymentDetailPage() {
         </div>
       )}
       <QueryError error={status.error ?? query.error} />
+      {state?.readiness && <SessionReadiness report={state.readiness} />}
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
         <div className="border-l-2 border-amber-600 px-3 py-1 text-sm" data-testid="deployment-alerts">
           <p role="status">

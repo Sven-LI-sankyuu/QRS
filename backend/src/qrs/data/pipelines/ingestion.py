@@ -15,6 +15,7 @@ import secrets as random_secrets
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import AbstractContextManager
+from contextvars import copy_context
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -26,6 +27,7 @@ from pydantic import TypeAdapter
 from qrs.config import Settings
 from qrs.data.assets.catalog_contracts import DataKind
 from qrs.data.assets.paths import open_verified_dataset_file
+from qrs.data.pipelines.timing import record_chunks, stage
 from qrs.data.quality.audit_status import AuditStatus
 from qrs.data.sources.provider_contracts import (
     PROVIDER_CAPABILITIES,
@@ -181,6 +183,7 @@ def open_verified_chunk_table(
     return open_verified_dataset_file(path, name, matches[0]["sha256"])
 
 
+@stage("chunk_write")
 def _write_chunk(
     root: Path, request: IngestRequest, chunk: RequestChunk, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -511,7 +514,8 @@ def _ingest_dataset_impl(
                 "planned_chunks": [chunk.model_dump(mode="json") for chunk in chunks],
                 "completed": {},
             }
-            write_json(staging / "progress.json", state)
+            with stage("progress_write"):
+                write_json(staging / "progress.json", state)
             if reuse_downloads is not None:
                 state["reused_download_revision"] = reuse_downloads
                 if isinstance(request.query, SecFinancialQuery):
@@ -530,7 +534,8 @@ def _ingest_dataset_impl(
                         settings, request, reuse_downloads, staging, chunks
                     )
                     state["reused_chunk_count"] = len(state["completed"])
-                write_json(staging / "progress.json", state)
+                with stage("progress_write"):
+                    write_json(staging / "progress.json", state)
         known = {item.key: item for item in chunks}
         for key, entry in state["completed"].items():
             if key not in known or entry["chunk"] != known[key].model_dump(mode="json"):
@@ -538,6 +543,7 @@ def _ingest_dataset_impl(
             _verify_files(staging, entry)
         secret_values = credentials(settings)
         processed = 0
+        reused = len(state["completed"])
         try:
             if isinstance(request.query, (AlpacaBarsQuery, AlpacaWindowBarsQuery)):
                 pending = [
@@ -559,6 +565,7 @@ def _ingest_dataset_impl(
                     )
                     futures = {
                         executor.submit(
+                            copy_context().run,
                             fetch_alpaca_daily_batch if daily else fetch_chunk,
                             settings,
                             request,
@@ -578,7 +585,8 @@ def _ingest_dataset_impl(
                                     "error": message,
                                     "at": datetime.now(UTC).isoformat(),
                                 }
-                                write_json(staging / "progress.json", state)
+                                with stage("progress_write"):
+                                    write_json(staging / "progress.json", state)
                                 write_json(
                                     staging / "failure.json",
                                     {
@@ -607,7 +615,8 @@ def _ingest_dataset_impl(
                             )
                             state["completed"][chunk.key] = entry
                             state.get("failed_chunks", {}).pop(chunk.key, None)
-                            write_json(staging / "progress.json", state)
+                            with stage("progress_write"):
+                                write_json(staging / "progress.json", state)
                             processed += 1
                             logging.getLogger(__name__).info(
                                 "revision=%s 完成=%s/%s 标的=%s 范围=[%s,%s) "
@@ -654,7 +663,8 @@ def _ingest_dataset_impl(
                             "error": message,
                             "at": datetime.now(UTC).isoformat(),
                         }
-                        write_json(staging / "progress.json", state)
+                        with stage("progress_write"):
+                            write_json(staging / "progress.json", state)
                         write_json(
                             staging / "failure.json",
                             {
@@ -679,7 +689,8 @@ def _ingest_dataset_impl(
                     entry = _write_chunk(staging, request, chunk, json.loads(encoded))
                 state["completed"][chunk.key] = entry
                 state.get("failed_chunks", {}).pop(chunk.key, None)
-                write_json(staging / "progress.json", state)
+                with stage("progress_write"):
+                    write_json(staging / "progress.json", state)
                 processed += 1
                 logging.getLogger(__name__).info(
                     "revision=%s 完成=%s/%s 标的=%s 范围=[%s,%s) 行数=%s 页数=%s",
@@ -706,6 +717,8 @@ def _ingest_dataset_impl(
             raise RuntimeError(
                 f"获取失败，revision={revision} 可显式恢复；{message}"
             ) from None
+        finally:
+            record_chunks(len(chunks), len(state["completed"]), reused)
         if len(state["completed"]) != len(chunks):
             if state.get("failed_chunks"):
                 raise RuntimeError(

@@ -285,18 +285,22 @@ class BrokerDeploymentSession(AccountOrderSession):
         """保存真实账户观察，全部流水先核验冲突再原子提交。"""
         if (statement_start is None) != (statement_end is None):
             raise ValueError("流水观察必须同时指定起止边界")
-        snapshot = snapshot or self.broker.account_snapshot()
         scoped = self.broker.capabilities().positions_scoped
         inventory = getattr(self.broker, "risk_inventory", None)
         # 只读观察可用整户核对接口。仅查策略所属票据时不能声明整户空仓。
         full_inventory = (
             scoped and self.manifest.observation_only and callable(inventory)
         )
-        if full_inventory:
-            positions, orders = inventory()
+        batch = getattr(self.broker, "observation_snapshot", None)
+        if snapshot is None and not scoped and callable(batch):
+            snapshot, positions, orders = batch()
         else:
-            positions = self.broker.positions()
-            orders = self.broker.open_orders()
+            snapshot = snapshot or self.broker.account_snapshot()
+            if full_inventory:
+                positions, orders = inventory()
+            else:
+                positions = self.broker.positions()
+                orders = self.broker.open_orders()
         position_view = []
         for position in positions:
             spec = self.broker.symbol_spec(position.symbol)

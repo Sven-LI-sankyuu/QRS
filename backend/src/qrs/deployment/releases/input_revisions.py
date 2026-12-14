@@ -159,6 +159,27 @@ def read_input_revisions(directory: Path) -> list[StrategyInputRevision]:
     return result
 
 
+def require_session_input(
+    directory: Path, digest: str, strategy_id: str, deadline: datetime, now: datetime
+) -> StrategyInputRevision:
+    """以交易日历给出的截止时刻验收指定输入，普通发布和未提交尾部均不可用。"""
+    if deadline.tzinfo is None or now.tzinfo is None:
+        raise ValueError("输入核验时钟必须包含时区")
+    for row in read_input_revisions(directory):
+        if row.digest != digest:
+            continue
+        if (
+            row.strategy_id != strategy_id
+            or row.publish_before != deadline
+            or row.committed_at is None
+            or row.available_at > now
+            or row.committed_at > now
+        ):
+            raise ValueError("输入身份、提交时间或目标时段截止不符")
+        return row
+    raise ValueError("指定输入未发布或尚无提交凭证")
+
+
 def _archive_file(path: Path, directory: Path) -> dict[str, str]:
     """完整写入内容寻址文件，以硬链接发布并验证已有同名内容。"""
     content = path.read_bytes()
@@ -202,6 +223,9 @@ def publish_input_revision(
         raise ValueError("输入为空或证券列表重复")
     with exclusive_lock(directory / "publish.lock"):
         previous = read_input_revisions(directory)
+        tail = directory / f"{len(previous) + 1:020d}.json"
+        if tail.exists() and read_json(tail)["source_revision"] == source_revision:
+            raise ValueError("来源已存在未获提交凭证的尾部，禁止重签")
         archived = {
             name: _archive_file(path, directory / "artifacts")
             for name, path in inputs.items()
@@ -213,8 +237,9 @@ def publish_input_revision(
                     or row.inputs != archived
                     or row.symbols != sorted(symbols)
                     or row.available_at != available_at
+                    or row.publish_before != publish_before
                 ):
-                    raise ValueError("同一来源版本的输入内容发生变化")
+                    raise ValueError("同一来源版本的输入内容或截止约束发生变化")
                 return row
         published_at = datetime.now(UTC)
         if publish_before is not None and published_at >= publish_before:

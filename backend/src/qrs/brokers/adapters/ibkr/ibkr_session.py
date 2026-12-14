@@ -105,6 +105,7 @@ class AccountSnapshotRequest:
     started: datetime
     deadline: float
     required: set[str]
+    request_id: int
 
 
 class BrokerSession(MarketApi):
@@ -122,6 +123,7 @@ class BrokerSession(MarketApi):
         self.owned: dict[int, str] = {}
         self.rules: dict[int, list[tuple[float, float]]] = {}
         self.thread: threading.Thread | None = None
+        self.observation_generation = 0
         self.request_sequence = 10000
         self.account_refreshing = False
         self.snapshot_failure: BaseException | None = None
@@ -391,7 +393,9 @@ class BrokerSession(MarketApi):
                         raise
                     self.execution_request += 1
                     retry_id = self.execution_request
-                request = replace(request, deadline=time.monotonic() + 30)
+                request = replace(
+                    request, deadline=time.monotonic() + 30, request_id=retry_id
+                )
                 self.emit(
                     "account_snapshot_retry",
                     {
@@ -468,10 +472,14 @@ class BrokerSession(MarketApi):
         required = {"account", "positions", "orders", "executions"}
         if include_completed_orders:
             required.add("completed_orders")
-        return AccountSnapshotRequest(started, deadline, required)
+        return AccountSnapshotRequest(
+            started, deadline, required, self.execution_request
+        )
 
     def poll_snapshot(self, request: AccountSnapshotRequest) -> dict[str, Any] | None:
         """未取得完整物证时立即返回，超过固定期限继续明确失败。"""
+        with self.condition:
+            self._check_snapshot_request(request)
         deadline = min(time.monotonic(), request.deadline)
         try:
             self.wait_for(request.required, deadline)
@@ -490,9 +498,17 @@ class BrokerSession(MarketApi):
             self._fail_snapshot(exc)
             raise
 
+    def _check_snapshot_request(self, request: AccountSnapshotRequest):
+        """仅允许当前仍在收集的请求接收结果。调用者持有连接条件锁。"""
+        if not self.account_refreshing or request.request_id != self.execution_request:
+            raise RuntimeError("过期 IBKR 快照请求，不能确认当前轮次")
+
     def _snapshot_result(self, request: AccountSnapshotRequest) -> dict[str, Any]:
         """复制已收齐的同一次账户事实。"""
         with self.condition:
+            self._check_snapshot_request(request)
+            if not request.required <= self.ready:
+                raise RuntimeError("IBKR 账户快照缺少结束回报")
             self.account_refreshing = False
             orders = copy.deepcopy(list(self.open_orders.values()))
             for row in orders:
@@ -511,6 +527,7 @@ class BrokerSession(MarketApi):
                 }
             return {
                 "schema_version": "ibkr-snapshot-1.0",
+                "execution_request": self.execution_request,
                 "state": "DISARMED",
                 "environment": self.config.environment.value,
                 "account_digest": self.config.account_digest,
@@ -664,8 +681,14 @@ class BrokerSession(MarketApi):
 
     def _emit_verified_status(self, order_id: int, payload: dict[str, Any]) -> None:
         """只把已经核验账户与持久身份的状态写入本账户队列。"""
-        self.filled[order_id] = payload["filled_quantity"]
-        self.statuses[order_id] = payload["status"]
+        with self.condition:
+            if (self.filled.get(order_id), self.statuses.get(order_id)) != (
+                payload["filled_quantity"],
+                payload["status"],
+            ):
+                self.observation_generation += 1
+            self.filled[order_id] = payload["filled_quantity"]
+            self.statuses[order_id] = payload["status"]
         self.emit("broker_order", {"intent_id": self.owned[order_id], **payload})
 
     def openOrder(
@@ -674,6 +697,9 @@ class BrokerSession(MarketApi):
         """先核对账户，再记录快照与所属订单的标准条款回报。"""
         if order.account != self.account:
             return
+        with self.condition:
+            if "orders" in self.ready:
+                self.observation_generation += 1
         super().openOrder(orderId, contract, order, orderState)
         if order.clientId != self.clientid or orderId not in self.owned:
             return
@@ -699,6 +725,12 @@ class BrokerSession(MarketApi):
             if order.orderType in {"STP", "STP LMT"}
             else None,
         }
+        previous = self.terms.get(orderId)
+        if previous and any(
+            previous.get(k) != v for k, v in payload.items() if k != "broker_at"
+        ):
+            with self.condition:
+                self.observation_generation += 1
         self.terms[orderId] = payload
         self.emit("broker_order", payload)
 
@@ -773,6 +805,9 @@ class BrokerSession(MarketApi):
         if not belongs:
             self.pending_fees.pop(identity, None)
             return
+        with self.condition:
+            if identity not in self.executions:
+                self.observation_generation += 1
         super().execDetails(self.execution_request, contract, execution)
         if self.failure is not None:
             raise RuntimeError(self.failure)

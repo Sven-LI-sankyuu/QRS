@@ -120,7 +120,33 @@ def test_ibkr_reconnect_offline_fill_and_late_commission(tmp_path):
 
     def connect(rows):
         """每次创建空内存缓存的新客户端，磁盘账户及官方报表保留。"""
-        session = Mock(owned={}, output=queue.Queue())
+        from threading import Condition
+
+        session = Mock(
+            owned={},
+            output=queue.Queue(),
+            condition=Condition(),
+            execution_request=100,
+            observation_generation=0,
+            transport_lost=False,
+            failure=None,
+            account_refreshing=False,
+        )
+
+        def snapshot():
+            """模拟重连后完整快照携带的请求身份及实际接收时刻。"""
+            session.execution_request += 1
+            at = datetime.now(UTC).isoformat()
+            return session.snapshot.return_value | dict(
+                account_digest=account_digest,
+                client_id=2,
+                environment="paper",
+                started_at=at,
+                completed_at=at,
+                execution_request=session.execution_request,
+            )
+
+        session.snapshot.side_effect = snapshot
         session.snapshot.return_value = {
             "account": {"currency": "USD", "equity": "1000", "available_funds": "1000"},
             "account_values": {"TotalCashValue:USD": "1000"},

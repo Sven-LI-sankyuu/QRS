@@ -388,8 +388,9 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
 
     def execDetailsEnd(self, reqId: int) -> None:
         """只接受本次执行查询的完成回调。"""
-        if reqId == self.execution_request:
-            self.mark("executions")
+        with self.condition:
+            if reqId == self.execution_request:
+                self.mark("executions")
 
 
 class ReadOnlyGateway(IbGateway):  # type: ignore[misc]  # 官方适配器尚无类型声明。

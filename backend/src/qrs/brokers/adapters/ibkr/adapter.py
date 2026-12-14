@@ -173,7 +173,46 @@ class IBKRBrokerAdapter:
 
     def account_snapshot(self):
         """资金来自原账户完整快照，缺少基币现金时失败。"""
-        snapshot = self.session.snapshot()
+        return self._account_from(self.session.snapshot())
+
+    def observation_snapshot(self):
+        """一次观察共享一次完整读取。原币现金另查，期间有变动只重读一次。"""
+        session = self.session
+        for _ in range(2):
+            with session.condition:
+                generation = session.observation_generation
+                previous = session.execution_request
+                start = datetime.now(UTC)
+            batch = session.snapshot()
+            if (
+                batch["account_digest"] != self.config.account_digest
+                or batch["environment"] != self.config.environment.value
+                or batch["client_id"] != self.config.client_id
+                or not previous < batch["execution_request"] <= previous + 2
+                or not start
+                <= datetime.fromisoformat(batch["started_at"])
+                <= datetime.fromisoformat(batch["completed_at"])
+                <= datetime.now(UTC)
+            ):
+                raise ValueError("IBKR 账户观察身份或请求时间不符")
+            account = self._account_from(batch)
+            positions = self._positions_from(batch)
+            with session.condition:
+                if (
+                    session is not self.session
+                    or session.transport_lost
+                    or session.failure
+                    or not session.client.isConnected()
+                    or session.execution_request != batch["execution_request"]
+                    or session.account_refreshing
+                ):
+                    raise RuntimeError("IBKR 账户观察期间连接或请求变化")
+                if generation == session.observation_generation:
+                    return account, positions, self._orders_from(batch)
+        raise RuntimeError("IBKR 观察期间连续出现成交或委托变化，须重新核对")
+
+    def _account_from(self, snapshot):
+        """基币估值与独立原币现金均须完整。"""
         account = snapshot["account"]
         currency = account["currency"]
         balances = self.session.cash_balances()
@@ -203,7 +242,10 @@ class IBKRBrokerAdapter:
 
     def positions(self):
         """核对同份快照的数量与账户估值，观察展示不申请买卖报价。"""
-        snapshot = self.session.snapshot()
+        return self._positions_from(self.session.snapshot())
+
+    def _positions_from(self, snapshot):
+        """按同批投资组合估值解释持仓。"""
         portfolio = {r["contract"]["conId"]: r for r in snapshot.get("portfolio", [])}
         result = []
         for row in snapshot["positions"]:
@@ -230,8 +272,12 @@ class IBKRBrokerAdapter:
 
     def open_orders(self):
         """保留全部可见开放委托；未实现订单类型明确报错。"""
+        return self._orders_from(self.session.snapshot())
+
+    def _orders_from(self, snapshot):
+        """用已核对过的本轮委托登记归属。"""
         result = []
-        for row in self.session.snapshot()["open_orders"]:
+        for row in snapshot["open_orders"]:
             request = BrokerOrderRequest(
                 client_order_id=row["order_ref"],
                 symbol=self.source_symbol(row["contract"]),

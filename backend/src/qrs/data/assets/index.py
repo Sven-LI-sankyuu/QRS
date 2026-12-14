@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from qrs.config import Settings
+from qrs.data.assets.archives import verified_archives
 from qrs.data.assets.feeds import initialize_feed_tables
-from qrs.io import (
-    read_json,
-)
+from qrs.io import read_json
 from qrs.storage.sqlite_index import SQLiteIndex
 
 
@@ -67,38 +66,32 @@ class DataIndex(SQLiteIndex):
         *,
         accept_historical_revision: bool = False,
         preserve_daily_gaps: bool = False,
-    ) -> None:
+    ) -> dict | None:
         """新增或刷新由同一 manifest 标识的数据索引。"""
-        from qrs.data.assets.catalog_contracts import DataKind
+        from qrs.data.pipelines.timing import stage
+        from qrs.data.query.data_catalog import catalog_item
 
-        DataKind(manifest.get("data_kind", manifest.get("data_type", "equity_bars")))
-        with self._connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO datasets(
-                    source_id, dataset_id, revision, status, path, created_at
+        with stage("registration"):
+            row = {**manifest, "path": str(path), "status": status}
+            payload, identity = catalog_item(row, expected=manifest)
+            with self._connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO datasets(source_id,dataset_id,revision,
+                        status,path,created_at)
+                    VALUES (:source_id,:dataset_id,:revision,:status,:path,:created_at)
+                    ON CONFLICT(source_id,dataset_id,revision) DO UPDATE SET
+                        status=excluded.status,path=excluded.path
+                    """,
+                    row,
                 )
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(source_id, dataset_id, revision) DO UPDATE SET
-                    status=excluded.status,
-                    path=excluded.path
-                """,
-                (
-                    manifest["source_id"],
-                    manifest["dataset_id"],
-                    manifest["revision"],
-                    status,
-                    str(path),
-                    manifest["created_at"],
-                ),
-            )
+                self._update_projection(connection, row, payload, identity)
+        if status != "passed":
+            return None
+        from qrs.data.sources.feed_sources import merge_registered_dataset
 
-        self.refresh_dataset_index()
-
-        if status == "passed":
-            from qrs.data.sources.feed_sources import merge_registered_dataset
-
-            merge_registered_dataset(
+        with stage("merge"):
+            return merge_registered_dataset(
                 self,
                 manifest,
                 path,
@@ -106,61 +99,82 @@ class DataIndex(SQLiteIndex):
                 preserve_daily_gaps=preserve_daily_gaps,
             )
 
-    def refresh_dataset_index(self) -> None:
-        """核对轻量文件身份，只对变动清单重建可丢弃目录。"""
-        from qrs.data.query.data_catalog import (
-            _metadata_identity,
-            dataset_projection,
-            dataset_summary,
+    @staticmethod
+    def _update_projection(connection, row, payload, identity):
+        """只更新仍指向已核验原件的目录项。"""
+        connection.execute(
+            """UPDATE datasets SET list_json=?, metadata_identity=?, audit_state=?,
+            eligibility=?,data_kind=? WHERE source_id=? AND dataset_id=?
+            AND revision=? AND path=? AND status=?""",
+            (
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                identity,
+                payload["audit_state"],
+                payload["eligibility"],
+                payload["data_kind"],
+                row["source_id"],
+                row["dataset_id"],
+                row["revision"],
+                row["path"],
+                row["status"],
+            ),
         )
 
-        updates = []
+    def refresh_dataset_index(self, *, full=False) -> list[tuple[str, ...]]:
+        """按版本汇总所有异常，保留其他版本的有效索引。"""
+        from qrs.data.query.data_catalog import catalog_item
+
+        archives = verified_archives(self.settings, full=full)
+        updates, errors = [], []
+        found = set()
         for row in self._rows("SELECT * FROM datasets ORDER BY created_at DESC"):
-            identity = "data-catalog-2:" + json.dumps(
-                _metadata_identity(Path(row["path"]))
-            )
-            if row.get("list_json") and row.get("metadata_identity") == identity:
-                continue
-            payload = dataset_projection(dataset_summary(row))
-            if (
-                "data-catalog-2:" + json.dumps(_metadata_identity(Path(row["path"])))
-                != identity
-            ):
-                raise ValueError("数据清单在目录构建期间变化")
-            updates.append(
-                (
-                    json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                    identity,
-                    payload["audit_state"],
-                    payload["eligibility"],
-                    payload["data_kind"],
-                    row["source_id"],
-                    row["dataset_id"],
-                    row["revision"],
+            try:
+                key = tuple(row[k] for k in ("source_id", "dataset_id", "revision"))
+                if key in archives:
+                    if Path(row["path"]) != archives[key]:
+                        raise ValueError("原始引用位置改变")
+                    found.add(key)
+                    continue
+                result = catalog_item(row if not full else {**row, "list_json": None})
+                if result:
+                    updates.append((row, *result))
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                errors.append(
+                    f"{row['source_id']}/{row['dataset_id']}@{row['revision']}: {exc}"
                 )
-            )
         if updates:
             with self._connect() as connection:
-                connection.executemany(
-                    "UPDATE datasets SET list_json=?, metadata_identity=?, "
-                    "audit_state=?, "
-                    "eligibility=?, data_kind=? "
-                    "WHERE source_id=? AND dataset_id=? AND revision=?",
-                    updates,
-                )
+                for update in updates:
+                    self._update_projection(connection, *update)
+        if found != archives.keys():
+            errors.append(f"归档原始引用缺失 {archives.keys() - found}")
+        if errors:
+            raise ValueError("数据目录核验失败\n" + "\n".join(errors))
+
+        return sorted(found)
 
     def dataset_summaries(self, *, all_versions: bool = False) -> list[dict[str, Any]]:
         """SQL 选择最新版本或完整版本目录，绝不把主体清单送入列表。"""
-        self.refresh_dataset_index()
-        sql = "SELECT list_json FROM datasets ORDER BY created_at DESC, revision DESC"
+        archived = self.refresh_dataset_index()
+        where = ""
+        args = []
+        if archived:
+            placeholders = ",".join(["(?,?,?)"] * len(archived))
+            where = f" WHERE (source_id,dataset_id,revision) NOT IN ({placeholders})"
+            args = [v for key in archived for v in key]
+        sql = "SELECT list_json,created_at,revision FROM datasets" + where
         if not all_versions:
-            sql = """SELECT list_json FROM (
+            sql = (
+                """SELECT list_json,created_at,revision FROM (
                 SELECT list_json, created_at, revision,
                     ROW_NUMBER() OVER (PARTITION BY source_id, dataset_id
                         ORDER BY created_at DESC, revision DESC) AS position
-                FROM datasets
-            ) WHERE position=1 ORDER BY created_at DESC, revision DESC"""
-        return [json.loads(row["list_json"]) for row in self._rows(sql)]
+                FROM datasets"""
+                + where
+                + ") WHERE position=1"
+            )
+        rows = self._rows(sql + " ORDER BY created_at DESC, revision DESC", tuple(args))
+        return [json.loads(row["list_json"]) for row in rows]
 
     def dataset_record(
         self, source: str, dataset: str, revision: str
@@ -177,48 +191,9 @@ class DataIndex(SQLiteIndex):
 
     def _scan_datasets(self) -> list[tuple[object, ...]]:
         """扫描并校验不可变 Dataset manifests 与质量报告。"""
-        rows: list[tuple[object, ...]] = []
-        pattern = "*/datasets/*/revisions/*/manifest.json"
-        for manifest_path in sorted(self.settings.data_sources_root.glob(pattern)):
-            manifest = read_json(manifest_path)
-            required = {
-                "source_id",
-                "dataset_id",
-                "revision",
-                "created_at",
-            }
-            missing = required - manifest.keys()
-            if missing:
-                raise ValueError(
-                    f"Dataset manifest 缺少字段 {sorted(missing)}: {manifest_path}"
-                )
-            revision_path = manifest_path.parent
-            expected = (
-                self.settings.data_sources_root
-                / str(manifest["source_id"])
-                / "datasets"
-                / str(manifest["dataset_id"])
-                / "revisions"
-                / str(manifest["revision"])
-            )
-            if revision_path != expected:
-                raise ValueError(f"Dataset manifest 身份与路径不一致: {manifest_path}")
-            report_path = revision_path / "quality_report.json"
-            status = (
-                str(read_json(report_path)["status"])
-                if report_path.is_file()
-                else "pending"
-            )
-            rows.append(
-                (
-                    manifest["source_id"],
-                    manifest["dataset_id"],
-                    manifest["revision"],
-                    status,
-                    str(revision_path),
-                    manifest["created_at"],
-                )
-            )
+        rows, _, errors = audit_catalog(self.settings, full=True)
+        if errors:
+            raise ValueError("重建时发现异常数据版本\n" + "\n".join(errors))
         return rows
 
     def list_datasets(self) -> list[dict[str, Any]]:
@@ -227,3 +202,77 @@ class DataIndex(SQLiteIndex):
             "SELECT source_id,dataset_id,revision,status,path,created_at "
             "FROM datasets ORDER BY created_at DESC"
         )
+
+
+def audit_catalog(settings: Settings, *, full: bool):
+    """扫描磁盘原件，不初始化数据库。全量核验同时重算归档和原件的内容摘要。"""
+    rows: list[tuple[object, ...]] = []
+    errors = []
+    pattern = "*/datasets/*/revisions/*/manifest.json"
+    for manifest_path in sorted(settings.data_sources_root.glob(pattern)):
+        try:
+            rows.append(_scan_revision(settings, manifest_path))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"{manifest_path} {exc}")
+    from qrs.data.query.data_catalog import catalog_item
+
+    archived = verified_archives(settings, full=full)
+    missing = archived.keys() - {row[:3] for row in rows}
+    if missing:
+        errors.append(f"归档原始引用缺失 {missing}")
+    for source, dataset, revision, status, path, created in rows:
+        if (source, dataset, revision) in archived:
+            continue
+        try:
+            catalog_item(
+                dict(
+                    source_id=source,
+                    dataset_id=dataset,
+                    revision=revision,
+                    status=status,
+                    path=path,
+                    created_at=created,
+                )
+            )
+        except (ValueError, KeyError, OSError, TypeError) as exc:
+            errors.append(f"{source}/{dataset}@{revision} {exc}")
+    return rows, sorted(archived), errors
+
+
+def _scan_revision(settings: Settings, manifest_path: Path) -> tuple[object, ...]:
+    """从原始清单恢复一个版本。缺失时间或错误路径不能用文件时间代替。"""
+    manifest = read_json(manifest_path)
+    required = {
+        "source_id",
+        "dataset_id",
+        "revision",
+        "created_at",
+    }
+    missing = required - manifest.keys()
+    if missing:
+        raise ValueError(
+            f"Dataset manifest 缺少字段 {sorted(missing)}: {manifest_path}"
+        )
+    revision_path = manifest_path.parent
+    expected = (
+        settings.data_sources_root
+        / str(manifest["source_id"])
+        / "datasets"
+        / str(manifest["dataset_id"])
+        / "revisions"
+        / str(manifest["revision"])
+    )
+    if revision_path != expected:
+        raise ValueError(f"Dataset manifest 身份与路径不一致: {manifest_path}")
+    report_path = revision_path / "quality_report.json"
+    status = (
+        str(read_json(report_path)["status"]) if report_path.is_file() else "pending"
+    )
+    return (
+        manifest["source_id"],
+        manifest["dataset_id"],
+        manifest["revision"],
+        status,
+        str(revision_path),
+        manifest["created_at"],
+    )

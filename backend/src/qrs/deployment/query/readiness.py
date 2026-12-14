@@ -1,0 +1,390 @@
+"""按部署声明核对交易时段、本地发布及账户证据。查询不创建目录、连接券商或改变权限。"""
+
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import Field
+from yaml import YAMLError
+
+from qrs.contracts import StrictModel
+from qrs.deployment.releases.input_revisions import require_session_input
+from qrs.io import read_json, read_yaml, sha256_file
+
+
+class Schedule(StrictModel):
+    """使用交易所日历或固定 UTC 周期。预期运行和通知均须显式配置。"""
+
+    calendar: str
+    entry_minutes: int = Field(gt=0)
+    prepare_minutes_before: int = Field(default=0, ge=0)
+    cycle_minutes: int | None = Field(default=None, gt=0)
+    feeds: list[str] = []
+    input_directory: str | None = None
+    stages: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]] = []
+    services: list[str] = []
+    rest: list[str] = []
+    alerts: bool = False
+    freshness_seconds: int = Field(default=180, gt=0)
+
+
+def session_times(plan, now):
+    """会话标签由交易所给出，跨夜时从前一自然日寻找覆盖当前时刻的会话。"""
+    if plan.cycle_minutes:
+        if plan.calendar != "UTC":
+            raise ValueError("固定周期须声明 UTC")
+        seconds = plan.cycle_minutes * 60
+        opened = datetime.fromtimestamp(int(now.timestamp()) // seconds * seconds, UTC)
+        return (
+            opened.isoformat(),
+            (opened - timedelta(seconds=seconds)).isoformat(),
+            opened,
+            opened + timedelta(seconds=seconds),
+        )
+    import exchange_calendars as calendars
+
+    cal = calendars.get_calendar(plan.calendar)
+    local = now.astimezone(cal.tz).date()
+    for label in cal.sessions_in_range(
+        local - timedelta(days=1), local + timedelta(days=14)
+    ):
+        opened = cal.session_open(label).to_pydatetime()
+        closed = cal.session_close(label).to_pydatetime()
+        if opened <= now < closed or (label.date() == local and now < opened):
+            return (
+                str(label.date()),
+                str(cal.previous_session(label).date()),
+                opened,
+                closed,
+            )
+    return None
+
+
+def _one(path, sql, args=()):
+    """数据库缺失时保留未知，不通过初始化存储来查询。"""
+    if not path.is_file():
+        return None
+    with closing(
+        sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+    ) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+
+def _feed(settings, feed, prior, now):
+    """只接受原件摘要、身份和覆盖相符的审计版本。进度及失败单独显示。"""
+    record = _one(
+        settings.registry_path,
+        "SELECT * FROM feed_revisions WHERE feed_id=? AND start<=? AND end_exclusive>? "
+        "AND audit_state='passed' ORDER BY created_at DESC LIMIT 1",
+        (feed, prior, prior),
+    )
+    if record:
+        file = Path(record["path"]) / "manifest.json"
+        manifest = read_json(file)
+        if (
+            sha256_file(file) != record["manifest_sha256"]
+            or any(
+                manifest[k] != record[k]
+                for k in (
+                    "feed_id",
+                    "revision",
+                    "audit_state",
+                    "start",
+                    "end_exclusive",
+                    "created_at",
+                )
+            )
+            or datetime.fromisoformat(record["created_at"]) > now
+        ):
+            raise ValueError("发布版本不符")
+        return dict(
+            state="verified",
+            at=record["created_at"],
+            version=record["revision"],
+            evidence=str(file),
+        )
+    run = _one(
+        settings.storage_root / "data_ops.db",
+        "SELECT * FROM data_runs WHERE pipeline_id=? AND target_date=? "
+        "ORDER BY started_at DESC LIMIT 1",
+        (feed, prior),
+    )
+    if not run or datetime.fromisoformat(run["started_at"]) > now:
+        return dict(state="missing")
+    return dict(
+        state={"failed": "failed", "running": "pending"}.get(run["state"], "unknown"),
+        at=run["finished_at"] or run["started_at"],
+        evidence=run["run_id"],
+    )
+
+
+def _release(root, instance, ledger):
+    """只信账户发送者绑定的冻结发布，独立观察发布不能覆盖执行身份。"""
+    sender = _one(ledger, "SELECT * FROM active_sender WHERE id=1")
+    if (
+        not sender
+        or sender["deployment"] != instance.deployment_id
+        or sender["journal"] != sender["release"]
+    ):
+        raise ValueError("账户发送归属未知")
+    release = sender["release"]
+    if not release or Path(release).name != release or release == "..":
+        raise ValueError("发布身份无效")
+    registered = read_json(root / "releases" / (release + ".json"))
+    bundle = root / "release_bundles" / release
+    receipt = read_json(bundle / "release.json")
+    file = bundle / "deployment.yaml"
+    manifest = read_yaml(file)
+    if (
+        sha256_file(bundle / "release.json") != registered["sha256"]
+        or receipt["files"]["deployment.yaml"] != sha256_file(file)
+        or any(
+            r["deployment_id"] != instance.deployment_id or r["release_id"] != release
+            for r in (registered, receipt, manifest)
+        )
+        or manifest["strategy_id"] != instance.strategy_id
+        or manifest["account_digest"] != instance.account_digest
+        or manifest["environment"] != instance.environment
+        or manifest.get("observation_only")
+        or not manifest["execution_policy"]["allow_order_submission"]
+    ):
+        raise ValueError("发布核验未通过")
+    return manifest, root / "journals" / sender["journal"] / "events.sqlite3"
+
+
+ERRORS = (
+    YAMLError,
+    KeyError,
+    ValueError,
+    TypeError,
+    OSError,
+    sqlite3.Error,
+    IndexError,
+)
+
+
+def readiness(settings, instance, status, now=None):
+    """逐项报告并行阻断。结果仅用于说明，不作为发送许可。"""
+    name = instance.deployment_id
+    path = settings.config_root / "deployments" / (name + ".yaml")
+    if not path.is_file():
+        return None
+    now = now or datetime.now(UTC)
+    plan = Schedule.model_validate(read_yaml(path))
+    if plan.calendar != instance.calendar and not plan.cycle_minutes:
+        raise ValueError("时段日历与部署不一致")
+    times = session_times(plan, now)
+    result = dict(as_of=now.isoformat(), checks=[], alerts=False)
+    if times is None:
+        return result | dict(phase="closed")
+    label, prior, opened, closed = times
+    deadline = opened - timedelta(minutes=plan.prepare_minutes_before)
+    end = min(closed, opened + timedelta(minutes=plan.entry_minutes))
+    phase = (
+        "rest"
+        if label in plan.rest
+        else "preparing"
+        if now < opened
+        else "entry"
+        if now < end
+        else "outside"
+    )
+    result.update(
+        session=label,
+        phase=phase,
+        deadline=deadline.isoformat(),
+        entry_start=opened.isoformat(),
+        entry_end=end.isoformat(),
+        alerts=plan.alerts and phase in {"preparing", "entry"},
+    )
+    checks = result["checks"]
+    root = settings.storage_root / "deployments" / name
+    ledger = (
+        settings.storage_root
+        / "broker_trading"
+        / instance.environment
+        / instance.account_digest
+        / "state.sqlite3"
+    )
+
+    for feed in plan.feeds:
+        try:
+            fact = _feed(settings, feed, prior, now)
+        except ERRORS:
+            fact = dict(state="unknown")
+        checks.append(dict(owner="data", name=feed, **fact))
+    for stage in plan.stages:
+        file = root / "readiness" / label / (stage + ".json")
+        fact = dict(state="missing")
+        try:
+            if file.exists():
+                row = read_json(file)
+                if (
+                    row["session"] != label
+                    or row["stage"] != stage
+                    or datetime.fromisoformat(row["at"]) > now
+                    or sha256_file(Path(row["result"])) != row["sha256"]
+                    or any(
+                        not any(
+                            item["name"] == key and item.get("version") == version
+                            for item in checks
+                        )
+                        for key, version in row["feeds"].items()
+                    )
+                ):
+                    raise ValueError("阶段回执过期")
+                fact = dict(state="verified", at=row["at"], evidence=str(file))
+        except ERRORS:
+            fact = dict(state="unknown", evidence=str(file))
+        checks.append(dict(owner="strategy", name=stage, **fact))
+    revision = None
+    if plan.input_directory:
+        directory = root / plan.input_directory
+        if not directory.resolve().is_relative_to(root.resolve()):
+            raise ValueError("输入目录必须属于当前部署")
+        fact = dict(state="missing", evidence=str(directory))
+        try:
+            for file in sorted(directory.glob("*.json"), reverse=True):
+                raw = read_json(file)
+                if (
+                    raw.get("publish_before")
+                    and datetime.fromisoformat(raw["publish_before"]) == deadline
+                ):
+                    revision = require_session_input(
+                        directory, raw["digest"], instance.strategy_id, deadline, now
+                    )
+                    fact.update(
+                        state="verified",
+                        at=revision.committed_at.isoformat(),
+                        version=revision.digest,
+                    )
+                    result["submitted_at"] = fact["at"]
+                    break
+        except ERRORS:
+            fact.update(state="unknown")
+        checks.append(dict(owner="strategy", name="input", **fact))
+    try:
+        manifest, journal = _release(root, instance, ledger)
+        params = manifest["strategy_parameters"]
+        matched = not plan.input_directory or (
+            revision is not None
+            and params["input_revision"] == revision.digest
+            and Path(params["input_directory"]).resolve() == directory.resolve()
+        )
+        checks.append(
+            dict(
+                owner="operations",
+                name="release",
+                state="verified" if matched else "mismatch",
+                evidence=manifest["release_id"],
+            )
+        )
+        expiry = datetime.fromisoformat(
+            manifest["execution_policy"]["authorization_expires_at"]
+        )
+        result["expires_at"] = expiry.isoformat()
+        auth = (
+            "expired" if expiry <= now else "verified" if expiry > opened else "blocked"
+        )
+    except ERRORS:
+        auth = "unknown"
+        if not any(item["name"] == "release" for item in checks):
+            checks.append(dict(owner="operations", name="release", state="unknown"))
+    checks.append(dict(owner="operations", name="authorization", state=auth))
+    if plan.services:
+        checks.extend(_services(settings, name, plan, now))
+    if phase in {"entry", "outside"} and auth == "verified" and matched:
+        try:
+            progress = _one(
+                journal,
+                "SELECT recorded_at FROM events WHERE kind='strategy_input' "
+                "AND julianday(recorded_at) BETWEEN julianday(?) AND julianday(?) "
+                "ORDER BY sequence DESC LIMIT 1",
+                (opened.isoformat(), now.isoformat()),
+            )
+            if progress:
+                last = progress["recorded_at"]
+                checks.append(
+                    dict(
+                        owner="strategy",
+                        name="activity",
+                        at=last,
+                        state="verified"
+                        if (now - datetime.fromisoformat(last)).total_seconds()
+                        <= plan.freshness_seconds
+                        else "stale",
+                        evidence=str(journal),
+                    )
+                )
+            else:
+                checks.append(dict(owner="strategy", name="activity", state="missing"))
+        except ERRORS:
+            checks.append(dict(owner="strategy", name="activity", state="unknown"))
+    health = status["health"]
+    observed = health.get("observer_updated_at") or status.get("as_of")
+    fresh = (
+        observed
+        and 0
+        <= (now - datetime.fromisoformat(observed)).total_seconds()
+        <= plan.freshness_seconds
+    )
+    checks.append(
+        dict(
+            owner="account",
+            name="observation",
+            at=observed,
+            state="verified"
+            if fresh and health["status"] not in ("offline", "stale")
+            else "stale"
+            if observed
+            else "missing",
+        )
+    )
+    checks.append(
+        dict(
+            owner="operations",
+            name="execution",
+            state="verified"
+            if status["execution_gate"]["state"] == "armed"
+            and status["lifecycle"] == "active"
+            else "blocked",
+        )
+    )
+    return result
+
+
+def _services(settings, name, plan, now):
+    """仅核对声明的交易进程及其部署归属，观察服务不能代替执行进程。"""
+    from qrs.ops.configuration import load_config
+    from qrs.ops.store import OpsStore
+
+    try:
+        specs, db, _ = load_config(
+            settings.config_root / "ops/services.yaml", settings=settings
+        )
+        ids = {spec.service_id for spec in specs if spec.deployment_id == name}
+        rows = {row["service_id"]: row for row in OpsStore.read(db)}
+    except ERRORS:
+        ids, rows = set(), {}
+    for service in plan.services:
+        fact = dict(
+            owner="operations", name="service", state="unknown", evidence=service
+        )
+        if service in ids and service in rows:
+            row = rows[service]
+            at = row.get("last_health_ok_at") or row.get("updated_at")
+            if row["actual_state"] != "running":
+                fact.update(
+                    state="blocked" if row["desired_state"] == "stopped" else "failed"
+                )
+            elif at:
+                age = (now - datetime.fromisoformat(at)).total_seconds()
+                fact.update(
+                    state="verified" if 0 <= age <= plan.freshness_seconds else "stale",
+                    at=at,
+                )
+        yield fact

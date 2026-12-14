@@ -21,6 +21,14 @@ def output(value: object) -> None:
 def register_commands(app: typer.Typer) -> None:
     """注册实例控制面，生命周期操作始终不会调用券商。"""
 
+    @app.command("readiness")
+    def readiness(deployment_id: str) -> None:
+        """只读核对声明的时段、输入、执行发布及账户状态。"""
+        from qrs.deployment.query.trading_status import TradingStatusQuery
+
+        status = TradingStatusQuery(get_settings()).status(deployment_id)
+        output(status.get("readiness", {"phase": "unconfigured"}))
+
     @app.command("shadow-diff")
     def shadow_diff(
         deployment_id: str,

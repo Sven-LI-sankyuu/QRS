@@ -38,6 +38,30 @@ def execute_pipeline(settings: Settings, run_id: str) -> int:
     """在独立错误边界内执行，数据发布与通知写入的结果分别保留。"""
     store = DataOpsStore(settings)
     run = store.run(run_id)
+    from .timing import measure_run
+
+    try:
+        with measure_run() as report:
+            return _execute(settings, store, run_id, run)
+    finally:
+        report["worker_finished_at"] = datetime.now(UTC).isoformat()
+        outcome = store.run(run_id)
+        report["review_required"] = (
+            outcome["error_code"] == "HISTORICAL_REVISION_CONFLICT"
+        )
+        if outcome["state"] == "succeeded" and outcome["published_revision"]:
+            report["published_revision"] = outcome["published_revision"]
+            report["verified_at"] = outcome["finished_at"]
+        with store.connect() as db:
+            db.execute(
+                "UPDATE data_runs SET metadata_json=json_set("
+                "metadata_json,'$.timing',json(?)) WHERE run_id=?",
+                (json.dumps(report), run_id),
+            )
+
+
+def _execute(settings, store, run_id, run):
+    """复用调度器的同一个运行身份。"""
     pipeline = json.loads(run["metadata_json"])["pipeline"]
     target = run["target_date"]
     root = settings.storage_root / "data_ops" / "runs" / run_id

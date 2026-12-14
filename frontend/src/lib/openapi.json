@@ -2700,6 +2700,16 @@
             "title": "Observation Source",
             "type": "string"
           },
+          "readiness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionReadiness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -5774,6 +5784,80 @@
         "title": "PreferencesUpdate",
         "type": "object"
       },
+      "ReadinessCheck": {
+        "description": "本地核验的归属、时刻和原始证据。",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "enum": [
+              "data",
+              "strategy",
+              "operations",
+              "account"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "missing",
+              "pending",
+              "failed",
+              "verified",
+              "unknown",
+              "mismatch",
+              "expired",
+              "blocked",
+              "stale"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "owner",
+          "name",
+          "state"
+        ],
+        "title": "ReadinessCheck",
+        "type": "object"
+      },
       "RecentExperimentSummary": {
         "additionalProperties": false,
         "description": "保存首页近期实验表真正展示的字段。",
@@ -6829,6 +6913,113 @@
           "market_color_convention"
         ],
         "title": "RuntimeConfig",
+        "type": "object"
+      },
+      "SessionReadiness": {
+        "description": "时间和检查结果仅供展示。",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "entry_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry End"
+          },
+          "entry_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Start"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "phase": {
+            "enum": [
+              "preparing",
+              "entry",
+              "outside",
+              "rest",
+              "closed",
+              "unknown"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          }
+        },
+        "required": [
+          "phase",
+          "checks"
+        ],
+        "title": "SessionReadiness",
         "type": "object"
       },
       "StrategyDetail": {
