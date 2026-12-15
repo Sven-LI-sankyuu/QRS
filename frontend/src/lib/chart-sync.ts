@@ -39,6 +39,44 @@ export const UNIFIED_CHART_INTERACTION = {
 
 export const SYNC_LEFT_PRICE_SCALE_WIDTH = 58
 
+/** 隐藏时间轴的收益子图会报告轴宽为零，按画布扣除左右价格轴。 */
+function plotWidth(chart: IChartApi) {
+  return (
+    chart.chartElement().clientWidth - chart.priceScale('left').width() - chart.priceScale('right').width()
+  )
+}
+
+/** 双指横滑平移，捏合以光标为中心缩放，普通纵向滚动交给页面。 */
+export function bindChartWheel(
+  chart: IChartApi,
+  move: (from: number, to: number) => void = (from, to) =>
+    chart.timeScale().setVisibleLogicalRange({ from, to }),
+) {
+  const element = chart.chartElement()
+  const handleWheel = (event: WheelEvent) => {
+    if (!event.ctrlKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
+    const range = chart.timeScale().getVisibleLogicalRange()
+    const width = plotWidth(chart)
+    if (!range || width <= 0) return
+    event.preventDefault()
+    const span = range.to - range.from
+    if (event.ctrlKey) {
+      const left = element.getBoundingClientRect().left + chart.priceScale('left').width()
+      const ratio = Math.max(0, Math.min(1, (event.clientX - left) / width))
+      const anchor = range.from + span * ratio
+      const zoomed = span * Math.exp(Math.max(-1, Math.min(1, event.deltaY * 0.005)))
+      move(anchor - zoomed * ratio, anchor + zoomed * (1 - ratio))
+      return
+    }
+    // 自然滚动下手指向左，视窗向右，图形向左。
+    const pixels = event.deltaX * (event.deltaMode === 1 ? 16 : 1)
+    const delta = (pixels * span) / width
+    move(range.from + delta, range.to + delta)
+  }
+  element.addEventListener('wheel', handleWheel, { passive: false })
+  return () => element.removeEventListener('wheel', handleWheel)
+}
+
 /** 区分点击和拖动，触屏平移及双指操作不锁定日期。 */
 export function chartTapGuard(element: HTMLElement) {
   let start: { x: number; y: number } | null = null
@@ -241,9 +279,6 @@ export function useChartSync(options: ChartSyncOptions) {
       const moveTogether = (from: number, to: number) => {
         for (const peer of group.charts.keys()) peer.timeScale().setVisibleLogicalRange({ from, to })
       }
-      // 隐藏时间轴的收益子图会报告轴宽为零，统一从画布扣除左右价格轴。
-      const plotWidth = () =>
-        element.clientWidth - chart.priceScale('left').width() - chart.priceScale('right').width()
       const startPress = (event: PointerEvent) => {
         if (event.button !== 0) return
         const scale = chart.timeScale()
@@ -255,10 +290,10 @@ export function useChartSync(options: ChartSyncOptions) {
           range &&
           event.pointerType !== 'touch' &&
           event.clientX >= left &&
-          event.clientX < left + plotWidth() &&
+          event.clientX < left + plotWidth(chart) &&
           event.clientY < bounds.bottom - scale.height()
         ) {
-          pan = { x: event.clientX, range, width: plotWidth() }
+          pan = { x: event.clientX, range, width: plotWidth(chart) }
         }
         pressing = true
         markGesture()
@@ -290,37 +325,10 @@ export function useChartSync(options: ChartSyncOptions) {
         const delta = (distance * (to - from)) / pan.width
         moveTogether(from - delta, to - delta)
       }
-      const handleWheel = (event: WheelEvent) => {
-        const scale = chart.timeScale()
-        if (event.ctrlKey) {
-          const range = scale.getVisibleLogicalRange()
-          if (!range) return
-          event.preventDefault()
-          markGesture()
-          const left = chart.priceScale('left').width()
-          const width = plotWidth()
-          if (width <= 0) return
-          const ratio = Math.max(
-            0,
-            Math.min(1, (event.clientX - element.getBoundingClientRect().left - left) / width),
-          )
-          const anchor = range.from + (range.to - range.from) * ratio
-          const zoomFactor = Math.exp(Math.max(-1, Math.min(1, event.deltaY * 0.005)))
-          const span = (range.to - range.from) * zoomFactor
-          moveTogether(anchor - span * ratio, anchor + span * (1 - ratio))
-          return
-        }
-        if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
-        event.preventDefault()
+      const unbindWheel = bindChartWheel(chart, (from, to) => {
         markGesture()
-        const pixels = event.deltaX * (event.deltaMode === 1 ? 16 : 1)
-        // 浏览器的 deltaX 表示视窗滚动量。自然滚动下手指向左，视窗向右，图形向左。
-        const range = scale.getVisibleLogicalRange()
-        if (!range || plotWidth() <= 0) return
-        const delta = (pixels * (range.to - range.from)) / plotWidth()
-        moveTogether(range.from + delta, range.to + delta)
-      }
-      element.addEventListener('wheel', handleWheel, { passive: false })
+        moveTogether(from, to)
+      })
       element.addEventListener('pointerdown', startPress, true)
       window.addEventListener('pointerup', endPress)
       window.addEventListener('pointercancel', endPress)
@@ -473,7 +481,7 @@ export function useChartSync(options: ChartSyncOptions) {
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRange)
         chart.unsubscribeCrosshairMove(handleHover)
         guide?.dispose()
-        element.removeEventListener('wheel', handleWheel)
+        unbindWheel()
         window.clearTimeout(commitTimer)
         group.charts.delete(chart)
         if (group.driver === chart) {

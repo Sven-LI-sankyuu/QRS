@@ -1,18 +1,11 @@
+import { createChart } from '@/lib/lightweight-chart'
 import { msg, useLocale } from '@/lib/i18n'
 import { LanguageSelect } from '@/components/language-select'
 /** QRS 全屏品牌官网：无侧边栏沉浸式版式、滚动渐显叙事、Coding Agent TUI 流式动画与实时回测推演。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useRouter } from '@tanstack/react-router'
 import { createStackedAreaSeries } from '@tradingview/lwc-plugin-stacked-area-series'
-import {
-  AreaSeries,
-  ColorType,
-  LineSeries,
-  LineStyle,
-  createChart,
-  type ISeriesApi,
-  type Time,
-} from 'lightweight-charts'
+import { AreaSeries, ColorType, LineSeries, LineStyle, type ISeriesApi, type Time } from 'lightweight-charts'
 import { ArrowRight, BookOpen, Check, Copy, ExternalLink, RotateCcw } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
 import { useTheme } from '@/components/themes/appearance'
@@ -550,7 +543,7 @@ function AgentTuiSection() {
     <section
       id="tui"
       ref={ref}
-      className="mx-auto flex min-h-[82svh] w-full max-w-6xl scroll-mt-14 items-center px-6 py-24 lg:px-10"
+      className="mx-auto flex min-h-[82svh] w-full max-w-6xl scroll-mt-topbar items-center px-6 py-24 lg:px-10"
     >
       <div className="grid w-full grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-14">
         <div className="space-y-5 lg:col-span-4">
@@ -742,7 +735,6 @@ function LiveBacktestSection() {
         textColor,
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
         fontSize: 11,
-        attributionLogo: false,
       },
       grid: {
         vertLines: { color: gridColor },
@@ -917,7 +909,7 @@ function LiveBacktestSection() {
     <section
       id="backtest"
       ref={ref}
-      className="mx-auto flex min-h-[88svh] w-full max-w-6xl scroll-mt-14 flex-col justify-center gap-10 px-6 py-24 lg:px-10"
+      className="mx-auto flex min-h-[88svh] w-full max-w-6xl scroll-mt-topbar flex-col justify-center gap-10 px-6 py-24 lg:px-10"
     >
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div className="space-y-3">
@@ -1111,7 +1103,7 @@ function WeaveMonolithSection() {
   return (
     <section
       id="weave"
-      className="w-full scroll-mt-14 border-y border-zinc-800 bg-zinc-950 text-zinc-50 dark:bg-zinc-900/60"
+      className="w-full scroll-mt-topbar border-y border-zinc-800 bg-zinc-950 text-zinc-50 dark:bg-zinc-900/60"
     >
       <div className="mx-auto grid w-full max-w-6xl grid-cols-1 lg:grid-cols-12">
         <div
@@ -1308,15 +1300,15 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
           }
         />
       ) : (
-        <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
-          <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-10">
+        <header className="sticky top-0 z-30 h-topbar border-b bg-background/85 backdrop-blur-md">
+          <div className="mx-auto flex h-full w-full max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-10">
             <button
               type="button"
               onClick={handleReturnToWorkspace}
               aria-label={msg('brand.openWorkspace')}
               className="inline-flex items-center gap-2.5 text-foreground transition-opacity hover:opacity-80"
             >
-              <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <span className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
                 <QrsMark className="size-4" />
               </span>
               <span className="font-semibold tracking-tight">QRS</span>
@@ -1376,7 +1368,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
       {/* 第一幕：全屏首屏 Hero + 冷淡字符画驻波 + 前置一句部署条 */}
       <section
         id="hero"
-        className="relative isolate flex min-h-[calc(100svh-3.5rem)] w-full flex-col items-center justify-center overflow-hidden px-6 py-20 text-center"
+        className="relative isolate flex min-h-[calc(100svh-var(--spacing-topbar))] w-full flex-col items-center justify-center overflow-hidden px-6 py-20 text-center"
       >
         <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 -translate-y-1/2 overflow-hidden">
           <AsciiSignalField />
@@ -1463,7 +1455,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
       </ScrollReveal>
 
       {/* 第五幕：杂志式核心设计取舍 + 极简收尾与学术声明 */}
-      <ScrollReveal id="choices" className="scroll-mt-14">
+      <ScrollReveal id="choices" className="scroll-mt-topbar">
         <section className="mx-auto w-full max-w-6xl space-y-16 px-6 pb-16 pt-24 lg:px-10">
           <div className="space-y-6">
             <div className="font-mono text-xs uppercase tracking-[0.16em] text-muted-foreground">
@@ -1482,7 +1474,11 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
                   <p className="text-sm leading-7 text-muted-foreground md:col-span-6">
                     {choice.body}
                     {choice.slug && (
-                      <Link className="block w-fit text-foreground underline underline-offset-4" to="/docs/$slug" params={{ slug: choice.slug }}>
+                      <Link
+                        className="block w-fit text-foreground underline underline-offset-4"
+                        to="/docs/$slug"
+                        params={{ slug: choice.slug }}
+                      >
                         {msg('data.accessGuide')}
                       </Link>
                     )}

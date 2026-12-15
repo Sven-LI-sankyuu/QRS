@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pre_push
+import report
 import verify_run
 import yaml
 
@@ -18,6 +19,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Validation(unittest.TestCase):
     """公开仓只需要自身文件和现有开发环境。"""
+
+    def test_assertion_location(self):
+        """保留最内层测试位置，断言数据、路径和调用正文不得进入公开摘要。"""
+        trace = """backend/tests/e2e/test_synthetic.py:12: in test_read
+backend/tests/e2e/test_synthetic.py:34: in _compare
+    assert actual == expected
+E   assert 'fixtures/private/hidden.csv' == 'token=example'
+"""
+        self.assertEqual(report.reason(trace), "test_synthetic.py:34 AssertionError")
+        self.assertEqual(report.reason(trace.split("E   ")[0]), "test_synthetic.py:34")
+        self.assertEqual(report.reason("E   assert 1 == 2"), "命令或断言失败")
+        self.assertEqual(report.reason("ValueError: private"), "ValueError")
 
     def test_workflows(self):
         """核对工作流、作业合同、预览触发条件和证据范围。"""
@@ -40,7 +53,7 @@ class Validation(unittest.TestCase):
         ):
             for pattern in pages[True]["push"]["paths"]:
                 path = pattern.replace("*", "example")
-                for branch in ("main", "candidate"):
+                for branch in ("main", "feature"):
                     messages = pre_push.forecast(
                         "HEAD",
                         f"refs/heads/{branch}",
@@ -125,6 +138,26 @@ class Validation(unittest.TestCase):
             )
             self.assertEqual(list((root / "temp").glob("*/targets.json")), records)
 
+            # 在纯本地远端执行真实推送，旧标记和已暂存修复都不能给坏提交放行。
+            remote = root / "temp/remote.git"
+            git("clone", "-q", "--bare", str(root), str(remote))
+            git("-C", str(remote), "update-ref", "refs/heads/main", base)
+            hooks = root / ".git/hooks"
+            hooks.mkdir(exist_ok=True)
+            shutil.copy(ROOT / ".githooks/pre-push", hooks)
+            git("config", "core.hooksPath", str(hooks))
+            (records[0].parent / "passed").touch()
+            with self.assertRaises(subprocess.CalledProcessError):
+                git("push", str(remote), f"{bad}:refs/heads/main")
+            self.assertEqual(git("-C", str(remote), "rev-parse", "main"), base)
+            git("commit", "-qm", "fix")
+            git("push", str(remote), "HEAD:refs/heads/main")
+            self.assertEqual(
+                git("-C", str(remote), "rev-parse", "main"), git("rev-parse", "HEAD")
+            )
+            self.assertEqual(len(list((root / "temp").glob("*/targets.json"))), 3)
+            self.assertFalse(list((root / "temp").glob("release-*")))
+
     def test_attempt(self):
         """同名作业、其他仓库、旧提交、缺项及重跑失败均不放行。"""
         repo = "example/project"
@@ -161,13 +194,29 @@ class Validation(unittest.TestCase):
             return verify_run.validate(record, items, repo, "main", sha, 42)
 
         self.assertTrue(validate(run, jobs))
+        # 初次读取时全绿，放行前出现失败的重跑，同一提交也必须拒绝。
+        changed = run | dict(run_attempt=3, conclusion="failure")
+        with (
+            patch.object(verify_run, "latest", side_effect=[run, changed]),
+            patch.object(
+                verify_run,
+                "api",
+                side_effect=[
+                    {"id": 42},
+                    {"object": {"sha": sha}},
+                    {"jobs": jobs, "total_count": len(jobs)},
+                ],
+            ),
+            self.assertRaisesRegex(ValueError, "放行前运行已变化"),
+        ):
+            verify_run.wait_for(repo, "main", sha, timeout=0)
         for change in (
             dict(event="pull_request"),
             dict(head_sha="b" * 40),
             dict(workflow_id=43),
             dict(head_repository={"full_name": "fork/project"}),
             dict(run_attempt=3),
-            dict(head_branch="candidate"),
+            dict(head_branch="feature"),
             dict(conclusion="failure"),
         ):
             with self.assertRaises(ValueError):

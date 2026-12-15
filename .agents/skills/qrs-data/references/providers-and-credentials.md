@@ -1,6 +1,6 @@
-# 数据源选型、凭据引导与国际网络排查参考
+# 数据源选型、凭据引导与本地代理排查参考
 
-本参考隶属 `$qrs-data`，供选源与国际网络排查时查阅。先核对已有版本、覆盖、可知时间和研究资格，按需补缺。费用、地区和开户条件见 [接入指南](../../../../docs/manual/data-sources.md) 的官方链接，核对于 2026-12-14。
+本参考隶属 `$qrs-data`，供选源与网络连通排查时查阅。先核对已有版本、覆盖、可知时间和研究资格，按需补缺。费用、地区和开户条件见 [接入指南](../../../../docs/manual/data-sources.md) 的官方链接，核对于 2026-12-14。
 
 ## 一、按研究目标选源
 
@@ -24,11 +24,14 @@
 1. 让本人只在实际读取位置填写秘密。只读网页只复制空模板，不接收值。进程专用配置由对应服务提供。禁止在聊天、命令行、日志、异常或回复中回显值和账号。
 2. 在工作区执行 `git ls-files -- .env configs/network/proxy.yaml` 应无输出，`git check-ignore .env configs/network/proxy.yaml` 应列出两项。旧工作区在本地 `.git/info/exclude` 追加缺失规则。已跟踪时先处理跟踪及泄露风险，保留公开示例，不覆盖现有文件。
 
-## 三、国际网络连通与按源代理排查流程
+## 三、受限局域网环境与本地代理服务管理
 
 1. 先运行 `qrs data doctor --json`。只汇报 `access.checks` 对应用途的缺项、格式和依赖，不把字段齐全解释为授权、已入池或研究可用。
 2. 仅需排查网络时运行 `qrs data doctor --online --json`。它检查代理，并对已启用且有传输策略的来源向首个允许域名根路径发送 HEAD。空列表可能表示无覆盖，状态码只代表这次请求。
-3. 核对 `QRS_TRANSPORT_<PROVIDER>` 与 `configs/data/transport-policy.yaml` 下的 `providers`、`proxy_profile`。先完成 Git 检查，只有获得授权且实际文件缺失时才复制 `configs/network/proxy.yaml.example` 为 `configs/network/proxy.yaml`，只调整目标来源。保持系统代理不变，禁止为验证状态启用交易或通知。
+3. 确保当前运行环境能够稳定访问目标数据源。若处于受限局域网或企业内网环境导致公共行情或接口频繁超时、连接重置，可在获得用户确认后协助配置并管理工作区级本地代理服务：
+   - 先完成 Git 忽略核验（`configs/network/proxy.yaml` 必须未被跟踪且已被忽略），仅在实际文件缺失时复制 `configs/network/proxy.yaml.example`。
+   - 按用户本地实际情况在 `configs/network/proxy.yaml` 中登记外部本地代理端口（`mode: external`）或受管本地代理服务（`mode: managed`，通过现有受管服务运维状态核对启停与健康）。
+   - 在 `configs/data/transport-policy.yaml` 中配置 QRS 工作区级默认代理（支持 `default` 后优先复用）或按 `providers.<id>` 精确绑定 `proxy_profile`，对适合直连的源可显式保留 `mode: direct`。核对优先级更高的 `QRS_TRANSPORT_<PROVIDER>`，始终保持操作系统全局代理环境不变，禁止在网页界面添加代理引导文案，也禁止为验证状态启用交易或通知。
 
 ## 四、后续各源深度操作专题预留位
 

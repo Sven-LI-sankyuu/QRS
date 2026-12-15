@@ -16,10 +16,13 @@ import { LegacyFactorResult } from '@/components/factor-legacy-result'
 import { FactorDeepResearch } from '@/components/factor-deep-research'
 import { EmptyState, LoadingState, QueryError } from '@/components/domain'
 import { Button } from '@/components/ui/button'
-import { api } from '@/lib/api'
+import { api, factorSummaryQuery, type factorScope } from '@/lib/api'
 import {
   declaredFactorReportSchema,
+  factorDates,
+  matchesSlice,
   predictionOptions,
+  predictionQuery,
   factorName,
   factorOptions,
   type FactorSelection,
@@ -29,6 +32,7 @@ import {
 } from '@/lib/factor-report'
 
 export type FactorResearchResultProps = {
+  scope: ReturnType<typeof factorScope>
   audit: ReactNode
   experimentId: string
   variant: string
@@ -48,13 +52,7 @@ export type FactorResearchResultProps = {
 
 export function FactorResearchResult(props: FactorResearchResultProps) {
   useLocale()
-  const scope = { experimentId: props.experimentId, variant: props.variant }
-  const query = useQuery({
-    queryKey: ['factor-view', props.runId, 'summary'],
-    queryFn: ({ signal }) => api.factorView(props.runId, 'summary', {}, signal, scope),
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  })
+  const query = useQuery(factorSummaryQuery(props.runId, props.scope))
   const legacy = (node: ReactNode) => (
     <>
       {node}
@@ -154,19 +152,33 @@ function DeclaredFactorResult(
   )
   const context: FactorContext = {
     runId: props.runId,
-    scope: { experimentId: props.experimentId, variant: props.variant },
+    scope: props.scope,
     selection,
   }
-  const options = { ...factorOptions(context), method: 'prediction' }
+  const [expanded, setExpanded] = useState(Boolean(props.selectedDate || props.selectedAsset))
+  const capabilities = report.diagnostics
+  const label = selection.label_key ?? ''
+  const hasTests =
+    capabilities.screening.includes(label) || capabilities.persistence.some((r) => matchesSlice(r, selection))
+  const hasComparison = capabilities.ablation.includes(label)
+  const tab =
+    selectedTab ?? (props.selectedDate || props.selectedAsset || !hasTests ? 'distribution' : 'tests')
+  const options = { ...factorOptions(context), method: 'prediction_tests' }
   const plots = useQuery({
-    queryKey: ['factor-plots', props.runId, options],
+    queryKey: ['factor-plots', props.runId, props.scope, options],
     queryFn: ({ signal }) => api.factorView(props.runId, 'plots', options, signal, context.scope),
-    enabled: Boolean(score) && selection.method === 'cross_sectional',
+    enabled:
+      Boolean(score) &&
+      selection.method === 'cross_sectional' &&
+      ((expanded && tab === 'tests' && hasTests) || (view === 'extra' && hasComparison)),
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
   })
+  const prediction = Boolean(score) && selection.method === 'cross_sectional'
+  const series = useQuery(predictionQuery(context, 'prediction_series', prediction))
+  const groups = useQuery(predictionQuery(context, 'prediction_groups', prediction))
   const events = useQuery({
-    queryKey: ['factor-event-summary', props.runId, factorOptions(context)],
+    queryKey: ['factor-event-summary', props.runId, props.scope, factorOptions(context)],
     queryFn: async ({ signal }) => {
       const result = await api.factorView(
         props.runId,
@@ -185,12 +197,9 @@ function DeclaredFactorResult(
     staleTime: Number.POSITIVE_INFINITY,
   })
   const diagnostic = plots.data?.plots?.screening
-  const hasTests = diagnostic || plots.data?.plots?.persistence?.length
-  const tab =
-    selectedTab ?? (props.selectedDate || props.selectedAsset || !hasTests ? 'distribution' : 'tests')
   const comparison = diagnostic?.ablation ?? []
   const activeView =
-    (view === 'matrix' && !hasRelations) || (view === 'extra' && !comparison.length) ? 'ranking' : view
+    (view === 'matrix' && !hasRelations) || (view === 'extra' && !hasComparison) ? 'ranking' : view
   const change = (patch: Partial<FactorSelection>) => {
     const output = patch.output_key ?? selection.output_key
     const candidates = rows.filter(
@@ -226,7 +235,7 @@ function DeclaredFactorResult(
         onVariantChange={props.onVariantChange}
         onChange={change}
       />
-      {score && (hasRelations || comparison.length > 0) && (
+      {score && (hasRelations || hasComparison) && (
         <ViewTabs
           label={msg('factor.compareCandidates')}
           value={activeView}
@@ -234,7 +243,7 @@ function DeclaredFactorResult(
           options={[
             { value: 'ranking', label: msg('factor.ranking') },
             ...(hasRelations ? [{ value: 'matrix', label: msg('factor.correlation') }] : []),
-            ...(comparison.length ? [{ value: 'extra', label: msg('factor.beforeAfter') }] : []),
+            ...(hasComparison ? [{ value: 'extra', label: msg('factor.beforeAfter') }] : []),
           ]}
         />
       )}
@@ -247,7 +256,11 @@ function DeclaredFactorResult(
           combined={false}
         />
       )}
-      {score && activeView === 'extra' && (
+      {score && activeView === 'extra' && <QueryError error={plots.error} />}
+      {score && activeView === 'extra' && plots.isFetching && (
+        <LoadingState>{msg('factor.loadingTests')}</LoadingState>
+      )}
+      {score && activeView === 'extra' && comparison.length > 0 && (
         <DataTable
           data={comparison}
           showSearch={comparison.length > 10}
@@ -335,7 +348,7 @@ function DeclaredFactorResult(
                 r.segment === 'training',
             )}
             score={score}
-            plots={plots.data?.plots}
+            plots={groups.data?.plots}
           />
           <FactorPredictionCharts
             key={[
@@ -346,130 +359,136 @@ function DeclaredFactorResult(
               selection.method,
             ].join(':')}
             context={context}
-            dates={report.quality_series
-              .filter(
-                (row) =>
-                  row.output_key === selection.output_key &&
-                  row.stage === selection.stage &&
-                  row.segment === selection.segment,
-              )
-              .map((row) => row.date)
-              .sort()}
+            dates={factorDates(report, selection)}
             score={score}
-            plots={plots.data?.plots}
+            plots={series.data?.plots}
+            groupPlots={groups.data?.plots}
+            groupLoading={groups.isFetching}
+            groupError={groups.error}
             eventSummary={events.data?.event_summary}
-            loading={selection.method === 'event_path' ? events.isPending : plots.isFetching}
-            error={selection.method === 'event_path' ? events.error : plots.error}
+            loading={selection.method === 'event_path' ? events.isPending : series.isFetching}
+            error={selection.method === 'event_path' ? events.error : series.error}
             method={selection.method}
           />
         </>
       )}
-      <section className="factor-advanced rounded-lg border p-3">
-        <h3 className="mb-2 text-sm font-semibold">{msg('factor.advancedDiagnosticsAndDetails')}</h3>
-        <ViewTabs
-          value={tab}
-          label={msg('factor.advancedDiagnostics')}
-          onChange={setTab}
-          options={[
-            { value: 'tests', label: msg('factor.decayAndTests') },
-            { value: 'distribution', label: msg('factor.distributionAndDetails') },
-            { value: 'audit', label: msg('factor.definitionsAndLineageAudit') },
-          ]}
-        />
-        <div className="mt-3 min-w-0 space-y-4">
-          {tab === 'tests' && (
-            <>
-              {plots.isPending && score?.method === 'cross_sectional' ? (
-                <LoadingState>{msg('factor.loadingTests')}</LoadingState>
-              ) : (
-                !plots.error &&
-                !diagnostic &&
-                !plots.data?.plots?.persistence?.length && (
-                  <EmptyState>{msg('factor.noDecayOrTestResultsForThis')}</EmptyState>
-                )
-              )}
-              {!!plots.data?.plots?.persistence?.length && (
-                <section className="space-y-2 text-sm">
-                  <h4 className="font-medium">{msg('factor.factorAutocorrelation')}</h4>
-                  <DataTable
-                    data={plots.data.plots.persistence}
-                    showSearch={false}
-                    showPagination={plots.data.plots.persistence.length > 10}
-                    showViewOptions={false}
-                    columns={[
-                      { accessorKey: 'lag', header: msg('factor.lag') },
-                      {
-                        accessorKey: 'mean',
-                        header: msg('factor.meanCrossSectionalCorrelation'),
-                        cell: ({ row }) => formatNumber(row.original.mean, 4),
-                      },
-                      { accessorKey: 'overlap_count', header: msg('factor.cumulativeSharedInstruments') },
-                      { accessorKey: 'valid_periods', header: msg('factor.validPeriods') },
-                      { accessorKey: 'period_total', header: msg('factor.gridPeriods') },
-                    ]}
-                  />
-                </section>
-              )}
-              {diagnostic && (
-                <section className="space-y-2 text-sm">
-                  <h4 className="font-medium">{msg('factor.holdingPeriodDecayAndMultipleTesting')}</h4>
-                  <p className="text-xs text-muted-foreground">
-                    {msg('factor.completeCandidatesTestsRobustPValueAdjusted', {
-                      v0: diagnostic.candidates,
-                      v1: diagnostic.tests,
-                      v2: ' ',
-                      v3: formatNumber(diagnostic.pvalue, 4),
-                      v4: formatNumber(diagnostic.qvalue, 4),
-                    })}
-                  </p>
-                  <DataTable
-                    data={diagnostic.decay}
-                    showSearch={false}
-                    showPagination={diagnostic.decay.length > 10}
-                    showViewOptions={false}
-                    columns={[
-                      { accessorKey: 'horizon', header: msg('factor.holdingPeriod') },
-                      {
-                        accessorKey: 'mean_ic',
-                        header: 'IC',
-                        cell: ({ row }) => formatNumber(row.original.mean_ic, 4),
-                      },
-                      {
-                        accessorKey: 'mean_rank_ic',
-                        header: 'Rank IC',
-                        cell: ({ row }) => formatNumber(row.original.mean_rank_ic, 4),
-                      },
-                      {
-                        id: 'half',
-                        header: msg('factor.icHalfLife'),
-                        cell: ({ row }) =>
-                          formatNumber(row.original.ic_half_life_days ?? row.original.ic_half_life_bars),
-                      },
-                    ]}
-                  />
-                </section>
-              )}
-            </>
-          )}
-          {tab === 'distribution' && (
-            <FactorDiagnostics
-              context={context}
-              report={report}
-              date={props.selectedDate}
-              asset={props.selectedAsset}
-              onDateChange={props.onDateChange}
-              onAssetChange={props.onAssetChange}
+      <details
+        open={expanded}
+        onToggle={(e) => setExpanded(e.currentTarget.open)}
+        className="factor-advanced rounded-lg border p-3"
+      >
+        <summary className="cursor-pointer text-sm font-semibold">
+          {msg('factor.advancedDiagnosticsAndDetails')}
+        </summary>
+        {expanded && (
+          <div className="mt-2">
+            <ViewTabs
+              value={tab}
+              label={msg('factor.advancedDiagnostics')}
+              onChange={setTab}
+              options={[
+                { value: 'tests', label: msg('factor.decayAndTests') },
+                { value: 'distribution', label: msg('factor.distributionAndDetails') },
+                { value: 'audit', label: msg('factor.definitionsAndLineageAudit') },
+              ]}
             />
-          )}
-          {tab === 'audit' && (
-            <>
-              <FactorDefinitionsTable summary={report} activeOutput={selection.output_key} />
-              <Lineage kind="run" identity={props.runId} inline />
-              {props.audit}
-            </>
-          )}
-        </div>
-      </section>
+            <div className="mt-3 min-w-0 space-y-4">
+              {tab === 'tests' && (
+                <>
+                  <QueryError error={plots.error} />
+                  {plots.isFetching ? (
+                    <LoadingState>{msg('factor.loadingTests')}</LoadingState>
+                  ) : (
+                    !plots.error &&
+                    !diagnostic &&
+                    !plots.data?.plots?.persistence?.length && (
+                      <EmptyState>{msg('factor.noDecayOrTestResultsForThis')}</EmptyState>
+                    )
+                  )}
+                  {!!plots.data?.plots?.persistence?.length && (
+                    <section className="space-y-2 text-sm">
+                      <h4 className="font-medium">{msg('factor.factorAutocorrelation')}</h4>
+                      <DataTable
+                        data={plots.data.plots.persistence}
+                        showSearch={false}
+                        showPagination={plots.data.plots.persistence.length > 10}
+                        showViewOptions={false}
+                        columns={[
+                          { accessorKey: 'lag', header: msg('factor.lag') },
+                          {
+                            accessorKey: 'mean',
+                            header: msg('factor.meanCrossSectionalCorrelation'),
+                            cell: ({ row }) => formatNumber(row.original.mean, 4),
+                          },
+                          { accessorKey: 'overlap_count', header: msg('factor.cumulativeSharedInstruments') },
+                          { accessorKey: 'valid_periods', header: msg('factor.validPeriods') },
+                          { accessorKey: 'period_total', header: msg('factor.gridPeriods') },
+                        ]}
+                      />
+                    </section>
+                  )}
+                  {diagnostic && (
+                    <section className="space-y-2 text-sm">
+                      <h4 className="font-medium">{msg('factor.holdingPeriodDecayAndMultipleTesting')}</h4>
+                      <p className="text-xs text-muted-foreground">
+                        {msg('factor.completeCandidatesTestsRobustPValueAdjusted', {
+                          v0: diagnostic.candidates,
+                          v1: diagnostic.tests,
+                          v2: ' ',
+                          v3: formatNumber(diagnostic.pvalue, 4),
+                          v4: formatNumber(diagnostic.qvalue, 4),
+                        })}
+                      </p>
+                      <DataTable
+                        data={diagnostic.decay}
+                        showSearch={false}
+                        showPagination={diagnostic.decay.length > 10}
+                        showViewOptions={false}
+                        columns={[
+                          { accessorKey: 'horizon', header: msg('factor.holdingPeriod') },
+                          {
+                            accessorKey: 'mean_ic',
+                            header: 'IC',
+                            cell: ({ row }) => formatNumber(row.original.mean_ic, 4),
+                          },
+                          {
+                            accessorKey: 'mean_rank_ic',
+                            header: 'Rank IC',
+                            cell: ({ row }) => formatNumber(row.original.mean_rank_ic, 4),
+                          },
+                          {
+                            id: 'half',
+                            header: msg('factor.icHalfLife'),
+                            cell: ({ row }) =>
+                              formatNumber(row.original.ic_half_life_days ?? row.original.ic_half_life_bars),
+                          },
+                        ]}
+                      />
+                    </section>
+                  )}
+                </>
+              )}
+              {tab === 'distribution' && (
+                <FactorDiagnostics
+                  context={context}
+                  report={report}
+                  date={props.selectedDate}
+                  asset={props.selectedAsset}
+                  onDateChange={props.onDateChange}
+                  onAssetChange={props.onAssetChange}
+                />
+              )}
+              {tab === 'audit' && (
+                <>
+                  <FactorDefinitionsTable summary={report} activeOutput={selection.output_key} />
+                  <Lineage kind="run" identity={props.runId} inline />
+                  {props.audit}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </details>
     </div>
   )
 }

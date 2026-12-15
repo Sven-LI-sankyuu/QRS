@@ -40,12 +40,14 @@ Agent 可以核对已发布版本、检查本机缺项、准备导入文件，�
 先运行 qrs data doctor --json，按研究目标说明缺少的配置、依赖和数据覆盖。不要显示值、连接券商或发送通知。仅在需要排查网络时，再用 qrs data doctor --online --json 检查已覆盖的路径。
 ```
 
-## 四、国际网络环境与按源代理配置
+## 四、受限局域网与本地代理配置
 
 1. 先离线运行 `qrs data doctor --json`。查看 `access.checks` 的字段状态和缺项，进程环境优先。字段齐全仍须另验认证、订阅、客户端和数据版本。
 2. 需要代理时，在工作区运行 `git ls-files -- .env configs/network/proxy.yaml`，应无输出，再用 `git check-ignore .env configs/network/proxy.yaml` 确认两项都被忽略。旧工作区可在本地 `.git/info/exclude` 追加缺失的 `/.env` 或 `/configs/network/proxy.yaml`。已跟踪时先停止填入，处理跟踪和可能泄露的凭据。保留公开的 `proxy.yaml.example`，仅在实际文件不存在时复制。
 3. 在 `configs/network/proxy.yaml` 中启用所需代理档案，在 `configs/data/transport-policy.yaml` 的 `providers` 下为指定来源设置 `proxy_profile`。核对优先级更高的 `QRS_TRANSPORT_<PROVIDER>`，只调整获得授权的来源，保持系统代理不变。
 4. 仅排查网络时运行 `qrs data doctor --online --json`。它另查代理，只对已启用且有传输策略的来源向首个允许域名根路径发 HEAD 请求。新工作区即使有密钥也可返回空列表。状态码和耗时仅说明该次请求。网页不保存探测历史，连通性显示未检测。
+
+连接失败时查看错误中的来源、目标域名、实际传输模式与失败阶段。只有解析器提供了失败证据时才会标记域名解析失败。使用代理时，解析失败可能发生在代理这一段。一次超时不能证明域名解析失败。配置齐全、域名可达和目标行情已入池要分别核验。用 `qrs data list` 检查发布版本及覆盖范围，逐个来源记录结果，未采集的来源保持未验证。
 
 ## 五、消息通知配置（独立于行情数据源）
 

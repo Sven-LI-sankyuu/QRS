@@ -29,6 +29,12 @@ import type { BrokerView, DeploymentStatus } from '@/lib/deployment-schemas'
 function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['readiness']> }) {
   useLocale()
   const messages: Record<string, string> = {
+    history: msg('deployment.readiness.history'),
+    observer: msg('deployment.readiness.observer'),
+    retry: msg('deployment.readiness.retry'),
+    gap: msg('deployment.readiness.gap'),
+    through: msg('deployment.readiness.through'),
+    accountTime: msg('deployment.readiness.accountTime'),
     service: msg('deployment.readiness.service'),
     activity: msg('deployment.readiness.activity'),
     title: msg('deployment.readiness.title'),
@@ -67,17 +73,22 @@ function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['re
   const secondsLeft = report.as_of && report.deadline
     ? Math.ceil((Date.parse(report.deadline) - Date.parse(report.as_of)) / 1000)
     : 0
+  const account = report.checks.find((item) => item.name === 'observation')
+  const history = report.checks.find((item) => item.name === 'history')
   const problems = report.checks.filter((item) => item.state !== 'verified')
+  const otherProblems = problems.filter((item) => item !== history && item !== account)
   const checks = [...problems, ...report.checks.filter((item) => item.state === 'verified')]
   return (
     <details className="rounded-md border px-3 py-2 text-sm" data-testid="session-readiness">
       <summary className="cursor-pointer">
         <strong>{label('title')} · {label(report.phase)}</strong>
+        {account && <span className="ml-3">{label('accountTime')} {account.at && formatBeijingTime(account.at)} · {label(account.state)}</span>}
+        {history && <span className="ml-3">{label(history.state === 'verified' ? 'through' : 'gap')} {history.at ? formatBeijingTime(history.at) : label(history.state)}</span>}
         {report.deadline && <span className="ml-3">{label('deadline')} {formatBeijingTime(report.deadline)}</span>}
         {secondsLeft > 0 && <span className="ml-3">{msg('deployment.readiness.remaining', { seconds: secondsLeft })}</span>}
-        {problems.length > 0 && (
+        {otherProblems.length > 0 && (
           <span className="ml-3 text-amber-700 dark:text-amber-400">
-            {problems.map((item) => item.owner === 'data' ? item.name : label(item.name)).join(' · ')}
+            {otherProblems.map((item) => item.owner === 'data' ? item.name : label(item.name)).join(' · ')}
           </span>
         )}
       </summary>
@@ -92,6 +103,7 @@ function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['re
           <strong>{item.owner === 'data' ? item.name : label(item.name)}</strong>
           <span>{label(item.state)}</span>
           {item.at && <time>{formatBeijingTime(item.at)}</time>}
+          {item.version && <code className="break-all text-xs">{item.version}</code>}
           {item.evidence && <code className="break-all text-xs text-muted-foreground">{item.evidence}</code>}
         </div>
       ))}

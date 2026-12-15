@@ -1,0 +1,36 @@
+.terminal button {
+  cursor: pointer;
+}
+.terminal button:disabled {
+  cursor: default;
+}
+.terminal button svg {
+  width: 14px;
+  height: 14px;
+}
+.terminal .overflow-x-auto {
+  scrollbar-width: none;
+}
+.watch-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 31% 27% 18px;
+  align-items: center;
+  text-align: right;
+  padding-inline: 8px 2px;
+  font-size: 11px;
+}
+.watch-row.sticky {
+  position: sticky;
+}
+.watch-delta {
+  display: none;
+}
+@container (min-width: 298px) {
+  .watch-row {
+    grid-template-columns: minmax(0, 1fr) 24% 21% 20% 18px;
+  }
+  .watch-delta {
+    display: block;
+  }
+}

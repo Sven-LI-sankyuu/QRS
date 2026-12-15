@@ -360,7 +360,9 @@ def ingest_dataset(
         )
     except Exception as error:
         message = safe_error(error, credentials(settings))
-        failure = classify_data_error(message)
+        failure = classify_data_error(
+            error if getattr(error, "transport_diagnostic", False) else message
+        )
         evidence = settings.storage_root / "data_ops/runs" / run_id / "failure.json"
         write_json(evidence, {"message": message, "error_type": type(error).__name__})
         store.record_run_failure(

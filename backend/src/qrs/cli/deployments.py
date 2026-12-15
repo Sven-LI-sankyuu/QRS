@@ -174,8 +174,6 @@ def register_commands(app: typer.Typer) -> None:
         ] = None,
     ) -> None:
         """在同一部署进程读取标准券商事实，轮询周期来自统一清单。"""
-        import time
-
         from qrs.deployment.definition.manifest import load_deployment_manifest
         from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
 
@@ -194,33 +192,12 @@ def register_commands(app: typer.Typer) -> None:
         ):
             raise typer.BadParameter("历史流水核对要求关闭下单的只读清单")
         session = BrokerDeploymentSession(get_settings(), config)
-        try:
-            deadline = time.monotonic() + 120
-            while True:
-                try:
-                    session.connect()
-                    break
-                except ConnectionError as error:
-                    if (
-                        config.broker.headless is None
-                        or getattr(error, "outcome_unknown", False)
-                        or time.monotonic() >= deadline
-                    ):
-                        raise
-                    time.sleep(1)
-            while True:
-                output(
-                    session.observe(
-                        statement_start=statement_start,
-                        statement_end=statement_end,
-                        publish=True,
-                    )
-                )
-                if once:
-                    return
-                time.sleep(config.observation.poll_seconds)
-        finally:
-            session.disconnect()
+        session.run_observer(
+            output,
+            once=once,
+            statement_start=statement_start,
+            statement_end=statement_end,
+        )
 
     @app.command("register-manifest")
     def register_manifest(

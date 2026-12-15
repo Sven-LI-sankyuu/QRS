@@ -28,7 +28,7 @@ MT5 原生发布先用 `qrs strategy register-mt5 REGISTRATION INSTALLATION` 在
 1. **显式创建与不可变身份**：通过 `qrs deployment create` 创建默认处于 `paused` 状态的 `Deployment`，绑定已注册的 `strategy_id`、核验过的账户摘要（`account_digest`）与 `environment=paper|live`。实盘报表观察同样必须绑定正式策略，观察占位声明空执行模式；模拟观察可省略策略。存量报表观察经 `qrs deployment bind-strategy` 核对账户后补绑，保留原登记、历史事实及停单状态。账户与环境身份创建后不可静默更改；同一未结束真实账户保持排他。
 2. **独立发版冻结（`Release`）**：通过 `qrs deployment prepare-release` 冻结部署专属源码、必要资源、依赖、参数和适配入口，默认关闭下单权限且不自动启动服务。修改规则、参数或风控阈值通过新 Release 生效，切换前说明与现行发布的差异。恢复目标必须符合现行架构，失败保持停单，不自动回退归档运行器；沿用用户已有明确授权，不因内部实现选择反复申请许可。
 3. **下单安全闸门（`execution_gate`）**：进程拉起、服务重启与 `lifecycle=active` 均不自动解锁实盘下单授权。有状态交易服务（`tier=trading_stateful`）严格遵守 `never_auto_restart_armed`：一旦进程异常退出进入 `crashed_locked`，必须先查清 `.runtime/logs/<service_id>.log` 根因并核对券商持仓与未结委托，待人工确认后再执行 `qrs ops restart` 或恢复下单权限。
-4. **生命周期启停边界**：通过 `qrs deployment set-state` 切换 `active` / `paused` / `ended`。部署暂停或结束后停止普通运行及周期提醒；已确认成交、未知订单、风险停单、保护缺口和未完成账户责任继续通知，按 `docs/design/Notifications.md` 核对。
+4. **生命周期启停边界**：通过 `qrs deployment set-state` 切换 `active` / `paused` / `ended`。部署暂停或结束后停止普通运行及周期提醒；已确认成交、未知订单、风险停单、保护缺口和未完成账户责任继续通知，按 `docs/design/Notifications.md` 核对。 显式声明 `observation_release` 且要求继续运行的独立观察仍按 L2 运行订阅核对。停用观察只结束对应提醒。核对 `qrs ops status`、`qrs deployment view`、冻结发布登记、服务实际加载的代码与账户库时间，分别记录交易、观察、管家、维护、通知、接口及网页版本。仅已核实且关闭发送、无未知写入的持续只读连接可有限重试。完整快照、历史核清和交易授权须分别验收。
 
 MT5 模拟部署先在只读终端核对服务器、模拟账户身份、原生仓位模式及整账户敞口。按实际合约乘数和直接外汇对计算最小一手或最小分数手的基币名义金额，保存新鲜报价与适用时钟区间。将模型摘要写入发布清单，分别验收真实账户观察与自然开平仓。
 

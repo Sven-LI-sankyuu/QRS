@@ -6,46 +6,8 @@ import json
 import pandas as pd
 
 from qrs.data.query.candles import feed_candles
+from qrs.data.query.indicators import BUILTINS, reference_values
 from qrs.strategy.query.market_review import review_symbol, select_instrument
-
-BUILTINS = ("MA", "EMA", "BOLL", "RSI", "MACD", "VOL")
-
-
-def reference_values(frame, kind, period):
-    """按连续观测计算。EMA 用首值递推，布林带用总体标准差，RSI 用 Wilder 平滑。"""
-    if kind not in BUILTINS or not 2 <= period <= 500:
-        raise ValueError("指标或周期超出受控列表")
-    close = frame.close
-    if kind == "MA":
-        return {"MA": close.rolling(period).mean()}
-    if kind == "VOL":
-        return {"成交量均线": frame.volume.rolling(period).mean()}
-    if kind == "EMA":
-        return {"EMA": close.ewm(span=period, adjust=False, min_periods=period).mean()}
-    if kind == "BOLL":
-        mid = close.rolling(period).mean()
-        width = 2 * close.rolling(period).std(ddof=0)
-        return {"上轨": mid + width, "中轨": mid, "下轨": mid - width}
-    if kind == "RSI":
-        change = close.diff()
-
-        def smooth(values):
-            """首个均值以完整窗口为种子。"""
-            values = values.copy()
-            if len(values) > period:
-                values.iloc[period] = values.iloc[1 : period + 1].mean()
-            values.iloc[:period] = float("nan")
-            return values.ewm(alpha=1 / period, adjust=False).mean()
-
-        gain = smooth(change.clip(lower=0))
-        loss = smooth((-change).clip(lower=0))
-        return {"RSI": 100 * gain / (gain + loss)}
-    diff = (
-        close.ewm(span=12, adjust=False, min_periods=12).mean()
-        - close.ewm(span=26, adjust=False, min_periods=26).mean()
-    )
-    signal = diff.ewm(span=period, adjust=False, min_periods=period).mean()
-    return {"DIF": diff, "DEA": signal, "MACD": 2 * (diff - signal)}
 
 
 def reference_lines(settings, source, interval, kind, period, start, end):

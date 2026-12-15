@@ -4,8 +4,17 @@ from .contracts import NotificationEvent
 
 
 def retains_responsibility(event: NotificationEvent) -> bool:
-    """已确认成交与明确安全事实在暂停和结束后仍可投递。"""
-    return bool(event.payload.metadata.get("account_responsibility"))
+    """已确认成交、安全事实和明确在运行的独立观察在暂停后仍可投递。"""
+    return bool(
+        event.payload.metadata.get("account_responsibility")
+        or (
+            event.category == "health_alert"
+            and event.alert_tier == "L2"
+            and event.deployment_id
+            and event.payload.metadata.get("observation_service")
+            and event.payload.metadata.get("observation_release")
+        )
+    )
 
 
 def lifecycle_suppressed(

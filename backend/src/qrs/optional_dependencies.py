@@ -1,5 +1,7 @@
 """在明确使用可选能力时报告安装指引，不在核心启动时加载交易或模型依赖。"""
 
+import shlex
+import sys
 from importlib.util import find_spec
 
 MODULE_EXTRAS = {
@@ -19,7 +21,11 @@ class MissingOptionalDependency(ImportError):
     def __init__(self, module: str, extra: str):
         """提示正式分发名，并保留官方 IBKR SDK 的独立安装边界。"""
         self.module, self.extra = module, extra
-        detail = f"缺少可选依赖 {module}；请安装：pip install 'qrs-sven[{extra}]'"
+        python = shlex.quote(sys.executable)
+        detail = (
+            f"缺少可选依赖 {module}（qrs-sven[{extra}]）。在仓库根目录运行 "
+            f"uv pip install --python {python} './backend[{extra}]'"
+        )
         if module == "ibapi":
             detail += "；官方 IBKR Python SDK 还需按项目安装说明单独安装"
         super().__init__(detail, name=module)

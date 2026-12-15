@@ -120,6 +120,10 @@ def account_summary(values: dict[str, str]) -> dict[str, Any]:
     }
 
 
+class CashReadTimeout(TimeoutError):
+    """只读原币现金请求超时，旧请求已作废且取消调用已返回。"""
+
+
 class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型声明。
     """扩展官方适配器的只读回调，四个结束信号共同证明查询完成。"""
 
@@ -140,22 +144,39 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
         self.service_notifications: list[dict[str, int]] = []
         self.cash_summary_lock = threading.Lock()
         self.cash_summary_request = 718300
+        self.cash_active: int | None = None
+        self.cash_error: str | None = None
         self.cash_summary_rows: dict[str, dict[str, str]] = {}
 
     def accountUpdateMulti(self, reqId, account, modelCode, key, value, currency):
         """只保存当前原币现金请求及精确账户的官方结果。"""
-        if reqId == self.cash_summary_request and account == self.account:
-            with self.condition:
-                if modelCode:
-                    self.fail("原币现金回报含有未请求的账户模型")
-                self.cash_summary_rows.setdefault(currency, {})[
-                    key.removeprefix("$LEDGER-")
-                ] = value
+        with self.condition:
+            if reqId != self.cash_active:
+                return
+            if account != self.account or modelCode:
+                self.cash_error = "原币现金回报的账户或模型不符"
+                self.accountUpdateMultiEnd(reqId)
+                return
+            self.cash_summary_rows.setdefault(currency, {})[
+                key.removeprefix("$LEDGER-")
+            ] = value
 
     def accountUpdateMultiEnd(self, reqId):
-        """原币现金同样要求官方结束屏障。"""
-        if reqId == self.cash_summary_request:
-            self.mark(f"cash_summary:{reqId}")
+        """结束与写入使用同一把锁，完成后不再接收本轮数据。"""
+        with self.condition:
+            if reqId == self.cash_active:
+                self.cash_active = None
+                self.mark(f"cash_summary:{reqId}")
+
+    def cash_request_error(self, request, code):
+        """仅唤醒当前现金请求，过期错误既不入行情缓存也不污染连接。"""
+        with self.condition:
+            if not 718300 < request <= self.cash_summary_request:
+                return False
+            if request == self.cash_active:
+                self.cash_error = f"原币现金请求失败，错误码 {code}"
+                self.accountUpdateMultiEnd(request)
+            return True
 
     def cash_balances(self):
         """查询各原币 CashBalance，禁止用折算后的基币总现金充当美元现金。"""
@@ -166,10 +187,18 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
                 self.cash_summary_request += 1
                 request = self.cash_summary_request
                 self.cash_summary_rows = {}
+                self.cash_active = request
+                self.cash_error = None
+                barrier = f"cash_summary:{request}"
             try:
                 self.client.reqAccountUpdatesMulti(request, self.account, "", False)
-                self.wait_for({f"cash_summary:{request}"}, time.monotonic() + 15)
+                try:
+                    self.wait_for({barrier}, time.monotonic() + 15)
+                except TimeoutError as exc:
+                    raise CashReadTimeout(str(exc)) from exc
                 with self.condition:
+                    if self.cash_error:
+                        raise ValueError(self.cash_error)
                     result = {
                         currency: Decimal(fields["CashBalance"])
                         for currency, fields in self.cash_summary_rows.items()
@@ -181,7 +210,15 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
                     raise ValueError("IBKR 原币现金为空或非法")
                 return result
             finally:
-                self.client.cancelAccountUpdatesMulti(request)
+                with self.condition:
+                    self.cash_active = None
+                    self.ready.discard(barrier)
+                    self.cash_summary_rows.clear()
+                try:
+                    self.client.cancelAccountUpdatesMulti(request)
+                except Exception as exc:
+                    self.fail("原币现金取消结果未知")
+                    raise RuntimeError("原币现金取消结果未知") from exc
 
     def mark(self, name: str) -> None:
         """记录完成屏障并唤醒等待者。"""
@@ -240,6 +277,8 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
     ) -> None:
         """全局行情服务状态单独记录；请求错误和连接错误仍使读取失败。"""
         kind = message_kind(reqId, errorCode)
+        if kind == MessageKind.ERROR and self.cash_request_error(reqId, errorCode):
+            return
         if kind in {MessageKind.SERVICE_STATUS, MessageKind.RESTORED}:
             with self.condition:
                 self.service_notifications.append({"code": errorCode, "request": reqId})

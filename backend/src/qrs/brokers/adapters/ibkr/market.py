@@ -48,6 +48,16 @@ class MarketApi(SnapshotApi):
         advancedOrderRejectJson: str = "",
     ) -> None:
         """请求错误保留到所属样本，全局未知错误继续终止诊断。"""
+        from .status import CONNECTION_LOST_CODES
+
+        if (
+            errorCode in CONNECTION_LOST_CODES
+            or 718300 < reqId <= self.cash_summary_request
+        ):
+            super().error(
+                reqId, errorTime, errorCode, errorString, advancedOrderRejectJson
+            )
+            return
         if reqId >= 0:
             with self.condition:
                 self.request_errors.setdefault(reqId, []).append(

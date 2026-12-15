@@ -292,7 +292,7 @@
   "deployment.readiness.release": "Release binding",
   "deployment.readiness.authorization": "Trading authorization",
   "deployment.readiness.observation": "Account observation",
-  "deployment.readiness.execution": "Order permission",
+  "deployment.readiness.execution": "Session order submission",
   "deployment.readiness.missing": "No record",
   "deployment.readiness.pending": "In progress",
   "deployment.readiness.failed": "Failed",
@@ -303,5 +303,12 @@
   "deployment.readiness.stale": "Stale",
   "deployment.readiness.service": "Trading service",
   "deployment.readiness.activity": "Strategy input received",
-  "deployment.readiness.remaining": "{{seconds}} s to deadline"
+  "deployment.readiness.remaining": "{{seconds}} s to deadline",
+  "deployment.readiness.history": "Closed-day execution reports",
+  "deployment.readiness.observer": "Observer process",
+  "deployment.readiness.retry": "Next retry",
+  "deployment.readiness.gap": "Report gap",
+  "deployment.readiness.through": "Reports through",
+  "deployment.readiness.accountTime": "Account snapshot",
+  "deployment.readiness.authorized": "Submission enabled for this session"
 }

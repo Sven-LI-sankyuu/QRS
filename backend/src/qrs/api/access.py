@@ -30,9 +30,18 @@ def public_readonly(request: Request) -> bool:
     )
 
 
+def public_query_allowed(request: Request) -> bool:
+    """工作区指标只计算请求体内的数值，其他公开查询不接受 POST。"""
+    return request.method in {"GET", "HEAD", "OPTIONS"} or (
+        request.method == "POST"
+        and request.url.path == "/api/terminal/indicators"
+        and request.app.state.full_workspace
+    )
+
+
 def readonly_guard(request: Request) -> None:
     """在路由执行之前拒绝公开入口的全部业务写入。"""
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and public_readonly(request):
+    if public_readonly(request) and not public_query_allowed(request):
         raise HTTPException(403, "公开只读入口禁止业务写入")
 
 

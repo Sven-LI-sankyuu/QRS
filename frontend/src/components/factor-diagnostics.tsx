@@ -1,3 +1,4 @@
+import { factorDates } from '@/lib/factor-report'
 import { msg, useLocale } from '@/lib/i18n'
 /** 四组诊断保持默认折叠，仅挂载已经展开的明细与图表。 */
 import { lazy, Suspense, useState } from 'react'
@@ -17,7 +18,7 @@ function QualityDiagnostic({ context }: { context: FactorContext }) {
   useLocale()
   const options = { ...factorOptions(context), method: 'quality', label: undefined }
   const query = useQuery({
-    queryKey: ['factor-plots', context.runId, options],
+    queryKey: ['factor-plots', context.runId, context.scope, options],
     queryFn: ({ signal }) => api.factorView(context.runId, 'plots', options, signal, context.scope),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
@@ -87,18 +88,17 @@ function ValuesDiagnostic({
   onAssetChange: (value: string) => void
 }) {
   useLocale()
-  const dates = report.quality_series
-    .filter(
-      (row) =>
-        row.output_key === context.selection.output_key &&
-        row.stage === context.selection.stage &&
-        row.segment === context.selection.segment,
-    )
-    .map((row) => row.date)
-    .sort()
+  const dates = factorDates(report, context.selection)
   const currentDate = date ?? dates[0]
   const identities = useQuery({
-    queryKey: ['factor-assets', context.runId, context.selection.output_key, context.selection.stage],
+    queryKey: [
+      'factor-assets',
+      context.runId,
+      context.scope,
+      context.selection.output_key,
+      context.selection.stage,
+      context.selection.segment,
+    ],
     queryFn: ({ signal }) =>
       api.factorView(
         context.runId,
@@ -124,7 +124,7 @@ function ValuesDiagnostic({
     instrumentId: currentAsset,
   }
   const query = useQuery({
-    queryKey: ['factor-plots', context.runId, options],
+    queryKey: ['factor-plots', context.runId, context.scope, options],
     queryFn: ({ signal }) => api.factorView(context.runId, 'plots', options, signal, context.scope),
     enabled: Boolean(currentDate && currentAsset),
     staleTime: Number.POSITIVE_INFINITY,

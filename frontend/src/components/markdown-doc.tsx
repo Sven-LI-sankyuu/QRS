@@ -87,32 +87,32 @@ function CodeBlock({ children }: { children: ReactNode }) {
 // 保持组件身份稳定，避免片段导航重建标题节点并使大纲观察器持有失效引用。
 const markdownComponents: Components = {
   h1: ({ children, id }) => (
-    <h1 id={id} className="mb-8 scroll-mt-20 text-3xl font-semibold tracking-tight">
+    <h1 id={id} className="mb-8 scroll-mt-16 text-3xl font-semibold tracking-tight">
       {children}
     </h1>
   ),
   h2: ({ children, id }) => (
-    <h2 id={id} className="mb-4 mt-10 scroll-mt-20 border-t pt-6 text-xl font-semibold tracking-tight">
+    <h2 id={id} className="mb-4 mt-10 scroll-mt-16 border-t pt-6 text-xl font-semibold tracking-tight">
       {children}
     </h2>
   ),
   h3: ({ children, id }) => (
-    <h3 id={id} className="mb-3 mt-7 scroll-mt-20 text-base font-semibold">
+    <h3 id={id} className="mb-3 mt-7 scroll-mt-16 text-base font-semibold">
       {children}
     </h3>
   ),
   h4: ({ children, id }) => (
-    <h4 id={id} className="mb-3 mt-6 scroll-mt-20 font-semibold">
+    <h4 id={id} className="mb-3 mt-6 scroll-mt-16 font-semibold">
       {children}
     </h4>
   ),
   h5: ({ children, id }) => (
-    <h5 id={id} className="mb-3 mt-6 scroll-mt-20 font-semibold">
+    <h5 id={id} className="mb-3 mt-6 scroll-mt-16 font-semibold">
       {children}
     </h5>
   ),
   h6: ({ children, id }) => (
-    <h6 id={id} className="mb-3 mt-6 scroll-mt-20 font-semibold">
+    <h6 id={id} className="mb-3 mt-6 scroll-mt-16 font-semibold">
       {children}
     </h6>
   ),

@@ -179,7 +179,7 @@
   "deployment.readiness.release": "リリースの紐付け",
   "deployment.readiness.authorization": "取引承認",
   "deployment.readiness.observation": "口座監視",
-  "deployment.readiness.execution": "発注権限",
+  "deployment.readiness.execution": "セッションの発注状態",
   "deployment.readiness.missing": "記録なし",
   "deployment.readiness.pending": "進行中",
   "deployment.readiness.failed": "失敗",
@@ -190,5 +190,12 @@
   "deployment.readiness.stale": "更新遅延",
   "deployment.readiness.service": "取引サービス",
   "deployment.readiness.activity": "戦略の入力受信",
-  "deployment.readiness.remaining": "期限まで {{seconds}} 秒"
+  "deployment.readiness.remaining": "期限まで {{seconds}} 秒",
+  "deployment.readiness.history": "確定済み約定報告書",
+  "deployment.readiness.observer": "監視プロセス",
+  "deployment.readiness.retry": "次回の再試行",
+  "deployment.readiness.gap": "報告書の欠落",
+  "deployment.readiness.through": "報告書の対象期限",
+  "deployment.readiness.accountTime": "口座スナップショット",
+  "deployment.readiness.authorized": "セッションの発注が有効"
 }

@@ -33,7 +33,7 @@ export function LegacyFactorResult(props: FactorResearchResultProps & { summary:
   const [horizon, setHorizon] = useState<string>()
   const context: FactorContext = {
     runId: props.runId,
-    scope: { experimentId: props.experimentId, variant: props.variant },
+    scope: props.scope,
     selection: {
       output_key: output,
       stage,
@@ -43,7 +43,7 @@ export function LegacyFactorResult(props: FactorResearchResultProps & { summary:
     },
   }
   const main = useQuery({
-    queryKey: ['factor-legacy-main', props.runId, output, event],
+    queryKey: ['factor-legacy-main', props.runId, props.scope, output, event],
     queryFn: ({ signal }) =>
       api.factorView(
         props.runId,

@@ -31,7 +31,7 @@ from qrs.experiment.query.models import (
     ParameterVariantSummary,
 )
 from qrs.factor.evaluation.metric import ResearchMetric
-from qrs.factor.query.factor_query import FactorQuery
+from qrs.factor.query.factor_query import FactorQuery, factor_report_scope
 from qrs.io import read_json, read_yaml
 from qrs.strategy.definition.contracts import StrategyDefinition
 from qrs.strategy.definition.registry import (
@@ -242,6 +242,7 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
             {"factor_id": identity, "name": names[identity]} for identity in identities
         ]
 
+    @factor_report_scope()
     def _experiment_detail(self, experiment_id: str) -> ExperimentDetail:
         """从冻结合同和运行工件构造一项完整研究视图。"""
         experiment_path = self.registry.get_experiment_path(experiment_id)
@@ -539,7 +540,7 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
             "factor_metrics.json",
             "factors.parquet",
         }
-        metrics = self.run_factor_metrics(run_id)
+        metrics = self._factor_report(run_id)
         if metrics.get("schema_version") == "3.0":
             analyses = metrics["evaluation"]["analyses"]
             if any(
@@ -694,7 +695,7 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
         self, run_id: str, selection: Any
     ) -> tuple[float | None, int, str | None]:
         """只解释已生成的选择工件；无定义保留原因，损坏文件明确失败。"""
-        value: Any = self.run_factor_metrics(run_id)
+        value: Any = self._factor_report(run_id)
         if value.get("schema_version") != "3.0" or "results" not in value:
             raise ValueError("具名选择缺少 3.0 结果工件")
         matches = [

@@ -14,7 +14,7 @@ from qrs.ops.notification_maintenance import tick_notifications
 from qrs.storage.locking import exclusive_lock
 
 
-def serve() -> None:
+def serve(*, preparation=None) -> None:
     """串联有界维护轮次，保留原有通知和数据心跳供查询独立核验。"""
     settings = get_settings()
     statements = StatementSchedule(settings)
@@ -26,7 +26,10 @@ def serve() -> None:
         if time.monotonic() >= next_probe:
             tick_notifications(settings)
             next_probe = time.monotonic() + 10
-        return statements.tick()
+        active = statements.tick()
+        if preparation is not None:
+            return preparation.tick() or active
+        return active
 
     with ExitStack() as stack:
         stack.enter_context(
@@ -36,6 +39,8 @@ def serve() -> None:
             maintain_all(settings, maintenance_tick=tick, poll_seconds=1)
         finally:
             statements.close()
+            if preparation is not None:
+                preparation.close()
 
 
 if __name__ == "__main__":

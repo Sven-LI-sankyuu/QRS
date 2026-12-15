@@ -76,7 +76,9 @@ def jobs_for(paths: set[str]) -> dict[str, list[str]]:
             selected.add("inputs")
         if path.startswith(("README", "docs/assets/")):
             selected.add("assets")
-        if path.startswith(("scripts/ci/", "scripts/check-ci", ".github/workflows/")):
+        if path.startswith(
+            ("scripts/ci/", "scripts/check-ci", ".github/workflows/")
+        ) or (path.startswith("scripts/") and path.endswith("release.py")):
             selected.update(("style", "ci-contracts"))
         for job in sorted(selected):
             jobs.setdefault(job, []).append(path)
@@ -164,6 +166,12 @@ def inputs(sha: str, jobs: dict, dest: Path, root: Path) -> None:
         if not row:
             continue
         mode, path = row.split("\t", 1)
+        if (
+            "types" in jobs
+            and path.startswith("frontend/")
+            and path.endswith(".tsbuildinfo")
+        ):
+            raise ValueError(f"禁止在提交中携带编译缓存 {path}")
         if (
             mode.startswith("160000")
             or "workspace" in Path(path).parts[:1]
@@ -408,9 +416,11 @@ def main() -> int:
                 flush=True,
             )
         if not args.preview:
+            checking = time.monotonic()
             result = target["results"] = validate(
                 root, sha, jobs, output / sha, historical=args.historical
             )
+            target["seconds"] = round(time.monotonic() - checking, 2)
             if any(value in ("失败", "未验证") for value in result.values()):
                 failed = True
                 for row in target["refs"]:
@@ -435,8 +445,6 @@ def main() -> int:
     (output / "targets.json").write_text(
         json.dumps(targets, indent=2, ensure_ascii=False) + "\n"
     )
-    if not failed and not args.preview:
-        (output / "passed").touch()
     return int(failed)
 
 

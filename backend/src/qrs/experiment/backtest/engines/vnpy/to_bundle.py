@@ -14,6 +14,7 @@ from qrs.experiment.artifacts.validate_bundle import (
     file_sha256,
     verify_external_bundle,
 )
+from qrs.experiment.backtest.contracts import vnpy_order_side
 
 
 def paired_trade_rows(
@@ -30,10 +31,7 @@ def paired_trade_rows(
     for fill in fills.to_dict(orient="records"):
         symbol = fill["vt_symbol"]
         at = pd.Timestamp(fill["datetime"]).isoformat()
-        side = str(fill["direction"]).casefold()
-        if side not in {"多", "long", "空", "short"}:
-            raise ValueError("VN.py 成交方向无法识别")
-        direction = 1 if side in {"多", "long"} else -1
+        direction = 1 if vnpy_order_side(fill["direction"]) == "buy" else -1
         quantity = Decimal(str(fill["volume"]))
         price = Decimal(str(fill["price"]))
         queue = queues[symbol]

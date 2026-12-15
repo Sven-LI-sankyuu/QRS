@@ -13,7 +13,7 @@ export const lifecycleLabels = {
 }
 export const gateLabels = {
   get armed() {
-    return msg('terms.orderSubmissionEnabled')
+    return msg('deployment.readiness.authorized')
   },
   get disarmed() {
     return msg('terms.orderSubmissionDisabled')

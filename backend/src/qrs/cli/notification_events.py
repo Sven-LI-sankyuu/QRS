@@ -131,6 +131,13 @@ def register_commands(app: typer.Typer) -> None:
                     )
                     if identity != config_identity:
                         worker = build_worker(settings, config_directory)
+                        from qrs.deployment.observation.observation_duty import (
+                            still_expected,
+                        )
+
+                        worker.still_expected = lambda event: still_expected(
+                            settings, event
+                        )
                         config_identity = identity
                     enabled = load_settings(directory).enabled
                     if not enabled:

@@ -5,17 +5,20 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pandas as pd
-from vnpy.trader.constant import Exchange, Interval
-from vnpy.trader.object import BarData
 
 from qrs.data.instruments.clock import SimulationClock
 from qrs.deployment.observation.shadow_diff import closed_execution_diff
-from qrs.strategy.adapters.vnpy.factor_rank import FactorRankTemplate
+from qrs.experiment.backtest.contracts import vnpy_order_side
 from qrs.strategy.definition.core import StrategyContext, TargetDecision
 
 
 def same_conditions(inputs, expected, run, parameters):
     """沿用正式模板到仓位出口。历史原值与持续逐时重算各自从行情开始。"""
+    from vnpy.trader.constant import Exchange, Interval
+    from vnpy.trader.object import BarData
+
+    from qrs.strategy.adapters.vnpy.factor_rank import FactorRankTemplate
+
     positions = pd.read_parquet(run / "positions.parquet")
     accounts = pd.read_parquet(run / "equity.parquet").set_index("date")
     weights = pd.read_parquet(run / "weights.parquet")
@@ -149,12 +152,25 @@ def execution_report(events, trades, orders, fills, total):
     }
     history = []
     for trade in trades.itertuples():
-        order = orders.loc[orders.order_id.eq(trade.order_id)].iloc[0]
+        matches = orders.loc[orders.order_id.eq(trade.order_id)]
+        if len(matches) != 1:
+            raise ValueError(
+                f"历史成交 {trade.trade_id} 无法唯一关联委托 {trade.order_id}"
+            )
+        order = matches.iloc[0]
+        try:
+            side = vnpy_order_side(trade.direction)
+            if side != vnpy_order_side(order.direction):
+                raise ValueError("委托与成交买卖方向相反")
+        except ValueError as error:
+            raise ValueError(
+                f"历史成交 {trade.trade_id} 委托 {trade.order_id} {error}"
+            ) from error
         history.append(
             dict(
                 signal=pd.Timestamp(order.datetime).tz_convert("UTC").isoformat(),
                 symbol=trade.vt_symbol.removesuffix(".SMART"),
-                side="buy" if trade.direction == "Long" else "sell",
+                side=side,
                 quantity=Decimal(str(trade.volume)),
                 price=Decimal(str(trade.price)),
                 commission=Decimal(0),

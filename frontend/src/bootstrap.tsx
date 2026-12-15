@@ -2,25 +2,23 @@ import { msg } from '@/lib/i18n'
 import '@/lib/i18n'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { ActiveThemeProvider } from '@/components/themes/active-theme'
 import ThemeProvider from '@/components/themes/theme-provider'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { router } from '@/router'
-import { shouldRetryQuery } from '@/lib/api'
+import { shouldRetryQuery, queryClient } from '@/lib/api'
 import '@/styles.css'
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: shouldRetryQuery,
-      retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
-      refetchOnWindowFocus: false,
-      refetchIntervalInBackground: false,
-      staleTime: 60_000,
-      refetchInterval: false,
-    },
+queryClient.setDefaultOptions({
+  queries: {
+    retry: shouldRetryQuery,
+    retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    staleTime: 60_000,
+    refetchInterval: false,
   },
 })
 for (const key of ['strategies', 'strategy', 'factors', 'factor', 'sources', 'universes']) {

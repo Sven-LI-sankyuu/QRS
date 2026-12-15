@@ -393,8 +393,21 @@ def _apply_financing_contract(
     enriched = enrich_daily_ledger(daily, positions)
     minimum_cash = float(enriched["cash"].min())
     if minimum_cash < -1e-6 and not portfolio.allow_financing:
-        raise RuntimeError(
-            f"跳空成交导致未授权负现金 {minimum_cash:.2f}；gap_budget_policy=reject"
+        first = enriched.loc[enriched["cash"] < -1e-6].iloc[0]
+        lowest = enriched.loc[enriched["cash"].idxmin()]
+        raise BudgetError(
+            dict(
+                reason="unauthorized_negative_cash",
+                first_negative_date=str(first["date"]),
+                first_negative_cash=float(first["cash"]),
+                minimum_cash_date=str(lowest["date"]),
+                minimum_cash=minimum_cash,
+                sizing_basis=portfolio.sizing_basis,
+                initial_capital=portfolio.capital,
+                allow_financing=portfolio.allow_financing,
+                financing_limit=portfolio.financing_limit,
+                gap_budget_policy=portfolio.gap_budget_policy,
+            )
         )
     if minimum_cash < -portfolio.financing_limit - 1e-6:
         raise RuntimeError(

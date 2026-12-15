@@ -4,7 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 
 type Appearance = 'light' | 'dark'
 type Mode = Appearance | 'system'
-type ThemeState = { mode: Mode; resolvedTheme: Appearance; setTheme: (mode: Mode) => void }
+type ThemeState = {
+  chartCredit: boolean
+  setChartCredit: (value: boolean) => void
+  mode: Mode
+  resolvedTheme: Appearance
+  setTheme: (mode: Mode) => void
+}
 
 export const ThemeContext = createContext<ThemeState | undefined>(undefined)
 
@@ -29,8 +35,29 @@ function storedMode(): Mode {
   return 'system'
 }
 
+const creditKey = 'qrs.chart-credit'
+function readCredit() {
+  try {
+    return window.localStorage.getItem(creditKey) !== 'off'
+  } catch {
+    return true
+  }
+}
+
 /** 工作区与静态站共用本地偏好，图表只接收实际生效的颜色模式。 */
 export function useThemeState(): ThemeState {
+  const [chartCredit, updateCredit] = useState(readCredit)
+  useEffect(() => {
+    document.documentElement.dataset.chartCredit = chartCredit ? 'on' : 'off'
+  }, [chartCredit])
+  const setChartCredit = useCallback((value: boolean) => {
+    updateCredit(value)
+    try {
+      window.localStorage.setItem(creditKey, value ? 'on' : 'off')
+    } catch {
+      /* 仅保留本页选择。 */
+    }
+  }, [])
   const [system] = useState(() => window.matchMedia('(prefers-color-scheme: dark)'))
   const [mode, updateMode] = useState(storedMode)
   const [resolvedTheme, updateTheme] = useState(() => applyAppearance(mode, system))
@@ -50,6 +77,7 @@ export function useThemeState(): ThemeState {
   }, [mode, system, applyMode])
   useEffect(() => {
     const sync = (event: StorageEvent) => {
+      if (event.key === creditKey || event.key === null) updateCredit(readCredit())
       if (event.key !== 'theme' && event.key !== null) return
       if (event.storageArea === window.localStorage) applyMode(storedMode())
     }
@@ -67,7 +95,7 @@ export function useThemeState(): ThemeState {
     },
     [applyMode],
   )
-  return { mode, resolvedTheme, setTheme }
+  return { mode, resolvedTheme, setTheme, chartCredit, setChartCredit }
 }
 
 /** 读取所在入口提供的明暗主题。 */

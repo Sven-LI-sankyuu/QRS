@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import pandas as pd
@@ -25,6 +27,32 @@ from qrs.factor.query.models import (
     FactorSummary,
 )
 from qrs.io import read_json, read_yaml
+
+_reports: ContextVar[dict | None] = ContextVar("factor_reports", default=None)
+
+
+@contextmanager
+def factor_report_scope():
+    """同一同步请求内复用校验结果，退出后释放，禁止跨请求掩盖归档与损坏。"""
+    if _reports.get() is not None:
+        yield
+        return
+    token = _reports.set({})
+    try:
+        yield
+    finally:
+        _reports.reset(token)
+
+
+def select_results(summary, **filters):
+    """逐维核对同一份声明，防止各维分别存在但组合不存在。"""
+    rows = summary["results"]
+    for field, value in filters.items():
+        if value is not None:
+            rows = [r for r in rows if r[field] == value]
+            if not rows:
+                raise ValueError(f"无效报告引用 {field}={value}")
+    return rows
 
 
 class FactorQuery(RunTableReader):
@@ -161,7 +189,18 @@ class FactorQuery(RunTableReader):
             ]
             if len(keys) != len(set(keys)):
                 raise ValueError("研究数值工件含重复结果维度")
+            metrics["results"] = [item.model_dump(mode="json") for item in results]
         return metrics
+
+    def _factor_report(self, run_id: str) -> dict[str, Any]:
+        """只读复用本次请求中同一工作区、同一运行的完整报告。"""
+        cache = _reports.get()
+        if cache is None:
+            return self.run_factor_metrics(run_id)
+        key = (self, run_id)
+        if key not in cache:
+            cache[key] = self.run_factor_metrics(run_id)
+        return cache[key]
 
     def run_factor_view(
         self,
@@ -197,18 +236,10 @@ class FactorQuery(RunTableReader):
                 end,
                 instrument_id,
             )
-        names = {
-            "values": "factors.parquet",
-            "periods": "factor_periods.parquet",
-            "quantiles": "factor_quantiles.parquet",
-            "relations": "factor_relations.parquet",
-            "combination": "factor_combination.parquet",
-            "events": "factor_events.parquet",
-        }
         if view == "summary":
             if left_output_key is not None or right_output_key is not None:
                 raise ValueError("组件对筛选仅适用于关系明细")
-            summary = self.run_factor_metrics(run_id)
+            summary = self._factor_report(run_id)
             modern = summary.get("schema_version") == "3.0"
             if any(item is not None for item in (start, end, instrument_id)):
                 raise ValueError("汇总只支持冻结的输出、阶段、标签、分段和方法筛选")
@@ -221,26 +252,50 @@ class FactorQuery(RunTableReader):
             ):
                 raise ValueError(f"无效研究输出: {output_key}")
             if modern:
-                results = [
-                    ResearchMetric.model_validate(item).model_dump(mode="json")
-                    for item in summary["results"]
-                ]
-                for field, selected in [
-                    ("output_key", output_key),
-                    ("stage", stage),
-                    ("label_key", label_key),
-                    ("segment", segment),
-                    ("method", method),
-                ]:
-                    if selected is not None:
-                        if not any(item[field] == selected for item in results):
-                            raise ValueError(f"无效报告引用 {field}={selected}")
-                        results = [item for item in results if item[field] == selected]
+                results = select_results(
+                    summary,
+                    output_key=output_key,
+                    stage=stage,
+                    label_key=label_key,
+                    segment=segment,
+                    method=method,
+                )
                 summary = {**summary, "results": results}
-            if modern:
                 summary.pop("event_benchmarks", None)
-                summary.pop("persistence", None)
-                summary.pop("deep_research", None)
+                series = summary.pop("quality_series")
+                dates = defaultdict(set)
+                for row in series:
+                    dates[row["output_key"], row["stage"], row["segment"]].add(
+                        row["date"]
+                    )
+                summary["date_index"] = [
+                    dict(
+                        output_key=output,
+                        stage=phase,
+                        segment=part,
+                        dates=sorted(values),
+                    )
+                    for (output, phase, part), values in dates.items()
+                ]
+                persistence = summary.pop("persistence", [])
+                deep = summary.pop("deep_research", None) or {}
+                summary["diagnostics"] = {
+                    "persistence": [
+                        dict(output_key=o, stage=s, segment=t)
+                        for o, s, t in sorted(
+                            {
+                                (r["output_key"], r["stage"], r["segment"])
+                                for r in persistence
+                            }
+                        )
+                    ],
+                    "screening": list(deep.get("labels", {})),
+                    "ablation": [
+                        key
+                        for key, row in deep.get("ablation_by_label", {}).items()
+                        if row.get("candidates")
+                    ],
+                }
             scoreboard = factor_scoreboard(summary) if modern else []
             return FactorRunView(
                 schema_version="3.0" if modern else "2.0",
@@ -258,51 +313,130 @@ class FactorQuery(RunTableReader):
                 else None,
                 scoreboard=scoreboard,
             ).model_dump(mode="json")
-        if view not in names:
-            raise ValueError(f"未知 Factor 视图: {view}")
         if offset < 0 or limit < 1 or limit > 50_000:
             raise ValueError("offset 必须非负，limit 必须位于 1 到 50000")
         run_path = self.registry.get_run_path(run_id)
         summary = (
-            self.run_factor_metrics(run_id)
+            self._factor_report(run_id)
             if (run_path / "factor_metrics.json").is_file()
             else {}
         )
+        dataset, expression, source_output = self._factor_dataset(
+            run_id,
+            view,
+            summary,
+            output_key=output_key,
+            stage=stage,
+            label_key=label_key,
+            segment=segment,
+            method=method,
+            start=start,
+            end=end,
+            instrument_id=instrument_id,
+            left_output_key=left_output_key,
+            right_output_key=right_output_key,
+        )
+        schema_names = set(dataset.schema.names)
+        total = dataset.count_rows(filter=expression)
+        event_summary = (
+            self._event_summary(dataset.scanner(filter=expression, batch_size=8192))
+            if view == "events"
+            else None
+        )
+        if event_summary is not None and all([output_key, stage, label_key, segment]):
+            rows = [
+                item
+                for item in summary.get("event_benchmarks", [])
+                if (
+                    item["output_key"],
+                    item["stage"],
+                    item["label_key"],
+                    item["segment"],
+                )
+                == (output_key, stage, label_key, segment)
+                and (not start or item["date"] >= str(start)[:10])
+                and (not end or item["date"] < str(end)[:10])
+            ]
+            if rows:
+                count = sum(x["count"] for x in rows)
+                event_summary["benchmark_path"] = [
+                    dict(
+                        relative_period=i,
+                        mean_path_return=sum(values) / count,
+                        sample_count=count,
+                    )
+                    for i, values in enumerate(
+                        zip(*(x["sums"] for x in rows), strict=True)
+                    )
+                ]
+        records = self._arrow_page(
+            dataset.scanner(filter=expression, batch_size=max(1024, limit)),
+            offset,
+            limit,
+        )
+        if source_output != output_key:
+            for record in records:
+                record["output_key"] = output_key
+                record["factor_key"] = output_key
+        payload: dict[str, Any] = {
+            "schema_version": "3.0" if "segment" in schema_names else "2.0",
+            "run_id": run_id,
+            "view": view,
+            "total_rows": total,
+            "returned_rows": len(records),
+            "offset": offset,
+            "limit": limit,
+            "statistics_scope": "当前筛选范围内的完整冻结样本；不受 offset/limit 影响",
+            "sampling_rule": "稳定排序后的 offset/limit 分页，未抽样",
+            "event_summary": event_summary,
+            view: records,
+        }
+        return FactorRunView.model_validate(payload).model_dump(mode="json")
+
+    def _factor_dataset(
+        self,
+        run_id,
+        view,
+        summary,
+        *,
+        output_key=None,
+        stage=None,
+        label_key=None,
+        segment=None,
+        method=None,
+        start=None,
+        end=None,
+        instrument_id=None,
+        left_output_key=None,
+        right_output_key=None,
+    ):
+        """明细分页与全量统计共用归属、共享原值核对及列筛选，返回未分页的数据集。"""
+        names = {
+            "values": "factors.parquet",
+            "periods": "factor_periods.parquet",
+            "quantiles": "factor_quantiles.parquet",
+            "relations": "factor_relations.parquet",
+            "combination": "factor_combination.parquet",
+            "events": "factor_events.parquet",
+        }
+        if view not in names:
+            raise ValueError(f"未知 Factor 视图: {view}")
+        run_path = self.registry.get_run_path(run_id)
         if summary.get("schema_version") == "3.0":
-            results = summary["results"]
-            candidates = results
-            for field, selected in [
-                ("output_key", output_key),
-                ("stage", stage),
-                ("label_key", label_key),
-                ("segment", segment),
-                ("method", method),
-            ]:
-                if selected is not None and not any(
-                    item[field] == selected for item in results
-                ):
-                    raise ValueError(f"无效冻结报告引用 {field}={selected}")
-                if selected is not None:
-                    candidates = [
-                        item for item in candidates if item[field] == selected
-                    ]
-            if not candidates:
-                raise ValueError("所选输出、阶段、标签、分段和方法没有共同声明的结果")
+            select_results(
+                summary,
+                output_key=output_key,
+                stage=stage,
+                label_key=label_key,
+                segment=segment,
+                method=method,
+            )
             if instrument_id is not None and instrument_id not in set(
                 pd.read_parquet(
                     run_path / "factors.parquet", columns=["instrument_id"]
                 ).instrument_id
             ):
                 raise ValueError("资产不属于冻结范围")
-            if (
-                output_key is not None
-                and stage is not None
-                and not any(
-                    item["output_key"] == output_key and item["stage"] == stage
-                    for item in results
-                )
-            ):
-                raise ValueError("输出没有声明该阶段")
         require_artifacts(run_path, [names[view]])
         path = run_path / names[view]
         source_output = output_key
@@ -452,61 +586,7 @@ class FactorQuery(RunTableReader):
         expression = filters[0] if filters else None
         for item in filters[1:]:
             expression &= item
-        total = dataset.count_rows(filter=expression)
-        event_summary = (
-            self._event_summary(dataset.scanner(filter=expression, batch_size=8192))
-            if view == "events"
-            else None
-        )
-        if event_summary is not None and all([output_key, stage, label_key, segment]):
-            rows = [
-                item
-                for item in summary.get("event_benchmarks", [])
-                if (
-                    item["output_key"],
-                    item["stage"],
-                    item["label_key"],
-                    item["segment"],
-                )
-                == (output_key, stage, label_key, segment)
-                and (not start or item["date"] >= str(start)[:10])
-                and (not end or item["date"] < str(end)[:10])
-            ]
-            if rows:
-                count = sum(x["count"] for x in rows)
-                event_summary["benchmark_path"] = [
-                    dict(
-                        relative_period=i,
-                        mean_path_return=sum(values) / count,
-                        sample_count=count,
-                    )
-                    for i, values in enumerate(
-                        zip(*(x["sums"] for x in rows), strict=True)
-                    )
-                ]
-        records = self._arrow_page(
-            dataset.scanner(filter=expression, batch_size=max(1024, limit)),
-            offset,
-            limit,
-        )
-        if source_output != output_key:
-            for record in records:
-                record["output_key"] = output_key
-                record["factor_key"] = output_key
-        payload: dict[str, Any] = {
-            "schema_version": "3.0" if "segment" in schema_names else "2.0",
-            "run_id": run_id,
-            "view": view,
-            "total_rows": total,
-            "returned_rows": len(records),
-            "offset": offset,
-            "limit": limit,
-            "statistics_scope": "当前筛选范围内的完整冻结样本；不受 offset/limit 影响",
-            "sampling_rule": "稳定排序后的 offset/limit 分页，未抽样",
-            "event_summary": event_summary,
-            view: records,
-        }
-        return FactorRunView.model_validate(payload).model_dump(mode="json")
+        return dataset, expression, source_output
 
     def _factor_summary(
         self, definition: Any, progress: dict[str, Any] | None = None

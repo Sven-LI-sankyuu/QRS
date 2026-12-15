@@ -208,7 +208,9 @@ class Supervisor:
                             self.save(row, "running")
                     await asyncio.sleep(0.05)
                 row.last_exit_code = process.returncode
-                if process.returncode == 0 or row.desired_state == "stopped":
+                if (
+                    process.returncode == 0 and not spec.observation_release
+                ) or row.desired_state == "stopped":
                     if spec.tier == "trading_stateful":
                         await self.disarm(spec, environment)
                     row.pid = None

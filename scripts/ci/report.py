@@ -21,6 +21,12 @@ def clean(text):
 
 def reason(text):
     """只公开可识别的诊断类别与位置，不回显命令参数、环境或任意异常正文。"""
+    frames = re.findall(
+        r"(?am)^(?:backend/)?tests/(?:\w+/)*(test_\w+\.py:\d+):(?: |$)",
+        text,
+    )
+    if frames and re.search(r"(?m)^E +(?:assert |AssertionError\b)", text):
+        return f"{frames[-1]} AssertionError"
     for pattern in (
         r"unexpected_optional_import:[\w.]+",
         r"核心路径尝试导入可选模块: [\w.]+",
@@ -35,7 +41,7 @@ def reason(text):
     ):
         if match := re.search(pattern, text):
             return clean(match[0])
-    return "命令或断言失败"
+    return frames[-1] if frames else "命令或断言失败"
 
 
 def progress(root):

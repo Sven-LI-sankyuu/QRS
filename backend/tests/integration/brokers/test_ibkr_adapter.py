@@ -189,3 +189,219 @@ def test_late_end_and_partial_snapshot():
     with pytest.raises(RuntimeError, match="缺少结束"):
         session._snapshot_result(partial)
     assert session.account_refreshing
+
+
+def test_cash_generation_isolation():
+    """旧回调已到达但被阻塞在条件锁入口，新一轮不得接收旧现金或结束标记。"""
+    import queue
+    import threading
+    from decimal import Decimal
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
+    from qrs.brokers.adapters.ibkr.ibkr_session import BrokerSession
+
+    config = IbkrConnectionConfig(
+        environment="paper", host="127.0.0.1", port=7497, client_id=17, account="DUFAKE"
+    )
+    api = BrokerSession(config, queue.Queue())
+    reached, release = threading.Event(), threading.Event()
+
+    class Gate(threading.Condition):
+        """只在旧轮回调尝试加锁时让出执行权。"""
+
+        def __enter__(self):
+            """让新轮替换缓冲后再放行旧回调。"""
+            if threading.current_thread() is old:
+                reached.set()
+                assert release.wait(5)
+            return super().__enter__()
+
+    def late():
+        """模拟旧轮迟到的完整现金行。"""
+        api.accountUpdateMulti(first, api.account, "", "CashBalance", "777", "EUR")
+
+    first = api.cash_summary_request + 1
+    old = threading.Thread(target=late)
+    api.condition = Gate()
+
+    def respond(req, *args):
+        """首次查询正常结束，次轮只有美元。"""
+        if req == first:
+            old.start()
+            assert reached.wait(5)
+        else:
+            release.set()
+            old.join(5)
+            assert not old.is_alive()
+            api.accountUpdateMultiEnd(first)
+            api.error(first, 0, 200, "late error")
+            assert first not in api.request_errors
+            assert not api.failure
+        api.accountUpdateMulti(req, api.account, "", "CashBalance", "100", "USD")
+        api.accountUpdateMultiEnd(req)
+        api.accountUpdateMultiEnd(req)
+        api.accountUpdateMulti(req, api.account, "", "CashBalance", "101", "USD")
+
+    api.client.reqAccountUpdatesMulti = respond
+    api.client.cancelAccountUpdatesMulti = Mock()
+    try:
+        api.cash_balances()
+        assert api.cash_balances() == {"USD": Decimal(100)}
+        assert not any(k.startswith("cash_summary:") for k in api.ready)
+        assert api.client.cancelAccountUpdatesMulti.call_count == 2
+    finally:
+        release.set()
+        old.join(5)
+
+
+@pytest.mark.parametrize("failure", ["identity", "timeout", "error", "cancel"])
+def test_cash_request_boundary(failure):
+    """核对超时、错户和错误隔离，取消异常要求另行核验。"""
+    import queue
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
+    from qrs.brokers.adapters.ibkr.ibkr_session import BrokerSession
+
+    api = BrokerSession(
+        IbkrConnectionConfig(
+            environment="paper",
+            host="127.0.0.1",
+            port=7497,
+            client_id=17,
+            account="DUFAKE",
+        ),
+        queue.Queue(),
+    )
+
+    def respond(req, *args):
+        """每次使用真实请求编号，核验上一轮结束回调无效。"""
+        api.accountUpdateMultiEnd(req - 1)
+        if failure == "error":
+            api.error(req, 0, 200, "error")
+        if failure == "timeout":
+            return
+        api.accountUpdateMulti(
+            req,
+            "OTHER" if failure == "identity" else api.account,
+            "",
+            "CashBalance",
+            "100",
+            "USD",
+        )
+        api.accountUpdateMultiEnd(req)
+
+    wait = api.wait_for
+    api.wait_for = lambda required, deadline: wait(required, 0)
+    api.client.reqAccountUpdatesMulti = respond
+    api.client.cancelAccountUpdatesMulti = Mock(
+        side_effect=OSError() if failure == "cancel" else None
+    )
+    with pytest.raises(
+        {"cancel": RuntimeError, "timeout": TimeoutError}.get(failure, ValueError)
+    ):
+        api.cash_balances()
+    assert not api.ready and api.cash_active is None
+    if failure == "cancel":
+        assert api.failure
+    else:
+        failure = None
+        for _ in range(50):
+            assert api.cash_balances() == {"USD": 100}
+        assert not api.ready and not api.request_errors
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "read",
+        "reconnect",
+        "once",
+        "denied",
+        "identity",
+        "exhausted",
+        "unknown",
+        "budget",
+    ],
+)
+def test_observer_recovery_budget(tmp_path, scenario):
+    """同一轮失败共用一个时钟，身份改变、单次模式和不明错误都不能继续。"""
+    from datetime import UTC, datetime
+
+    from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+    from qrs.io import read_json
+
+    runtime = object.__new__(BrokerDeploymentSession)
+    runtime.manifest = config = Mock(
+        deployment_id="sample", release_id="watch", observation_only=True
+    )
+    config.execution_policy.allow_order_submission = False
+    config.observation.poll_seconds = 15
+    config.broker.headless = None
+    runtime.registry = Mock()
+    runtime.registry.directory.return_value = tmp_path
+    runtime.settings = None
+    runtime.database = tmp_path / "test"
+    runtime.clock = Mock()
+    runtime.clock.now.return_value = datetime.now(UTC)
+    runtime.broker = first = Mock()
+    first.observation_recovery.return_value = {
+        "unknown": None,
+        "identity": "reconnect",
+        "reconnect": "reconnect",
+    }.get(scenario, "read")
+    config.create_broker.return_value.same_observer.return_value = (
+        scenario != "identity"
+    )
+    runtime._retry_allowed = Mock(return_value=scenario != "denied")
+    runtime.connect = Mock()
+    runtime.disconnect = Mock()
+    result = {"account": {"observed_at": runtime.clock.now().isoformat()}}
+    runtime.observe = Mock(
+        side_effect=[TimeoutError()]
+        * (12 if scenario in {"budget", "exhausted"} else 1)
+        + [result]
+    )
+    waits = []
+
+    def stop(value):
+        """首份完整结果结束演练。"""
+        assert value == result
+        raise InterruptedError
+
+    with pytest.raises(
+        InterruptedError
+        if scenario in {"read", "reconnect"}
+        else PermissionError
+        if scenario == "identity"
+        else RuntimeError
+        if scenario == "budget"
+        else TimeoutError
+    ):
+        runtime.run_observer(
+            stop,
+            once=scenario == "once",
+            wait=waits.append,
+            monotonic=lambda: sum(waits) * (8 if scenario == "budget" else 1),
+        )
+    runtime.disconnect.assert_called_once()
+    assert runtime.connect.call_count == 1 + (scenario == "reconnect")
+    assert len(waits) == {
+        "read": 1,
+        "reconnect": 1,
+        "identity": 1,
+        "exhausted": 9,
+        "budget": 2,
+    }.get(scenario, 0)
+    if waits:
+        value = read_json(tmp_path / "observation-attempts/watch.json")
+        assert value["state"] == (
+            "exhausted"
+            if scenario in {"exhausted", "budget"}
+            else "waiting"
+            if scenario in {"budget", "identity"}
+            else "observed"
+        )
+    first.submit.assert_not_called()
+    first.cancel.assert_not_called()

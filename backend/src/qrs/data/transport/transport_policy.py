@@ -1,6 +1,6 @@
 """按供应商声明网络边界、超时、重试与共享令牌桶，不修改全局代理环境。
 
-配置优先级为环境 JSON、工作区 YAML、供应商默认值；每一跳重定向和重试
+配置优先级为环境 JSON、单源配置、工作区默认路由、供应商默认值；每一跳重定向和重试
 都核验域名并消耗同一工作区的请求额度。凭据与代理认证信息不进入诊断输出。
 """
 
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -92,6 +93,8 @@ DEFAULTS = {
             "testnet.binance.vision",
             "fapi.binance.com",
             "data-api.binance.vision",
+            "data-stream.binance.vision",
+            "fstream.binance.com",
             "data.binance.vision",
         ),
         "rate_limit_per_minute": 90,
@@ -138,6 +141,21 @@ DEFAULTS = {
 }
 
 
+_ROUTE_FIELDS = {"mode", "proxy_url", "proxy_profile"}
+
+
+def _merge_policy(values, override):
+    """路由切换时移除上层遗留参数，同一层中自相矛盾的设置仍交由模型拒绝。"""
+    mode = override.get("mode")
+    if not mode and "proxy_profile" in override:
+        mode = "proxy_profile"
+    if mode and mode != values.get("mode"):
+        for field in _ROUTE_FIELDS:
+            values.pop(field, None)
+        values["mode"] = mode
+    values.update(override)
+
+
 def resolve_transport_policy(
     provider_id: str, settings: Settings
 ) -> ProviderTransportPolicy:
@@ -154,11 +172,53 @@ def resolve_transport_policy(
         )
     )
     if path.exists():
-        values.update(read_yaml(path).get("providers", {}).get(provider_id, {}))
+        config = read_yaml(path)
+        default = config.get("default", {})
+        if not isinstance(default, dict) or default.keys() - _ROUTE_FIELDS:
+            raise ValueError("default 只能声明供应商默认路由")
+        if default:
+            ProviderTransportPolicy(
+                **default, allowed_domains=values["allowed_domains"]
+            )
+            _merge_policy(values, default)
+        _merge_policy(values, config.get("providers", {}).get(provider_id, {}))
     key = "QRS_TRANSPORT_" + provider_id.upper()
     if os.environ.get(key):
-        values.update(json.loads(os.environ[key]))
+        _merge_policy(values, json.loads(os.environ[key]))
     return ProviderTransportPolicy.model_validate(values)
+
+
+def _connection_stage(error: BaseException) -> str:
+    """沿请求库包装的异常链核实故障阶段，不用错误文本猜测域名解析结果。"""
+    pending = [error]
+    visited = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in visited:
+            continue
+        visited.add(id(current))
+        if isinstance(current, socket.gaierror):
+            return "域名解析失败"
+        pending.extend(
+            item
+            for item in (
+                current.__cause__ or current.__context__,
+                getattr(current, "reason", None),
+                *current.args,
+            )
+            if isinstance(item, BaseException)
+        )
+    if isinstance(error, requests.ConnectTimeout):
+        return "连接超时"
+    if isinstance(error, requests.ReadTimeout):
+        return "读取超时"
+    if isinstance(error, requests.Timeout):
+        return "请求超时"
+    if isinstance(error, requests.exceptions.SSLError):
+        return "加密连接失败"
+    if isinstance(error, requests.exceptions.ProxyError):
+        return "代理连接失败"
+    return "连接失败"
 
 
 class ProviderSession(requests.Session):
@@ -262,7 +322,22 @@ class ProviderSession(requests.Session):
                 if not budget["remaining"] or isinstance(
                     exc, requests.exceptions.SSLError
                 ):
-                    raise
+                    if getattr(exc, "transport_diagnostic", False):
+                        raise
+                    target = urlsplit(request.url).hostname
+                    mode = self.policy.mode
+                    if not requests.utils.select_proxy(
+                        request.url, kwargs.get("proxies")
+                    ):
+                        mode = "direct"
+                    # 保留请求异常类型和原始上下文，避免默认回溯展开含凭据的地址。
+                    failure = type(exc)(
+                        f"来源 {self.provider_id} 目标域名 {target} 传输模式 {mode} "
+                        f"{_connection_stage(exc)}（{type(exc).__name__}）。"
+                        "请先运行 qrs data doctor --json 核对该来源配置"
+                    )
+                    failure.transport_diagnostic = True
+                    raise failure from None
             finally:
                 if path := _evidence.get():
                     with path.open("a", encoding="utf-8") as stream:

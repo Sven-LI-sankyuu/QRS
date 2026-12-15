@@ -13,7 +13,10 @@ from qrs.data.assets.market_watch import WatchMarket
 
 def register_commands(app: typer.Typer) -> None:
     """注册与现有平台相同的命令行控制边界。"""
+    from qrs.cli.watch_layouts import register
     from qrs.data.assets.market_watch import WatchMarket
+
+    register(app)
 
     @app.command("refresh")
     def refresh(

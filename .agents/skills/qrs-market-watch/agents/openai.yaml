@@ -1,0 +1,4 @@
+interface:
+  display_name: "QRS 看盘"
+  short_description: "编排本机看盘布局与分组自选，计算工作区指标，核对图层、覆盖范围和行情时效"
+  default_prompt: "用 $qrs-market-watch 查看当前布局和版本，按我的要求配置看盘页并核对实际结果。"

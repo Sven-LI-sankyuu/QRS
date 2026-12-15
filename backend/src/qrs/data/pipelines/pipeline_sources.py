@@ -6,12 +6,14 @@ Yahoo 沿用既有适配器；A 股替代源整段重建，不拼接旧来源价
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import requests
+
+from qrs.data.sources.eastmoney import kline_rows, request_klines
 
 
 class SourceResponseError(RuntimeError):
@@ -35,33 +37,14 @@ def eastmoney_frame(
     frames = []
     adjustments = (0, 1) if definition.relationship == "investable_proxy" else (0,)
     for adjustment in adjustments:
-        params = {
-            "secid": f"{market}.{code}",
-            "klt": 101,
-            "fqt": adjustment,
-            "beg": start.strftime("%Y%m%d"),
-            "end": (end - timedelta(days=1)).strftime("%Y%m%d"),
-            "fields1": "f1,f2,f3,f4,f5,f6",
-            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-        }
-        response = session.get(
-            "https://push2his.eastmoney.com/api/qt/stock/kline/get", params=params
-        )
+        secid = f"{market}.{code}"
+        response = request_klines(session, secid, 101, adjustment, start, end)
         (evidence / f"{definition.benchmark_id}-{adjustment}.response").write_bytes(
             response.content
         )
         if response.status_code != 200:
             raise SourceResponseError(f"东方财富 HTTP {response.status_code}")
-        payload = response.json()
-        data = payload.get("data")
-        if (
-            payload.get("rc") != 0
-            or not data
-            or str(data["code"]) != code
-            or int(data["market"]) != market
-        ):
-            raise ValueError(f"东方财富证券身份不一致或无数据：{symbol}")
-        values = [line.split(",") for line in data["klines"]]
+        values = kline_rows(response.json(), secid)
         if not values or any(len(row) != 11 for row in values):
             raise ValueError(f"东方财富日线字段缺失：{symbol}")
         frame = pd.DataFrame(

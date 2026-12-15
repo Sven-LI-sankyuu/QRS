@@ -39,6 +39,7 @@ from qrs.data.assets.market_watch import MarketWatchSnapshot, WatchMarket
 from qrs.data.query.access import AccessGuide, access_guide
 from qrs.data.query.benchmark_models import BenchmarkOverlay
 from qrs.data.query.market_watch import MarketWatchQuery
+from qrs.data.query.terminal import Terminal
 from qrs.deployment.query.deployment_history import (
     DeploymentHistoryQuery,
     DeploymentReadView,
@@ -82,6 +83,8 @@ from .deployment_schemas import (
     RuntimeConfig,
 )
 from .distribution import DistributionInfo, distribution_info
+from .terminal import router as terminal_router
+from .watch_layouts import router as layouts_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -91,7 +94,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     deployment_queries: DeploymentHistoryQuery
     notification_query: NotificationQuery
     startup_lock = Lock()
-    full_reader = full_workspace_reader()
     version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
     logging.getLogger("uvicorn.access").addFilter(redact_access)
 
@@ -105,6 +107,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             query_service = QueryService(active_settings, Registry(active_settings))
             deployment_queries = query_service.deployment_query.history
             notification_query = NotificationQuery(active_settings)
+            application.state.terminal = Terminal(active_settings)
+            application.state.terminal_query = query_service
             application.state.settings = active_settings
 
     @asynccontextmanager
@@ -152,6 +156,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description="QRS 只读查询接口，以及冷态确定性回测的受限恢复入口。",
     )
 
+    application.state.full_workspace = full_workspace_reader()
+    application.include_router(terminal_router)
+    application.include_router(layouts_router)
     if settings is not None:
         bind_workspace()
 
@@ -165,22 +172,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if public_readonly(request):
             from .public_view import public_response
 
-            result = public_response(request, full_workspace=full_reader)
+            result = public_response(request)
             if result is None:
                 result = await call_next(request)
                 if (
-                    full_reader
+                    application.state.full_workspace
                     and request.url.path != "/api/data-access"
-                    and request.method == "GET"
+                    and request.method in {"GET", "POST"}
                     and result.status_code != 204
                 ):
                     from .public_view import workspace_projection
 
-                    result = await workspace_projection(result)
+                    result = await workspace_projection(request, result)
             result.headers["Cache-Control"] = "private, no-store"
             return result
         if request.url.path.startswith(
-            ("/api/data-", "/api/datasets", "/api/sources", "/api/universes")
+            (
+                "/api/terminal/",
+                "/api/market-watch/",
+                "/api/data-",
+                "/api/datasets",
+                "/api/sources",
+                "/api/universes",
+            )
         ):
             result = await call_next(request)
             result.headers["Cache-Control"] = "private, no-store"
@@ -219,7 +233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         public = public_readonly(request)
         return {
             "access_mode": "public_readonly" if public else "workspace",
-            "allow_review": not public or full_reader,
+            "allow_review": not public or application.state.full_workspace,
             "allow_writes": not public,
             "login_required": public,
             "login_path": "/login" if public else None,
@@ -760,7 +774,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """仅工作区和获准登录只读者可查看实际运行与登记关系。"""
         from qrs.strategy.query.lineage import lineage_rows
 
-        if public_readonly(request) and not full_reader:
+        if public_readonly(request) and not application.state.full_workspace:
             raise HTTPException(403, "仅工作区可查看运行来源")
         return lineage_rows(query_service.registry, active_settings, kind, identity)
 
@@ -1434,22 +1448,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(5000, ge=1, le=50000),
     ) -> Any:
         """因子统计结果与策略回测使用同一实验身份。"""
-        return run_factors(
-            experiment_run(experiment_id, variant),
-            view,
-            output_key,
-            stage,
-            label_key,
-            segment,
-            method,
-            start,
-            end,
-            instrument_id,
-            left_output_key,
-            right_output_key,
-            offset,
-            limit,
-        )
+        from qrs.factor.query.factor_query import factor_report_scope
+
+        with factor_report_scope():
+            return run_factors(
+                experiment_run(experiment_id, variant),
+                view,
+                output_key,
+                stage,
+                label_key,
+                segment,
+                method,
+                start,
+                end,
+                instrument_id,
+                left_output_key,
+                right_output_key,
+                offset,
+                limit,
+            )
 
     return application
 

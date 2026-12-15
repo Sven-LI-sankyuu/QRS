@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query'
 import { msg } from '@/lib/i18n'
 import { runtimeConfig } from '@/lib/runtime-config'
 import type { MarketColorConvention } from '@/lib/market-colors'
@@ -206,16 +207,39 @@ const accountControlBoundary = z.custom<components['schemas']['AccountControl']>
 )
 
 const accessCheck = z.strictObject({
-  configuration: z.enum(['not_required', 'missing', 'partial', 'invalid', 'configured', 'unchecked', 'disabled']),
+  configuration: z.enum([
+    'not_required',
+    'missing',
+    'partial',
+    'invalid',
+    'configured',
+    'unchecked',
+    'disabled',
+  ]),
   missing: z.array(z.string()),
   missing_packages: z.array(z.string()),
   connectivity: z.literal('unchecked'),
 })
 const accessItem = z.strictObject({
   purpose: z.enum([
-    'demo', 'files', 'yahoo_finance', 'eastmoney', 'stooq', 'openbb_yfinance', 'binance', 'deribit',
-    'sec', 'fred', 'alpaca', 'alpaca_assets', 'alpaca_stream', 'massive', 'ibkr', 'ibkr_flex',
-    'mt5_import', 'mt5_bridge',
+    'demo',
+    'files',
+    'yahoo_finance',
+    'eastmoney',
+    'stooq',
+    'openbb_yfinance',
+    'binance',
+    'deribit',
+    'sec',
+    'fred',
+    'alpaca',
+    'alpaca_assets',
+    'alpaca_stream',
+    'massive',
+    'ibkr',
+    'ibkr_flex',
+    'mt5_import',
+    'mt5_bridge',
   ]),
   provider: z.string(),
   tier: z.enum(['open', 'identity', 'signup', 'client']),
@@ -670,7 +694,20 @@ export const api = {
       `${scope ? '/api/experiments/' + encodeURIComponent(scope.experimentId) : '/api/runs/' + encodeURIComponent(runId)}/factors?${query.toString()}`,
       factorRunViewSchema,
       signal,
-    )
+    ).then((result) => {
+      const plots = result.plots
+      const wrongSlice =
+        view === 'plots' &&
+        (!plots ||
+          plots.kind !== (options.method ?? 'quality') ||
+          plots.context.output_key !== options.outputKey ||
+          plots.context.stage !== options.stage ||
+          plots.context.segment !== options.segment ||
+          plots.context.label_key !== (options.label ?? null))
+      if (result.run_id !== runId || result.view !== view || wrongSlice)
+        throw new Error(msg('factor.invalidFrozenFactorReportCheckVersionAnd'))
+      return result
+    })
   },
   weights: async (runId: string, signal?: AbortSignal) => {
     const rows: z.infer<typeof weightSchema>[] = []
@@ -801,4 +838,41 @@ export function deploymentActivity(
     z.custom<ActivityResponse>(),
     signal,
   )
+}
+
+export const queryClient = new QueryClient()
+export const experimentQuery = (id: string) => ({
+  queryKey: ['experiment', id],
+  queryFn: ({ signal }: { signal: AbortSignal }) => api.experiment(id, signal),
+  staleTime: 30000,
+})
+
+type Variant = import('./schemas').ParameterVariant
+export function selectedVariant(
+  experiment: import('./schemas').ExperimentDetail,
+  search: { run?: string; variant?: string },
+) {
+  return search.run
+    ? experiment.variants.find((v) => v.result_run_id === search.run)
+    : search.variant
+      ? experiment.variants.find((v) => v.variant_key === search.variant)
+      : (experiment.representative_variant ?? experiment.browser_variant ?? experiment.variants[0])
+}
+export function factorScope(experimentId: string, selected: Variant) {
+  const execution = selected.executions.find((row) => row.run_id === selected.result_run_id)
+  return {
+    experimentId,
+    variant: selected.variant_key,
+    access: runtimeConfig().access_mode,
+    artifact: execution?.artifact_state,
+    finished: execution?.finished_at,
+  }
+}
+export function factorSummaryQuery(runId: string, scope: ReturnType<typeof factorScope>) {
+  return {
+    queryKey: ['factor-view', runId, scope, 'summary'],
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.factorView(runId, 'summary', {}, signal, scope),
+    staleTime: Infinity,
+    retry: false as const,
+  }
 }

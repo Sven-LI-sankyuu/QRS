@@ -6,6 +6,7 @@ import pandas as pd
 
 from qrs.data.instruments.calendar import session_date
 from qrs.experiment.artifacts.lifecycle import artifact_state, core_available
+from qrs.experiment.backtest.contracts import vnpy_order_side
 from qrs.io import read_json, read_yaml, sha256_file
 from qrs.strategy.decisions import DecisionRecord
 from qrs.strategy.query.activity import activity_response, recorded_metrics
@@ -87,6 +88,9 @@ def run_activity(query, run_id, **filters):
                     f"{name} 缺少来源合同列: {sorted(required - set(frame.columns))}"
                 )
             values = json.loads(frame.to_json(orient="records", date_format="iso"))
+            if native and capability in {"orders", "fills"}:
+                for row in values:
+                    row["side"] = vnpy_order_side(row["direction"])
         except (ValueError, OSError) as error:
             evidence[capability] = dict(state="corrupt", reason=str(error))
             return []
@@ -173,7 +177,6 @@ def run_activity(query, run_id, **filters):
     if native:
         orders = table("orders.parquet", "orders")
         links = {row["order_id"]: row.get("decision_id") for row in orders}
-        directions = {"多": "buy", "空": "sell", "long": "buy", "short": "sell"}
         statuses = {
             "submitting": "open",
             "nottraded": "open",
@@ -195,9 +198,7 @@ def run_activity(query, run_id, **filters):
             values = table(name, capability) if kind == "fill" else orders
             for raw in values:
                 at = raw["datetime"]
-                direction = raw["direction"].lower()
-                if direction not in directions:
-                    raise ValueError("原生逐笔事实包含未知方向")
+                side = raw["side"]
                 rows.append(
                     dict(
                         event_id=raw[identity],
@@ -205,12 +206,10 @@ def run_activity(query, run_id, **filters):
                         at=at,
                         session_date=session_date(at, calendar, timezone),
                         instrument_id=raw["vt_symbol"],
-                        side=directions[direction],
-                        position_effect=(
-                            "平空" if directions[direction] == "buy" else "平多"
-                        )
+                        side=side,
+                        position_effect=("平空" if side == "buy" else "平多")
                         if str(raw.get("offset", "")).lower() in {"close", "平"}
-                        else ("开多" if directions[direction] == "buy" else "开空")
+                        else ("开多" if side == "buy" else "开空")
                         if str(raw.get("offset", "")).lower() in {"open", "开"}
                         else None,
                         quantity=raw["volume"],

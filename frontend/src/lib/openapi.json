@@ -625,6 +625,32 @@
         "title": "AccountRiskLimits",
         "type": "object"
       },
+      "Active": {
+        "additionalProperties": false,
+        "description": "激活序号不参与布局的写入版本检查。",
+        "properties": {
+          "layout_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout Id"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "title": "Active",
+        "type": "object"
+      },
       "ActivityDay": {
         "description": "悬停可直接读取的日摘要，预览最多三条，完整明细另取。",
         "properties": {
@@ -1419,6 +1445,65 @@
         "title": "BenchmarkPoint",
         "type": "object"
       },
+      "Builtin": {
+        "additionalProperties": false,
+        "description": "调用看盘和复盘共用的有界公式。",
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^#[a-fA-F0-9]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "kind": {
+            "enum": [
+              "MA",
+              "EMA",
+              "BOLL",
+              "RSI",
+              "MACD",
+              "VOL"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "layer_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "title": "Layer Id",
+            "type": "string"
+          },
+          "period": {
+            "maximum": 500.0,
+            "minimum": 2.0,
+            "title": "Period",
+            "type": "integer"
+          },
+          "type": {
+            "const": "builtin",
+            "title": "Type",
+            "type": "string"
+          },
+          "visible": {
+            "default": true,
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "layer_id",
+          "type",
+          "kind",
+          "period"
+        ],
+        "title": "Builtin",
+        "type": "object"
+      },
       "CandleBar": {
         "description": "一根具有明确会话与半开时间区间的真实或严格聚合 K 线。",
         "properties": {
@@ -1957,6 +2042,27 @@
           "fills"
         ],
         "title": "DecisionScores",
+        "type": "object"
+      },
+      "Delete": {
+        "additionalProperties": false,
+        "description": "只删除指定版本。",
+        "properties": {
+          "layout_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "title": "Layout Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layout_id",
+          "version"
+        ],
+        "title": "Delete",
         "type": "object"
       },
       "DeploymentCapabilities": {
@@ -4142,6 +4248,32 @@
         "title": "FactorSummary",
         "type": "object"
       },
+      "Favorites": {
+        "additionalProperties": false,
+        "description": "自选有独立写入版本。",
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "watchlist": {
+            "$ref": "#/components/schemas/Watchlist"
+          }
+        },
+        "required": [
+          "watchlist",
+          "version"
+        ],
+        "title": "Favorites",
+        "type": "object"
+      },
       "GateReason": {
         "description": "保存阻断订单的明确业务原因。",
         "properties": {
@@ -4161,6 +4293,31 @@
         "title": "GateReason",
         "type": "object"
       },
+      "Group": {
+        "additionalProperties": false,
+        "description": "自选按现有四个基础组及用户分组排列。",
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 80,
+            "title": "Keys",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 48,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "keys"
+        ],
+        "title": "Group",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4172,6 +4329,78 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Indicator": {
+        "additionalProperties": false,
+        "description": "工作区引用只含标识、标量参数和展示方式。",
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^#[a-fA-F0-9]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "indicator_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "title": "Indicator Id",
+            "type": "string"
+          },
+          "layer_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "title": "Layer Id",
+            "type": "string"
+          },
+          "parameters": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$": {
+                "anyOf": [
+                  {
+                    "pattern": "^[\\w .%+-]{1,64}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "title": "Parameters",
+            "type": "object"
+          },
+          "plot_spec": {
+            "$ref": "#/components/schemas/Plot"
+          },
+          "type": {
+            "const": "workspace_indicator",
+            "title": "Type",
+            "type": "string"
+          },
+          "visible": {
+            "default": true,
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "layer_id",
+          "type",
+          "indicator_id"
+        ],
+        "title": "Indicator",
         "type": "object"
       },
       "IndicatorDefinition": {
@@ -4236,6 +4465,35 @@
           "name"
         ],
         "title": "IndicatorDefinition",
+        "type": "object"
+      },
+      "Inputs": {
+        "additionalProperties": false,
+        "description": "保留完整来源身份和实际 K 线，供浏览器按时间和 OHLCV 逐根核对。",
+        "properties": {
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/WatchBar"
+            },
+            "maxItems": 20000,
+            "minItems": 1,
+            "title": "Bars",
+            "type": "array"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/WatchSymbol"
+          }
+        },
+        "required": [
+          "item",
+          "interval",
+          "bars"
+        ],
+        "title": "Inputs",
         "type": "object"
       },
       "KillSwitchState": {
@@ -4317,6 +4575,181 @@
           }
         },
         "title": "KillSwitchState",
+        "type": "object"
+      },
+      "Layer": {
+        "description": "单个有界技术指标。",
+        "properties": {
+          "kind": {
+            "enum": [
+              "MA",
+              "EMA",
+              "BOLL",
+              "RSI",
+              "MACD",
+              "VOL"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "period": {
+            "maximum": 500.0,
+            "minimum": 2.0,
+            "title": "Period",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "period"
+        ],
+        "title": "Layer",
+        "type": "object"
+      },
+      "LayerInput": {
+        "description": "固定输入批次。仅接受计算需要的开盘时刻、收盘价、量与分段标志。",
+        "properties": {
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/Layer"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Layers",
+            "type": "array"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 20000,
+            "minItems": 1,
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "layers",
+          "offset"
+        ],
+        "title": "LayerInput",
+        "type": "object"
+      },
+      "Layout": {
+        "additionalProperties": false,
+        "description": "布局与 CLI 操作均从第 1 格开始计数。",
+        "properties": {
+          "active_slot": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Active Slot",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "details_open": {
+            "default": true,
+            "title": "Details Open",
+            "type": "boolean"
+          },
+          "grid": {
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "title": "Grid",
+            "type": "integer"
+          },
+          "layout_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "title": "Layout Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          },
+          "panes": {
+            "items": {
+              "$ref": "#/components/schemas/Pane"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Panes",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "sync_crosshair": {
+            "default": false,
+            "title": "Sync Crosshair",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "watchlist_open": {
+            "default": true,
+            "title": "Watchlist Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "layout_id",
+          "name",
+          "grid",
+          "panes"
+        ],
+        "title": "Layout",
         "type": "object"
       },
       "MarketWatchSnapshot": {
@@ -4887,6 +5320,45 @@
           "as_of"
         ],
         "title": "NotificationStatus",
+        "type": "object"
+      },
+      "Output": {
+        "additionalProperties": false,
+        "description": "各段只在声明的预热期允许缺值，所有输出严格对齐原始输入。",
+        "properties": {
+          "lines": {
+            "maxProperties": 8,
+            "minProperties": 1,
+            "patternProperties": {
+              "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$": {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            },
+            "title": "Lines",
+            "type": "object"
+          },
+          "warmup": {
+            "maximum": 20000.0,
+            "minimum": 0.0,
+            "title": "Warmup",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "warmup",
+          "lines"
+        ],
+        "title": "Output",
         "type": "object"
       },
       "OverviewAlert": {
@@ -5655,6 +6127,113 @@
         "title": "OverviewSummary",
         "type": "object"
       },
+      "Pane": {
+        "additionalProperties": false,
+        "description": "单格视图。比例与副图顺序按图层身份保存。",
+        "properties": {
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "key": {
+            "maxLength": 40,
+            "title": "Key",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "builtin": "#/components/schemas/Builtin",
+                  "workspace_indicator": "#/components/schemas/Indicator"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Builtin"
+                },
+                {
+                  "$ref": "#/components/schemas/Indicator"
+                }
+              ]
+            },
+            "maxItems": 8,
+            "title": "Layers",
+            "type": "array"
+          },
+          "order": {
+            "items": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            "title": "Order",
+            "type": "array"
+          },
+          "pane_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pane Id",
+            "type": "string"
+          },
+          "pane_ratios": {
+            "patternProperties": {
+              "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$": {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              }
+            },
+            "title": "Pane Ratios",
+            "type": "object"
+          },
+          "range": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1D",
+                  "5D",
+                  "1M",
+                  "3M",
+                  "6M",
+                  "YTD",
+                  "1Y",
+                  "5Y",
+                  "All"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 3653.0,
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "title": "Range"
+          },
+          "scale": {
+            "default": "linear",
+            "enum": [
+              "linear",
+              "log"
+            ],
+            "title": "Scale",
+            "type": "string"
+          },
+          "volume": {
+            "default": true,
+            "title": "Volume",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pane_id",
+          "key",
+          "interval"
+        ],
+        "title": "Pane",
+        "type": "object"
+      },
       "ParameterVariantSummary": {
         "additionalProperties": false,
         "description": "把一份解析后配置及其执行投影为人类可读参数方案。",
@@ -5765,6 +6344,48 @@
         "title": "ParameterVariantSummary",
         "type": "object"
       },
+      "Plot": {
+        "additionalProperties": false,
+        "description": "选线、画法及颜色。信号只在非空且非零的位置标记。",
+        "properties": {
+          "lines": {
+            "maxProperties": 8,
+            "patternProperties": {
+              "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$": {
+                "enum": [
+                  "line",
+                  "histogram",
+                  "step",
+                  "signal"
+                ],
+                "type": "string"
+              }
+            },
+            "title": "Lines",
+            "type": "object"
+          },
+          "palette": {
+            "items": {
+              "pattern": "^#[a-fA-F0-9]{6}$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Palette",
+            "type": "array"
+          },
+          "pane": {
+            "default": "price",
+            "enum": [
+              "price",
+              "separate"
+            ],
+            "title": "Pane",
+            "type": "string"
+          }
+        },
+        "title": "Plot",
+        "type": "object"
+      },
       "PreferencesUpdate": {
         "additionalProperties": false,
         "description": "严格接收允许修改的工作区外观字段。",
@@ -5782,6 +6403,44 @@
           "market_color_convention"
         ],
         "title": "PreferencesUpdate",
+        "type": "object"
+      },
+      "Preview": {
+        "additionalProperties": false,
+        "description": "一个原子结果，包含输入版本、代码版本与生成时间。",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "input_version": {
+            "title": "Input Version",
+            "type": "string"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/Inputs"
+          },
+          "output": {
+            "$ref": "#/components/schemas/Output"
+          },
+          "source_version": {
+            "title": "Source Version",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "source_version",
+          "input_version",
+          "created_at",
+          "inputs",
+          "output"
+        ],
+        "title": "Preview",
         "type": "object"
       },
       "ReadinessCheck": {
@@ -6274,6 +6933,39 @@
           "kind"
         ],
         "title": "ReportPriceLevel",
+        "type": "object"
+      },
+      "Result": {
+        "additionalProperties": false,
+        "description": "计算中或失败时仍可保留已核对的历史值。",
+        "properties": {
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Preview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "ready",
+              "running",
+              "stale",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "preview"
+        ],
+        "title": "Result",
         "type": "object"
       },
       "ResultComparison": {
@@ -6915,6 +7607,56 @@
         "title": "RuntimeConfig",
         "type": "object"
       },
+      "Save": {
+        "additionalProperties": false,
+        "description": "创建时版本为空。",
+        "properties": {
+          "activate": {
+            "default": false,
+            "title": "Activate",
+            "type": "boolean"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/Layout"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "layout",
+          "version"
+        ],
+        "title": "Save",
+        "type": "object"
+      },
+      "Saved": {
+        "additionalProperties": false,
+        "description": "保存回执。",
+        "properties": {
+          "layout": {
+            "$ref": "#/components/schemas/Layout"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layout",
+          "version"
+        ],
+        "title": "Saved",
+        "type": "object"
+      },
       "SessionReadiness": {
         "description": "时间和检查结果仅供展示。",
         "properties": {
@@ -7020,6 +7762,63 @@
           "checks"
         ],
         "title": "SessionReadiness",
+        "type": "object"
+      },
+      "Snapshot": {
+        "additionalProperties": false,
+        "description": "跟随页仅加载目标声明和结果的指纹。",
+        "properties": {
+          "active": {
+            "$ref": "#/components/schemas/Active"
+          },
+          "layouts": {
+            "items": {
+              "$ref": "#/components/schemas/Summary"
+            },
+            "title": "Layouts",
+            "type": "array"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing",
+                  "invalid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "revisions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Revisions",
+            "type": "object"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Saved"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "layouts",
+          "active",
+          "selected",
+          "revisions",
+          "problem"
+        ],
+        "title": "Snapshot",
         "type": "object"
       },
       "StrategyDetail": {
@@ -7255,6 +8054,61 @@
         "title": "StrategySummary",
         "type": "object"
       },
+      "Summary": {
+        "additionalProperties": false,
+        "description": "损坏的布局没有可写版本。",
+        "properties": {
+          "layout_id": {
+            "title": "Layout Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "layout_id",
+          "name",
+          "version"
+        ],
+        "title": "Summary",
+        "type": "object"
+      },
+      "Switch": {
+        "additionalProperties": false,
+        "description": "空标识解除激活。",
+        "properties": {
+          "layout_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout Id"
+          }
+        },
+        "required": [
+          "layout_id"
+        ],
+        "title": "Switch",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -7295,6 +8149,262 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "WatchBar": {
+        "description": "秒级半开边界，事件和接收时刻为毫秒。没有上游事件时间时保留空值。",
+        "properties": {
+          "close": {
+            "title": "Close",
+            "type": "number"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "gap": {
+            "default": false,
+            "title": "Gap",
+            "type": "boolean"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "open": {
+            "title": "Open",
+            "type": "number"
+          },
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          }
+        },
+        "required": [
+          "time",
+          "end",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "event",
+          "received",
+          "closed"
+        ],
+        "title": "WatchBar",
+        "type": "object"
+      },
+      "WatchEvent": {
+        "description": "流式消息同时用于接口合同与实际序列化。",
+        "properties": {
+          "bar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WatchBar"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "sync",
+              "tick",
+              "interrupted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "interval",
+          "bar",
+          "state"
+        ],
+        "title": "WatchEvent",
+        "type": "object"
+      },
+      "WatchFactor": {
+        "description": "已核对的原始因子输出，时间为首次可知秒，按实际可知时刻向后对齐。",
+        "properties": {
+          "code_revision": {
+            "title": "Code Revision",
+            "type": "string"
+          },
+          "input_version": {
+            "title": "Input Version",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parameters": {
+            "title": "Parameters",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "revision",
+          "code_revision",
+          "input_version",
+          "parameters",
+          "values"
+        ],
+        "title": "WatchFactor",
+        "type": "object"
+      },
+      "WatchLayer": {
+        "description": "各图层状态独立。",
+        "properties": {
+          "kind": {
+            "enum": [
+              "MA",
+              "EMA",
+              "BOLL",
+              "RSI",
+              "MACD",
+              "VOL"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/WatchLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "period": {
+            "maximum": 500.0,
+            "minimum": 2.0,
+            "title": "Period",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "warming",
+              "missing",
+              "error",
+              "gaps"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "period",
+          "state",
+          "lines"
+        ],
+        "title": "WatchLayer",
+        "type": "object"
+      },
+      "WatchLine": {
+        "description": "与主图时间轴逐点对齐，省略重复时间戳。",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "values"
+        ],
+        "title": "WatchLine",
+        "type": "object"
+      },
       "WatchMarket": {
         "description": "网页、命令行与后台维护共用的市场标识。",
         "enum": [
@@ -7304,6 +8414,288 @@
         ],
         "title": "WatchMarket",
         "type": "string"
+      },
+      "WatchPage": {
+        "description": "历史截止和窗口固定，cursor 始终指向尚未请求的前一页。",
+        "properties": {
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/WatchBar"
+            },
+            "title": "Bars",
+            "type": "array"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/WatchSymbol"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "boolean"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "integer"
+          },
+          "since": {
+            "title": "Since",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed",
+              "delayed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trailing_gap": {
+            "title": "Trailing Gap",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "item",
+          "interval",
+          "start",
+          "end",
+          "since",
+          "bars",
+          "missing",
+          "trailing_gap",
+          "limited",
+          "status"
+        ],
+        "title": "WatchPage",
+        "type": "object"
+      },
+      "WatchQuote": {
+        "description": "来源快照保留比较基准与单位，不以当前图表首根替代前收。",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "integer"
+          },
+          "basis": {
+            "enum": [
+              "24h",
+              "previous",
+              "mark"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed",
+              "delayed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "price",
+          "previous",
+          "basis",
+          "at",
+          "low",
+          "high",
+          "status"
+        ],
+        "title": "WatchQuote",
+        "type": "object"
+      },
+      "WatchResearch": {
+        "description": "只返回链接身份、已确认持仓和核验通过的因子。",
+        "properties": {
+          "experiments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Experiments",
+            "type": "array"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/WatchFactor"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "paper": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Paper",
+            "type": "object"
+          },
+          "rejected": {
+            "default": 0,
+            "title": "Rejected",
+            "type": "integer"
+          }
+        },
+        "title": "WatchResearch",
+        "type": "object"
+      },
+      "WatchSymbol": {
+        "description": "代码标签可相同，缓存与订阅始终使用含产品、价格口径和来源的全键。",
+        "properties": {
+          "adjustment": {
+            "title": "Adjustment",
+            "type": "string"
+          },
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "calendar": {
+            "title": "Calendar",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "intervals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Intervals",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "product": {
+            "title": "Product",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "binance",
+              "yahoo_finance",
+              "eastmoney"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "code",
+          "name",
+          "provider",
+          "market",
+          "product",
+          "basis",
+          "adjustment",
+          "currency",
+          "timezone",
+          "calendar",
+          "intervals"
+        ],
+        "title": "WatchSymbol",
+        "type": "object"
+      },
+      "Watchlist": {
+        "additionalProperties": false,
+        "description": "一个标的只属于一个组。",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            },
+            "maxItems": 24,
+            "minItems": 4,
+            "title": "Groups",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "Watchlist",
+        "type": "object"
       },
       "WorkspacePreferences": {
         "additionalProperties": false,
@@ -11834,6 +13226,234 @@
         "summary": "Lineage"
       }
     },
+    "/api/market-watch/activate": {
+      "post": {
+        "description": "切换全局激活项。",
+        "operationId": "activate_api_market_watch_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Switch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Active"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate"
+      }
+    },
+    "/api/market-watch/delete": {
+      "post": {
+        "description": "拒绝删除激活中的布局。",
+        "operationId": "delete_api_market_watch_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Delete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Delete Api Market Watch Delete Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete"
+      }
+    },
+    "/api/market-watch/layouts": {
+      "get": {
+        "description": "无参数跟随激活状态，指定布局时不修改激活文件。",
+        "operationId": "layouts_api_market_watch_layouts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "layout",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Layout"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Layouts"
+      },
+      "post": {
+        "description": "显式保存，按需同步激活。",
+        "operationId": "save_api_market_watch_layouts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Save"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Saved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save"
+      }
+    },
+    "/api/market-watch/previews": {
+      "get": {
+        "description": "按稳定身份读取一个图层。",
+        "operationId": "preview_api_market_watch_previews_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "layout",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+              "title": "Layout",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pane",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+              "title": "Pane",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "layer",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+              "title": "Layer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview"
+      }
+    },
     "/api/market-watch/sessions": {
       "get": {
         "description": "返回上一交易日及已有收盘日期，不触发供应商请求。",
@@ -11874,6 +13494,62 @@
           }
         },
         "summary": "Market Watch Sessions"
+      }
+    },
+    "/api/market-watch/watchlist": {
+      "get": {
+        "description": "共享列表不随布局切换。",
+        "operationId": "watchlist_api_market_watch_watchlist_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorites"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Watchlist"
+      },
+      "post": {
+        "description": "只在显式编辑时落盘。",
+        "operationId": "update_api_market_watch_watchlist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Favorites"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorites"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update"
       }
     },
     "/api/market-watch/{market}": {
@@ -12990,6 +14666,361 @@
           }
         },
         "summary": "Strategy"
+      }
+    },
+    "/api/terminal/history": {
+      "get": {
+        "description": "首次与补页都使用固定目标周期。",
+        "operationId": "history_api_terminal_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": true,
+            "schema": {
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 3653,
+              "minimum": 0,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repair",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Repair",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "History"
+      }
+    },
+    "/api/terminal/indicators": {
+      "post": {
+        "description": "无副作用批量计算，不查行情、不读取或执行工作区代码。",
+        "operationId": "indicators_api_terminal_indicators_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayerInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WatchLayer"
+                  },
+                  "title": "Response Indicators Api Terminal Indicators Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Indicators"
+      }
+    },
+    "/api/terminal/quotes": {
+      "get": {
+        "description": "只允许在同一供应商协议内批量读取。",
+        "operationId": "quotes_api_terminal_quotes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "keys",
+            "required": true,
+            "schema": {
+              "maxLength": 500,
+              "title": "Keys",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WatchQuote"
+                  },
+                  "title": "Response Quotes Api Terminal Quotes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Quotes"
+      }
+    },
+    "/api/terminal/research": {
+      "get": {
+        "description": "只核对给定窗口内已有事实。",
+        "operationId": "workspace_api_terminal_research_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": true,
+            "schema": {
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "title": "Start",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "title": "End",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchResearch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace"
+      }
+    },
+    "/api/terminal/stream": {
+      "get": {
+        "description": "由同源 HTTP 中间件核验身份，断开时异步生成器解除订阅。",
+        "operationId": "stream_api_terminal_stream_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": true,
+            "schema": {
+              "title": "Interval",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchEvent"
+                }
+              }
+            },
+            "description": "每条 data 消息的结构"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream"
+      }
+    },
+    "/api/terminal/symbols": {
+      "get": {
+        "description": "本机精确检索，不批量请求上游。",
+        "operationId": "symbols_api_terminal_symbols_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 40,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WatchSymbol"
+                  },
+                  "title": "Response Symbols Api Terminal Symbols Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Symbols"
       }
     },
     "/api/universes": {

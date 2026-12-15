@@ -44,8 +44,10 @@ function PageOutline({
     const elements = headings
       .map((heading) => document.getElementById(heading.id))
       .filter((node) => node !== null)
+    if (!elements.length) return
+    const offset = parseFloat(getComputedStyle(elements[0]).scrollMarginTop)
     const update = () => {
-      const passed = elements.filter((element) => element.getBoundingClientRect().top <= 100)
+      const passed = elements.filter((element) => element.getBoundingClientRect().top <= offset + 20)
       setActive((passed.at(-1) ?? elements[0])?.id ?? '')
     }
     let frame = 0
@@ -53,7 +55,7 @@ function PageOutline({
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(update)
     }
-    const observer = new IntersectionObserver(scheduleUpdate, { rootMargin: '-80px 0px -50% 0px' })
+    const observer = new IntersectionObserver(scheduleUpdate, { rootMargin: `-${offset}px 0px -50% 0px` })
     elements.forEach((element) => observer.observe(element))
     // 平滑滚动可停在观察区边界内，逐帧合并滚动回调保证最后一帧也更新高亮。
     window.addEventListener('scroll', scheduleUpdate, { passive: true })
@@ -217,7 +219,7 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
           </div>
         )}
         <div className="grid min-w-0 items-start gap-8 md:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_200px]">
-          <aside className="sticky top-20 hidden max-h-[calc(100svh-7rem)] overflow-y-auto pr-2 md:block">
+          <aside className="sticky top-16 hidden max-h-[calc(100svh-6rem)] overflow-y-auto pr-2 md:block">
             <DocsIndex slug={slug} />
           </aside>
           <div className="mx-auto w-full min-w-0 max-w-3xl">
@@ -262,7 +264,7 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
               </>
             )}
           </div>
-          <aside className="sticky top-20 hidden max-h-[calc(100svh-7rem)] overflow-y-auto xl:block">
+          <aside className="sticky top-16 hidden max-h-[calc(100svh-6rem)] overflow-y-auto xl:block">
             <PageOutline headings={headings} slug={slug} />
           </aside>
         </div>

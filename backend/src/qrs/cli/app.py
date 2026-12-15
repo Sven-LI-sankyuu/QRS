@@ -70,7 +70,7 @@ storage_app = typer.Typer(help="确定性结果的空间报告、冷却与恢复
 notification_app = typer.Typer(help="平台报告、飞书提醒与投递状态")
 app.add_typer(notification_app, name="notifications")
 register_notification_commands(notification_app)
-market_watch_app = typer.Typer(help="多市场收盘观察与正式数据刷新")
+market_watch_app = typer.Typer(help="看盘布局、指标、收盘观察与正式数据刷新")
 app.add_typer(market_watch_app, name="market-watch")
 register_market_watch_commands(market_watch_app)
 app.add_typer(source_app, name="source")

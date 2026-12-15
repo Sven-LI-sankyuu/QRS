@@ -15,6 +15,12 @@ from qrs.io import read_json, read_yaml, write_json
 from qrs.storage.event_journal import EventJournal
 
 
+def require(valid, evidence):
+    """优化模式也必须拒绝不满足合同的原件，并给出核查位置。"""
+    if not valid:
+        raise ValueError(f"验账失败 {evidence}")
+
+
 def verify_history_timing(run):
     """逐笔核对真实成交有效期及目标表，不能只核对两端分数。"""
     diagnostics = pd.read_parquet(run / "optimizer_diagnostics.parquet")
@@ -25,19 +31,31 @@ def verify_history_timing(run):
     targets = pd.read_parquet(run / "strategy_targets.parquet")
     for row in targets.itertuples():
         contract = timing[pd.Timestamp(row.decision_at)]
-        assert pd.Timestamp(row.effective_at) == pd.Timestamp(contract["effective_at"])
-        assert pd.Timestamp(row.expires_at) == pd.Timestamp(contract["expires_at"])
+        require(
+            (pd.Timestamp(row.effective_at) == pd.Timestamp(contract["effective_at"])),
+            f"历史目标生效时刻 {run.name} {row.decision_at}",
+        )
+        require(
+            (pd.Timestamp(row.expires_at) == pd.Timestamp(contract["expires_at"])),
+            f"历史目标失效时刻 {run.name} {row.decision_at}",
+        )
     orders = pd.read_parquet(run / "orders.parquet")
     by_order = {
         row.order_id: timing[pd.Timestamp(row.datetime)] for row in orders.itertuples()
     }
     fills = pd.read_parquet(run / "trades.parquet")
     for row in fills.itertuples():
+        require(
+            row.order_id in by_order, f"历史成交 {row.trade_id} 缺委托 {row.order_id}"
+        )
         contract = by_order[row.order_id]
-        assert (
-            pd.Timestamp(contract["effective_at"])
-            <= pd.Timestamp(row.datetime)
-            < pd.Timestamp(contract["expires_at"])
+        require(
+            (
+                pd.Timestamp(contract["effective_at"])
+                <= pd.Timestamp(row.datetime)
+                < pd.Timestamp(contract["expires_at"])
+            ),
+            f"历史成交过期或过早 {run.name} {row.trade_id} 委托 {row.order_id}",
         )
     return len(fills)
 
@@ -54,12 +72,18 @@ def verify_paper_timing(root, events):
         if event.kind == "vnpy_submission":
             item = event.payload
             contract = decisions[item["decision_id"]]
-            assert (
-                pd.Timestamp(contract["effective_at"])
-                <= pd.Timestamp(item["at"])
-                < pd.Timestamp(contract["expires_at"])
+            require(
+                (
+                    pd.Timestamp(contract["effective_at"])
+                    <= pd.Timestamp(item["at"])
+                    < pd.Timestamp(contract["expires_at"])
+                ),
+                f"模拟发单有效期 {item['decision_id']} {item['client_id']}",
             )
-            assert item["client_id"] not in submitted
+            require(
+                (item["client_id"] not in submitted),
+                f"模拟重复发单 {item['client_id']}",
+            )
             submitted[item["client_id"]] = contract
     by_order = {}
     for event in events:
@@ -81,13 +105,20 @@ def verify_paper_timing(root, events):
             if entry.kind == "fill"
         ]
         for entry in fills:
+            require(entry.order_id in by_order, f"模拟成交缺委托 {entry.order_id}")
             contract = by_order[entry.order_id]
-            assert (
-                pd.Timestamp(contract["effective_at"])
-                <= pd.Timestamp(entry.occurred_at)
-                < pd.Timestamp(contract["expires_at"])
+            require(
+                (
+                    pd.Timestamp(contract["effective_at"])
+                    <= pd.Timestamp(entry.occurred_at)
+                    < pd.Timestamp(contract["expires_at"])
+                ),
+                f"模拟成交有效期 {entry.order_id}",
             )
-        assert len(fills) == len(submitted)
+        require(
+            (len(fills) == len(submitted)),
+            f"模拟成交与委托数量不符 {len(fills)}/{len(submitted)}",
+        )
         return fills
     finally:
         broker.disconnect()
@@ -104,8 +135,17 @@ def verify(root, result):
     factors = pd.read_parquet(run / "factors.parquet")
     diagnostics = pd.read_parquet(run / "optimizer_diagnostics.parquet")
     positions = pd.read_parquet(run / "positions.parquet")
-    assert positions[positions.date.eq(positions.date.max())].position.eq(0).all()
-    assert equity.iloc[0].balance == 10000 and equity.iloc[0].market_value == 0
+    require(
+        (
+            not positions.empty
+            and positions[positions.date.eq(positions.date.max())].position.eq(0).all()
+        ),
+        f"历史终仓 {run.name} {positions.date.max()}",
+    )
+    require(
+        (equity.iloc[0].balance == 10000 and equity.iloc[0].market_value == 0),
+        f"历史期初资产 {run.name}",
+    )
     expected = {}
     for row in diagnostics.itertuples():
         at = pd.Timestamp(row.datetime).tz_convert("UTC").isoformat()
@@ -121,9 +161,15 @@ def verify(root, result):
                 r.instrument_id.split(":")[-1].removesuffix(".SMART"): r.value
                 for r in actual.itertuples()
             }
-            assert set(actual) == {s.removesuffix(".SMART") for s in score}
+            require(
+                (set(actual) == {s.removesuffix(".SMART") for s in score}),
+                f"历史分数范围 {at}",
+            )
             for symbol, value in score.items():
-                assert abs(actual[symbol.removesuffix(".SMART")] - value) < 1e-9
+                require(
+                    (abs(actual[symbol.removesuffix(".SMART")] - value) < 1e-9),
+                    f"历史分数 {at} {symbol}",
+                )
     journal_path = (
         root
         / "storage/deployments"
@@ -136,6 +182,11 @@ def verify(root, result):
         readonly=True,
     )
     events = journal.load_events()
+    shutdowns = [e.payload["state"] for e in events if e.kind == "vnpy_shutdown"]
+    require(
+        shutdowns == ["running", "detached"] * 2,
+        f"模拟分段释放 {journal_path.name} {shutdowns}",
+    )
     source = read_yaml(run / "run.yaml")["resolved_config"]["data"]
     comparison = read_json(root / "storage/release/source-experiment-comparison.json")
     identity = source["feed_id"] + "@" + source["revision"]
@@ -177,8 +228,18 @@ def verify(root, result):
     decisions = [e.payload for e in events if e.kind == "strategy_decision"]
     inputs = [e.payload for e in events if e.kind == "deployment_input"]
     bars = result.get("source_bars", len(equity))
-    assert len(inputs) == bars and len(completed) == bars
-    assert len(decisions) == len(expected)
+    require(
+        (len(inputs) == bars and len(completed) == bars),
+        f"模拟行情与完成记录 {first['run']} {len(inputs)}/{len(completed)}/{bars}",
+    )
+    require(
+        (len(decisions) == len(expected)),
+        f"模拟决策数量 {first['run']} {len(decisions)}/{len(expected)}",
+    )
+    require(
+        [d["input_at"] for d in decisions] == list(expected),
+        f"模拟决策时点 {first['run']}",
+    )
     for item in decisions:
         row = expected[item["input_at"]]
         for name in (
@@ -188,13 +249,22 @@ def verify(root, result):
             "selected_json",
         ):
             if name in item:
-                assert json.loads(item[name]) == json.loads(getattr(row, name))
-        assert (
-            json.loads(item["target_json"])["weights"]
-            == json.loads(row.target_json)["weights"]
+                require(
+                    (json.loads(item[name]) == json.loads(getattr(row, name))),
+                    f"模拟决策 {item['decision_id']} {name}",
+                )
+        require(
+            (
+                json.loads(item["target_json"])["weights"]
+                == json.loads(row.target_json)["weights"]
+            ),
+            f"模拟权重 {item['decision_id']}",
         )
     final = next(e for e in reversed(events) if e.kind == "vnpy_checkpoint").payload
-    assert final["variables"]["factor_state"]["rule"]["count"] == bars
+    require(
+        (final["variables"]["factor_state"]["rule"]["count"] == bars),
+        f"模拟最终检查点 {first['run']} {bars}",
+    )
     fill = trades.iloc[0]
     order = orders.loc[orders.order_id.eq(fill.order_id)].iloc[0]
     decision = expected[pd.Timestamp(order.datetime).tz_convert("UTC").isoformat()]
@@ -211,9 +281,14 @@ def verify(root, result):
     )
     query = QueryService(get_settings(), Registry(get_settings()))
     points = query.run_equity(first["run"])
-    assert len(points) == len(equity)
-    for point, balance in zip(points, equity.balance, strict=True):
-        assert abs(point["balance"] - balance) < 1e-8
+    require((len(points) == len(equity)), f"查询权益长度 {first['run']}")
+    for index, (point, balance) in enumerate(
+        zip(points, equity.balance, strict=True), 1
+    ):
+        require(
+            (abs(point["balance"] - balance) < 1e-8),
+            f"查询权益 {first['run']} 第 {index} 行",
+        )
     comparison = query.result_comparison([r["experiment"] for r in result["backtests"]])
     write_json(root / "comparison.json", comparison)
     from decimal import Decimal
@@ -241,6 +316,7 @@ def verify(root, result):
         same_conditions=shadow,
         independent_execution=independent,
         status="verified",
+        vnpy_shutdown=shutdowns,
         decisions=len(decisions),
         source_bars=len(inputs),
         backtest_fills=len(trades),

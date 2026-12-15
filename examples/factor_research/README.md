@@ -1,9 +1,10 @@
 # 独立因子研究与原始值复用
 
-安装 QRS 及研究依赖后，使用空目录运行：
+在仓库根目录使用 Python 3.13 环境和空工作区执行以下命令。
 
 ```sh
-python examples/factor_research/run.py --workspace /absolute/empty/workspace
+uv pip install --python .venv/bin/python './backend[research]'
+.venv/bin/python examples/factor_research/run.py --workspace /absolute/empty/workspace
 ```
 
 示例离线生成上海价格指数与纽约总回报日线，通过正式 CLI 初始化工作区、发布数据、冻结突破事件实验、运行、发布原始数值，再更换标签跨度并引用已发布值。结果保存在新工作区的 `research/public-input-example/receipt.json`；原始值通过正式查询读回并逐项核对。

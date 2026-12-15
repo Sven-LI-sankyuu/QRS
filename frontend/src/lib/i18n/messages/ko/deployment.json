@@ -179,7 +179,7 @@
   "deployment.readiness.release": "배포 버전 연결",
   "deployment.readiness.authorization": "거래 승인",
   "deployment.readiness.observation": "계좌 모니터링",
-  "deployment.readiness.execution": "주문 권한",
+  "deployment.readiness.execution": "세션 주문 상태",
   "deployment.readiness.missing": "기록 없음",
   "deployment.readiness.pending": "진행 중",
   "deployment.readiness.failed": "실패",
@@ -190,5 +190,12 @@
   "deployment.readiness.stale": "업데이트 지연",
   "deployment.readiness.service": "거래 서비스",
   "deployment.readiness.activity": "전략 입력 수신",
-  "deployment.readiness.remaining": "마감까지 {{seconds}}초"
+  "deployment.readiness.remaining": "마감까지 {{seconds}}초",
+  "deployment.readiness.history": "마감일 체결 보고서",
+  "deployment.readiness.observer": "관찰 프로세스",
+  "deployment.readiness.retry": "다음 재시도",
+  "deployment.readiness.gap": "보고서 공백",
+  "deployment.readiness.through": "보고서 기준 시각",
+  "deployment.readiness.accountTime": "계좌 스냅샷",
+  "deployment.readiness.authorized": "세션 주문 활성화"
 }

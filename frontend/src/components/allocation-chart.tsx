@@ -1,3 +1,4 @@
+import { createChart } from '@/lib/lightweight-chart'
 import { msg, useLocale } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
 import { numberFormat } from '@/lib/format'
@@ -11,7 +12,6 @@ import {
   LineSeries,
   LineStyle,
   LineType,
-  createChart,
   type IChartApi,
   type ISeriesApi,
   type Time,
@@ -320,7 +320,6 @@ export function AllocationChart({
           background: { type: ColorType.Solid, color: 'transparent' },
           textColor: dark ? '#a1a1aa' : '#52525b',
           fontSize: 11,
-          attributionLogo: false,
           panes: {
             separatorColor: dark ? '#3f3f46' : '#e4e4e7',
             separatorHoverColor: dark ? '#52525b' : '#d4d4d8',

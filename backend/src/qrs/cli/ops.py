@@ -16,6 +16,24 @@ from qrs.ops.store import OpsStore
 from qrs.ops.supervisor import Supervisor
 
 
+def control_specs(request):
+    """进程清单和观察责任按服务身份一一合并，并重新执行全部验证。"""
+    duties = dict(request.get("observation_releases", {}))
+    specs = {}
+    for raw in request.get("specs", []):
+        name = raw["service_id"]
+        if name in specs:
+            raise ValueError("重复的服务控制请求")
+        if name in duties:
+            if "observation_release" in raw:
+                raise ValueError("重复的观察用途声明")
+            raw = raw | {"observation_release": duties.pop(name)}
+        specs[name] = ServiceSpec.model_validate(raw)
+    if duties:
+        raise ValueError("观察用途缺少对应服务")
+    return specs
+
+
 async def control(
     supervisor: Supervisor, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
@@ -31,10 +49,7 @@ async def control(
             return
         if action not in {"up", "down", "restart"}:
             raise ValueError("未知操作")
-        replacements = {
-            spec.service_id: spec
-            for spec in map(ServiceSpec.model_validate, request.get("specs", []))
-        }
+        replacements = control_specs(request)
         if identity and identity not in supervisor.specs:
             if action != "up" or identity not in replacements:
                 raise ValueError("未登记服务须从显式清单执行 up")
@@ -166,6 +181,11 @@ def register_commands(parent: typer.Typer) -> None:
             from qrs.ops.web_check import check_web_release
 
             check_web_release(specs, service_id)
+        selected = [
+            s
+            for s in specs
+            if action != "down" and (service_id is None or s.service_id == service_id)
+        ]
         result = asyncio.run(
             request_control(
                 runtime,
@@ -174,11 +194,14 @@ def register_commands(parent: typer.Typer) -> None:
                     "service_id": service_id,
                     "confirm_disarmed": confirm_disarmed,
                     "specs": [
-                        spec.model_dump(mode="json")
-                        for spec in specs
-                        if action != "down"
-                        and (service_id is None or spec.service_id == service_id)
+                        s.model_dump(mode="json", exclude={"observation_release"})
+                        for s in selected
                     ],
+                    "observation_releases": {
+                        s.service_id: s.observation_release
+                        for s in selected
+                        if s.observation_release
+                    },
                 },
             )
         )

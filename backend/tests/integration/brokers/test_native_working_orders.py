@@ -456,3 +456,147 @@ def test_unknown_first_cancellation_still_cancels_other_owned_ticket(
     (stop,) = broker.open_orders()
     assert stop.request.order_type == "stop" and stop.request.quantity == 2
     assert fixture.store.latest_payload("vnpy_shutdown")["state"] == "pending"
+
+
+def test_cross_day_restart_and_settled_handoff(runtime_factory, monkeypatch, tmp_path):
+    """用同一组部分成交和保护输入比较跨日重启与基线，原发送锁及未结持仓分别阻止交接。"""
+    import sqlite3
+    import time
+
+    from vnpy.trader import engine as trader
+
+    from qrs.deployment.controls.release_handoff import handoff_settled_release
+    from qrs.deployment.runtime.vnpy import portfolio
+    from qrs.storage.locking import ResourceBusy
+    from qrs.strategy.adapters.vnpy.signals import SignalPortfolio
+
+    class Strategy(SignalPortfolio):
+        """隔离账户只交易 A。"""
+
+        rule_factory = staticmethod(ManagedCore)
+        required_order_types = ("limit", "stop", "market")
+        requires_order_modification = True
+
+    def run(name, interrupt):
+        """记录每个决策后的资金、持仓、保护票和实际流水。"""
+        state = tmp_path / ("native-" + name)
+        (state / ".vntrader").mkdir(parents=True)
+        monkeypatch.chdir(state)
+        monkeypatch.setattr(portfolio, "TRADER_DIR", state)
+        monkeypatch.setattr(trader, "TRADER_DIR", state)
+        fixture = runtime_factory(ManagedCore(), name=name)
+        session = fixture.session
+        session.manifest = session.manifest.model_copy(update={"symbols": ("A",)})
+        broker = session.broker
+        host = portfolio.NativePortfolio(Strategy, session, fixture.store)
+        results = []
+
+        def handoff(**kwargs):
+            """尝试只切换发布和日志，保留账户与当前停单。"""
+            return handoff_settled_release(
+                session, from_release="frozen-core", retained_positions={}, **kwargs
+            )
+
+        try:
+            for i, (seconds, volume, kind) in enumerate(
+                [
+                    (0, 2, "buy"),
+                    (1, 2, None),
+                    (1, 0, None),
+                    (1, 2, None),
+                    (1, 0, None),
+                    (11, 0, None),
+                    (1, 4, "exit"),
+                    (1, 4, None),
+                    (1, 4, None),
+                    (86400, 0, None),
+                ]
+            ):
+                at = fixture.clock.now() + timedelta(seconds=seconds)
+                fixture.clock.advance(at)
+                broker.process_quote(quote("A", at=at, volume=volume))
+                decision = (
+                    dict(
+                        signal_at=at,
+                        available_at=at,
+                        input_version="v1",
+                        features={"kind": kind},
+                    )
+                    if kind
+                    else None
+                )
+                if i == 4 and interrupt:
+                    original = broker.account_snapshot
+
+                    def slow(original=original):
+                        """只给本地读取注入确定性等待。"""
+                        time.sleep(0.05)
+                        return original()
+
+                    monkeypatch.setattr(broker, "account_snapshot", slow)
+                start = time.monotonic()
+                host.process(
+                    DeploymentEvent(event_id=at.isoformat(), decision=decision)
+                )
+                if i == 4 and interrupt:
+                    elapsed = time.monotonic() - start
+                    monkeypatch.setattr(broker, "account_snapshot", original)
+                    print("slow", elapsed)
+                    host.release_resources()
+                    host = portfolio.NativePortfolio(Strategy, session, fixture.store)
+                results.append(
+                    (
+                        kind,
+                        host.strategy.rule.quantity,
+                        broker.account_snapshot().cash,
+                        [(p.symbol, p.quantity) for p in broker.positions()],
+                        [
+                            (
+                                o.request.order_type,
+                                o.request.quantity,
+                                o.filled_quantity,
+                            )
+                            for o in broker.open_orders()
+                        ],
+                    )
+                )
+            host.close()
+            session.kill_switch.halt("handoff")
+            session.registry.transition(name, "paused", "隔离交接")
+            session.armed = False
+            session.manifest = session.manifest.model_copy(
+                update={"release_id": "next"}
+            )
+            with pytest.raises(ResourceBusy):
+                handoff()
+            session.disconnect()
+            session.connect()
+            with pytest.raises(ValueError, match="保留资产"):
+                handoff_settled_release(
+                    session, from_release="frozen-core", retained_positions={"A": "2"}
+                )
+            receipt = handoff()
+            assert (
+                receipt["status"] == "handed_off_halted"
+                and session.kill_switch.status().state == "halted"
+            )
+            with pytest.raises(ValueError, match="原活动发布"):
+                handoff()
+            with sqlite3.connect(session.database) as db:
+                assert db.execute("SELECT release FROM active_sender").fetchone() == (
+                    "next",
+                )
+                entries = db.execute(
+                    "SELECT json_extract(body,'$.kind'),"
+                    "json_extract(body,'$.quantity'),"
+                    "json_extract(body,'$.cash_amount') "
+                    "FROM broker_statement_entries ORDER BY rowid"
+                ).fetchall()
+            print(name, results, entries)
+            assert entries and results[-1][1:] == (0, 1000, [], [])
+            return results, entries
+        finally:
+            host.close()
+            session.disconnect()
+
+    assert run("reference", False) == run("interrupted", True)

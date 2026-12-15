@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,17 +17,21 @@ import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
 
+from qrs.cli.output import failure_summary
 from qrs.data.assets.feeds import DataFeedDefinition
 from qrs.io import write_json, write_yaml
 
 
 def cli(command, environment, *arguments):
-    """只调用正式CLI，完整保留失败回执，不制造成功结果。"""
+    """只调用正式CLI，提取失败阶段和日志位置，不制造成功结果。"""
     result = subprocess.run(
         [command, *arguments], env=environment, capture_output=True, text=True
     )
     if result.returncode:
-        raise RuntimeError(f"qrs {' '.join(arguments)}\n{result.stderr}")
+        root = Path(environment.get("QRS_WORKSPACE", "."))
+        raise RuntimeError(
+            failure_summary(result.stdout, result.stderr, root, result.returncode)
+        )
     return json.loads(result.stdout)
 
 
@@ -259,7 +262,7 @@ def main():
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument(
         "--qrs",
-        default=shutil.which("qrs") or str(Path(sys.executable).with_name("qrs")),
+        default=str(Path(sys.executable).with_name("qrs")),
     )
     args = parser.parse_args()
     print(

@@ -80,10 +80,20 @@ class HealthProbe:
             )
         previous["pending"] = []
         enabled = config.enabled and subscription.enabled
+        observers = None
         checked = None
         readable = False
         try:
             status = self.query.status(deployment_id, include_probe=False)
+            observers = status.get("observers", {})
+            if (
+                not observers
+                and any(
+                    family.startswith("observation:") for family in previous["families"]
+                )
+                and not (self.settings.config_root / "ops/services.yaml").is_file()
+            ):
+                observers = None
             health = status["health"]
             issues = list(health["active_issues"])
             report = status.get("readiness") or {}
@@ -164,7 +174,9 @@ class HealthProbe:
         issues = [
             row
             for row in issues
-            if control["state"] == "active" or account_responsibility(row, now)
+            if control["state"] == "active"
+            or row["source"] == "observation"
+            or account_responsibility(row, now)
         ]
         families = previous.get("families", {})
         grouped = {}
@@ -192,8 +204,39 @@ class HealthProbe:
             )
             if source == "ops":
                 known = ops_known
+            duty = source == "observation"
+            observation = (observers or {}).get(code)
+            if duty:
+                if observers is not None and (
+                    not observation or observation["state"] == "stopped"
+                ):
+                    families[family] = dict(
+                        state="healthy",
+                        incident_seq=old.get("incident_seq", 0),
+                        closed_reason="observation_stopped",
+                    )
+                    continue
+                known = bool(observation and observation["state"] == "verified")
+                if observation and (
+                    old.get("started") != observation.get("started_at")
+                    or old.get("release") != observation.get("release")
+                ):
+                    if old.get("state") == "recovering":
+                        old, _ = advance_incident(old, None, now)
+                if (
+                    observation
+                    and observation["state"] == "unknown"
+                    and old.get("state") in {"recovering", "open", "flapping"}
+                ):
+                    affected = []
+
             failing = True if affected else False if known else None
             value, edge = advance_incident(old, failing, now, immediate=tier == "L0")
+            if duty and observation:
+                value.update(
+                    started=observation.get("started_at"),
+                    release=observation["release"],
+                )
             if failing is None and value["state"] != "healthy":
                 retained.extend(
                     {**i, "verification_interrupted": True}
@@ -212,7 +255,7 @@ class HealthProbe:
             if (
                 not enabled
                 or not edge
-                or (control["state"] != "active" and tier != "L0")
+                or (control["state"] != "active" and tier != "L0" and not duty)
             ):
                 continue
             key = f"health:{deployment_id}:{family}:{value['incident_seq']}:{edge}"
@@ -224,7 +267,9 @@ class HealthProbe:
                 category="health_alert",
                 severity="info" if edge == "recovered" else "error",
                 alert_tier="L0" if safety else "L2",
-                title={
+                title=("账户观察已恢复" if edge == "recovered" else "账户观察中断")
+                if duty
+                else {
                     "open": "账户风险" if safety else "运行故障",
                     "flapping": "震荡熔断",
                     "recovered": "运行恢复",
@@ -234,10 +279,20 @@ class HealthProbe:
                 expires_at=now + timedelta(hours=6),
                 details_url=config.link("deployments/" + deployment_id),
                 payload=NotificationPayload(
-                    summary="先前异常已稳定恢复。"
+                    summary="账户快照已稳定更新，历史核对和交易权限单独确认。"
+                    if duty and edge == "recovered"
+                    else "先前异常已稳定恢复。"
                     if edge == "recovered"
                     else value["root_cause"],
                     metadata=dict(
+                        **(
+                            dict(
+                                observation_service=code,
+                                observation_release=value["release"],
+                            )
+                            if duty
+                            else {}
+                        ),
                         deployment_name=instance.name,
                         notification_options=instance.metadata.get("notifications", {}),
                         lifecycle=control["state"],
@@ -270,7 +325,7 @@ class HealthProbe:
             state="degraded"
             if issues or retained
             else "unknown"
-            if not readable or interrupted
+            if not readable or interrupted or observers is None
             else "healthy",
             families=families,
             issues=[*issues, *retained],
@@ -294,7 +349,7 @@ class HealthProbe:
         specs = {
             spec.service_id: spec
             for spec in services
-            if spec.deployment_id == deployment_id
+            if spec.deployment_id == deployment_id and not spec.observation_release
         }
         issues = []
         for row in rows:

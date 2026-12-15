@@ -129,6 +129,9 @@ class BrokerSession(MarketApi):
         self.snapshot_failure: BaseException | None = None
         self.market_provider: Any = None
         self.transport_lost = False
+        self.transport_failure = None
+        self.callback_invalid = False
+        self.read_only_observer = False
         self.closing = False
         self.filled: dict[int, float] = {}
         self.terms: dict[int, dict[str, Any]] = {}
@@ -365,6 +368,7 @@ class BrokerSession(MarketApi):
             self.client.run()
         except Exception as exc:
             self.transport_lost |= isinstance(exc, OSError)
+            self.callback_invalid |= not isinstance(exc, OSError)
             message = redact_broker_accounts(str(exc), self.account)
             self.fail(f"IBKR 会话异常: {type(exc).__name__}: {message}")
             self.emit(
@@ -386,7 +390,8 @@ class BrokerSession(MarketApi):
             except TimeoutError:
                 with self.condition:
                     if (
-                        self.failure is not None
+                        self.read_only_observer
+                        or self.failure is not None
                         or not self.client.isConnected()
                         or request.required - self.ready != {"executions"}
                     ):
@@ -901,6 +906,8 @@ class BrokerSession(MarketApi):
             self.pending_statuses.clear()
             self.execution_owners.clear()
             self.pending_fees.clear()
+            if self.transport_lost and self.failure is None:
+                self.transport_failure = "IBKR 连接中断，保持 DISARMED"
             super().connectionClosed()
         self.emit("broker_failure", payload)
 
@@ -923,6 +930,10 @@ class BrokerSession(MarketApi):
         )
         if errorCode in CONNECTION_LOST_CODES or (reqId == -1 and errorCode == 1101):
             self.transport_lost = True
+            if self.failure is None:
+                self.transport_failure = (
+                    f"IBKR API 错误 code={errorCode}, request={reqId}"
+                )
             if self.market_provider is not None:
                 self.market_provider.disconnected(f"ibkr_{errorCode}")
         if reqId in self.history_requests:

@@ -30,6 +30,9 @@
 !backend/src/qrs/api/queries/overview_models.py
 !backend/src/qrs/api/queries/overview_query.py
 !backend/src/qrs/api/queries/service.py
+!backend/src/qrs/api/queries/terminal_research.py
+!backend/src/qrs/api/terminal.py
+!backend/src/qrs/api/watch_layouts.py
 !backend/src/qrs/brokers/__init__.py
 !backend/src/qrs/brokers/accounts/account_snapshots.py
 !backend/src/qrs/brokers/accounts/broker_reconciliation.py
@@ -103,6 +106,9 @@
 !backend/src/qrs/cli/ops.py
 !backend/src/qrs/cli/output.py
 !backend/src/qrs/cli/plugins.py
+!backend/src/qrs/cli/watch_layouts.py
+!backend/src/qrs/cli/watch_render.py
+!backend/src/qrs/cli/watch_worker.py
 !backend/src/qrs/config.py
 !backend/src/qrs/contracts.py
 !backend/src/qrs/data/__init__.py
@@ -173,7 +179,11 @@
 !backend/src/qrs/data/query/data_health.py
 !backend/src/qrs/data/query/data_maintenance.py
 !backend/src/qrs/data/query/data_operations.py
+!backend/src/qrs/data/query/indicators.py
 !backend/src/qrs/data/query/market_watch.py
+!backend/src/qrs/data/query/terminal.py
+!backend/src/qrs/data/query/watch_layouts.py
+!backend/src/qrs/data/query/watch_previews.py
 !backend/src/qrs/data/research/feed_research.py
 !backend/src/qrs/data/research/frames.py
 !backend/src/qrs/data/research/fred_state.py
@@ -190,7 +200,9 @@
 !backend/src/qrs/data/sources/binance/archive.py
 !backend/src/qrs/data/sources/binance/definition.py
 !backend/src/qrs/data/sources/binance/history.py
+!backend/src/qrs/data/sources/binance/watch.py
 !backend/src/qrs/data/sources/deribit/deribit.py
+!backend/src/qrs/data/sources/eastmoney.py
 !backend/src/qrs/data/sources/factor_values.py
 !backend/src/qrs/data/sources/feed_sources.py
 !backend/src/qrs/data/sources/fred/fred.py
@@ -210,6 +222,8 @@
 !backend/src/qrs/data/sources/sec/sec_transport.py
 !backend/src/qrs/data/sources/sec/sec_updates.py
 !backend/src/qrs/data/sources/stooq/stooq.py
+!backend/src/qrs/data/sources/watch.py
+!backend/src/qrs/data/sources/watch_symbols.py
 !backend/src/qrs/data/sources/yahoo/daily.py
 !backend/src/qrs/data/sources/yahoo/definition.py
 !backend/src/qrs/data/transport/download_transport.py
@@ -223,6 +237,7 @@
 !backend/src/qrs/deployment/controls/controls.py
 !backend/src/qrs/deployment/controls/execution_policy.py
 !backend/src/qrs/deployment/controls/kill_switch.py
+!backend/src/qrs/deployment/controls/release_handoff.py
 !backend/src/qrs/deployment/definition/deployment_registry.py
 !backend/src/qrs/deployment/definition/deployments.py
 !backend/src/qrs/deployment/definition/manifest.py
@@ -247,6 +262,7 @@
 !backend/src/qrs/deployment/observation/notification_schedule.py
 !backend/src/qrs/deployment/observation/notification_sources.py
 !backend/src/qrs/deployment/observation/observation_contracts.py
+!backend/src/qrs/deployment/observation/observation_duty.py
 !backend/src/qrs/deployment/observation/observation_history.py
 !backend/src/qrs/deployment/observation/order_action_reports.py
 !backend/src/qrs/deployment/observation/order_price_chart.py
@@ -589,6 +605,7 @@
 !frontend/src/components/layout.tsx
 !frontend/src/components/lineage.tsx
 !frontend/src/components/markdown-doc.tsx
+!frontend/src/components/market-progress.tsx
 !frontend/src/components/mermaid-doc.tsx
 !frontend/src/components/overview-tables.tsx
 !frontend/src/components/page-header-context.ts
@@ -602,6 +619,12 @@
 !frontend/src/components/site-chrome.tsx
 !frontend/src/components/strategy-performance.tsx
 !frontend/src/components/strategy-review.tsx
+!frontend/src/components/terminal/chart.tsx
+!frontend/src/components/terminal/layout-menu.tsx
+!frontend/src/components/terminal/panel.tsx
+!frontend/src/components/terminal/watch.css
+!frontend/src/components/terminal/watchlist.tsx
+!frontend/src/components/terminal/workbench.tsx
 !frontend/src/components/themes/active-theme.tsx
 !frontend/src/components/themes/appearance.ts
 !frontend/src/components/themes/static-theme-provider.tsx
@@ -652,6 +675,7 @@
 !frontend/src/lib/api-types.generated.ts
 !frontend/src/lib/api.ts
 !frontend/src/lib/breadcrumbs.ts
+!frontend/src/lib/candle-canvas.ts
 !frontend/src/lib/chart-sync.ts
 !frontend/src/lib/chart-view.ts
 !frontend/src/lib/chart-window.ts
@@ -677,6 +701,7 @@
 !frontend/src/lib/i18n/messages/en/factorValue.json
 !frontend/src/lib/i18n/messages/en/manual.json
 !frontend/src/lib/i18n/messages/en/review.json
+!frontend/src/lib/i18n/messages/en/terminal.json
 !frontend/src/lib/i18n/messages/en/terms.json
 !frontend/src/lib/i18n/messages/ja/brand.json
 !frontend/src/lib/i18n/messages/ja/common.json
@@ -688,6 +713,7 @@
 !frontend/src/lib/i18n/messages/ja/factorValue.json
 !frontend/src/lib/i18n/messages/ja/manual.json
 !frontend/src/lib/i18n/messages/ja/review.json
+!frontend/src/lib/i18n/messages/ja/terminal.json
 !frontend/src/lib/i18n/messages/ja/terms.json
 !frontend/src/lib/i18n/messages/ko/brand.json
 !frontend/src/lib/i18n/messages/ko/common.json
@@ -699,6 +725,7 @@
 !frontend/src/lib/i18n/messages/ko/factorValue.json
 !frontend/src/lib/i18n/messages/ko/manual.json
 !frontend/src/lib/i18n/messages/ko/review.json
+!frontend/src/lib/i18n/messages/ko/terminal.json
 !frontend/src/lib/i18n/messages/ko/terms.json
 !frontend/src/lib/i18n/messages/plain/deployment.json
 !frontend/src/lib/i18n/messages/plain/review.json
@@ -713,7 +740,10 @@
 !frontend/src/lib/i18n/messages/zh/factorValue.json
 !frontend/src/lib/i18n/messages/zh/manual.json
 !frontend/src/lib/i18n/messages/zh/review.json
+!frontend/src/lib/i18n/messages/zh/terminal.json
 !frontend/src/lib/i18n/messages/zh/terms.json
+!frontend/src/lib/indicator-options.ts
+!frontend/src/lib/lightweight-chart.ts
 !frontend/src/lib/market-colors.ts
 !frontend/src/lib/market-review.ts
 !frontend/src/lib/market-watch-schemas.ts
@@ -724,9 +754,12 @@
 !frontend/src/lib/review-comparison.ts
 !frontend/src/lib/runtime-config.ts
 !frontend/src/lib/schemas.ts
+!frontend/src/lib/terminal.ts
 !frontend/src/lib/theme-transition.ts
 !frontend/src/lib/trading-schemas.ts
 !frontend/src/lib/utils.ts
+!frontend/src/lib/watch-layouts.ts
+!frontend/src/lib/watch-previews.ts
 !frontend/src/main.tsx
 !frontend/src/market-watch-page.tsx
 !frontend/src/overview-page.tsx

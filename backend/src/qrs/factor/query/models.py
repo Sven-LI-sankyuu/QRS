@@ -193,6 +193,37 @@ class FactorEventSummary(QueryModel):
     timeline: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class FactorPlotContext(QueryModel):
+    """由冻结声明核验的绘图切片，缺少收益标签时显式返回空值。"""
+
+    output_key: str
+    stage: str
+    segment: str
+    label_key: str | None
+
+
+class FactorPlot(QueryModel):
+    """各类图表共用身份和序列字段，诊断、组合和检验保留各自扩展字段。"""
+
+    model_config = ConfigDict(extra="allow")
+    kind: Literal[
+        "quality",
+        "values",
+        "relations",
+        "prediction",
+        "prediction_series",
+        "prediction_groups",
+        "prediction_tests",
+    ]
+    context: FactorPlotContext
+    dates: list[str]
+    assets: list[str]
+    series: list[dict[str, Any]]
+    groups: list[dict[str, Any]]
+    matrix: list[dict[str, Any]]
+    histogram: list[dict[str, Any]]
+
+
 class FactorRunView(QueryModel):
     """返回一个具名研究视图及稳定分页元数据。"""
 
@@ -217,7 +248,7 @@ class FactorRunView(QueryModel):
     summary: dict[str, Any] | None = None
     default_selection: dict[str, Any] | None = None
     scoreboard: list[dict[str, Any]] = Field(default_factory=list)
-    plots: dict[str, Any] | None = None
+    plots: FactorPlot | None = None
     event_summary: FactorEventSummary | None = None
     values: list[FactorValueRow] = Field(default_factory=list)
     periods: list[FactorPeriodRow] = Field(default_factory=list)

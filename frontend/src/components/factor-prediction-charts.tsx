@@ -21,7 +21,13 @@ import { marketChangeClass } from '@/lib/market-colors'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { factorOptions, segmentLabels, type FactorContext, type FactorScore } from '@/lib/factor-report'
+import {
+  predictionQuery,
+  factorOptions,
+  segmentLabels,
+  type FactorContext,
+  type FactorScore,
+} from '@/lib/factor-report'
 import { formatNumber, formatPercent } from '@/lib/format'
 import type { FactorRunView } from '@/lib/schemas'
 
@@ -385,6 +391,9 @@ function GroupSummary({ plots }: { plots: Plot }) {
 /** 累计曲线悬停只改变时点读数，整段统计始终使用完整冻结样本。 */
 export function FactorPredictionCharts({
   plots,
+  groupPlots,
+  groupLoading,
+  groupError,
   score,
   eventSummary,
   loading,
@@ -394,6 +403,9 @@ export function FactorPredictionCharts({
   dates: availableDates,
 }: {
   plots?: Plot | null
+  groupPlots?: Plot | null
+  groupLoading: boolean
+  groupError: Error | null
   score: FactorScore
   eventSummary?: EventSummary | null
   loading: boolean
@@ -428,7 +440,7 @@ export function FactorPredictionCharts({
   const windowDates = useMemo(() => dates.filter((date) => inChartWindow(date, window)), [dates, window])
   const options = {
     ...factorOptions(context),
-    ...(event ? { limit: 1 } : { method: 'prediction' }),
+
     start: windowDates[0],
     end: windowDates.length
       ? new Date((toEpochSec(windowDates.at(-1)!) + (resolution === 'day' ? 86400 : 1)) * 1000)
@@ -436,11 +448,14 @@ export function FactorPredictionCharts({
           .slice(0, resolution === 'day' ? 10 : undefined)
       : undefined,
   }
-  const scoped = useQuery({
+  const inScope = partial && windowDates.length > 0
+  const scoped = useQuery(predictionQuery(context, 'prediction_series', !event && inScope, options))
+  const scopedGroups = useQuery(predictionQuery(context, 'prediction_groups', !event && inScope, options))
+  const scopedEvents = useQuery({
     queryKey: ['factor-window', context.runId, context.scope, options],
     queryFn: ({ signal }) =>
-      api.factorView(context.runId, event ? 'events' : 'plots', options, signal, context.scope),
-    enabled: partial && windowDates.length > 0,
+      api.factorView(context.runId, 'events', { ...options, limit: 1 }, signal, context.scope),
+    enabled: event && inScope,
     retry: false,
     staleTime: Infinity,
   })
@@ -478,9 +493,12 @@ export function FactorPredictionCharts({
     ? series.find((row) => toEpochSec(row.date) === toEpochSec(hoveredDate))
     : [...series].reverse().find((row) => row.rank_ic != null || row.ic != null)
   const hasRolling = series.some((row) => row.rolling_20_rank_ic != null)
-  const scopedLoading = partial ? windowDates.length > 0 && scoped.isPending : loading
-  const eventError = partial ? scoped.error : error
-  const displayedEvent = partial ? scoped.data?.event_summary : eventSummary
+  const active = event ? scopedEvents : scoped
+  const scopedLoading = partial ? active.isFetching : loading
+  const eventError = partial ? active.error : error
+  const groupsError = partial ? scopedGroups.error : groupError
+  const groupsLoading = partial ? scopedGroups.isFetching : groupLoading
+  const displayedEvent = partial ? scopedEvents.data?.event_summary : eventSummary
   const eventTimeline = useMemo(() => {
     const timeline = displayedEvent?.timeline ?? []
     let cursor = 0
@@ -503,7 +521,7 @@ export function FactorPredictionCharts({
       </div>
     </div>
   )
-  const displayedPlots = partial ? scoped.data?.plots : plots
+  const displayedPlots = partial ? scopedGroups.data?.plots : groupPlots
   const groups = displayedPlots?.groups ?? []
   const portfolio = displayedPlots?.portfolio
   const [afterFees, setAfterFees] = useState(false)
@@ -704,9 +722,9 @@ export function FactorPredictionCharts({
                   )}
                   {canLog && <ScaleModeControl value={scale} onChange={setScale} />}
                 </div>
-                {eventError ? (
-                  <QueryError error={eventError} />
-                ) : scopedLoading ? (
+                {groupsError ? (
+                  <QueryError error={groupsError} />
+                ) : groupsLoading ? (
                   chartLoading(msg('factor.loadingQuantileNav'))
                 ) : portfolio && lines.length ? (
                   <div className="flex min-h-0 flex-1 flex-col px-2 py-1">
@@ -751,10 +769,10 @@ export function FactorPredictionCharts({
             analysis={
               displayedPlots && groups.length ? (
                 <GroupSummary plots={displayedPlots} />
-              ) : scopedLoading ? (
+              ) : groupsLoading ? (
                 chartLoading(msg('factor.loadingGroupReturns'))
               ) : (
-                !eventError && <EmptyState>{msg('factor.noValidGroups')}</EmptyState>
+                !groupsError && <EmptyState>{msg('factor.noValidGroups')}</EmptyState>
               )
             }
           />
@@ -789,7 +807,9 @@ export function FactorPredictionCharts({
                     ))}
                   </div>
                 </div>
-                {scopedLoading ? (
+                {eventError ? (
+                  <QueryError error={eventError} />
+                ) : scopedLoading ? (
                   chartLoading(msg('factor.loadingPredictionCurves'))
                 ) : series.length ? (
                   <div className="flex min-h-0 flex-1 flex-col px-2 py-1">

@@ -1,5 +1,8 @@
 import { msg, useLocale } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
+import { runtimeConfig } from '@/lib/runtime-config'
+import { Terminal } from '@/components/terminal/workbench'
+import { ChartChoice } from '@/components/chart-choice'
 import { ViewTabs } from '@/components/view-tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 /** 读取已发布的收盘行情，市场切换与历史查询共用同一张表和走势。 */
@@ -247,18 +250,21 @@ function MarketPanel({ market }: { market: WatchMarket }) {
       <PageHeader
         title={msg('terms.marketWatch')}
         actions={
-          <span
-            role="status"
-            title={label}
-            aria-label={label}
-            className="flex size-8 items-center justify-center"
-          >
-            {readError ? (
-              <CircleAlert className="size-4 text-destructive" />
-            ) : (
-              <RefreshCw className={`size-4 text-muted-foreground ${fetching ? 'animate-spin' : ''}`} />
-            )}
-          </span>
+          <div className="flex items-center">
+            <ChartChoice onClick={() => void navigate({ search: {} })}>{msg('terminal.title')}</ChartChoice>
+            <span
+              role="status"
+              title={label}
+              aria-label={label}
+              className="flex size-8 items-center justify-center"
+            >
+              {readError ? (
+                <CircleAlert className="size-4 text-destructive" />
+              ) : (
+                <RefreshCw className={`size-4 text-muted-foreground ${fetching ? 'animate-spin' : ''}`} />
+              )}
+            </span>
+          </div>
         }
       />
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -399,6 +405,15 @@ function MarketPanel({ market }: { market: WatchMarket }) {
 }
 
 export function MarketWatchPage() {
-  const market = route.useSearch().market ?? 'cn'
+  useLocale()
+  const { market, layout } = route.useSearch()
+  const config = runtimeConfig()
+  if (!config.allow_review) return <EmptyState>{msg('common.unpublished')}</EmptyState>
+  if (
+    layout !== undefined &&
+    (market || !config.allow_writes || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(layout))
+  )
+    return <EmptyState>{msg('terminal.linkConflict')}</EmptyState>
+  if (!market) return <Terminal key={layout} pin={layout} />
   return <MarketPanel key={market} market={market} />
 }

@@ -8,6 +8,7 @@ from math import isfinite
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from qrs.data.query.indicators import donchian_bounds
 from qrs.strategy.definition.core import StrategyContext, TargetDecision
 
 
@@ -90,7 +91,7 @@ class DonchianBreakoutStrategy:
         for symbol, (high, low, close) in bars.items():
             highs, lows = self.history[symbol]
             if ready:
-                entry_level, exit_level = max(highs), min(lows)
+                entry_level, exit_level = donchian_bounds(highs, lows)
                 self.last_context_metrics[symbol] = {
                     "收盘价": close,
                     "入场通道": entry_level,

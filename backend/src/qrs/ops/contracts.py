@@ -37,6 +37,9 @@ class ServiceSpec(BaseModel):
     service_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     display_name: str | None = Field(default=None, min_length=1)
     deployment_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+$")
+    observation_release: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    )
     tier: Literal["infra", "trading_stateful"]
     command: list[str] = Field(min_length=1)
     cwd: str
@@ -50,6 +53,10 @@ class ServiceSpec(BaseModel):
     @model_validator(mode="after")
     def safe_policy(self) -> "ServiceSpec":
         """有状态服务必须声明禁止自动恢复及真实停单钩子。"""
+        if self.observation_release and (
+            not self.deployment_id or self.tier != "trading_stateful"
+        ):
+            raise ValueError("持续观察必须绑定部署和有状态服务")
         policy = self.restart_policy
         if (policy.mode == "backoff") != (self.tier == "infra"):
             raise ValueError("保活模式必须与服务级别一致")

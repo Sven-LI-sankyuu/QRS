@@ -29,7 +29,7 @@ export function FactorDetailTable({
   const [offset, setOffset] = useState(0)
   const filters = { ...options, offset, limit: 100 }
   const query = useQuery({
-    queryKey: ['factor-detail', context.runId, view, filters],
+    queryKey: ['factor-detail', context.runId, context.scope, view, filters],
     queryFn: ({ signal }) => api.factorView(context.runId, view, filters, signal, context.scope),
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,

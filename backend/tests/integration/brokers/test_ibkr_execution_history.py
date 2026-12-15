@@ -248,3 +248,49 @@ def test_ibkr_reconnect_offline_fill_and_late_commission(tmp_path):
     assert connect([]).fetch_statement_entries(since, end) == rows
     first.disconnect()
     second.disconnect()
+
+
+def test_split_statement_gap_requires_continuous_original(tmp_path):
+    """按日拆分只签收周五、周一，跨周末的完整原件才补齐两天。"""
+    import hashlib
+    from types import SimpleNamespace
+
+    from qrs.brokers.adapters.ibkr.execution_history import (
+        ExecutionHistory,
+        report_coverage,
+    )
+
+    digest = hashlib.sha256(b"DUFIXTURE").hexdigest()[:20]
+    adapter = SimpleNamespace(config=SimpleNamespace(account_digest=digest))
+    database = tmp_path / "account.sqlite3"
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("CREATE TABLE broker_statement_entries(id TEXT, body TEXT)")
+    start = datetime(2026, 12, 11, 5, tzinfo=UTC)
+    end = start + timedelta(days=4)
+    now = end + timedelta(hours=2)
+    root = activity(day="20261211")
+    parts = root.find("FlexStatements")
+    parts.set("count", "2")
+    parts.append(activity(day="20261214").find(".//FlexStatement"))
+    for node in parts:
+        node.set("whenGenerated", "20261215;010000")
+    (tmp_path / "split.xml").write_bytes(ET.tostring(root))
+    for _ in range(2):
+        history = ExecutionHistory(database, adapter, tmp_path, "US/Eastern")
+        with pytest.raises(ValueError, match="2026-12-12T05:00.*2026-12-14T05:00"):
+            history.read(start, end, end, [], now, {})
+        assert report_coverage(database, now)["state"] == "missing"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT count(*) FROM ibkr_execution_reports").fetchone() == (
+            2,
+        )
+
+    combined = activity(day="20261211")
+    period = combined.find(".//FlexStatement")
+    period.set("toDate", "20261214")
+    period.set("whenGenerated", "20261215;010000")
+    (tmp_path / "period.xml").write_bytes(ET.tostring(combined))
+    assert history.read(start, end, end, [], now, {}) == []
+    result = report_coverage(database, now)
+    assert result["state"] == "verified"
+    assert datetime.fromisoformat(result["at"]) == end

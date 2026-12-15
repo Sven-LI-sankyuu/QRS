@@ -118,6 +118,15 @@ def test_readiness_is_local_and_does_not_authorize(tmp_path):
             (prior, now.isoformat(), now.isoformat()),
         )
     status["health"]["observer_updated_at"] = clock.isoformat()
+    assert (
+        next(
+            c
+            for c in readiness(settings, dep, status, clock)["checks"]
+            if c["name"] == "observation"
+        )["state"]
+        == "missing"
+    )
+    status["as_of"] = clock.isoformat()
     before = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
     result = readiness(settings, dep, status, clock)
     assert result["submitted_at"] == row.committed_at.isoformat()
@@ -135,3 +144,75 @@ def test_readiness_is_local_and_does_not_authorize(tmp_path):
     write_json(config, plan.model_dump() | dict(rest=[session], alerts=True))
     result = readiness(settings, dep, status, clock)
     assert result["phase"] == "rest" and not result["alerts"]
+
+
+def test_closed_gap_and_restart(tmp_path):
+    """休市保留新鲜账户及下一次早收时段，后到报表不得跨过周末缺口。"""
+    settings = Settings(tmp_path, tmp_path / "storage")
+    dep = SimpleNamespace(
+        deployment_id="sample",
+        strategy_id="fixture",
+        calendar="XNYS",
+        environment="paper",
+        account_digest="b" * 20,
+    )
+    now = datetime(2026, 11, 26, 16, tzinfo=UTC)
+    config = settings.config_root / "deployments/sample.yaml"
+    write_json(
+        config,
+        Schedule(
+            calendar="XNYS", entry_minutes=400, alerts=True, stages=["prepare"]
+        ).model_dump(),
+    )
+    status = dict(
+        health=dict(status="ok"),
+        lifecycle="paused",
+        as_of=now.isoformat(),
+        execution_gate=dict(state="blocked"),
+    )
+    ledger = (
+        settings.storage_root
+        / "broker_trading/paper"
+        / dep.account_digest
+        / "state.sqlite3"
+    )
+    ledger.parent.mkdir(parents=True)
+    with sqlite3.connect(ledger) as db:
+        db.execute("CREATE TABLE ibkr_execution_reports(start,end,zone)")
+        for left, right in ((20, 21), (23, 26), (23, 26)):
+            db.execute(
+                "INSERT INTO ibkr_execution_reports VALUES(?,?,'America/New_York')",
+                (f"2026-11-{left}T05:00:00Z", f"2026-11-{right}T05:00:00Z"),
+            )
+    report = readiness(settings, dep, status, now)
+    assert report["phase"] == "closed" and not report["alerts"]
+    assert report["session"] == "2026-11-27" and report["entry_end"].startswith(
+        "2026-11-27T18:"
+    )
+    checks = {r["name"]: r for r in report["checks"]}
+    assert checks["observation"]["state"] == "verified"
+    assert (
+        checks["history"]["state"] == "missing"
+        and "2026-11-21" in checks["history"]["at"]
+    )
+    assert checks["execution"]["state"] == "blocked"
+    with sqlite3.connect(ledger) as db:
+        db.execute(
+            "INSERT INTO ibkr_execution_reports VALUES(?,?,?)",
+            ("2026-11-21T05:00:00Z", "2026-11-23T05:00:00Z", "America/New_York"),
+        )
+    write_json(
+        settings.storage_root / "deployments/sample/readiness/2026-11-27/prepare.json",
+        dict(
+            session="2026-11-27",
+            at=now.isoformat(),
+            stage="prepare",
+            state="failed",
+            feeds={},
+        ),
+    )
+    checks = {r["name"]: r for r in readiness(settings, dep, status, now)["checks"]}
+    assert (
+        checks["history"]["state"] == "verified"
+        and checks["prepare"]["state"] == "failed"
+    )

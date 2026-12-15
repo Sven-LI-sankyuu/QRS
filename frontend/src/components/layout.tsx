@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
+import { runtimeConfig } from '@/lib/runtime-config'
 import { api } from '@/lib/api'
 import { AlertRibbonPortalContext, PageHeaderPortalContext } from '@/components/page-header-context'
 import {
@@ -214,14 +215,20 @@ function AppSidebar() {
     (!item.env || activeEnvironment === item.env)
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="h-14 shrink-0 justify-center border-b border-sidebar-border p-1">
+      <SidebarHeader className="h-topbar shrink-0 justify-center border-b border-sidebar-border px-2 py-0">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" className="gap-2" tooltip="QRS" render={<Link to="/about" />}>
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-                <QrsMark className="size-5" />
+            <SidebarMenuButton
+              size="lg"
+              className="h-8 gap-2 px-1 group-data-[collapsible=icon]:justify-center"
+              aria-label="QRS"
+              tooltip="QRS"
+              render={<Link to="/about" />}
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
+                <QrsMark className="size-4" />
               </span>
-              <span className="min-w-0 font-semibold tracking-tight">QRS</span>
+              <span className="font-semibold tracking-tight group-data-[collapsible=icon]:hidden">QRS</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -259,7 +266,7 @@ function AppSidebar() {
 function AppHeader({ onTargetChange }: { onTargetChange: (node: HTMLDivElement | null) => void }) {
   useLocale()
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur-md">
+    <header className="sticky top-0 z-20 flex h-topbar shrink-0 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur-md">
       <SidebarTrigger aria-label={msg('common.toggleSidebar')} className="md:hidden" />
       <div className="flex min-w-0 flex-1" ref={onTargetChange} />
     </header>
@@ -269,6 +276,10 @@ function AppHeader({ onTargetChange }: { onTargetChange: (node: HTMLDivElement |
 export function Layout() {
   useLocale()
   const location = useRouterState({ select: (state) => state.location })
+  const terminal =
+    location.pathname === '/market-watch' &&
+    !location.search.market &&
+    runtimeConfig().allow_review
   const readingDocs = location.pathname.startsWith('/docs')
   const [pageHeaderTarget, setPageHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [alertTarget, setAlertTarget] = useState<HTMLDivElement | null>(null)
@@ -287,10 +298,14 @@ export function Layout() {
         <SidebarProvider>
           <AppSidebar />
           <SidebarInset className="min-w-0">
-            <AppHeader onTargetChange={setPageHeaderTarget} />
-            <div className="sticky top-14 z-10 h-0 overflow-visible" ref={setAlertTarget} />
+            {!terminal && <AppHeader onTargetChange={setPageHeaderTarget} />}
+            <div className="sticky top-topbar z-10 h-0 overflow-visible" ref={setAlertTarget} />
             <main
-              className={`@container/content flex min-w-0 max-w-full flex-1 flex-col gap-6 p-4 md:p-6 lg:p-8 ${readingDocs ? 'overflow-x-clip' : 'overflow-hidden'}`}
+              className={
+                terminal
+                  ? 'flex h-dvh min-w-0 flex-col overflow-hidden'
+                  : `@container/content flex min-w-0 max-w-full flex-1 flex-col gap-6 p-4 md:p-6 lg:p-8 ${readingDocs ? 'overflow-x-clip' : 'overflow-hidden'}`
+              }
             >
               <Outlet />
             </main>

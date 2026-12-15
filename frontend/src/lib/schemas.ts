@@ -787,7 +787,12 @@ export const factorRunViewSchema = z
     plots: z
       .object({
         kind: z.string(),
-        context: z.record(z.string(), z.unknown()),
+        context: z.object({
+          output_key: z.string(),
+          stage: z.string(),
+          segment: z.string(),
+          label_key: z.string().nullable(),
+        }),
         dates: z.array(z.string()),
         assets: z.array(z.string()),
         series: z.array(

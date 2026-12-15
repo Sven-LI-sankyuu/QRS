@@ -26,6 +26,7 @@ class NotificationWorker:
         self.clock = clock or (lambda: datetime.now(UTC))
         self.configuration_errors: dict[str, str] = {}
         self.permit_event = lambda event: True
+        self.still_expected = lambda event: True
 
     def _send_channel(self, channel: ChannelConfig) -> dict[str, str] | None:
         """每个渠道独立请求并写回实际结果，不让另一渠道等待其网络超时。"""
@@ -36,6 +37,12 @@ class NotificationWorker:
             return None
         event = event_from_row(claimed)
         try:
+            if not self.still_expected(event):
+                self.store.cancel_claimed(claimed, "observation_stopped")
+                return {
+                    "delivery_id": claimed["delivery_id"],
+                    "result": "observation_stopped",
+                }
             permitted = self.permit_event(event)
         except Exception:
             self.store.cancel_claimed(claimed, "configuration_invalid_before_send")

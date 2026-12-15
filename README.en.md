@@ -174,7 +174,7 @@ cd frontend
 pnpm start
 ```
 
-Optional Python extras: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. Run `qrs --help` for full CLI documentation, use `python3 scripts/ci/pre_push.py --quick` before pushing, or run `bash scripts/check-ci.sh all` for full local CI validation.
+Optional Python extras include `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu` and `full`. Run `qrs --help` for CLI help. Contributors can run `git config core.hooksPath .githooks` once per clone to enable automatic checks on push. Use `python3 scripts/ci/pre_push.py --quick` to reproduce a check or `bash scripts/check-ci.sh all` for full local CI validation.
 
 </details>
 

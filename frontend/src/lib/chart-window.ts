@@ -226,7 +226,7 @@ export function sliceAndRebaseSeries(inputs: readonly WindowSeries[], window: Ch
 }
 
 /** 日历月向前平移并限制月末，避免 3 月 31 日减一月落回 3 月。 */
-function monthsBefore(second: number, months: number) {
+export function monthsBefore(second: number, months: number) {
   const value = new Date(second * 1000)
   const day = value.getUTCDate()
   value.setUTCDate(1)

@@ -17,15 +17,17 @@ QRS 将公共平台能力与个人研究工作区清晰隔离：
 
 ```bash
 git config core.hooksPath .githooks
-python3 scripts/ci/pre_push.py --preview
-python3 scripts/ci/pre_push.py --quick
 ```
 
-`pre-commit` 检查完整索引、工作区边界和构建清单。`pre-push` 自动执行快检。预览和快检默认使用 `origin`、当前分支及 `HEAD`。可指定远端名，例如 `python3 scripts/ci/pre_push.py upstream --preview --branch main --target HEAD`。基点取目标远端的实际分支，新分支可使用已核实的远端 `main`。本机缺少基点或远端不可读时检查全树。独立复测可用 `--base 提交` 固定比较范围，复测尚无快检入口的历史提交再加 `--historical`，使用当前检查工具。
+每个克隆只需配置一次。日常按仓库权限向目标分支执行 `git push`，快检由钩子自动运行。想提前查看检查范围时可用 `python3 scripts/ci/pre_push.py --preview`，需要单独复现时再用 `python3 scripts/ci/pre_push.py --quick`。
+
+`pre-commit` 检查完整索引、工作区边界和构建清单。预览和快检默认使用 `origin`、当前分支及 `HEAD`。可指定远端名，例如 `python3 scripts/ci/pre_push.py upstream --preview --branch main --target HEAD`。基点取目标远端的实际分支，新分支可使用已核实的远端 `main`。本机缺少基点或远端不可读时检查全树。独立复测可用 `--base 提交` 固定比较范围，复测尚无快检入口的历史提交再加 `--historical`，使用当前检查工具。
 
 钩子从 Git 提供的实际引用提取所需文件，保留独立索引。同一提交的多个引用取并集，删除引用免构建。暂存、未暂存和额外文件不会进入源码输入。快检使用已有的 `backend/.venv` 或当前 Python 3.13 环境和 `frontend/node_modules`，不安装依赖，不要求 Docker。内部文档只核对提交边界。后端运行 Ruff、分发合同和相关单元测试，入口变更再检查命令行和查询是否越界加载交易或模型扩展。前端、手册和官网资源检查工具版本、依赖、类型、相关静态规则和资源。脚本逐文件解析，工作流可额外用已安装的 `actionlint` 检查。
 
-`temp/pre-push-*/targets.json` 记录每个目标、比较基点、选择原因和结果。必选项失败或未验证会阻止推送，独立检查继续执行。依据回执中的路径核对本地日志，补齐工具或更正代码并提交，再按相同目标复测。可选工具缺失会单列。远端每次分支推送仍运行全部四项作业。官网按目标仓库、主分支和变更路径决定是否发布，部署前校验同一提交的主分支运行与当前指向。
+`temp/pre-push-*/targets.json` 记录每个目标、比较基点、选择原因和结果。必选项失败或未验证会阻止推送，独立检查继续执行。依据回执中的路径核对本地日志，补齐工具或更正代码并提交，再按相同目标复测。可选工具缺失会单列。
+
+推送成功表示远端已接收提交。GitHub Actions 随后在后台运行四项作业，可以继续开发。需要验收时，在 Actions 中核对实际提交和最新运行。验证失败时检查日志并修复，分支不会自动回滚。开源仓 `main` 更新官网相关文件时会自动触发[官网工作流](.github/workflows/pages.yml)，部署前会检查该提交的验证结果和分支指向。
 
 ### 2.2 共用作业
 
@@ -37,7 +39,7 @@ bash scripts/check-ci.sh frontend
 bash scripts/check-ci.sh all
 ```
 
-脚本与 `.github/workflows/ci.yml` 共用同一命令。Python 使用锁定依赖与独立环境 `temp/ci-environments/`；核心测试安装 `ibkr`、`ml` 扩展和摘要固定的官方 `ibapi==10.50.2`，缺失依赖直接失败。收集时工作区尚未初始化，执行时每个测试有独立存储和主机状态。完整测试在执行前记录带参数的用例标识，优先检查可选依赖边界。默认分两组并行运行。端到端测试单独运行，其余测试完成后在同组执行原生示例。用 `QRS_CI_TEST_MODE=serial bash scripts/check-ci.sh core-tests` 可在内存受限时串行执行相同检查。作业在 `report/` 交付阶段摘要、收集清单、实际结果、含耗时和跳过原因的 JUnit 测试报告及必要的 wheel 包。原始堆栈、测试存储与虚拟环境留在本地。
+脚本与 `.github/workflows/ci.yml` 共用同一命令。Python 使用锁定依赖与独立环境 `temp/ci-environments/`；核心测试安装 `ibkr`、`ml`、`research` 扩展和摘要固定的官方 `ibapi==10.50.2`，缺失依赖直接失败。收集时工作区尚未初始化，执行时每个测试有独立存储和主机状态。完整测试在执行前记录带参数的用例标识，优先检查可选依赖边界。默认分两组并行运行。端到端测试单独运行，其余测试完成后在同组执行原生示例。用 `QRS_CI_TEST_MODE=serial bash scripts/check-ci.sh core-tests` 可在内存受限时串行执行相同检查。作业在 `report/` 交付阶段摘要、收集清单、实际结果、含耗时和跳过原因的 JUnit 测试报告及必要的 wheel 包。原始堆栈、测试存储与虚拟环境留在本地。
 
 每次作业创建新的 `temp/ci-*/`；可用绝对路径 `QRS_CI_OUTPUT` 指定证据目录，目录须为本次新建。`QRS_CI_ENV_ROOT` 可指定依赖环境根目录。依赖下载可用 `QRS_DOWNLOAD_LAUNCHER` 或本仓 Git 配置 `qrs.downloadLauncher` 指定下载启动器；未配置时使用运行器网络。本机 Docker 构建默认关闭网络，需要预备基础镜像和依赖层缓存。需要安装锁定依赖时，可显式设置 `QRS_CI_DOCKER_NETWORK=host` 或 `default`，并按本机下载约定启动 Docker／BuildKit 的下载进程；该值不会改变宿主机代理。`DOCKER_HOST`、`DOCKER_CONFIG` 与 `BUILDX_BUILDER` 沿用 Docker 的正式配置，可选择已有或临时的构建器。缺 Docker、依赖安装失败或任一检查错误均返回非零退出码。
 
@@ -46,7 +48,7 @@ bash scripts/check-ci.sh all
 ### 2.3 按目录快速迭代
 
 ```bash
-uv sync --project backend --locked --extra ibkr --extra ml
+uv sync --project backend --locked --extra ibkr --extra ml --extra research
 # 官方 IB API 安装复用 scripts/install/ibapi.sh，完整依赖准备由 core-tests 自动完成。
 uv run --no-sync --project backend pytest backend/tests/unit --basetemp temp/unit-check
 uv run --no-sync --project backend pytest backend/tests/integration/data --basetemp temp/data-check

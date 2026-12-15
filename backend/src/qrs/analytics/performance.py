@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from qrs.experiment.backtest.contracts import vnpy_order_side
 from qrs.experiment.definition.contracts import EvaluationConfig
 
 
@@ -85,15 +86,9 @@ def _trade_roundtrips(trades: pd.DataFrame) -> tuple[float | None, float | None]
     ordered = trades.sort_values(["datetime", "trade_id"])
     for row in ordered.to_dict(orient="records"):
         symbol = str(row["vt_symbol"])
-        direction = str(row["direction"])
         volume = float(row["volume"])
         moment = pd.Timestamp(row["datetime"])
-        if direction.casefold() == "long" or direction == "多":
-            sign = 1.0
-        elif direction.casefold() == "short" or direction == "空":
-            sign = -1.0
-        else:
-            raise ValueError(f"未知成交方向: {direction}")
+        sign = 1.0 if vnpy_order_side(row["direction"]) == "buy" else -1.0
         queue = lots.setdefault(symbol, [])
         remaining = volume
         while remaining > 1e-12 and queue and queue[0].volume * sign < 0:

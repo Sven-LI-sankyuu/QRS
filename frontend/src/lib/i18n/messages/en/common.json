@@ -356,6 +356,7 @@
   "common.dark": "Dark",
   "common.light": "Light",
   "common.themePreset": "Theme preset",
+  "common.chartCredit": "Show TradingView attribution",
   "common.marketColors": "Market colors",
   "common.greenUpRedDown": "Green up, red down",
   "common.redUpGreenDown": "Red up, green down",

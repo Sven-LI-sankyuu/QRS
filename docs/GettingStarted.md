@@ -6,7 +6,7 @@
 
 从 [QRS 源码仓库](https://github.com/Sven-LI-sankyuu/QRS) 安装。后端要求 Python 3.13，使用 `uv` 管理环境；工作区初始化需要 Git。前端使用 Node.js 与 pnpm，支持版本分别以 `frontend/package.json` 的 `engines` 和 `packageManager` 为准。已有开发环境先核对实际路径，避免重复建立环境或覆盖工作区。
 
-以下命令在仓库根目录执行，为公开 VN.py 案例安装依赖：
+以下命令在仓库根目录执行，为基础通道案例安装依赖：
 
 ```bash
 uv venv --python 3.13 .venv
@@ -18,12 +18,26 @@ uv pip install --python .venv/bin/python './backend[vnpy]'
 | 扩展 | 用途 |
 | --- | --- |
 | `vnpy` | VN.py 原生回测与持续部署所需框架 |
+| `research` | 独立因子研究，包括 Alphalens 统计分析和 Polars 计算 |
+| `vnpy,research` | 双因子示例的原值研究、发布、策略回测与本地模拟 |
 | `ibkr` | VN.py 与 IBKR（盈透证券）网关；官方接口开发包按券商接入文档准备 |
 | `data` | 通过现有 OpenBB 路径接入可选数据源 |
 | `ml` | LightGBM 与 scikit-learn 模型工具 |
 | `gpu` | 基于 PyTorch CUDA 的可选因子计算，要求可用设备与相应运行环境 |
 
 安装分发名为 `qrs-sven`，命令与 Python 导入名为 `qrs`。当前按仓库或本地构建包安装；不假定包已经发布到 PyPI。缺少可选能力时按错误指引补充所选依赖，不自动改用其他引擎或计算后端。
+
+两个进阶示例使用不同的空工作区。在仓库根目录按任务选择一组命令，安装和运行使用同一解释器。
+
+```bash
+uv pip install --python .venv/bin/python './backend[research]'
+.venv/bin/python examples/factor_research/run.py --workspace ./research-demo
+
+uv pip install --python .venv/bin/python './backend[vnpy,research]'
+.venv/bin/python examples/factor_to_deployment/run.py ./rank-demo
+```
+
+缺少依赖时按提示补装。已登记的失败运行保留在原工作区，按运行编号、失败阶段和日志路径查因，重跑完整示例另选空目录。模拟退出核查见[双因子示例](../examples/factor_to_deployment/README.md)。
 
 ## 跑通公开合成案例
 
@@ -75,9 +89,11 @@ QRS_PAGES_BASE=/QRS/ pnpm build:pages
 QRS_PAGES_BASE=/QRS/ pnpm preview:pages
 ```
 
-预览地址以命令实际输出为准，默认路径为 `/QRS/`；自定义域名根路径在构建与预览时均设 `QRS_PAGES_BASE=/`。产物位于 `frontend/dist-pages/`，含首页、英文入口 `/en/`、十章手册入口与 `404.html`。主应用仍使用 `pnpm build`，本地工作区与公网只读模式继续共用同一应用产物。
+预览地址以命令实际输出为准，默认路径为 `/QRS/`。自定义域名根路径在构建与预览时均设 `QRS_PAGES_BASE=/`。产物位于 `frontend/dist-pages/`，含首页、英文入口 `/en/`、手册各章入口与 `404.html`。主应用仍使用 `pnpm build`，本地工作区与公网只读模式继续共用同一应用产物。
 
-公开仓库的 `.github/workflows/pages.yml` 在 `main` 分支的前端、手册或许可资源变化时构建部署，也支持手动触发。仓库 Pages 来源须设为 GitHub Actions；仓库变量 `QRS_PAGES_BASE` 可以覆盖默认 `/QRS/`。公开导出保留原始手册与加载器，不在构建时改写章节内容。
+公开仓库的 `.github/workflows/pages.yml` 在 `main` 分支的前端、手册、指定预览素材、许可资源或官网工作流变化时自动触发，也支持手动触发。构建和代码验证可同时进行，部署前会再次确认该提交仍是主分支最新提交且对应验证已通过。推送成功后可在 Actions 查看进度，官网上线后再核对页面和静态资源。
+
+仓库 Pages 来源须设为 GitHub Actions，仓库变量 `QRS_PAGES_BASE` 可以覆盖默认 `/QRS/`。公开导出保留原始手册与加载器，不在构建时改写章节内容。
 
 ## 开始自己的研究
 

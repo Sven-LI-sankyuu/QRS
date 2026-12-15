@@ -6,6 +6,10 @@
 @custom-variant data-horizontal (&[data-orientation='horizontal']);
 @custom-variant data-vertical (&[data-orientation='vertical']);
 
+@theme {
+  --spacing-topbar: 2.5rem;
+}
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 3px);
   --radius-md: calc(var(--radius) - 1px);
@@ -106,8 +110,8 @@
   @media (min-width: 1280px) {
     .cockpit-matrix {
       display: grid;
-      /* 顶栏 3.5rem，底部留 1rem。滚动不改变工作台高度。 */
-      height: max(360px, calc(100dvh - 4.5rem));
+      /* 扣除顶栏，底部留 1rem。滚动不改变工作台高度。 */
+      height: max(360px, calc(100dvh - var(--spacing-topbar) - 1rem));
       grid-template-rows: var(--review-rows);
     }
     .review-row {
@@ -274,7 +278,7 @@
 }
 
 .cockpit-matrix {
-  scroll-margin-top: 3.5rem;
+  scroll-margin-top: var(--spacing-topbar);
 }
 .review-separator {
   display: none;
@@ -432,5 +436,30 @@
   }
   .factor-research [data-slot='tabs-trigger'] {
     font-size: .75rem;
+  }
+}
+
+/* 署名跟随时间轴与左轴。开关只影响宿主装饰，不触碰画布和交互。 */
+@layer base {
+  [data-tradingview] {
+    position: relative;
+  }
+
+  html:not([data-chart-credit='off']) [data-tradingview]:not(:empty)::after {
+    content: attr(data-tradingview);
+    position: absolute;
+    pointer-events: none;
+    user-select: none;
+    left: calc(var(--credit-left) + 5px);
+    bottom: calc(var(--credit-bottom) + 3px);
+    max-width: calc(100% - var(--credit-left) - var(--credit-right) - 10px);
+    padding: 1px 3px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--background) 80%, transparent);
+    color: color-mix(in srgb, var(--foreground) 62%, var(--background));
+    font: 500 10px/1.15 system-ui, sans-serif;
+    letter-spacing: normal;
+    white-space: normal;
+    z-index: 1;
   }
 }

@@ -6,6 +6,7 @@
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import closing
 from zoneinfo import ZoneInfo
@@ -131,6 +132,168 @@ class BrokerDeploymentSession(AccountOrderSession):
             self.broker.disconnect()
             raise PermissionError("broker_account_identity_mismatch")
         self.observe()
+
+    def _retry_allowed(self):
+        """仅由持续观察安排和已核实的账户决定可否再读，永不改变停单。"""
+        from qrs.deployment.observation.observation_duty import duties, frozen_observer
+
+        config = self.manifest
+        if (
+            self.armed
+            or self._writer is not None
+            or not config.observation_only
+            or config.execution_policy.allow_order_submission
+        ):
+            return False
+        name = config.deployment_id
+        matches = [
+            row
+            for spec, row in duties(self.settings, name).values()
+            if spec.observation_release == config.release_id
+        ]
+        if (
+            len(matches) != 1
+            or not matches[0]
+            or matches[0]["desired_state"] != "running"
+        ):
+            return False
+        frozen_observer(self.settings, self.registry.get(name), config.release_id)
+        try:
+            self.require_known_outcomes()
+        except PermissionError:
+            return False
+        return True
+
+    def run_observer(
+        self,
+        output,
+        *,
+        once=False,
+        statement_start=None,
+        statement_end=None,
+        wait=None,
+        monotonic=None,
+    ):
+        """由观察会话独占连续失败预算，完整发布才重置，进程退出仍由管家锁定。"""
+        import time
+        from datetime import timedelta
+
+        from qrs.storage.atomic import atomic_json
+
+        wait = wait or time.sleep
+        monotonic = monotonic or time.monotonic
+        config = self.manifest
+        failures = 0
+        deadline = None
+        connected = verified = False
+        mode = reason = None
+        last = None
+        evidence = (
+            self.registry.directory(config.deployment_id)
+            / "observation-attempts"
+            / (config.release_id + ".json")
+        )
+
+        def record(state, reason=None, delay=0):
+            """保存读取尝试事实，不刷新账本时刻或覆盖账户发布。"""
+            now = self.clock.now()
+            atomic_json(
+                evidence,
+                dict(
+                    state=state,
+                    at=now.isoformat(),
+                    last_success=last,
+                    attempts=failures,
+                    reason=reason,
+                    next_attempt=(now + timedelta(seconds=delay)).isoformat()
+                    if delay
+                    else None,
+                ),
+            )
+
+        try:
+            startup = monotonic() + 120
+            while True:
+                if failures and (monotonic() >= deadline or not self._retry_allowed()):
+                    record(
+                        "exhausted" if monotonic() >= deadline else "stopped", reason
+                    )
+                    raise RuntimeError("只读核验期限或观察责任已结束")
+                try:
+                    if not connected:
+                        if mode == "reconnect":
+                            self.broker.disconnect()
+                            prior = self.broker
+                            self.broker = config.create_broker(self.settings)
+                            if not self.broker.same_observer(prior):
+                                raise PermissionError("只读重连的账户或连接身份变化")
+                            self.broker.bind_account_history(self.database, self.clock)
+                            self._instrument_batch = None
+                        enable = getattr(self.broker, "begin_observation", None)
+                        if (
+                            enable
+                            and not once
+                            and config.observation_only
+                            and not config.execution_policy.allow_order_submission
+                        ):
+                            enable()
+                        self.connect()
+                        connected = verified = True
+                    result = self.observe(
+                        statement_start=statement_start,
+                        statement_end=statement_end,
+                        publish=True,
+                    )
+                except (TimeoutError, ConnectionError, RuntimeError) as error:
+                    if once or getattr(error, "outcome_unknown", False):
+                        raise
+                    if (
+                        not verified
+                        and config.broker.headless is not None
+                        and isinstance(error, ConnectionError)
+                        and monotonic() < startup
+                    ):
+                        wait(1)
+                        continue
+                    classify = getattr(self.broker, "observation_recovery", None)
+                    mode = classify(error) if classify and verified else None
+                    if mode not in {"read", "reconnect"} or not self._retry_allowed():
+                        raise
+                    if not connected:
+                        mode = "reconnect"
+                    if mode == "reconnect":
+                        connected = False
+                    failures += 1
+                    if deadline is None:
+                        deadline = monotonic() + 300
+                    reason = type(error).__name__ + " / " + mode
+                    if failures >= 10 or monotonic() + 30 >= deadline:
+                        record("exhausted", reason)
+                        raise
+                    record("waiting", reason, 30)
+                    wait(30)
+                    continue
+                last = result["account"]["observed_at"]
+                if failures:
+                    record("observed")
+                mode = deadline = None
+                failures = 0
+                output(result)
+                if once:
+                    return
+                if (
+                    self.settings is not None
+                    and config.observation_only
+                    and not config.execution_policy.allow_order_submission
+                ):
+                    from qrs.deployment.observation.observation_duty import (
+                        verify_instruments,
+                    )
+
+                    verify_instruments(self, monotonic)
+                wait(config.observation.poll_seconds)
+        finally:
+            self.disconnect()
 
     def arm(
         self, *, confirm: bool, switch_from=None, recover=None, shutdown_pending=None
@@ -365,6 +528,7 @@ class BrokerDeploymentSession(AccountOrderSession):
             dict(
                 account=snapshot.model_dump(mode="json"),
                 release_id=self.manifest.release_id,
+                observer_pid=os.getpid() if self.manifest.observation_only else None,
                 symbols=self.manifest.symbols,
                 position_view=position_view,
                 positions_complete=not scoped or full_inventory,

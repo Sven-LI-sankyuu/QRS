@@ -1084,6 +1084,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market-watch/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate
+         * @description 切换全局激活项。
+         */
+        post: operations["activate_api_market_watch_activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-watch/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete
+         * @description 拒绝删除激活中的布局。
+         */
+        post: operations["delete_api_market_watch_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-watch/layouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Layouts
+         * @description 无参数跟随激活状态，指定布局时不修改激活文件。
+         */
+        get: operations["layouts_api_market_watch_layouts_get"];
+        put?: never;
+        /**
+         * Save
+         * @description 显式保存，按需同步激活。
+         */
+        post: operations["save_api_market_watch_layouts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-watch/previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview
+         * @description 按稳定身份读取一个图层。
+         */
+        get: operations["preview_api_market_watch_previews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market-watch/sessions": {
         parameters: {
             query?: never;
@@ -1098,6 +1182,30 @@ export interface paths {
         get: operations["market_watch_sessions_api_market_watch_sessions_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-watch/watchlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Watchlist
+         * @description 共享列表不随布局切换。
+         */
+        get: operations["watchlist_api_market_watch_watchlist_get"];
+        put?: never;
+        /**
+         * Update
+         * @description 只在显式编辑时落盘。
+         */
+        post: operations["update_api_market_watch_watchlist_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1504,6 +1612,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History
+         * @description 首次与补页都使用固定目标周期。
+         */
+        get: operations["history_api_terminal_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Indicators
+         * @description 无副作用批量计算，不查行情、不读取或执行工作区代码。
+         */
+        post: operations["indicators_api_terminal_indicators_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Quotes
+         * @description 只允许在同一供应商协议内批量读取。
+         */
+        get: operations["quotes_api_terminal_quotes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace
+         * @description 只核对给定窗口内已有事实。
+         */
+        get: operations["workspace_api_terminal_research_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream
+         * @description 由同源 HTTP 中间件核验身份，断开时异步生成器解除订阅。
+         */
+        get: operations["stream_api_terminal_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/symbols": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Symbols
+         * @description 本机精确检索，不批量请求上游。
+         */
+        get: operations["symbols_api_terminal_symbols_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/universes": {
         parameters: {
             query?: never;
@@ -1830,6 +2058,19 @@ export interface components {
             short_collateral_rate: number;
         };
         /**
+         * Active
+         * @description 激活序号不参与布局的写入版本检查。
+         */
+        Active: {
+            /** Layout Id */
+            layout_id?: string | null;
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+        };
+        /**
          * ActivityDay
          * @description 悬停可直接读取的日摘要，预览最多三条，完整明细另取。
          */
@@ -2067,6 +2308,33 @@ export interface components {
             drawdown_percent: number;
         };
         /**
+         * Builtin
+         * @description 调用看盘和复盘共用的有界公式。
+         */
+        Builtin: {
+            /** Color */
+            color?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "MA" | "EMA" | "BOLL" | "RSI" | "MACD" | "VOL";
+            /** Layer Id */
+            layer_id: string;
+            /** Period */
+            period: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "builtin";
+            /**
+             * Visible
+             * @default true
+             */
+            visible: boolean;
+        };
+        /**
          * CandleBar
          * @description 一根具有明确会话与半开时间区间的真实或严格聚合 K 线。
          */
@@ -2234,6 +2502,16 @@ export interface components {
                     [key: string]: number | null;
                 };
             };
+        };
+        /**
+         * Delete
+         * @description 只删除指定版本。
+         */
+        Delete: {
+            /** Layout Id */
+            layout_id: string;
+            /** Version */
+            version: string;
         };
         /**
          * DeploymentCapabilities
@@ -3019,6 +3297,15 @@ export interface components {
             value_domain: string;
         };
         /**
+         * Favorites
+         * @description 自选有独立写入版本。
+         */
+        Favorites: {
+            /** Version */
+            version: string | null;
+            watchlist: components["schemas"]["Watchlist"];
+        };
+        /**
          * GateReason
          * @description 保存阻断订单的明确业务原因。
          */
@@ -3028,10 +3315,47 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * Group
+         * @description 自选按现有四个基础组及用户分组排列。
+         */
+        Group: {
+            /** Keys */
+            keys: string[];
+            /** Name */
+            name: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * Indicator
+         * @description 工作区引用只含标识、标量参数和展示方式。
+         */
+        Indicator: {
+            /** Color */
+            color?: string | null;
+            /** Indicator Id */
+            indicator_id: string;
+            /** Layer Id */
+            layer_id: string;
+            /** Parameters */
+            parameters?: {
+                [key: string]: string | number | boolean;
+            };
+            plot_spec?: components["schemas"]["Plot"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "workspace_indicator";
+            /**
+             * Visible
+             * @default true
+             */
+            visible: boolean;
         };
         /**
          * IndicatorDefinition
@@ -3061,6 +3385,17 @@ export interface components {
             unit: string;
         };
         /**
+         * Inputs
+         * @description 保留完整来源身份和实际 K 线，供浏览器按时间和 OHLCV 逐根核对。
+         */
+        Inputs: {
+            /** Bars */
+            bars: components["schemas"]["WatchBar"][];
+            /** Interval */
+            interval: string;
+            item: components["schemas"]["WatchSymbol"];
+        };
+        /**
          * KillSwitchState
          * @description 首个触发原因持续保留，恢复必须记录人工操作者。
          */
@@ -3081,6 +3416,86 @@ export interface components {
             trigger_source?: ("manual" | "daily_loss_limit" | "max_drawdown" | "consecutive_rejects" | "maintenance_margin") | null;
             /** Triggered At */
             triggered_at?: string | null;
+        };
+        /**
+         * Layer
+         * @description 单个有界技术指标。
+         */
+        Layer: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "MA" | "EMA" | "BOLL" | "RSI" | "MACD" | "VOL";
+            /** Period */
+            period: number;
+        };
+        /**
+         * LayerInput
+         * @description 固定输入批次。仅接受计算需要的开盘时刻、收盘价、量与分段标志。
+         */
+        LayerInput: {
+            /** Layers */
+            layers: components["schemas"]["Layer"][];
+            /** Offset */
+            offset: number;
+            /** Rows */
+            rows: [
+                number,
+                number,
+                number | null,
+                boolean
+            ][];
+        };
+        /**
+         * Layout
+         * @description 布局与 CLI 操作均从第 1 格开始计数。
+         */
+        Layout: {
+            /**
+             * Active Slot
+             * @default 1
+             */
+            active_slot: number;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Details Open
+             * @default true
+             */
+            details_open: boolean;
+            /**
+             * Grid
+             * @enum {integer}
+             */
+            grid: 1 | 2 | 4;
+            /** Layout Id */
+            layout_id: string;
+            /** Name */
+            name: string;
+            /** Panes */
+            panes: components["schemas"]["Pane"][];
+            /**
+             * Schema Version
+             * @default 1
+             * @constant
+             */
+            schema_version: 1;
+            /**
+             * Sync Crosshair
+             * @default false
+             */
+            sync_crosshair: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+            /**
+             * Watchlist Open
+             * @default true
+             */
+            watchlist_open: boolean;
         };
         /**
          * MarketWatchSnapshot
@@ -3245,6 +3660,18 @@ export interface components {
             } | null;
             /** Status */
             status: string;
+        };
+        /**
+         * Output
+         * @description 各段只在声明的预热期允许缺值，所有输出严格对齐原始输入。
+         */
+        Output: {
+            /** Lines */
+            lines: {
+                [key: string]: (number | null)[];
+            };
+            /** Warmup */
+            warmup: number;
         };
         /**
          * OverviewAlert
@@ -3483,6 +3910,42 @@ export interface components {
             strategy_count: number | null;
         };
         /**
+         * Pane
+         * @description 单格视图。比例与副图顺序按图层身份保存。
+         */
+        Pane: {
+            /** Interval */
+            interval: string;
+            /** Key */
+            key: string;
+            /** Layers */
+            layers?: (components["schemas"]["Builtin"] | components["schemas"]["Indicator"])[];
+            /** Order */
+            order?: string[];
+            /** Pane Id */
+            pane_id: string;
+            /** Pane Ratios */
+            pane_ratios?: {
+                [key: string]: number;
+            };
+            /**
+             * Range
+             * @default 0
+             */
+            range: ("1D" | "5D" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "5Y" | "All") | number;
+            /**
+             * Scale
+             * @default linear
+             * @enum {string}
+             */
+            scale: "linear" | "log";
+            /**
+             * Volume
+             * @default true
+             */
+            volume: boolean;
+        };
+        /**
          * ParameterVariantSummary
          * @description 把一份解析后配置及其执行投影为人类可读参数方案。
          */
@@ -3517,6 +3980,24 @@ export interface components {
             variant_key: string;
         };
         /**
+         * Plot
+         * @description 选线、画法及颜色。信号只在非空且非零的位置标记。
+         */
+        Plot: {
+            /** Lines */
+            lines?: {
+                [key: string]: "line" | "histogram" | "step" | "signal";
+            };
+            /** Palette */
+            palette?: string[];
+            /**
+             * Pane
+             * @default price
+             * @enum {string}
+             */
+            pane: "price" | "separate";
+        };
+        /**
          * PreferencesUpdate
          * @description 严格接收允许修改的工作区外观字段。
          */
@@ -3526,6 +4007,22 @@ export interface components {
              * @enum {string}
              */
             market_color_convention: "green_up" | "red_up";
+        };
+        /**
+         * Preview
+         * @description 一个原子结果，包含输入版本、代码版本与生成时间。
+         */
+        Preview: {
+            /** Created At */
+            created_at: string;
+            /** Input Version */
+            input_version: string;
+            inputs: components["schemas"]["Inputs"];
+            output: components["schemas"]["Output"];
+            /** Source Version */
+            source_version: string;
+            /** Target */
+            target: string;
         };
         /**
          * ReadinessCheck
@@ -3711,6 +4208,18 @@ export interface components {
             label: string;
             /** Value */
             value: number;
+        };
+        /**
+         * Result
+         * @description 计算中或失败时仍可保留已核对的历史值。
+         */
+        Result: {
+            preview: components["schemas"]["Preview"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "ready" | "running" | "stale" | "failed";
         };
         /**
          * ResultComparison
@@ -3927,6 +4436,29 @@ export interface components {
             market_color_convention: "green_up" | "red_up";
         };
         /**
+         * Save
+         * @description 创建时版本为空。
+         */
+        Save: {
+            /**
+             * Activate
+             * @default false
+             */
+            activate: boolean;
+            layout: components["schemas"]["Layout"];
+            /** Version */
+            version: string | null;
+        };
+        /**
+         * Saved
+         * @description 保存回执。
+         */
+        Saved: {
+            layout: components["schemas"]["Layout"];
+            /** Version */
+            version: string;
+        };
+        /**
          * SessionReadiness
          * @description 时间和检查结果仅供展示。
          */
@@ -3952,6 +4484,22 @@ export interface components {
             session?: string | null;
             /** Submitted At */
             submitted_at?: string | null;
+        };
+        /**
+         * Snapshot
+         * @description 跟随页仅加载目标声明和结果的指纹。
+         */
+        Snapshot: {
+            active: components["schemas"]["Active"];
+            /** Layouts */
+            layouts: components["schemas"]["Summary"][];
+            /** Problem */
+            problem: ("missing" | "invalid") | null;
+            /** Revisions */
+            revisions: {
+                [key: string]: string;
+            };
+            selected: components["schemas"]["Saved"] | null;
         };
         /**
          * StrategyDetail
@@ -4055,6 +4603,26 @@ export interface components {
             /** Strategy Id */
             strategy_id: string;
         };
+        /**
+         * Summary
+         * @description 损坏的布局没有可写版本。
+         */
+        Summary: {
+            /** Layout Id */
+            layout_id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string | null;
+        };
+        /**
+         * Switch
+         * @description 空标识解除激活。
+         */
+        Switch: {
+            /** Layout Id */
+            layout_id: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -4069,11 +4637,231 @@ export interface components {
             type: string;
         };
         /**
+         * WatchBar
+         * @description 秒级半开边界，事件和接收时刻为毫秒。没有上游事件时间时保留空值。
+         */
+        WatchBar: {
+            /** Close */
+            close: number;
+            /** Closed */
+            closed: boolean;
+            /** End */
+            end: number;
+            /** Event */
+            event: number | null;
+            /**
+             * Gap
+             * @default false
+             */
+            gap: boolean;
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Open */
+            open: number;
+            /** Received */
+            received: number;
+            /** Time */
+            time: number;
+            /** Volume */
+            volume: number | null;
+        };
+        /**
+         * WatchEvent
+         * @description 流式消息同时用于接口合同与实际序列化。
+         */
+        WatchEvent: {
+            bar: components["schemas"]["WatchBar"] | null;
+            /** Interval */
+            interval: string;
+            /** Key */
+            key: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "sync" | "tick" | "interrupted";
+        };
+        /**
+         * WatchFactor
+         * @description 已核对的原始因子输出，时间为首次可知秒，按实际可知时刻向后对齐。
+         */
+        WatchFactor: {
+            /** Code Revision */
+            code_revision: string;
+            /** Input Version */
+            input_version: string;
+            /** Name */
+            name: string;
+            /** Parameters */
+            parameters: string;
+            /** Revision */
+            revision: string;
+            /** Values */
+            values: [
+                number,
+                number | null
+            ][];
+        };
+        /**
+         * WatchLayer
+         * @description 各图层状态独立。
+         */
+        WatchLayer: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "MA" | "EMA" | "BOLL" | "RSI" | "MACD" | "VOL";
+            /** Lines */
+            lines: components["schemas"]["WatchLine"][];
+            /** Period */
+            period: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "warming" | "missing" | "error" | "gaps";
+        };
+        /**
+         * WatchLine
+         * @description 与主图时间轴逐点对齐，省略重复时间戳。
+         */
+        WatchLine: {
+            /** Key */
+            key: string;
+            /** Values */
+            values: (number | null)[];
+        };
+        /**
          * WatchMarket
          * @description 网页、命令行与后台维护共用的市场标识。
          * @enum {string}
          */
         WatchMarket: "cn" | "us" | "commodities";
+        /**
+         * WatchPage
+         * @description 历史截止和窗口固定，cursor 始终指向尚未请求的前一页。
+         */
+        WatchPage: {
+            /** Bars */
+            bars: components["schemas"]["WatchBar"][];
+            /** End */
+            end: number;
+            /** Interval */
+            interval: string;
+            item: components["schemas"]["WatchSymbol"];
+            /** Limited */
+            limited: boolean;
+            /** Missing */
+            missing: number;
+            /** Since */
+            since: number;
+            /** Start */
+            start: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "closed" | "delayed";
+            /** Trailing Gap */
+            trailing_gap: boolean;
+        };
+        /**
+         * WatchQuote
+         * @description 来源快照保留比较基准与单位，不以当前图表首根替代前收。
+         */
+        WatchQuote: {
+            /** At */
+            at: number;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "24h" | "previous" | "mark";
+            /** High */
+            high: number | null;
+            /** Key */
+            key: string;
+            /** Low */
+            low: number | null;
+            /** Previous */
+            previous: number | null;
+            /** Price */
+            price: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "closed" | "delayed";
+        };
+        /**
+         * WatchResearch
+         * @description 只返回链接身份、已确认持仓和核验通过的因子。
+         */
+        WatchResearch: {
+            /** Experiments */
+            experiments?: string[];
+            /** Factors */
+            factors?: components["schemas"]["WatchFactor"][];
+            /** Paper */
+            paper?: {
+                [key: string]: number;
+            };
+            /**
+             * Rejected
+             * @default 0
+             */
+            rejected: number;
+        };
+        /**
+         * WatchSymbol
+         * @description 代码标签可相同，缓存与订阅始终使用含产品、价格口径和来源的全键。
+         */
+        WatchSymbol: {
+            /** Adjustment */
+            adjustment: string;
+            /** Basis */
+            basis: string;
+            /** Calendar */
+            calendar: string;
+            /** Code */
+            code: string;
+            /** Currency */
+            currency: string;
+            /** Intervals */
+            intervals: string[];
+            /** Key */
+            key: string;
+            /** Market */
+            market: string;
+            /** Name */
+            name: string;
+            /** Product */
+            product: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "binance" | "yahoo_finance" | "eastmoney";
+            /** Timezone */
+            timezone: string;
+        };
+        /**
+         * Watchlist
+         * @description 一个标的只属于一个组。
+         */
+        Watchlist: {
+            /** Groups */
+            groups: components["schemas"]["Group"][];
+            /**
+             * Schema Version
+             * @default 1
+             * @constant
+             */
+            schema_version: 1;
+        };
         /**
          * WorkspacePreferences
          * @description 只读工作区偏好；尚未保存时没有更新时间。
@@ -5902,6 +6690,171 @@ export interface operations {
             };
         };
     };
+    activate_api_market_watch_activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Switch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Active"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_api_market_watch_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Delete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    layouts_api_market_watch_layouts_get: {
+        parameters: {
+            query?: {
+                layout?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_api_market_watch_layouts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Save"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_api_market_watch_previews_get: {
+        parameters: {
+            query: {
+                layout: string;
+                pane: string;
+                layer: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     market_watch_sessions_api_market_watch_sessions_get: {
         parameters: {
             query?: {
@@ -5922,6 +6875,59 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watchlist_api_market_watch_watchlist_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Favorites"];
+                };
+            };
+        };
+    };
+    update_api_market_watch_watchlist_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Favorites"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Favorites"];
                 };
             };
             /** @description Validation Error */
@@ -6543,6 +7549,203 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StrategyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_terminal_history_get: {
+        parameters: {
+            query: {
+                key: string;
+                interval: string;
+                until?: number | null;
+                days?: number;
+                repair?: boolean;
+                since?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    indicators_api_terminal_indicators_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LayerInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchLayer"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quotes_api_terminal_quotes_get: {
+        parameters: {
+            query: {
+                keys: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchQuote"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_api_terminal_research_get: {
+        parameters: {
+            query: {
+                key: string;
+                interval: string;
+                start: number;
+                end: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchResearch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_api_terminal_stream_get: {
+        parameters: {
+            query: {
+                key: string;
+                interval: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 每条 data 消息的结构 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    symbols_api_terminal_symbols_get: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchSymbol"][];
                 };
             };
             /** @description Validation Error */

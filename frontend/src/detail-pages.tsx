@@ -6,14 +6,14 @@ import { experimentBreadcrumbs } from '@/lib/breadcrumbs'
 /** 实验详情复用公共绩效工作台，按冻结引擎的账户与仓位事实展示研究结果。 */
 import { runtimeConfig } from '@/lib/runtime-config'
 import { ViewTabs } from '@/components/view-tabs'
-import { useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { LazyAllocationChart as AllocationChart } from '@/components/result-section'
 import { PerformanceControls } from '@/components/performance-controls'
 import { benchmarkColors, strategyColor } from '@/lib/deployment-schemas'
-import { BacktestDiagnostics } from '@/components/backtest-diagnostics'
+
 import { FactorResearchResult } from '@/components/factor-research-result'
 import {
   LoadingState,
@@ -27,14 +27,21 @@ import {
   StatusBadge,
 } from '@/components/domain'
 import { SYNC_LEFT_PRICE_SCALE_WIDTH } from '@/lib/chart-sync'
-import { StrategyPerformance, type HeadlineMetric } from '@/components/strategy-performance'
+import { type HeadlineMetric } from '@/components/strategy-performance'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { api, experimentResults } from '@/lib/api'
+import { api, experimentResults, experimentQuery, selectedVariant, factorScope } from '@/lib/api'
 import type { ActivitySource } from '@/lib/activity'
 import type { MarketReviewSource } from '@/lib/market-review'
 import { formatDate, formatMetric, formatNumber, formatPercent, humanLabel } from '@/lib/format'
 import type { BenchmarkOverlay, ExecutionSummary, ParameterVariant, ExperimentDetail } from '@/lib/schemas'
+
+const StrategyPerformance = lazy(() =>
+  import('@/components/strategy-performance').then((m) => ({ default: m.StrategyPerformance })),
+)
+const BacktestDiagnostics = lazy(() =>
+  import('@/components/backtest-diagnostics').then((m) => ({ default: m.BacktestDiagnostics })),
+)
 
 function ResultOverview({
   variant,
@@ -260,40 +267,53 @@ function ResultOverview({
   const days = metrics?.total_days ?? account.data?.summary.trading_days
   const ending = metrics?.end_balance ?? account.data?.summary.ending_balance
   const shortSample = typeof days === 'number' && days > 0 && days < 30
-  const shortHeadlines: HeadlineMetric[] | undefined = shortSample && metrics
-    ? [
-        {
-          key: 'total_return',
-          label: msg('terms.cumulativeReturn'),
-          value: formatPercent(metrics.total_return),
-        },
-        {
-          label: msg('experiment.ending'),
-          value: formatMetric(typeof ending === 'number' ? ending : null, 'money', metrics.currency ?? null),
-        },
-        {
-          key: 'max_ddpercent',
-          label: sampledAccount ? msg('experiment.endOfDayMaxDrawdown') : msg('terms.maximumDrawdown'),
-          value: formatPercent(metrics.max_ddpercent),
-        },
-        {
-          label: msg('experiment.breakEven'),
-          value: metrics.total_net_pnl == null
-            ? '—'
-            : metrics.total_net_pnl >= 0 ? msg('common.yes') : msg('common.no'),
-        },
-        {
-          key: metrics.total_trade_count != null ? 'total_trade_count' : 'completed_trade_count',
-          label: metrics.total_trade_count != null ? msg('common.totalFills') : msg('experiment.closedTradeCount'),
-          value: formatNumber(metrics.total_trade_count ?? metrics.completed_trade_count, 0),
-        },
-        {
-          key: 'total_transaction_cost',
-          label: externalCosts ? msg('experiment.knownTransactionCosts') : msg('common.totalTransactionCosts'),
-          value: formatMetric(metrics.total_transaction_cost, 'money', metrics.currency ?? null),
-        },
-      ]
-    : undefined
+  const shortHeadlines: HeadlineMetric[] | undefined =
+    shortSample && metrics
+      ? [
+          {
+            key: 'total_return',
+            label: msg('terms.cumulativeReturn'),
+            value: formatPercent(metrics.total_return),
+          },
+          {
+            label: msg('experiment.ending'),
+            value: formatMetric(
+              typeof ending === 'number' ? ending : null,
+              'money',
+              metrics.currency ?? null,
+            ),
+          },
+          {
+            key: 'max_ddpercent',
+            label: sampledAccount ? msg('experiment.endOfDayMaxDrawdown') : msg('terms.maximumDrawdown'),
+            value: formatPercent(metrics.max_ddpercent),
+          },
+          {
+            label: msg('experiment.breakEven'),
+            value:
+              metrics.total_net_pnl == null
+                ? '—'
+                : metrics.total_net_pnl >= 0
+                  ? msg('common.yes')
+                  : msg('common.no'),
+          },
+          {
+            key: metrics.total_trade_count != null ? 'total_trade_count' : 'completed_trade_count',
+            label:
+              metrics.total_trade_count != null
+                ? msg('common.totalFills')
+                : msg('experiment.closedTradeCount'),
+            value: formatNumber(metrics.total_trade_count ?? metrics.completed_trade_count, 0),
+          },
+          {
+            key: 'total_transaction_cost',
+            label: externalCosts
+              ? msg('experiment.knownTransactionCosts')
+              : msg('common.totalTransactionCosts'),
+            value: formatMetric(metrics.total_transaction_cost, 'money', metrics.currency ?? null),
+          },
+        ]
+      : undefined
   const curvesLoading = account.isPending && !account.data
   const hasObservedAllocations = account.data?.observed_allocations !== undefined
   return (
@@ -429,9 +449,7 @@ export function ExperimentDetailPage() {
   const [showHypothesis, setShowHypothesis] = useState(false)
   const [showContract, setShowContract] = useState(false)
   const query = useQuery({
-    queryKey: ['experiment', experimentId],
-    queryFn: ({ signal }) => api.experiment(experimentId, signal),
-    staleTime: 30_000,
+    ...experimentQuery(experimentId),
     refetchInterval: (current) =>
       current.state.data?.variants.some((variant) =>
         variant.executions.some((execution) => execution.artifact_state === 'rehydrating'),
@@ -439,14 +457,10 @@ export function ExperimentDetailPage() {
         ? 1500
         : 30_000,
   })
-  const experiment = query.data
+  const experiment = query.isError ? undefined : query.data
   const search = useSearch({ from: '/experiments/$experimentId' })
   const navigate = useNavigate({ from: '/experiments/$experimentId' })
-  const selected = search.run
-    ? experiment?.variants.find((item) => item.result_run_id === search.run)
-    : search.variant
-      ? experiment?.variants.find((item) => item.variant_key === search.variant)
-      : (experiment?.representative_variant ?? experiment?.browser_variant ?? experiment?.variants[0])
+  const selected = experiment ? selectedVariant(experiment, search) : undefined
   const researchOutputOptions = selected?.research_output_keys ?? []
   const selectedExecutions = selected?.executions ?? []
   if (experiment && search.run && !selected) {
@@ -497,18 +511,23 @@ export function ExperimentDetailPage() {
   ))
   const params = selected?.parameters
   const basis = experiment?.portfolio?.sizing_basis
-  const rule = experiment?.strategy_id === 'dual_moving_average' && params
-    ? [
-        params.rebalance_mode === 'signal_change'
-          ? msg('experiment.signalChange')
-          : msg('experiment.interval', { n: String(params.rebalance_interval ?? '—') }),
-        msg('experiment.limitRule', {
-          basis: basis === 'initial_capital' ? msg('experiment.initial')
-            : basis === 'current_equity' ? msg('experiment.current') : '—',
-          offset: String(params.price_add ?? '—'),
-        }),
-      ].join(' · ')
-    : null
+  const rule =
+    experiment?.strategy_id === 'dual_moving_average' && params
+      ? [
+          params.rebalance_mode === 'signal_change'
+            ? msg('experiment.signalChange')
+            : msg('experiment.interval', { n: String(params.rebalance_interval ?? '—') }),
+          msg('experiment.limitRule', {
+            basis:
+              basis === 'initial_capital'
+                ? msg('experiment.initial')
+                : basis === 'current_equity'
+                  ? msg('experiment.current')
+                  : '—',
+            offset: String(params.price_add ?? '—'),
+          }),
+        ].join(' · ')
+      : null
   const contractRows: Array<[string, ReactNode]> = experiment
     ? [
         ...(experiment.description
@@ -740,7 +759,7 @@ export function ExperimentDetailPage() {
                   </Button>
                 </div>
               </div>
-              {(showContract || !isBacktest) && experiment.hypothesis && (
+              {isBacktest && showContract && experiment.hypothesis && (
                 <button
                   type="button"
                   className={
@@ -814,12 +833,14 @@ export function ExperimentDetailPage() {
                 />
               )}
               {selected ? (
-                <ResultOverview
-                  key={selected.result_run_id}
-                  variant={selected}
-                  engine={experiment.engine}
-                  experimentId={experimentId}
-                />
+                <Suspense fallback={<LoadingState>{msg('review.loading')}</LoadingState>}>
+                  <ResultOverview
+                    key={selected.result_run_id}
+                    variant={selected}
+                    engine={experiment.engine}
+                    experimentId={experimentId}
+                  />
+                </Suspense>
               ) : (
                 <EmptyState>{msg('experiment.noSuccessfulResults2')}</EmptyState>
               )}
@@ -829,6 +850,7 @@ export function ExperimentDetailPage() {
               {selected ? (
                 selected.result_run_id ? (
                   <FactorResearchResult
+                    scope={factorScope(experimentId, selected)}
                     audit={audit}
                     runId={selected.result_run_id}
                     experimentId={experimentId}
@@ -851,6 +873,7 @@ export function ExperimentDetailPage() {
                     }}
                     onSelectionChange={(selection) => {
                       void navigate({
+                        resetScroll: false,
                         search: {
                           ...search,
                           output: selection.output_key,

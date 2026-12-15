@@ -1,3 +1,4 @@
+import { api } from './api'
 import { msg } from '@/lib/i18n'
 /** 因子报告共用的冻结维度、只读解析与查询上下文。 */
 import { z } from 'zod'
@@ -32,16 +33,14 @@ export const declaredFactorReportSchema = z.object({
       end_exclusive: z.string(),
     })
     .passthrough(),
-  quality_series: z.array(
-    z
-      .object({
-        output_key: z.string(),
-        stage: z.string(),
-        segment: z.string(),
-        date: z.string(),
-      })
-      .passthrough(),
+  date_index: z.array(
+    z.object({ output_key: z.string(), stage: z.string(), segment: z.string(), dates: z.array(z.string()) }),
   ),
+  diagnostics: z.object({
+    persistence: z.array(z.object({ output_key: z.string(), stage: z.string(), segment: z.string() })),
+    screening: z.array(z.string()),
+    ablation: z.array(z.string()),
+  }),
   definitions: z.record(z.string(), z.record(z.string(), z.unknown())),
   required_outputs: z.array(z.string()),
   evaluation: z.object({
@@ -121,4 +120,35 @@ export function predictionOptions(keys: string[]) {
       const prefix = multiple ? (entry === 'next_open' ? msg('factor.nextOpen') : msg('factor.forward')) : ''
       return { value, label: prefix + horizon + msg('factor.d') }
     })
+}
+
+export function matchesSlice(
+  row: { output_key: string; stage: string; segment: string },
+  selection: FactorSelection,
+) {
+  return (
+    row.output_key === selection.output_key &&
+    row.stage === selection.stage &&
+    row.segment === selection.segment
+  )
+}
+export function factorDates(report: DeclaredFactorReport, selection: FactorSelection) {
+  return report.date_index.find((row) => matchesSlice(row, selection))?.dates ?? []
+}
+
+export function predictionQuery(
+  context: FactorContext,
+  method: 'prediction_series' | 'prediction_groups',
+  enabled: boolean,
+  window?: { start?: string; end?: string },
+) {
+  const options = { ...factorOptions(context), ...window, method }
+  return {
+    queryKey: ['factor-plots', context.runId, context.scope, options],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      api.factorView(context.runId, 'plots', options, signal, context.scope),
+    enabled,
+    retry: false as const,
+    staleTime: Infinity,
+  }
 }

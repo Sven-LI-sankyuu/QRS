@@ -7,7 +7,9 @@ from pathlib import Path
 from fastapi.responses import JSONResponse
 from pydantic import Field, TypeAdapter
 
+from qrs.api.access import public_query_allowed
 from qrs.contracts import StrictModel
+from qrs.data.query.watch_layouts import LOCAL
 from qrs.io import read_json
 from qrs.storage.atomic import atomic_json
 
@@ -202,6 +204,10 @@ def validate_public_view(objects):
                     status = body.get("status")
                     if isinstance(status, dict):
                         # 公开副本只保留枚举时段，私有证据及运行安排不随副本发布。
+                        status.pop("observers", None)
+                        for issue in status.get("health", {}).get("active_issues", []):
+                            if issue.get("source") == "observation":
+                                issue["code"] = "observation_unverified"
                         report = status.get("readiness")
                         if isinstance(report, dict):
                             status["readiness"] = {
@@ -239,11 +245,16 @@ def publish_public_view(settings, path):
     return {domain: len(rows) for domain, rows in objects.items()}
 
 
-def public_response(request, *, full_workspace: bool):
+def public_response(request):
     """先拒绝业务写入，再按服务端配置分派只读请求。"""
     path = request.url.path
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+    full_workspace = request.app.state.full_workspace
+    if not public_query_allowed(request):
         return JSONResponse({"detail": "公开只读入口禁止业务写入"}, status_code=403)
+    if path.startswith("/api/market-watch/") and path.split("/")[3] in LOCAL:
+        return JSONResponse({"detail": "local_only"}, status_code=403)
+    if path.startswith("/api/terminal/") and not full_workspace:
+        return JSONResponse({"detail": "此内容未公开"}, status_code=404)
     if path == "/api/data-access":
         return None
     if path.startswith(
@@ -497,15 +508,20 @@ def mask_workspace(value):
     return clean(value)
 
 
-async def workspace_projection(response):
-    """完整只读入口只发送经投影的 JSON，后端异常详情和自定义响应头留在本机。"""
+async def workspace_projection(request, response):
+    """只读入口对 JSON 脱敏，固定行情事件逐条发送，异常详情留在本机。"""
     import json
 
     from starlette.concurrency import run_in_threadpool
 
-    if response.status_code >= 400 or not response.headers.get(
-        "content-type", ""
-    ).startswith("application/json"):
+    content_type = response.headers.get("content-type", "")
+    if (
+        request.url.path == "/api/terminal/stream"
+        and response.status_code == 200
+        and content_type.split(";")[0] == "text/event-stream"
+    ):
+        return response
+    if response.status_code >= 400 or not content_type.startswith("application/json"):
         return JSONResponse(
             {"detail": "只读查询不可用"},
             status_code=response.status_code if response.status_code >= 400 else 403,
@@ -514,8 +530,23 @@ async def workspace_projection(response):
 
     def project():
         """大组合的解析和重编码在工作线程进行。"""
-        return JSONResponse(
-            mask_workspace(json.loads(raw)), status_code=response.status_code
-        )
+        body = json.loads(raw)
+        projected = mask_workspace(body)
+        # 事件的 path 和 benchmark_path 只含相对期、收益及样本数。
+        # 通用脱敏会清掉同名路径字段，仅在事件接口按严格数值模型恢复。
+        if (
+            request.url.path.endswith("/factors")
+            and isinstance(body, dict)
+            and body.get("view") == "events"
+            and body.get("event_summary") is not None
+        ):
+            from qrs.factor.query.models import FactorEventPathPoint
+
+            for name in ("path", "benchmark_path"):
+                projected["event_summary"][name] = [
+                    FactorEventPathPoint.model_validate(point, strict=True).model_dump()
+                    for point in body["event_summary"][name]
+                ]
+        return JSONResponse(projected, status_code=response.status_code)
 
     return await run_in_threadpool(project)

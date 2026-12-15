@@ -217,7 +217,7 @@ def group_paths(periods, groups, declaration, label):
         index="date", columns="quantile", values="turnover"
     ).reindex_like(returns)
     complete = returns.notna().all(axis=1)
-    missing = [str(d) for d in dates if not complete.loc[d]]
+    missing = [str(d) for d, valid in complete.items() if not valid]
     result = dict(
         paths=[],
         missing_dates=missing,
@@ -251,17 +251,14 @@ def group_paths(periods, groups, declaration, label):
     slippage = turns * (declaration.get("slippage_bps") or 0) / 10000
     gross = (1 + returns).cumprod(skipna=False)
     net = (1 + returns - commission - slippage).cumprod(skipna=False)
+    fields = ("gross", "net", "turnover", "commission", "slippage")
     for key in gross:
-        for date in gross.index:
+        columns = [
+            table[key].to_numpy() for table in (gross, net, turns, commission, slippage)
+        ]
+        for date, *values in zip(gross.index, *columns, strict=True):
             row = dict(date=str(date), group=str(key))
-            for name, table in (
-                ("gross", gross),
-                ("net", net),
-                ("turnover", turns),
-                ("commission", commission),
-                ("slippage", slippage),
-            ):
-                value = table.loc[date, key]
+            for name, value in zip(fields, values, strict=True):
                 row[name] = float(value) if pd.notna(value) else None
             result["paths"].append(row)
     return result

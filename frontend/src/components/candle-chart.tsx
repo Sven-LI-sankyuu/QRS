@@ -1,15 +1,11 @@
 import { msg, useLocale } from '@/lib/i18n'
-import { localeTag } from '@/lib/i18n'
 import type { PlotLine } from './review-layers'
 import { tradeColor } from '@/lib/activity'
 /** 原生蜡烛图复用全站手势、视口与日期锁定，只把标记接到实际 K 线上。 */
 import { useEffect, useMemo, useRef } from 'react'
 import {
   CandlestickSeries,
-  ColorType,
   LineSeries,
-  PriceScaleMode,
-  createChart,
   createSeriesMarkers,
   type IChartApi,
   type ISeriesApi,
@@ -18,16 +14,8 @@ import {
 } from 'lightweight-charts'
 import { ChartContextMenu } from '@/components/chart-context-menu'
 import { useAppearance } from '@/components/themes/theme-provider'
-import { readMarketPalette } from '@/lib/market-colors'
-import {
-  chartTapGuard,
-  formatChartTime,
-  formatChartAxisTime,
-  intradayTicks,
-  UNIFIED_CHART_INTERACTION,
-  useChartSync,
-  type ChartTimeRange,
-} from '@/lib/chart-sync'
+import { candleCanvas, styleCandles } from '@/lib/candle-canvas'
+import { chartTapGuard, formatChartTime, useChartSync, type ChartTimeRange } from '@/lib/chart-sync'
 import { chartTime, toEpochSec } from '@/lib/chart-window'
 import type { CandleBar } from '@/lib/market-review'
 import type { ActivityMarker } from '@/lib/activity'
@@ -90,18 +78,7 @@ export function CandleChart({
 
   useEffect(() => {
     if (!container.current) return
-    const chart = createChart(container.current, {
-      ...UNIFIED_CHART_INTERACTION,
-      autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: 'transparent' }, attributionLogo: false },
-      rightPriceScale: {
-        minimumWidth: 84,
-        borderVisible: false,
-        scaleMargins: { top: 0.18, bottom: 0.18 },
-      },
-      leftPriceScale: { visible: true, minimumWidth: 58, borderVisible: false },
-      timeScale: { borderVisible: false, minBarSpacing: 0.001 },
-    })
+    const chart = candleCanvas(container.current, true)
     chartRef.current = chart
     candles.current = chart.addSeries(CandlestickSeries, { priceLineVisible: false })
     timelineRef.current = chart.addSeries(LineSeries, {
@@ -126,35 +103,7 @@ export function CandleChart({
     const chart = chartRef.current
     const series = candles.current
     if (!chart || !series || !timelineRef.current || !markersRef.current) return
-    const palette = readMarketPalette()
-    const dark = resolvedTheme === 'dark'
-    chart.priceScale('right').applyOptions({
-      mode: scaleMode === 'logarithmic' ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
-    })
-    chart.applyOptions({
-      layout: { textColor: dark ? '#a1a1aa' : '#52525b', fontSize: 11 },
-      grid: {
-        vertLines: { color: dark ? '#ffffff0a' : '#00000009' },
-        horzLines: { color: dark ? '#ffffff0a' : '#00000009' },
-      },
-      timeScale: {
-        timeVisible: !daily,
-        secondsVisible: false,
-        tickMarkFormatter: !daily ? intradayTicks(timezone) : intradayTicks(),
-      },
-      localization: {
-        locale: localeTag(),
-        timeFormatter: (value: Time) => formatChartAxisTime(value, timezone),
-      },
-    })
-    series.applyOptions({
-      upColor: palette.up,
-      downColor: palette.down,
-      borderUpColor: palette.up,
-      borderDownColor: palette.down,
-      wickUpColor: palette.up,
-      wickDownColor: palette.down,
-    })
+    styleCandles(chart, series, resolvedTheme, daily, timezone, scaleMode === 'logarithmic')
     const data = bars.map((bar) => ({
       time: chartTime(daily ? bar.session_date : bar.close_at, resolution) as Time,
       open: bar.open,
@@ -193,7 +142,7 @@ export function CandleChart({
                   : marker.kind === 'sell'
                     ? ('arrowDown' as const)
                     : ('circle' as const),
-              color: tradeColor(marker.kind, dark),
+              color: tradeColor(marker.kind, resolvedTheme === 'dark'),
               text: text ? marker.text : '',
               size: text ? 0.7 : 0.3,
             }

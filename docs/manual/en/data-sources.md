@@ -40,12 +40,14 @@ A request you can copy to your agent follows.
 Run qrs data doctor --json first. Check the missing fields, dependencies and coverage for my research. Keep values private, leave broker connections closed and send no messages. Only for network troubleshooting, use qrs data doctor --online --json to check covered paths.
 ```
 
-## 4. International Network Connectivity & Per-Provider Proxy
+## 4. Restricted LAN & Local Proxy Setup
 
 1. Start offline with `qrs data doctor --json`. Review `access.checks` for missing fields. Process values take precedence. Verify authentication, subscriptions, clients and data versions separately.
 2. Before adding a proxy, run `git ls-files -- .env configs/network/proxy.yaml` in the workspace. Expect no output. Verify that `git check-ignore .env configs/network/proxy.yaml` lists both paths. In older workspaces append any missing `/.env` or `/configs/network/proxy.yaml` rule to the local `.git/info/exclude`. Resolve tracked files and possible credential exposure before entering secrets. Keep `proxy.yaml.example` public and copy it only if the actual file is absent.
 3. Enable the required profile in `configs/network/proxy.yaml`. Set `proxy_profile` for that provider under `providers` in `configs/data/transport-policy.yaml`. Check higher-priority `QRS_TRANSPORT_<PROVIDER>` overrides. Change only authorized routes and leave system proxies alone.
 4. For network problems only, run `qrs data doctor --online --json`. It checks proxies separately and sends a HEAD request to the first allowed domain root for each enabled provider with a transport policy. A new workspace can return no probes even with keys. Codes and latency describe only that request. The page stores no probe history and reports connectivity as untested.
+
+On a connection failure, check the provider, target host, effective transport mode and failure stage. A name resolution failure requires evidence from the resolver and can occur on the proxy leg. A timeout alone cannot establish that cause. Verify configuration, reachability and published market data separately for each provider. Check the published revision and coverage with `qrs data list`. Leave untested providers unverified.
 
 ## 5. Notifications (Separate from Market Data)
 

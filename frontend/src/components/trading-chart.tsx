@@ -1,3 +1,4 @@
+import { createChart } from '@/lib/lightweight-chart'
 import { msg, useLocale } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
 import { tradeColor } from '@/lib/activity'
@@ -10,7 +11,6 @@ import {
   LineStyle,
   LineType,
   PriceScaleMode,
-  createChart,
   createSeriesMarkers,
   type ISeriesMarkersPluginApi,
   type BaselineData,
@@ -201,7 +201,6 @@ export function TradingChart({
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        attributionLogo: false,
       },
     })
     chartRef.current = chart

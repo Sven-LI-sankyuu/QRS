@@ -101,6 +101,53 @@ class IBKRBrokerAdapter:
             finally:
                 self.session.close()
 
+    def begin_observation(self):
+        """只读循环持有唯一重试预算，关闭底层成交查询的额外重试。"""
+        if self.allow_orders:
+            raise PermissionError("观察会话不能带发送能力")
+        self.session.read_only_observer = True
+
+    def same_observer(self, prior):
+        """新会话必须使用相同客户号、目标网关和账户，且无委托权限。"""
+        return (
+            not self.allow_orders
+            and self.session is not prior.session
+            and self.config == prior.config
+        )
+
+    def observation_recovery(self, error):
+        """仅给标准只读连接分类。无编号的账户屏障失败必须换会话。"""
+        from .broker import CashReadTimeout
+
+        session = self.session
+        if (
+            self.allow_orders
+            or self.market_stream is not None
+            or session.owned
+            or session.callback_invalid
+            or getattr(error, "outcome_unknown", False)
+            or self.quote_source != self.native.quote
+            or self.statement_source != self.native.statements
+        ):
+            return None
+        if (
+            isinstance(error, CashReadTimeout)
+            and self.health().healthy
+            and not session.transport_lost
+        ):
+            return "read"
+        if isinstance(error, TimeoutError) and session.snapshot_failure is error:
+            return "reconnect"
+        if session.transport_lost and (
+            isinstance(error, (ConnectionError, TimeoutError))
+            or (
+                isinstance(error, RuntimeError)
+                and session.transport_failure == str(error)
+            )
+        ):
+            return "reconnect"
+        return None
+
     def capabilities(self):
         """当前通用边界支持整数数量市价和限价单。"""
         return BrokerCapabilities(
@@ -140,6 +187,15 @@ class IBKRBrokerAdapter:
                 currency=instrument.currency,
             )
         return self.specs[symbol]
+
+    def verify_observation_instrument(self, symbol):
+        """只读准入必须重新核对合约，不复用持仓估值时缓存的身份。"""
+        if self.allow_orders or not self.session.read_only_observer:
+            raise PermissionError("逐项证券核验只允许已识别的只读会话")
+        instrument, _, rules = self.session.qualify(symbol)
+        if not rules or instrument.symbol != symbol:
+            raise ValueError("合约身份或价格阶梯不符")
+        return instrument
 
     def subscription_instruments(self, symbols):
         """按请求顺序返回同一连接实际核验的证券映射。"""

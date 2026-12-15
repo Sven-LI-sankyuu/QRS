@@ -25,7 +25,7 @@ export function StaticSiteHeader({
   useLocale()
   const brand = (
     <>
-      <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+      <span className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
         <QrsMark className="size-4" />
       </span>
       <span className="font-semibold tracking-tight">QRS</span>
@@ -33,10 +33,10 @@ export function StaticSiteHeader({
   )
 
   return (
-    <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
+    <header className="sticky top-0 z-30 h-topbar border-b bg-background/85 backdrop-blur-md">
       <div
         className={cn(
-          'mx-auto flex h-14 w-full items-center justify-between px-4 sm:px-6 lg:px-10',
+          'mx-auto flex h-full w-full items-center justify-between px-4 sm:px-6 lg:px-10',
           wide ? 'max-w-7xl' : 'max-w-6xl',
         )}
       >

@@ -173,7 +173,7 @@ cd frontend
 pnpm start
 ```
 
-선택적 Python 확장: `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`. 전체 CLI 문서는 `qrs --help`, 푸시 전 빠른 검사는 `python3 scripts/ci/pre_push.py --quick`, 전체 로컬 CI 검증은 `bash scripts/check-ci.sh all`을 실행하세요.
+Python 확장 기능으로 `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`을 선택할 수 있습니다. 전체 명령은 `qrs --help`로 확인하세요. 기여할 때는 저장소를 복제한 뒤 `git config core.hooksPath .githooks`를 한 번 실행하면 푸시할 때마다 빠른 검사가 자동으로 실행됩니다. 개별 재검사에는 `python3 scripts/ci/pre_push.py --quick`을, 전체 로컬 CI 검증에는 `bash scripts/check-ci.sh all`을 사용하세요.
 
 </details>
 

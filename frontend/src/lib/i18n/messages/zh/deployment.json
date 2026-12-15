@@ -290,7 +290,7 @@
   "deployment.readiness.release": "发布绑定",
   "deployment.readiness.authorization": "交易授权",
   "deployment.readiness.observation": "账户观察",
-  "deployment.readiness.execution": "下单权限",
+  "deployment.readiness.execution": "会话下单状态",
   "deployment.readiness.missing": "未见记录",
   "deployment.readiness.pending": "进行中",
   "deployment.readiness.failed": "失败",
@@ -301,5 +301,12 @@
   "deployment.readiness.stale": "未及时更新",
   "deployment.readiness.service": "交易服务",
   "deployment.readiness.activity": "策略已接收输入",
-  "deployment.readiness.remaining": "距截止还有 {{seconds}} 秒"
+  "deployment.readiness.remaining": "距截止还有 {{seconds}} 秒",
+  "deployment.readiness.history": "已结日成交报表",
+  "deployment.readiness.observer": "观察进程",
+  "deployment.readiness.retry": "下次重试",
+  "deployment.readiness.gap": "成交报表缺口",
+  "deployment.readiness.through": "成交报表截至",
+  "deployment.readiness.accountTime": "账户快照",
+  "deployment.readiness.authorized": "会话已启用下单"
 }

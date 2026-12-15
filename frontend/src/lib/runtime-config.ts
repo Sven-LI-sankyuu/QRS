@@ -14,6 +14,8 @@ export async function loadRuntimeConfig(): Promise<void> {
     typeof value !== 'object' ||
     !('access_mode' in value) ||
     !['workspace', 'public_readonly'].includes(String(value.access_mode)) ||
+    !('allow_review' in value) ||
+    typeof value.allow_review !== 'boolean' ||
     !('allow_writes' in value) ||
     typeof value.allow_writes !== 'boolean' ||
     !('login_required' in value) ||

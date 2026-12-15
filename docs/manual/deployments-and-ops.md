@@ -40,7 +40,18 @@ QRS 支持按风险由低到高渐进推进策略部署：
 
 ## 三、多市场看盘
 
-侧边栏基础设施中的 [看盘](/market-watch) 页面用于快速把握跨市场大盘环境，顶部提供三个市场视图：
+打开 [看盘](/market-watch)，先选单图、双图或四图，再点选每个格子配置行情和技术指标。在本机用顶栏的“布局”保存、另存或切换。拖动副图分隔条后保存，下次打开即可恢复。自选分组单独保存，各布局共享。使用 `?layout=<id>` 固定当前页，普通页跟随激活项。外部修改与草稿冲突时先另存，或确认放弃后重载。
+
+命令行先执行 `qrs market-watch layout list`。例如新建双图，随后把右图改成美股日线并激活。第二条命令的 VERSION 使用第一条返回的 version 值。
+
+```bash
+qrs market-watch layout save pair --grid 2 --symbol spot:BTCUSDT --interval 15m --add-layer EMA:20 --add-layer MACD
+qrs market-watch layout save pair --version VERSION --slot 2 --symbol yahoo:AAPL --interval 1d --add-layer BOLL:20 --activate
+```
+
+用 `qrs market-watch layout show pair` 检查版本，`watchlist list` 查看自选。布局与自选保存在配置目录的 `market-watch/`，可随工作区提交。激活项和预览只在运行目录。手写指标仅由本机 `qrs market-watch render-indicator` 手动计算，首次添加或更改参数需要布局版本。核对图例上的范围、预热、缺口与末柱状态。登录只读入口可以看行情、使用内置指标和浏览器偏好。工作区布局、自选和手写指标预览只在本机开放。独立发布展示关闭看盘。
+
+从“市场总览”进入三个收盘视图。
 
 - **A 股**：核心宽基指数与代表性标的的收盘价、日涨跌与近期走势；
 - **美股**：主要美股指数与核心资产日线表现；

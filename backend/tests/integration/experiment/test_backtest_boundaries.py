@@ -19,6 +19,7 @@ from qrs.analytics.performance import (
 from qrs.contracts import RunMode
 from qrs.data.assets.contracts import DatasetRef
 from qrs.data.instruments import standardize_us_equity_daily, us_equity_mapping
+from qrs.experiment.backtest.contracts import BudgetError
 from qrs.experiment.backtest.engines.vnpy import run_portfolio_backtest
 from qrs.experiment.definition.contracts import (
     CostConfig,
@@ -240,8 +241,59 @@ def test_extreme_gap_without_financing_is_rejected() -> None:
     )
     prices = [100.0, 100.0, 150.0, 160.0]
     frame = _frame("AAA", prices)
-    with pytest.raises(RuntimeError, match="未授权负现金 -20000.00"):
+    with pytest.raises(BudgetError, match="未授权负现金 -20000.00") as caught:
         run_portfolio_backtest(config, {"AAA": frame})
+
+    assert caught.value.diagnostic["first_negative_date"] == "2025-01-06"
+    assert caught.value.diagnostic["minimum_cash"] == -20000
+    assert "跳空" not in str(caught.value)
+
+
+def test_fixed_budget_after_loss_stays_under_limit_price():
+    """亏损后按初始本金再入场，买价低于限价仍越过日终现金边界。"""
+    from qrs.experiment.backtest.engines.vnpy.strategies.dual_moving_average import (
+        DualMovingAverageParameters,
+    )
+
+    parameters = DualMovingAverageParameters(
+        capital=10000,
+        gross_exposure=0.8,
+        fast_window=2,
+        slow_window=3,
+        price_add=1,
+        rebalance_mode="signal_change",
+    )
+    config = _config("dual_moving_average", parameters.model_dump(), ["AAA"], 10000)
+    frames = {"AAA": _frame("AAA", [90, 91, 92, 93, 100, 100, 70, 70, 70, 71, 71])}
+    with pytest.raises(BudgetError, match="未授权负现金") as caught:
+        run_portfolio_backtest(config, frames)
+    assert caught.value.diagnostic == dict(
+        reason="unauthorized_negative_cash",
+        first_negative_date="2025-01-17",
+        first_negative_cash=-352,
+        minimum_cash=-352,
+        minimum_cash_date="2025-01-17",
+        sizing_basis="initial_capital",
+        initial_capital=10000,
+        allow_financing=False,
+        financing_limit=0,
+        gap_budget_policy="reject",
+    )
+    assert "跳空" not in str(caught.value)
+    funded = config.model_copy(
+        update={
+            "portfolio": PortfolioConfig(
+                capital=10000,
+                gross_exposure=0.8,
+                allow_financing=True,
+                financing_limit=400,
+            )
+        }
+    )
+    result = run_portfolio_backtest(funded, frames)
+    assert result.equity.cash.iloc[-2:].tolist() == [7600, -352]
+    assert result.trades.volume.tolist() == [80, 80, 112]
+    assert result.trades.price.iloc[-1] == 71 < result.orders.price.iloc[-1] == 72
 
 
 def test_explicit_financing_allows_gap_and_preserves_golden_ledger() -> None:
@@ -336,7 +388,6 @@ def test_mt5_uses_observed_positions_and_liquidation_side_for_account_weights():
 def test_dual_average_rebalance_and_zero_trades(monkeypatch):
     """固定窗口和整股限价，区分持续入选、现金、挂单与预算失败。"""
     from qrs.data.instruments import calendar
-    from qrs.experiment.backtest.contracts import BudgetError
     from qrs.experiment.backtest.engines.vnpy.strategies.dual_moving_average import (
         DualMovingAverageParameters,
     )
@@ -370,6 +421,15 @@ def test_dual_average_rebalance_and_zero_trades(monkeypatch):
     assert len(daily.orders) > len(changed.orders) == 1
     assert len(daily.trades) > len(changed.trades) == 1
     assert len(daily.signals) > len(changed.signals) == 1
+    assert daily.weights.target_weight.unique().tolist() == [0.8]
+    # 权重变化表只记入选，实际重算的整股目标和成交另查。
+    assert daily.signals.value.tolist() == [74, 72, 71, 70]
+    assert daily.trades.volume.tolist() == [74, 2, 1]
+    assert daily.trades.direction.tolist() == [
+        Direction.LONG.value,
+        Direction.SHORT.value,
+        Direction.SHORT.value,
+    ]
     assert daily.equity.balance.iloc[-1] != changed.equity.balance.iloc[-1]
     assert _trade_diagnostic(run(rising[::-1]), strategy)["reason"] == "no_signal"
     pending = run(rising, price_add=0, rebalance_mode="signal_change")
@@ -381,6 +441,7 @@ def test_dual_average_rebalance_and_zero_trades(monkeypatch):
     with pytest.raises(BudgetError) as failure:
         run(rising, capital=100)
     diagnostic = failure.value.diagnostic
+    assert diagnostic["reason"] == "insufficient_budget"
     assert diagnostic["unit"] == 1
     assert diagnostic["targets"][0]["budget"] == 80
     assert diagnostic["targets"][0]["reference_price"] > 100

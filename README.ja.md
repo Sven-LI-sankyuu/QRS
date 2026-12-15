@@ -173,7 +173,7 @@ cd frontend
 pnpm start
 ```
 
-選択可能な Python 追加機能：`vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full`。全コマンドは `qrs --help`、プッシュ前の簡易チェックは `python3 scripts/ci/pre_push.py --quick`、ローカル CI の全項目は `bash scripts/check-ci.sh all` で実行できます。
+Python の追加機能は `vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full` から選べます。コマンド一覧は `qrs --help` で確認できます。開発時にクローンごとに一度 `git config core.hooksPath .githooks` を実行すると、プッシュ時に簡易チェックが自動で走ります。個別の再確認には `python3 scripts/ci/pre_push.py --quick`、ローカル CI の全項目の実行には `bash scripts/check-ci.sh all` を使います。
 
 </details>
 

@@ -68,8 +68,8 @@ def validate(run, jobs, repo, branch, sha, workflow_id, workflow="ci.yml"):
     return True
 
 
-def wait_for(repo, branch, sha, *, after=0, timeout=1800, workflow="ci.yml"):
-    """核对指定推送之后的结果，返回前再次确认当前指向与批次。"""
+def wait_for(repo, branch, sha, *, timeout=1800, workflow="ci.yml"):
+    """核实目标分支的最新推送与重跑批次。超时为零时只查询一次。"""
     deadline = time.monotonic() + timeout
     ref = f"git/ref/heads/{quote(branch, safe='/')}"
     workflow_id = api(repo, f"actions/workflows/{workflow}")["id"]
@@ -77,7 +77,7 @@ def wait_for(repo, branch, sha, *, after=0, timeout=1800, workflow="ci.yml"):
         if api(repo, ref)["object"]["sha"] != sha:
             raise ValueError(f"{repo} {branch} 已移动")
         run = latest(repo, branch, workflow)
-        if run and run["run_number"] > after and run["head_sha"] == sha:
+        if run and run["head_sha"] == sha:
             url = (
                 f"actions/runs/{run['id']}/attempts/"
                 f"{run['run_attempt']}/jobs?per_page=100"

@@ -9,8 +9,10 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -18,10 +20,15 @@ import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
 
+from qrs.cli.output import failure_summary
 from qrs.config import get_settings
 from qrs.data.assets.feeds import DataFeedDefinition
+from qrs.deployment.controls.kill_switch import deployment_kill_switch
+from qrs.deployment.definition.deployment_registry import Deployments
+from qrs.deployment.definition.manifest import load_deployment_manifest
 from qrs.experiment.definition.index import Registry
 from qrs.io import read_json, write_json, write_yaml
+from qrs.optional_dependencies import require_optional
 from qrs.strategy.implementations.multi_factor_rank import (
     MultiFactorRankParameters,
     MultiFactorRankStrategy,
@@ -29,7 +36,7 @@ from qrs.strategy.implementations.multi_factor_rank import (
 
 
 def cli(*arguments, stream=None, structured=True):
-    """以当前解释器调用正式入口，失败保留完整标准错误。"""
+    """以当前解释器调用正式入口，失败时提取可核查的回执。"""
     result = subprocess.run(
         [sys.executable, "-m", "qrs.cli.app", *map(str, arguments)],
         input=stream,
@@ -37,7 +44,10 @@ def cli(*arguments, stream=None, structured=True):
         capture_output=True,
     )
     if result.returncode:
-        raise RuntimeError(f"qrs {' '.join(map(str, arguments))}\n{result.stderr}")
+        root = Path(os.environ.get("QRS_WORKSPACE", "."))
+        raise RuntimeError(
+            failure_summary(result.stdout, result.stderr, root, result.returncode)
+        )
     return json.loads(result.stdout) if structured else result.stdout
 
 
@@ -57,7 +67,7 @@ def experiment(root, name, config):
     runs = cli("experiment", "run", receipt["experiment_id"])
     run = runs[0]
     if run["status"] != "completed":
-        raise ValueError(run)
+        raise ValueError(f"实验未完成 {run['run_id']} {run['status']}")
     return receipt["experiment_id"], run["run_id"]
 
 
@@ -164,11 +174,116 @@ def inputs(root, synthetic=False):
     )
 
 
-def simulate(root, frame, parameters, source_experiment, data):
-    """使用独立原始行情运行持续模拟，持仓中重启并重放上一事件核对去重。"""
+ACCOUNT = "factor-rank-paper"
+MANIFEST = "deployments/rank/deployment.yaml"
+
+
+def checked_registry(root, digest):
+    """仅允许本次空工作区中登记的独占模拟账户。"""
+    settings = get_settings()
+    if settings.workspace_root != root or settings.storage_root != root / "storage":
+        raise ValueError(f"模拟工作区不符 {root}")
+    registry = Deployments(settings)
+    item = registry.get(ACCOUNT)
+    if (
+        item.deployment_id != ACCOUNT
+        or item.environment != "paper"
+        or item.account_digest != digest
+        or item.metadata.get("broker_kind") != "paper_sim"
+        or item.metadata.get("broker_manifest") != MANIFEST
+    ):
+        raise ValueError(f"模拟部署登记身份不符 {ACCOUNT} {digest}")
+    return registry
+
+
+def finish_paper(root, digest):
+    """依次停单、暂停并独立回读，任何一步失败都保留其他结果。"""
+    report = dict(
+        deployment=ACCOUNT,
+        account_digest=digest,
+        kill_switch="unverified",
+        lifecycle="unverified",
+    )
+    errors = []
+    for step in ("halt", "pause", "kill_switch", "lifecycle"):
+        try:
+            registry = checked_registry(root, digest)
+            if step == "halt":
+                cli("deployment", "halt", ACCOUNT, "--reason", "一次性模拟退出")
+            elif step == "pause":
+                cli(
+                    "deployment",
+                    "set-state",
+                    ACCOUNT,
+                    "paused",
+                    "--reason",
+                    "一次性模拟退出",
+                )
+            elif step == "kill_switch":
+                state = deployment_kill_switch(registry.settings, ACCOUNT).status()
+                report.update(kill_switch=state.state, reason=state.reason)
+            else:
+                report["lifecycle"] = registry.control(ACCOUNT)["state"]
+        except BaseException as error:
+            errors.append(f"{step} {type(error).__name__} {error}")
+    report["errors"] = errors
+    write_json(root / "cleanup.json", report)
+    if errors or report["kill_switch"] != "halted" or report["lifecycle"] != "paused":
+        raise RuntimeError(f"模拟退出核对失败 {report}")
+    return report
+
+
+@contextmanager
+def active_paper(root, digest):
+    """在发送激活命令前绑定清理责任，保留激活或后续阶段的原始异常。"""
+    registry = checked_registry(root, digest)
+    manifest = load_deployment_manifest(root / MANIFEST)
+    if (
+        manifest.deployment_id != ACCOUNT
+        or manifest.account_digest != digest
+        or manifest.environment != "paper"
+        or manifest.broker.kind != "paper_sim"
+        or manifest.broker.parameters["database"] != str(root / "storage/rank-paper.db")
+        or registry.control(ACCOUNT)["state"] != "paused"
+    ):
+        raise ValueError(f"模拟清单或初始状态不符 {ACCOUNT} {digest}")
+    receipt = {}
+    original = None
+    activated = False
+    try:
+        cli(
+            "deployment", "set-state", ACCOUNT, "active", "--reason", "隔离模拟账户验收"
+        )
+        activated = True
+        yield receipt
+    except BaseException as error:
+        original = error
+        if not activated:
+            try:
+                state = checked_registry(root, digest).control(ACCOUNT)["state"]
+                error.add_note(f"激活后登记状态 {state}")
+                activated = state != "paused"
+            except BaseException as read_error:
+                error.add_note(f"激活状态未核实 {read_error}")
+                activated = True
+        raise
+    finally:
+        if activated:
+            try:
+                receipt.update(finish_paper(root, digest))
+            except BaseException as error:
+                if original is None:
+                    raise
+                original.add_note(f"模拟退出未完成 {error}")
+            else:
+                if original is not None:
+                    original.add_note(f"模拟退出核对 {receipt}")
+
+
+def register_paper(root, parameters, source_experiment, data):
+    """从固定数据版本登记本例独享的本地模拟账户，初始暂停。"""
     from qrs.data.assets.feed_read import read_feed_frame
     from qrs.data.assets.index import DataIndex
-    from qrs.deployment.definition.manifest import load_deployment_manifest
 
     frame = read_feed_frame(
         DataIndex(get_settings()),
@@ -178,9 +293,9 @@ def simulate(root, frame, parameters, source_experiment, data):
         start=data["start"],
         end_exclusive=data["end_exclusive"],
     )
-    account = "factor-rank-paper"
+    account = ACCOUNT
     broker_account = account + "-" + hashlib.sha256(str(root).encode()).hexdigest()[:12]
-    path = root / "deployments/rank/deployment.yaml"
+    path = root / MANIFEST
     symbols = sorted(frame.symbol.unique())
     parameters = {**parameters, "factor_values_refs": {}}
     manifest = dict(
@@ -231,7 +346,12 @@ def simulate(root, frame, parameters, source_experiment, data):
         "--cash-flow-coverage",
         "verified_no_external_flows",
     )
-    cli("deployment", "set-state", account, "active", "--reason", "隔离合成账户验收")
+    return frame, manifest["account_digest"]
+
+
+def simulate(root, frame, digest, data):
+    """分段运行并重放上一事件，任一批次前发现停单都拒绝发送。"""
+    path = root / MANIFEST
     release = root / "storage/release"
     receipt = cli("deployment", "prepare-release", path, release)
     cli("deployment", "account-owner", path, "claim", "--confirm")
@@ -269,6 +389,9 @@ def simulate(root, frame, parameters, source_experiment, data):
         )
     split = len(events) // 2
     for batch in (events[:split], events[split - 1 :]):
+        registry = checked_registry(root, digest)
+        if deployment_kill_switch(registry.settings, ACCOUNT).status().state != "armed":
+            raise RuntimeError(f"模拟账户已停单，停止输入 {ACCOUNT} {digest}")
         cli(
             "deployment",
             "run-release",
@@ -285,7 +408,7 @@ def simulate(root, frame, parameters, source_experiment, data):
         if broker.positions():
             raise ValueError("本地模拟终期未结清")
         return dict(
-            deployment=account,
+            deployment=ACCOUNT,
             release=receipt["sha256"],
             equity=str(snapshot.equity),
             database=str(root / "storage/rank-paper.db"),
@@ -300,6 +423,9 @@ def main():
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--synthetic", action="store_true")
     args = parser.parse_args()
+    require_optional(
+        "vnpy,research", "vnpy", "vnpy_portfoliostrategy", "polars", "alphalens"
+    )
     root = args.workspace.resolve()
     if root.exists() and any(root.iterdir()):
         raise ValueError("演示要求空工作区")
@@ -386,12 +512,10 @@ def main():
         pd.testing.assert_frame_equal(
             *(pd.read_parquet(Path(r["path"]) / (table + ".parquet")) for r in runs)
         )
-    paper = simulate(root, frame, parameters, runs[0], data)
     result = dict(
         research=dict(experiment=study, run=study_run),
         refs=refs,
         backtests=runs,
-        paper=paper,
         source_bars=int(frame.timestamp.nunique()),
         sample_scope="public fixed scope; no corporate actions; exploration overlap"
         if not args.synthetic
@@ -399,19 +523,22 @@ def main():
     )
     from verify import verify
 
-    result["verification"] = verify(root, result)
-    cli("deployment", "halt", paper["deployment"], "--reason", "闭环核对完成")
-    cli(
-        "deployment",
-        "set-state",
-        paper["deployment"],
-        "paused",
-        "--reason",
-        "保留专家体验样本",
-    )
+    replay, digest = register_paper(root, parameters, runs[0], data)
+    with active_paper(root, digest) as cleanup:
+        result["paper"] = simulate(root, replay, digest, data)
+        result["verification"] = verify(root, result)
+        if result["verification"]["status"] != "verified":
+            raise ValueError(f"模拟验账未通过 {ACCOUNT} {digest}")
+    result["cleanup"] = cleanup
     write_json(root / "result.json", result)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
+def interrupt(signum, frame):
+    """将可捕获的终止信号交给与键盘中断相同的退出路径。"""
+    raise KeyboardInterrupt(f"收到信号 {signum}")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupt)
     main()

@@ -80,15 +80,24 @@ function setSessionCookie(response, token, maxAge = sessionAgeSeconds) {
   response.setHeader('Set-Cookie', `${sessionCookie}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`)
 }
 
+/** 退出和过期都要断开已建立的行情推送，触发后端解除订阅。 */
+function endSession(token) {
+  const session = publicSessions.get(token)
+  if (!session) return
+  publicSessions.delete(token)
+  clearTimeout(session.timer)
+  for (const stream of session.streams) stream.destroy()
+}
+
 /** 从现有 Cookie 查找未过期会话，不信任浏览器提供的用户名。 */
 function currentSession(request) {
   const value = request.headers.cookie?.split(';').map((part) => part.trim())
     .find((part) => part.startsWith(`${sessionCookie}=`))?.slice(sessionCookie.length + 1)
   if (!value) return null
-  const expiresAt = publicSessions.get(value)
-  if (!expiresAt) return null
-  if (expiresAt <= Date.now()) {
-    publicSessions.delete(value)
+  const session = publicSessions.get(value)
+  if (!session) return null
+  if (session.expiresAt <= Date.now()) {
+    endSession(value)
     return null
   }
   return value
@@ -162,16 +171,17 @@ async function handlePublicLogin(request, response) {
     response.end()
     return
   }
-  for (const [token, expiresAt] of publicSessions) {
-    if (expiresAt <= Date.now()) publicSessions.delete(token)
-  }
   if (publicSessions.size >= 1000) {
     response.writeHead(503, { 'Cache-Control': 'no-store' })
     response.end()
     return
   }
   const token = randomBytes(32).toString('base64url')
-  publicSessions.set(token, Date.now() + sessionAgeSeconds * 1000)
+  publicSessions.set(token, {
+    expiresAt: Date.now() + sessionAgeSeconds * 1000,
+    timer: setTimeout(() => endSession(token), sessionAgeSeconds * 1000).unref(),
+    streams: new Set(),
+  })
   setSessionCookie(response, token)
   response.writeHead(204, { 'Cache-Control': 'no-store' })
   response.end()
@@ -183,6 +193,7 @@ const publicApiPaths = [
   /^\/api\/(?:experiments|deployments)\/[A-Za-z0-9_.-]+\/(?:activity|market-review|candles|review-equity|review-positions|review-indicators|review-prices)$/,
   /^\/api\/(?:data-access|distribution|ops\/status|runs)$/,
   /^\/api\/(?:overview|trading|strategies|factors|experiments|notifications)$/,
+  /^\/api\/terminal\/(?:symbols|quotes|history|research|stream)$/,
   /^\/api\/market-watch\/(?:sessions|cn|us|commodities)$/,
   /^\/api\/(?:strategies|factors|experiments)\/[A-Za-z0-9_.-]+$/,
   /^\/api\/results\/compare$/,
@@ -244,6 +255,8 @@ function admitPublicApi(request, response) {
 
 /** 分钟明细限定单日；全部决策允许固定事件水位、有界分页。 */
 function publicHistoryQueryAllowed(request, pathname) {
+  // 看盘按标的和周期分页，参数由后端按来源校验。
+  if (pathname === '/api/terminal/history') return true
   if (!pathname.endsWith('/history') && !pathname.endsWith('/events')) return true
   const query = new URL(request.url, 'http://localhost').searchParams
   if (pathname.startsWith('/api/tradings/') || pathname.startsWith('/api/deployments/')) {
@@ -433,19 +446,27 @@ const server = createServer((request, response) => {
         response.end()
       } else {
         const token = currentSession(request)
-        if (token) publicSessions.delete(token)
+        if (token) endSession(token)
         setSessionCookie(response, '', 0)
         response.writeHead(204, { 'Cache-Control': 'no-store' })
         response.end()
       }
       return
     }
-    if (pathname.startsWith('/api') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+    // 指标仅计算已加载的价格序列。写接口继续在转发前拒绝。
+    if (/^\/api\/market-watch\/(?:layouts|activate|delete|watchlist|previews)(?:\/|$)/.test(pathname)) {
+      response.writeHead(currentSession(request) ? 403 : 401, { 'Cache-Control': 'private, no-store' })
+      response.end()
+      return
+    }
+    const indicators = pathname === '/api/terminal/indicators' && request.method === 'POST'
+    if (pathname.startsWith('/api') && !indicators && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
       response.writeHead(403, { 'Cache-Control': 'no-store' })
       response.end('Public read-only endpoint')
       return
     }
-    const authenticated = currentSession(request) !== null
+    const token = currentSession(request)
+    const authenticated = token !== null
     if (pathname === '/login' && authenticated || pathname === '/' && !authenticated) {
       const location = authenticated ? loginDestination(url.searchParams.get('return_to')) : '/login'
       response.writeHead(302, { Location: location, 'Cache-Control': 'no-store' })
@@ -464,12 +485,24 @@ const server = createServer((request, response) => {
         response.end()
         return
       }
-      if (request.method !== 'GET') {
+      if (indicators) {
+        if (!request.headers.origin || request.headers['content-type']?.split(';')[0] !== 'application/json') {
+          response.writeHead(403)
+          response.end()
+          return
+        }
+        // 仅接受浏览器提交的有界批次，覆盖最多 20,000 根 K 线。
+        const size = Number(request.headers['content-length'])
+        if (!Number.isSafeInteger(size) || size <= 0 || size > 2 * 1024 * 1024) {
+          response.writeHead(413)
+          response.end()
+          return
+        }
+      } else if (request.method !== 'GET') {
         response.writeHead(403, { Allow: 'GET' })
         response.end()
         return
-      }
-      if (!publicApiPaths.some((pattern) => pattern.test(pathname))) {
+      } else if (!publicApiPaths.some((pattern) => pattern.test(pathname))) {
         response.writeHead(404)
         response.end()
         return
@@ -478,6 +511,11 @@ const server = createServer((request, response) => {
         response.writeHead(400)
         response.end()
         return
+      }
+      if (pathname === '/api/terminal/stream') {
+        const { streams } = publicSessions.get(token)
+        streams.add(response)
+        response.once('close', () => streams.delete(response))
       }
       request.headers['x-quant-reader'] = 'public'
       void proxy(request, response)

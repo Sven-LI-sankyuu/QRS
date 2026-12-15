@@ -124,7 +124,7 @@ quick() {
       run inputs "$python" "$root/scripts/ci/inputs.py" inputs ;;
     assets) run "$1" "$python" "$root/scripts/ci/inputs.py" "$1" ;;
     style) style ;;
-    ci-contracts) run ci-contracts "$python" "$root/scripts/ci/test_ci.py" ;;
+    ci-contracts) run ci-contracts "$python" -m unittest discover -s "$root/scripts/ci" ;;
     syntax)
       local status=0
       run shell-syntax shell_syntax || status=1
@@ -164,12 +164,12 @@ python_style() {
   prepare_python style
   style
   run shell-syntax shell_syntax
-  run ci-contracts "$python" scripts/ci/test_ci.py
+  run ci-contracts "$python" -m unittest discover -s scripts/ci
 }
 core_tests() {
-  prepare_python core --extra ibkr --extra ml
+  prepare_python core --extra ibkr --extra ml --extra research
   run ibapi bash scripts/install/ibapi.sh "$python" "$output/ibapi"
-  run dependencies "$python" -c 'import importlib.metadata as m; import vnpy, vnpy_ib, vnpy_portfoliostrategy, vnpy_sqlite, lightgbm, sklearn, ibapi; assert m.version("ibapi") == "10.50.2"; print({n:m.version(n) for n in ("vnpy","vnpy-ib","lightgbm","ibapi")})'
+  run dependencies "$python" -c 'import importlib.metadata as m; import vnpy, vnpy_ib, vnpy_portfoliostrategy, vnpy_sqlite, lightgbm, sklearn, ibapi, alphalens; assert m.version("ibapi") == "10.50.2"; print({n:m.version(n) for n in ("vnpy","vnpy-ib","lightgbm","ibapi","alphalens-reloaded")})'
   run suite bash scripts/ci/core-tests.sh "$python" "$output" "${QRS_CI_TEST_MODE:-parallel}"
   run wheel "${launcher[@]}" uv build --project backend --wheel --out-dir "$output/dist"
 }

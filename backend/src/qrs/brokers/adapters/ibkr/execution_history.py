@@ -420,17 +420,54 @@ class ExecutionHistory:
             ).fetchall()
             rows = self.entries(db, start, end)
         self.loaded = loaded
-        cursor, limit = start, min(end, boundary)
-        for left, right in spans:
-            left, right = datetime.fromisoformat(left), datetime.fromisoformat(right)
-            if cursor >= limit or left > cursor:
-                if left > cursor:
-                    limit = min(limit, left)
-                break
-            cursor = max(cursor, right)
+        cursor, limit = coverage(spans, start, min(end, boundary))
         if cursor < limit:
             raise ValueError(
                 "IBKR 历史逐笔流水缺少权威覆盖 "
                 f"[{cursor.isoformat()}, {limit.isoformat()})"
             )
         return rows
+
+
+def coverage(spans, start, boundary):
+    """按已核实的半开区间推进连续终点，返回第一处未覆盖区间。"""
+    cursor, limit = start, boundary
+    for left, right in spans:
+        left, right = datetime.fromisoformat(left), datetime.fromisoformat(right)
+        if cursor >= limit or left > cursor:
+            if left > cursor:
+                limit = min(limit, left)
+            break
+        cursor = max(cursor, right)
+    return min(cursor, boundary), limit
+
+
+def report_coverage(database, now):
+    """只读已签收的已结日逐笔报表，保留首段起点及全部缺日，不证明资金核平。"""
+    with closing(
+        sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+    ) as db:
+        rows = db.execute(
+            "SELECT start,end,zone FROM ibkr_execution_reports ORDER BY start"
+        ).fetchall()
+    if not rows:
+        return None
+    zones = {r[2] for r in rows}
+    if len(zones) != 1:
+        raise ValueError("报表时区不一致")
+    start = datetime.fromisoformat(rows[0][0])
+    midnight = now.astimezone(ZoneInfo(zones.pop())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    if start >= midnight or any(datetime.fromisoformat(r[1]) > midnight for r in rows):
+        raise ValueError("报表时间越界")
+    cursor, limit = coverage([r[:2] for r in rows], start, midnight)
+    return dict(
+        name="history",
+        owner="account",
+        at=cursor.isoformat(),
+        state="verified" if cursor >= midnight else "missing",
+        evidence=f"[{start.isoformat()}, {cursor.isoformat()})"
+        if cursor >= midnight
+        else f"[{cursor.isoformat()}, {limit.isoformat()})",
+    )

@@ -19,6 +19,7 @@ class Schedule(StrictModel):
 
     calendar: str
     entry_minutes: int = Field(gt=0)
+    instrument_check_minutes_before: int = Field(default=0, ge=0)
     prepare_minutes_before: int = Field(default=0, ge=0)
     cycle_minutes: int | None = Field(default=None, gt=0)
     feeds: list[str] = []
@@ -30,7 +31,7 @@ class Schedule(StrictModel):
     freshness_seconds: int = Field(default=180, gt=0)
 
 
-def session_times(plan, now):
+def session_times(plan, now, *, upcoming=False):
     """会话标签由交易所给出，跨夜时从前一自然日寻找覆盖当前时刻的会话。"""
     if plan.cycle_minutes:
         if plan.calendar != "UTC":
@@ -52,7 +53,9 @@ def session_times(plan, now):
     ):
         opened = cal.session_open(label).to_pydatetime()
         closed = cal.session_close(label).to_pydatetime()
-        if opened <= now < closed or (label.date() == local and now < opened):
+        if opened <= now < closed or (
+            (upcoming or label.date() == local) and now < opened
+        ):
             return (
                 str(label.date()),
                 str(cal.previous_session(label).date()),
@@ -179,13 +182,18 @@ def readiness(settings, instance, status, now=None):
         raise ValueError("时段日历与部署不一致")
     times = session_times(plan, now)
     result = dict(as_of=now.isoformat(), checks=[], alerts=False)
-    if times is None:
-        return result | dict(phase="closed")
+    market_closed = times is None
+    if market_closed:
+        times = session_times(plan, now, upcoming=True)
+        if not times:
+            raise ValueError("无法确定下一交易时段")
     label, prior, opened, closed = times
     deadline = opened - timedelta(minutes=plan.prepare_minutes_before)
     end = min(closed, opened + timedelta(minutes=plan.entry_minutes))
     phase = (
-        "rest"
+        "closed"
+        if market_closed
+        else "rest"
         if label in plan.rest
         else "preparing"
         if now < opened
@@ -227,7 +235,10 @@ def readiness(settings, instance, status, now=None):
                     row["session"] != label
                     or row["stage"] != stage
                     or datetime.fromisoformat(row["at"]) > now
-                    or sha256_file(Path(row["result"])) != row["sha256"]
+                    or (
+                        row.get("state", "verified") == "verified"
+                        and sha256_file(Path(row["result"])) != row["sha256"]
+                    )
                     or any(
                         not any(
                             item["name"] == key and item.get("version") == version
@@ -237,7 +248,10 @@ def readiness(settings, instance, status, now=None):
                     )
                 ):
                     raise ValueError("阶段回执过期")
-                fact = dict(state="verified", at=row["at"], evidence=str(file))
+                state = row.get("state", "verified")
+                if state not in {"pending", "failed", "verified", "missing"}:
+                    raise ValueError("阶段状态无效")
+                fact = dict(state=state, at=row["at"], evidence=str(file))
         except ERRORS:
             fact = dict(state="unknown", evidence=str(file))
         checks.append(dict(owner="strategy", name=stage, **fact))
@@ -325,9 +339,51 @@ def readiness(settings, instance, status, now=None):
         except ERRORS:
             checks.append(dict(owner="strategy", name="activity", state="unknown"))
     health = status["health"]
-    observed = health.get("observer_updated_at") or status.get("as_of")
+    observed = status.get("as_of")
+    observers = status.get("observers", {})
+    required = [
+        item for item in (observers or {}).values() if item["state"] != "stopped"
+    ]
+    for item in required:
+        attempt = item.get("attempt", {})
+        checks.append(
+            dict(
+                owner="operations",
+                name="observer",
+                at=item.get("checked_at"),
+                state=item["state"],
+                version=item["release"],
+                evidence=item["service"],
+            )
+        )
+        if attempt.get("state") in {"waiting", "exhausted"}:
+            checks.append(
+                dict(
+                    owner="operations",
+                    name="retry",
+                    at=attempt["next_attempt"],
+                    state="pending" if attempt["next_attempt"] else "failed",
+                    evidence=f"{attempt['attempts']} · {attempt['reason']}",
+                )
+            )
+    if ledger.exists() and _one(
+        ledger,
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name='ibkr_execution_reports'",
+    ):
+        try:
+            from qrs.brokers.adapters.ibkr.execution_history import report_coverage
+
+            history = report_coverage(ledger, now)
+            checks.append(
+                history or dict(owner="account", name="history", state="missing")
+            )
+        except ERRORS:
+            checks.append(dict(owner="account", name="history", state="unknown"))
     fresh = (
         observed
+        and observers is not None
+        and all(item["state"] == "verified" for item in required)
         and 0
         <= (now - datetime.fromisoformat(observed)).total_seconds()
         <= plan.freshness_seconds
@@ -366,7 +422,11 @@ def _services(settings, name, plan, now):
         specs, db, _ = load_config(
             settings.config_root / "ops/services.yaml", settings=settings
         )
-        ids = {spec.service_id for spec in specs if spec.deployment_id == name}
+        ids = {
+            spec.service_id
+            for spec in specs
+            if spec.deployment_id == name and not spec.observation_release
+        }
         rows = {row["service_id"]: row for row in OpsStore.read(db)}
     except ERRORS:
         ids, rows = set(), {}

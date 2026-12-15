@@ -1,3 +1,5 @@
+import { predictionQuery } from '@/lib/factor-report'
+import { queryClient, experimentQuery, selectedVariant, factorScope, factorSummaryQuery } from '@/lib/api'
 import { runtimeConfig } from '@/lib/runtime-config'
 import {
   createRootRoute,
@@ -97,6 +99,39 @@ const experimentsRoute = createRoute({
 const experimentDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/experiments/$experimentId',
+  beforeLoad: ({ params, search, abortController }) => {
+    // 与页面模块并行。方案由实验详情确定，预测切片仍由冻结摘要选择。
+    const id = params.experimentId
+    void queryClient.fetchQuery(experimentQuery(id)).then(
+      (experiment) => {
+        if (abortController.signal.aborted || experiment.mode !== 'research') return
+        const selected = selectedVariant(experiment, search)
+        if (!selected?.result_run_id || (search.variant && selected.variant_key !== search.variant)) return
+        const scope = factorScope(id, selected)
+        const runId = selected.result_run_id
+        const summary = factorSummaryQuery(runId, scope)
+        if (search.output || search.stage || search.label || search.segment) {
+          void queryClient.prefetchQuery(summary)
+          return
+        }
+        void queryClient.fetchQuery(summary).then(
+          (report) => {
+            const selection = report.default_selection
+            if (abortController.signal.aborted || !selection || selection.method !== 'cross_sectional') return
+            const context = { scope, runId, selection }
+            for (const method of ['prediction_series', 'prediction_groups'] as const)
+              void queryClient.prefetchQuery(predictionQuery(context, method, true))
+          },
+          () => {
+            /* 当前页显示原始摘要错误。 */
+          },
+        )
+      },
+      () => {
+        /* 挂载后的同一查询显示错误并提供重试。 */
+      },
+    )
+  },
   component: lazyRouteComponent(() => import('@/detail-pages'), 'ExperimentDetailPage'),
   validateSearch: (search: Record<string, unknown>) => reportSearch.parse(search),
 })
@@ -109,7 +144,8 @@ const marketWatchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/market-watch',
   component: lazyRouteComponent(() => import('@/market-watch-page'), 'MarketWatchPage'),
-  validateSearch: (search) => z.object({ market: watchMarketSchema.optional() }).parse(search),
+  validateSearch: (search) =>
+    z.object({ market: watchMarketSchema.optional(), layout: z.string().optional() }).parse(search),
 })
 const runRoute = createRoute({
   getParentRoute: () => rootRoute,

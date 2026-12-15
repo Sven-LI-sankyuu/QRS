@@ -1,3 +1,4 @@
+import { factorDates } from '@/lib/factor-report'
 import { msg, useLocale } from '@/lib/i18n'
 /** 相关矩阵、组件对下钻、共同样本对照和组合贡献按需读取。 */
 import { lazy, Suspense, useState } from 'react'
@@ -38,7 +39,7 @@ export function FactorRelationsDiagnostic({
     label: context.selection.label_key ?? undefined,
   }
   const query = useQuery({
-    queryKey: ['factor-plots', context.runId, options],
+    queryKey: ['factor-plots', context.runId, context.scope, options],
     queryFn: ({ signal }) => api.factorView(context.runId, 'plots', options, signal, context.scope),
     enabled: related,
     staleTime: Number.POSITIVE_INFINITY,
@@ -49,15 +50,7 @@ export function FactorRelationsDiagnostic({
     row.left === row.right ? [row] : [row, { ...row, left: row.right, right: row.left, source: row }],
   )
   const outputs = [...new Set(matrix.flatMap((row) => [row.left, row.right]))]
-  const dates = report.quality_series
-    .filter(
-      (row) =>
-        row.output_key === context.selection.output_key &&
-        row.stage === context.selection.stage &&
-        row.segment === context.selection.segment,
-    )
-    .map((row) => row.date)
-    .sort()
+  const dates = factorDates(report, context.selection)
   const comparisons = report.results.filter(
     (row) =>
       ['static_comparison_own', 'static_comparison_common'].includes(row.method) &&

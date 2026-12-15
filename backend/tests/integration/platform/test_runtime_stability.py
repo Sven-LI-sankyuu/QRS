@@ -641,3 +641,273 @@ def test_shutdown_grace_and_protection():
     for code in ("protection_gap", "protection_missing", "risk_halt"):
         assert hp.account_responsibility(dict(code=code), start)
     assert not hp.account_responsibility(dict(code="process_exit"), start)
+
+
+@pytest.mark.parametrize(
+    "action", ["recover", "stop", "disable", "missing", "restart", "example"]
+)
+def test_observation_delivery(tmp_path, monkeypatch, action):
+    """真实入箱和领取，核对暂停、连续恢复、未知中断、停止与发送前复查。"""
+    from qrs.config import Settings
+    from qrs.deployment.observation import observation_duty as duty
+    from qrs.io import write_json
+    from qrs.notifications import build_worker
+    from qrs.notifications.contracts import SendResult
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    directory = settings.config_root / "notifications"
+    write_json(directory / "settings.yaml", {"enabled": True})
+    write_json(
+        directory / "channels.yaml",
+        {
+            "channels": [
+                dict(
+                    channel_id="local",
+                    adapter="webhook",
+                    webhook_env="FAKE_ENDPOINT",
+                    minimum_send_interval=0,
+                )
+            ]
+        },
+    )
+    write_json(
+        directory / "routes.yaml",
+        {
+            "routes": [
+                dict(category="health_alert", alert_tier="L2", channel_ids=["local"])
+            ]
+        },
+    )
+    obs = SimpleNamespace(observation_release="frozen")
+    row = {"desired_state": "running"}
+    pairs = {} if action == "example" else {"watch": (obs, row)}
+    monkeypatch.setattr(duty, "duties", lambda *_: pairs)
+    worker = build_worker(settings)
+    worker.still_expected = lambda event: duty.still_expected(settings, event)
+    channel = Mock()
+    channel.send.return_value = SendResult(state="sent", external_message_id="fixed")
+    worker.adapters = {"local": channel}
+    instance = SimpleNamespace(
+        deployment_id="demo", name="fixture", environment="paper", metadata={}
+    )
+    probe = hp.HealthProbe(settings, query=Mock())
+    control = {"state": "paused"}
+    probe.registry = SimpleNamespace(get=lambda _: instance, control=lambda _: control)
+    probe._service_issues = lambda _: []
+    start = datetime.now(UTC)
+
+    def tick(elapsed, state="failed", generation="one"):
+        """使用合成时钟，事故边沿和数据库由正式逻辑处理。"""
+        duty_row = dict(
+            service="watch", state=state, release="frozen", started_at=generation
+        )
+        issues = (
+            []
+            if state == "verified" or state == "stopped"
+            else [dict(source="observation", code="watch", message="观察中断")]
+        )
+        if action == "example":
+            issues = [dict(source="ops", code="process_exit", message="示例结束")]
+        probe.query.status.return_value = dict(
+            health=dict(active_issues=issues),
+            execution_gate=dict(state="blocked"),
+            observers={"watch": duty_row} if pairs else {},
+        )
+        worker.clock = lambda: start + timedelta(seconds=elapsed + 5)
+        return probe.tick("demo", start + timedelta(seconds=elapsed))
+
+    tick(0)
+    tick(61)
+    tick(62)
+    worker.store.cancel_deployment("demo")
+    if action == "example":
+        assert worker.tick() == []
+        return
+    if action == "stop":
+        row["desired_state"] = "stopped"
+        tick(65, "stopped")
+        assert worker.tick()[0]["result"] == "observation_stopped"
+    elif action == "disable":
+        write_json(
+            directory / "settings.yaml",
+            {"enabled": True, "defaults": {"runtime": False}},
+        )
+        assert worker.tick()[0]["result"] == "subscription_disabled"
+    else:
+        assert worker.tick()[0]["result"] == "sent"
+        assert worker.tick() == []
+        tick(70, "verified")
+        if action == "missing":
+            tick(188, "unknown")
+        generation = "two" if action == "restart" else "one"
+        tick(189, "verified", generation)
+        assert worker.tick() == []
+        tick(191, "verified", generation)
+        if action in {"restart", "missing"}:
+            assert worker.tick() == []
+            tick(310, "verified", generation)
+        assert worker.tick()[0]["result"] == "sent"
+        assert [a.args[0].title for a in channel.send.call_args_list] == [
+            "账户观察中断",
+            "账户观察已恢复",
+        ]
+        assert all(a.args[0].alert_tier == "L2" for a in channel.send.call_args_list)
+        return
+    assert not channel.send.called
+
+
+def test_observation_service_evidence(monkeypatch):
+    """进程成功退出、漏行、启动宽限和冻结身份分别判定。"""
+    from qrs.deployment.observation import observation_duty as duty
+
+    now = datetime.now(UTC)
+    stamp = now.isoformat()
+    spec = SimpleNamespace(
+        observation_release="frozen",
+        healthcheck=SimpleNamespace(startup_seconds=60, max_age_seconds=30),
+    )
+    instance = SimpleNamespace(deployment_id="demo")
+    row = dict(
+        desired_state="running",
+        actual_state="stopped",
+        started_at=stamp,
+        last_health_ok_at=stamp,
+        last_exit_code=0,
+        last_error_summary=None,
+    )
+    pairs = {"a": (spec, row), "b": (spec, None)}
+    monkeypatch.setattr(duty, "duties", lambda *_: pairs)
+    monkeypatch.setattr(duty, "frozen_observer", Mock(return_value="ok"))
+    data = Mock(return_value=None)
+    monkeypatch.setattr(duty, "snapshot", data)
+
+    def state():
+        """对照同一时刻下独立服务的事实。"""
+        checks = duty.observations(None, instance, now)
+        assert checks["b"]["state"] == "unknown"
+        return checks["a"]["state"]
+
+    assert state() == "failed"
+    row["actual_state"] = "running"
+    assert state() == "pending"
+    row["started_at"] = (now - timedelta(seconds=61)).isoformat()
+    assert state() == "stale"
+    data.return_value = stamp
+    assert state() == "verified"
+    # 查冻结摘要时观察进程可能刚好发布新快照，现场时钟应在读完证据后取样。
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+    monkeypatch.setattr(duty, "datetime", clock)
+
+    def publish_during_read(*args, **kwargs):
+        """让真实时钟前进一秒，同时保留显式传入的历史查询时刻。"""
+        clock.now.return_value = now + timedelta(seconds=1)
+        return clock.now.return_value.isoformat()
+
+    data.side_effect = publish_during_read
+    assert duty.observations(None, instance)["a"]["state"] == "verified"
+    assert state() == "stale"
+    data.side_effect = None
+    data.return_value = (now + timedelta(seconds=2)).isoformat()
+    assert duty.observations(None, instance)["a"]["state"] == "stale"
+    duty.frozen_observer.side_effect = ValueError("冲突")
+    assert state() == "unknown"
+    row["desired_state"] = "stopped"
+    assert state() == "stopped"
+
+
+@pytest.mark.parametrize(
+    "declared,expected", [(True, "crashed_locked"), (False, "stopped")]
+)
+def test_persistent_zero_exit(tmp_path, declared, expected):
+    """运行安排相同，正常退出的持续观察须锁定，一次性任务保持停止。"""
+    import asyncio
+    import sys
+
+    from qrs.ops.contracts import ServiceRuntimeRow, ServiceSpec
+    from qrs.ops.supervisor import Supervisor
+
+    command = [sys.executable, "-c", "pass"]
+    spec = ServiceSpec(
+        service_id="watch",
+        deployment_id="example",
+        observation_release="example-watch" if declared else None,
+        tier="trading_stateful",
+        command=command,
+        cwd=str(tmp_path),
+        restart_policy={"mode": "never_auto_restart_armed", "disarm_command": command},
+    )
+    supervisor = Supervisor([spec], tmp_path / "ops.db", tmp_path)
+    supervisor.rows["watch"] = ServiceRuntimeRow(
+        "watch", "trading_stateful", desired_state="running"
+    )
+    asyncio.run(supervisor.watch(spec))
+    row = supervisor.store.read(tmp_path / "ops.db")[0]
+    assert (row["desired_state"], row["actual_state"], row["last_exit_code"]) == (
+        "running",
+        expected,
+        0,
+    )
+
+
+def test_preopen_observation_instrument_batch(tmp_path):
+    """只读核验中断前不发布部分证券，下一完整批次抵达后不重复请求。"""
+    from qrs.config import Settings
+    from qrs.deployment.observation.observation_duty import verify_instruments
+    from qrs.io import read_json, write_json
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    write_json(
+        settings.config_root / "deployments/sample.yaml",
+        dict(calendar="XNYS", entry_minutes=60, instrument_check_minutes_before=120),
+    )
+    session = Mock(settings=settings)
+    session.manifest = SimpleNamespace(
+        deployment_id="sample",
+        symbols=tuple("ABCDEFGHI"),
+        release_id="watch",
+        environment="paper",
+        account_digest="a" * 20,
+    )
+    session._instrument_batch = None
+    session.clock.now.return_value = datetime(2026, 12, 15, 13, 0, tzinfo=UTC)
+    session.registry.directory.return_value = tmp_path
+
+    def instrument(symbol):
+        """每次直接返回请求的标的。"""
+        result = Mock()
+        result.model_dump.return_value = {"symbol": symbol}
+        return result
+
+    session.broker.verify_observation_instrument.side_effect = instrument
+    target = tmp_path / "readiness/2026-12-15/instruments-watch.json"
+    verify_instruments(session, lambda: 0)
+    assert not target.exists()
+    verify_instruments(session, lambda: 0)
+    verify_instruments(session, lambda: 0)
+    assert (
+        len(read_json(target)["verified"])
+        == session.broker.verify_observation_instrument.call_count
+        == 9
+    )
+    assert read_json(target)["order_submission"] is False
+
+
+def test_observation_control_scope(tmp_path):
+    """控制口不能把独立观察用途附加给范围外或无停单钩子的服务。"""
+    from qrs.cli.ops import control_specs
+
+    item = dict(
+        service_id="watch",
+        tier="trading_stateful",
+        deployment_id="sample",
+        restart_policy=dict(mode="never_auto_restart_armed", disarm_command=["stop"]),
+        command=["run"],
+        cwd=str(tmp_path),
+    )
+    request = dict(specs=[item], observation_releases={"watch": "release"})
+    assert control_specs(request)["watch"].observation_release == "release"
+    with pytest.raises(ValueError):
+        control_specs(request | dict(specs=[]))
+    with pytest.raises(ValueError):
+        control_specs(request | dict(specs=[item | dict(deployment_id=None)]))

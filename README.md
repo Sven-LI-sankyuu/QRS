@@ -182,12 +182,11 @@ pnpm start
 | `qrs storage` / `notifications` / `ops` | `report` / `prune` / `preview` / `supervise` | 热温冷存储管理、通知预览与常驻进程托管 |
 
 进阶公开示例与数据入口：
-- 公开因子输入复用：`python examples/factor_research/run.py --workspace /absolute/empty/workspace`
-- 双因子到持续模拟：`python examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
+- 公开因子输入复用，先运行 `uv pip install --python .venv/bin/python './backend[research]'`，再运行 `.venv/bin/python examples/factor_research/run.py --workspace /absolute/empty/workspace`
+- 双因子到本地模拟，先运行 `uv pip install --python .venv/bin/python './backend[vnpy,research]'`，再运行 `.venv/bin/python examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
 - Binance 公开数据：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`
-- 推送前可预览和快检。以下最后一行按需运行完整的四项作业。
+- 贡献代码时，每个克隆配置一次 `git config core.hooksPath .githooks`，推送时自动快检。以下命令仅供按需预览、复测或运行全部作业。
   ```bash
-  git config core.hooksPath .githooks
   python3 scripts/ci/pre_push.py --preview
   python3 scripts/ci/pre_push.py --quick
   bash scripts/check-ci.sh all

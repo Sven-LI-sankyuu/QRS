@@ -121,7 +121,51 @@ class TradingStatusQuery:
             self.settings, self.registry, result, instance, include_probe=include_probe
         )
 
+        from qrs.deployment.observation.observation_duty import observations
+
         from .readiness import ERRORS, readiness
+
+        try:
+            observed = observations(self.settings, instance)
+        except ERRORS:
+            observed = None
+        result["observers"] = observed
+        health = result["health"]
+        if observed is None:
+            health["warnings"].append("观察服务清单无法核验")
+            if health["status"] == "ok":
+                health["status"] = "degraded"
+        elif observed:
+            required = [v for v in observed.values() if v["state"] != "stopped"]
+            if required:
+                health["active_issues"] = [
+                    i
+                    for i in health["active_issues"]
+                    if i["code"]
+                    not in {"account_data_lagging", "broker_or_observer_unavailable"}
+                ]
+            for item in required:
+                if item["state"] not in ("pending", "verified"):
+                    health["active_issues"].append(
+                        dict(
+                            source="observation",
+                            code=item["service"],
+                            message="持续观察未取得有效快照",
+                            observed_at=item.get("at"),
+                        )
+                    )
+                    if health["status"] == "ok":
+                        health["status"] = "degraded"
+            if (
+                any(v["state"] != "verified" for v in required)
+                and result["execution_gate"]["state"] == "armed"
+            ):
+                result["execution_gate"] = dict(
+                    state="blocked",
+                    block_reasons=[
+                        dict(code="observation_unverified", message="持续观察未核实")
+                    ],
+                )
 
         try:
             report = readiness(self.settings, instance, result)
