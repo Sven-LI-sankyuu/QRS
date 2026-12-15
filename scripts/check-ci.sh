@@ -49,7 +49,7 @@ run() {
         grep -E '^\[minimal\] [a-z-]+$' "$output/minimal.log" | tail -1 || true
       fi
     fi
-    sleep 0.5
+    if [[ "$job" == quick ]]; then sleep 0.1; else sleep 0.5; fi
   done
   wait "$pid" || status=$?
   if (( status )); then
@@ -149,7 +149,7 @@ quick() {
       cd frontend
       local -a files
       mapfile -d '' -t files < "$output/../lint.paths"
-      run lint ./node_modules/.bin/eslint -- "${files[@]}" ;;
+      run lint ./node_modules/.bin/eslint --cache --cache-strategy content -- "${files[@]}" ;;
     *) exit 2 ;;
   esac
 }

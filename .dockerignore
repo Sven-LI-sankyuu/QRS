@@ -179,6 +179,7 @@
 !backend/src/qrs/data/query/data_health.py
 !backend/src/qrs/data/query/data_maintenance.py
 !backend/src/qrs/data/query/data_operations.py
+!backend/src/qrs/data/query/data_status.py
 !backend/src/qrs/data/query/indicators.py
 !backend/src/qrs/data/query/market_watch.py
 !backend/src/qrs/data/query/terminal.py

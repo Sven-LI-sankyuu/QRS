@@ -49,6 +49,7 @@
 
 ## 你能用它做什么
 
+- **多图看盘**。用一张、两张或四张图对照不同标的和周期，保存自选与布局。看到值得验证的走势，点“交给 Agent 研究”就能复制当前区间和指标参数。
 - **刷到策略或网红指标，交给你的 Agent 立刻验真**：把 TradingView 公开指标或交易思路转成防未来数据的 Python 代码，几分钟跑出样本外与扣掉手续费、滑点后的真实表现。
 - **TradingView 同源 K 线复盘体验**：基于 TradingView Lightweight Charts，支持全屏专注、自由拖动三行比例、盘中与日终回撤对照；K 线上直接叠画下单时冻结的真实通道值，点击任意成交即刻查看买卖理由。
 - **一站式指标与因子研究**：内置 369 项公开公式（按[论文](https://arxiv.org/abs/1601.00991)复现的 **Alpha101**、**Alpha158**、**FactorMiner**）与经典因子，同屏对照分层累计净值、双边换手与滚动 Rank IC；可选 Polars、LightGBM / scikit-learn 与 PyTorch CUDA 加速。
@@ -175,13 +176,14 @@ pnpm start
 | 命令族 | 代表子命令 | 用途 |
 | --- | --- | --- |
 | `qrs init` / `workspace` | `--dir` / `--with-demo` / `register` | 初始化独立工作区并显式登记策略、因子与数据合同 |
-| `qrs data` / `universe` | `feeds` / `merge` / `import-feeds` / `doctor` | 管理标准数据源、四步校验合并、导入自有文件与诊断 |
+| `qrs data` / `universe` | `status` / `feeds` / `merge` / `import-feeds` / `doctor` | 管理标准数据源、四步校验合并、导入自有文件与诊断 |
 | `qrs strategy` / `factor` | `list` / `show` / `validate` / `show-run` | 浏览策略与因子目录、校验纯计算与因果时间 |
 | `qrs experiment` / `run` | `register` / `run` / `verify-bundle` / `ingest-bundle` | 冻结并运行实验、验账导入 MT5 等外部标准回测包 |
 | `qrs deployment` / `broker` | `create` / `prepare-release` / `set-state` / `view` | 管理模拟与实盘部署、冻结发布版本与账户状态 |
 | `qrs storage` / `notifications` / `ops` | `report` / `prune` / `preview` / `supervise` | 热温冷存储管理、通知预览与常驻进程托管 |
 
 进阶公开示例与数据入口：
+- 拉数前先用 `qrs data status --json` 查看本地版本与异常，用 `qrs data status --symbol AAPL --json` 精确反查标的覆盖，结束日不含当天。
 - 公开因子输入复用，先运行 `uv pip install --python .venv/bin/python './backend[research]'`，再运行 `.venv/bin/python examples/factor_research/run.py --workspace /absolute/empty/workspace`
 - 双因子到本地模拟，先运行 `uv pip install --python .venv/bin/python './backend[vnpy,research]'`，再运行 `.venv/bin/python examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
 - Binance 公开数据：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`

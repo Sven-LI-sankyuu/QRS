@@ -119,8 +119,13 @@ const runColumns: ColumnDef<Run>[] = [
   {
     accessorKey: 'error_summary',
     header: () => msg('common.reason'),
-    cell: ({ getValue }) => (
-      <span className="block max-w-72 whitespace-normal">{getValue<string | null>() ?? '—'}</span>
+    cell: ({ getValue, row }) => (
+      <span className="block max-w-72 whitespace-normal">
+        {row.original.error_code === 'HISTORICAL_REVISION_CONFLICT' && (
+          <strong className="block text-destructive">{msg('data.conflict')}</strong>
+        )}
+        {getValue<string | null>() ?? '—'}
+      </span>
     ),
   },
   {
@@ -221,6 +226,36 @@ export function DataFeedDrawer({ feedId }: { feedId: string }) {
               ],
             ]}
           />
+          {value.validation && (
+            <Section title={msg('data.validationDetails')}>
+              <DescriptionTable
+                rows={[
+                  [msg('data.gateSchema'), value.validation.contract],
+                  [
+                    msg('data.gateOverlap'),
+                    msg('data.overlapResult', {
+                      v0: value.validation.overlap_rows,
+                      v1: value.validation.changed_rows,
+                    }),
+                  ],
+                  [
+                    msg('data.gateTime'),
+                    (value.validation.audit_state === 'passed'
+                      ? msg('data.passed')
+                      : msg('data.checkRequired')) +
+                      ' · ' +
+                      msg('data.gapCount', { v0: value.validation.calendar_gap_count }),
+                  ],
+                  [
+                    msg('data.gatePublish'),
+                    <code className="break-all text-xs" key="hash">
+                      {value.validation.digest}
+                    </code>,
+                  ],
+                ]}
+              />
+            </Section>
+          )}
           <Section title={msg('data.recentRuns')}>
             <DataTable
               columns={runColumns}

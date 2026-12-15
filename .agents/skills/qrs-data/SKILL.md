@@ -17,6 +17,8 @@ description: QRS 数据治理与接入合规规程（严格执行）：规范标
 
 跨频表结构放入工作区 `extensions/`，在 `qrs-workspace.json` 的 `entries.data_contract` 声明工厂，再执行 `qrs workspace register data_contract <合同名>`。登记名称与工厂返回的唯一合同名称相同。核对版本清单、原始可知时间和 `research_ready` 资格，当前成员回放须保留选择偏差。
 
+拉取或导入前先运行 `qrs data status --json`。核对已有源、复权口径、动态标的池、待处理问题和准入缺项。已知标的时直接用 `qrs data status --symbol AAPL --json`，按准确代码查所有已发布版本。以 `symbol_matches` 中标的自己的起止日判断候选范围，结束日不含当天，另查区间内缺口与可知时间。优先复用已满足要求的精确版本，按需补缺。配置齐全不证明已获订阅权限。
+
 ## 一、三层数据资产模型与分层审计红线
 
 1. **三层资产严格区分**：
@@ -54,14 +56,16 @@ description: QRS 数据治理与接入合规规程（严格执行）：规范标
 冻结输入由 `data/research/input.py` 与 `PITDataPanel` 共同校验；注册与执行使用同一入口。市场语义读取精确版本 `manifest.json["contract"]`，可编辑目录不覆盖历史。固定研究范围、当前选择回看和历史成员分别声明，成员掩码与观测完整性分别核对。收盘假设保留原发布时间与获取证据，合成输入的决策时刻上界明确标注，晚于决策的依赖不可参与计算；字段定义见 `docs/design/DataFeed.md`。
 
 2. **故障排查标准顺序**：
-   - 第一步运行 `qrs data doctor --json`（离线秒级排查注册表索引、凭据配置状态、调度器心跳、启用源滞后、展示源 `symbol_freshness`、依赖图与未解决历史冲突）；仅排查网络时使用 `qrs data doctor --online --json` 检查代理与已覆盖来源的域名根路径。字段和网络结果均不证明订阅有效。
+   - 根据 `issues` 运行 `qrs data doctor --json`（离线排查注册表索引、凭据配置状态、调度器心跳、启用源滞后、展示源 `symbol_freshness`、依赖图与未解决历史冲突）；仅排查网络时使用 `qrs data doctor --online --json` 检查代理与已覆盖来源的域名根路径。字段和网络结果均不证明订阅有效。
    - 遇到 `HISTORICAL_REVISION_CONFLICT` 必须核对结构化新旧值差异并确认上游修订原因后，再显式传 `--accept-historical-revision` 发布带变更留痕的新版本，严禁静默覆盖历史。
    - 无外部密钥开发与回归测试统一使用 `qrs demo seed --storage-root PATH` 生成确定性合成标准集。
 
 ## 五、快速命令参考
 
 ```sh
-# 1. 全量数据体检（离线默认 / 在线探活）与标准源目录
+# 1. 先查看已有数据和单个标的的覆盖，再按需诊断
+qrs data status --json
+qrs data status --symbol AAPL --json
 qrs data doctor --json
 qrs data doctor --online --json
 qrs data feeds

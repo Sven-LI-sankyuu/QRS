@@ -463,3 +463,48 @@
     z-index: 1;
   }
 }
+
+.feed-inventory [data-table-toolbar] > div:last-child {
+  flex-basis: auto;
+}
+
+/* 窄屏保留同一份六列数据，优先并排展示名称与可用状态。 */
+@media (max-width: 639px) {
+  .feed-inventory :is(table, tbody) {
+    display: block;
+  }
+  .feed-inventory thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .feed-inventory tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .375rem .75rem;
+    padding: .875rem;
+  }
+  .feed-inventory td {
+    padding: 0;
+    white-space: normal;
+  }
+  .feed-inventory td:nth-child(5) {
+    grid-area: 1 / 2;
+    text-align: right;
+  }
+  .feed-inventory td:nth-child(4) {
+    grid-area: 2 / 2;
+    font-size: .75rem;
+  }
+  .feed-inventory :is(td:nth-child(3), td:nth-child(6), td[colspan]) {
+    grid-column: 1 / -1;
+    font-size: .75rem;
+  }
+  .feed-inventory td:nth-child(2) > div > div {
+    display: inline;
+    margin-left: .5rem;
+  }
+}

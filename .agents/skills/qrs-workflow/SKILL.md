@@ -17,6 +17,8 @@ description: QRS 平台研究合规规程（严格执行）：规定策略与因
 
 ## 零、研究入口分流与温和引导（因子研究与策略回测平权）
 
+研究开始前先用 `qrs data status --json` 核对工作区的已发布版本、异常和动态标的池。指定标的时用 `qrs data status --symbol AAPL --json` 精确反查各版本。先核对标的区间（不含结束日）、交易日缺口、复权和可知时间。研究只选符合要求的 `research_ready` 版本，待审核、修订冲突和仅限看盘的版本不能直接用于研究。缺少合适数据时再按 `$qrs-data` 补齐。
+
 想看信号的预测力和有效期时，优先推荐因子研究（`mode=research`）。想看完整买卖规则、仓位和成本下的净值与回撤时，做策略回测（`mode=backtest`）。两条路径可以独立进行，也可以先检验信号再回测。
 
 用户意图明确时直接推进。两种解释会改变研究结论且上下文不足时，用通俗语言说明差异并确认。只有一个标的时，可研究事件触发后的收益路径，或补充标的再做横向比较。说明数据限制，不自行将因子研究改成交易回测。
@@ -28,7 +30,7 @@ description: QRS 平台研究合规规程（严格执行）：规定策略与因
 冻结前核对按初始本金还是按当前权益换算、持有期间何时重算股数。意图明确时直接冻结，仅在歧义会改变交易规则时确认。按实际方案报告整股、费用、限价与现金缓冲，核对再平衡成交，不为消除资金失败自动改变规则或融资权限。
 
 1. **先立策略（Strategy）**：先运行 `qrs strategy list` 检查是否已有匹配策略。同一交易规则跨标的、换时间窗口或调参时复用同一个 `strategy_id`；交易逻辑发生实质变化时才新增策略。新策略及专属输入就近放在用户工作区或插件包，通过 `qrs.strategy_plugins` 入口或当前正式原生引擎登记接口接入；禁止为普通研究修改平台中央注册表。填写自包含的 `description`（思想、规则与失效条件）、适用范围、引擎能力以及每项参数的非空说明，多因子组合仍注册为 Strategy。冻结插件代码、必要资源与依赖，使用登记后的实际版本。
-2. **在策略下登记冻结实验（Experiment）**：运行 `qrs data feeds` 与 `qrs data list` 确认标准 `DataFeed` 版本通过研究审计，按 `feed_id + revision + symbols` 只读引用。实验配置放在当前工作区的 `experiments/`，可按策略分目录。使用外部引擎时准备事前登记计划。冻结代码与数据版本、日期区间、单套固定参数、自包含的 `hypothesis` 与 `description`。平台托管执行使用 `qrs experiment register CONFIG.yaml`，外部引擎使用 `qrs experiment register-plan PLAN.json`，取得编号后用 `qrs experiment show EXPERIMENT_ID` 核对归属和条件。已结束的一次性配置归档到工作区非活跃位置，保留冻结原件与来源，不在活跃目录留旧入口或软链接。
+2. **在策略下登记冻结实验（Experiment）**：根据 `qrs data status --json` 选择版本，确认标准 `DataFeed` 版本通过研究审计，按 `feed_id + revision + symbols` 只读引用。实验配置放在当前工作区的 `experiments/`，可按策略分目录。使用外部引擎时准备事前登记计划。冻结代码与数据版本、日期区间、单套固定参数、自包含的 `hypothesis` 与 `description`。平台托管执行使用 `qrs experiment register CONFIG.yaml`，外部引擎使用 `qrs experiment register-plan PLAN.json`，取得编号后用 `qrs experiment show EXPERIMENT_ID` 核对归属和条件。已结束的一次性配置归档到工作区非活跃位置，保留冻结原件与来源，不在活跃目录留旧入口或软链接。
 3. **执行运行（Run）**：平台托管引擎执行 `qrs experiment run EXPERIMENT_ID`。MT5 等外部引擎转交 `$qrs-backtest-ingest` 按对应适配器执行测试、生成标准包、完成四层验账并将结果绑定回该 `experiment_id`。
 4. **平台目录核验与沉淀**：从策略详情页 `/strategies/$strategyId` 进入对应实验驾驶舱 `/experiments/$experimentId`（或运行 `qrs run show RUN_ID`），按统一策略复盘核对核心指标、标的交易、账户收益与实仓、冻结策略参数、成交数与引擎能力声明，并在工作区研究文档中记录结论、负结果与限制。条件变更时在同一策略下新建实验，保留历史实验原样不动。
 
@@ -61,7 +63,9 @@ description: QRS 平台研究合规规程（严格执行）：规定策略与因
 ## 四、快速命令参考
 
 ```sh
-# 1. 查看已有策略、因子与标准数据源
+# 1. 查看可复用版本和标的覆盖，再按需展开目录
+qrs data status --json
+qrs data status --symbol AAPL --json
 qrs strategy list
 qrs factor list
 qrs data feeds

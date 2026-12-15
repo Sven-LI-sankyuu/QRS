@@ -214,4 +214,6 @@ Massive 主档构建将来源真实 `available_at` 传入成员表，带明确�
 
 `qrs demo seed --full-libraries` 在新的空存储生成 `synthetic-full-libraries-v1`，保留旧演示版本；四笔明确价格及数量的合成成交生成真实可核对的成交额与均价，另有独立三层行业、行业变更、拆股、退市、停牌、迟到bar和零成交量。该夹具支持全369项工程验收，合成结果与真实数据覆盖分别报告。
 
+`qrs data status --json` 与本地 `GET /api/data-status` 共享只读查询。`available` 每源只列最新已发布版本，保留精确引用、覆盖、频率、复权口径与研究资格。更新失败单独记录，未解决的历史修订冲突优先显示。清单与登记不符时报告 `MANIFEST_INVALID`，不替换成旧版本。加 `--symbol AAPL` 后，`symbol_matches` 按准确代码列出所有匹配版本，区间取该标的首日至末日次日，右端不含，仍需核对期间缺口。`issues` 按源与原因归组，`access.checks` 只做离线检查，`universes` 列动态标的池版本。公网只读请求只构造公开接入目录。
+
 `qrs data doctor --json` 默认离线检查索引与文件是否相符、凭据 configured/missing、调度心跳、启用源截止日和延迟、逐标的水位、依赖环和未解决历史冲突。实现读取 SQLite 索引及每源一份清单，不遍历整个数据树。`--online` 额外通过同一传输策略执行轻量只读 HEAD 探测，输出状态、耗时与代理模式。体检不修复数据、不解除审计故障、不隐藏历史失败。`ly.py`、`jobs.py`、`openbb_daily.py` 及旧维护入口仍有正式获取、审计、查询或历史复现调用，保留这些接口，停止为当前调度增加第二套发布轨。

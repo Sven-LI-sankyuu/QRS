@@ -191,7 +191,7 @@ async function handlePublicLogin(request, response) {
 const publicApiPaths = [
   /^\/api\/lineage\/(?:strategy|deployment|run)\/[A-Za-z0-9_.-]+$/,
   /^\/api\/(?:experiments|deployments)\/[A-Za-z0-9_.-]+\/(?:activity|market-review|candles|review-equity|review-positions|review-indicators|review-prices)$/,
-  /^\/api\/(?:data-access|distribution|ops\/status|runs)$/,
+  /^\/api\/(?:data-access|data-status|distribution|ops\/status|runs)$/,
   /^\/api\/(?:overview|trading|strategies|factors|experiments|notifications)$/,
   /^\/api\/terminal\/(?:symbols|quotes|history|research|stream)$/,
   /^\/api\/market-watch\/(?:sessions|cn|us|commodities)$/,

@@ -1,22 +1,18 @@
 /** 接入目录只消费服务端的用途和字段检查，复制内容始终由公开键名生成。 */
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ExternalLink } from 'lucide-react'
-import { LoadingState, QueryError, Section } from '@/components/domain'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { api } from '@/lib/api'
 import type { components } from '@/lib/api-types.generated'
 import { useMessages } from '@/lib/i18n'
-import { runtimeConfig } from '@/lib/runtime-config'
 
 type Item = components['schemas']['AccessItem']
 type Check = components['schemas']['AccessCheck']
 
-function BlankTemplate({ keys }: { keys: string[] }) {
+export function CopyText({ template, label }: { template: string; label: string }) {
   const msg = useMessages()
   const [result, setResult] = useState<'copied' | 'manual'>()
-  const template = keys.map((key) => key + '=').join('\n')
   return (
     <div>
       <Button
@@ -31,9 +27,9 @@ function BlankTemplate({ keys }: { keys: string[] }) {
           }
         }}
       >
-        {msg('data.accessCopy')}
+        {label}
       </Button>
-      <span aria-live="polite" className="ml-2 text-xs">
+      <span aria-live="polite" className="ml-1 text-xs">
         {result === 'copied' && msg('data.accessCopied')}
         {result === 'manual' && msg('data.accessManual')}
       </span>
@@ -53,31 +49,18 @@ function Configuration({ check }: { check: Check }) {
     disabled: msg('data.accessDisabled'),
     not_required: msg('data.accessNone'),
   }
+  const missingPackages = check.missing_packages ?? []
   return (
-    <div className="space-y-1 text-sm">
-      <div className="font-medium">{labels[check.configuration]}</div>
-      {!!check.missing.length && (
-        <div className="text-muted-foreground">{msg('data.accessFields')} <code>{check.missing.join(', ')}</code></div>
-      )}
-      {!!check.missing_packages.length && (
-        <div>{msg('data.accessPackages')} <code>{check.missing_packages.join(', ')}</code></div>
-      )}
-    </div>
+    <Badge variant="secondary" className="max-w-full whitespace-normal text-xs font-normal">
+      {missingPackages.length
+        ? msg('data.accessPackages') + ' ' + missingPackages.join(', ')
+        : labels[check.configuration]}
+    </Badge>
   )
 }
 
-export function DataAccess() {
+export function DataAccess({ guide }: { guide: components['schemas']['AccessGuide'] }) {
   const msg = useMessages()
-  const mode = runtimeConfig().access_mode
-  const query = useQuery({
-    queryKey: ['data-access', mode],
-    queryFn: ({ signal }) => api.dataAccess(signal),
-    staleTime: 60_000,
-  })
-  const guide = query.data
-  if (!guide) return query.isPending
-    ? <LoadingState>{msg('data.loadingProviderCatalog')}</LoadingState>
-    : <QueryError error={query.error} />
   const tiers = {
     open: msg('data.accessOpen'),
     identity: msg('data.accessIdentity'),
@@ -112,77 +95,73 @@ export function DataAccess() {
     mt5_bridge: msg('data.accessBridge'),
   }
   return (
-    <Section title={msg('data.accessTitle')}>
-      <QueryError error={query.error} />
-      <div className="space-y-2 text-sm text-muted-foreground">
-        <Link to="/docs/$slug" params={{ slug: 'data-sources' }} className="text-foreground underline underline-offset-4">
+    <div className="space-y-6">
+      <div className="flex justify-end">
+        <Link
+          to="/docs/$slug"
+          params={{ slug: 'data-sources' }}
+          className="text-sm underline underline-offset-4"
+        >
           {msg('data.accessGuide')}
         </Link>
-        <p>{msg('data.accessTerms', { v0: guide.reviewed })}</p>
-        {guide.checks && (
-          <>
-            <p>{msg('data.accessOffline')} <code>qrs data doctor --json</code></p>
-            <details>
-              <summary className="w-fit cursor-pointer">{msg('data.accessNetwork')}</summary>
-              <p className="mt-2">{msg('data.accessProbe')} <code>qrs data doctor --online --json</code></p>
-            </details>
-          </>
-        )}
       </div>
-      <nav className="mt-4 flex flex-wrap gap-2" aria-label={msg('data.accessTitle')}>
-        {Object.entries(tiers).map(([tier, title]) => (
-          <Button key={tier} size="sm" variant="outline"
-            onClick={() => document.getElementById('access-' + tier)?.scrollIntoView({ block: 'start' })}>
-            {title}
-          </Button>
-        ))}
-      </nav>
-      {Object.entries(tiers).map(([tier, title]) => (
-        <div key={tier} id={'access-' + tier} className="mt-7 scroll-mt-20">
-          <h3 className="border-b pb-2 font-semibold">{title}</h3>
-          <ul className="divide-y">
-            {guide.catalog.filter((item) => item.tier === tier).map((item) => {
-              const check = guide.checks?.[item.purpose]
-              const frequencies = item.frequencies.map((value) =>
-                value === 'event' ? msg('data.accessEvent') : value === 'snapshot' ? msg('data.accessSnapshot') : value,
-              )
-              return (
-                <li key={item.purpose} data-purpose={item.purpose}
-                  className="grid gap-3 py-4 text-sm [overflow-wrap:anywhere] lg:grid-cols-12 lg:gap-6">
-                  <div className="space-y-1 lg:col-span-3">
-                    {item.official_url ? (
-                      <a className="inline-flex items-center gap-1 font-medium hover:underline" href={item.official_url}
-                        target="_blank" rel="noreferrer">
-                        {item.provider} <ExternalLink className="size-3.5" />
-                      </a>
-                    ) : <strong>{item.provider}</strong>}
-                    <div className="text-xs text-muted-foreground">{frequencies.join(' · ')}</div>
-                    <div className="text-xs text-muted-foreground">{costs[item.cost]}</div>
-                  </div>
-                  <div className={check ? 'space-y-2 lg:col-span-6' : 'space-y-2 lg:col-span-9'}>
-                    <p>{scope[item.purpose]}</p>
-                    {item.client && <p>{item.client}</p>}
-                    {!!item.packages.length && <code className="block text-xs">{item.packages.join(', ')}</code>}
-                    {!!item.keys.length && (
-                      <p className="text-xs text-muted-foreground">
-                        {item.channel === 'process' ? msg('data.accessProcess') : '.env'} · {item.keys.join(', ')}
-                      </p>
-                    )}
-                    {item.channel === 'dotenv' && <BlankTemplate keys={item.keys} />}
-                  </div>
-                  {check && <div className="lg:col-span-3"><Configuration check={check} /></div>}
-                </li>
-              )
-            })}
+      {(Object.keys(tiers) as Item['tier'][]).map((tier) => (
+        <section key={tier} data-tier={tier} className="space-y-3">
+          <h2 className="font-semibold">{tiers[tier]}</h2>
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {guide.catalog
+              .filter((item) => item.tier === tier)
+              .map((item) => {
+                const check = guide.checks?.[item.purpose]
+                return (
+                  <li
+                    key={item.purpose}
+                    data-purpose={item.purpose}
+                    className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4 text-sm [overflow-wrap:anywhere]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {item.official_url ? (
+                        <a
+                          className="inline-flex items-center gap-1 font-semibold hover:underline"
+                          href={item.official_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {item.provider}
+                          <ExternalLink className="size-3.5" />
+                        </a>
+                      ) : (
+                        <strong>{item.provider}</strong>
+                      )}
+                      {check && <Configuration check={check} />}
+                    </div>
+                    <p className="flex-1 text-muted-foreground">{scope[item.purpose]}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">{costs[item.cost]}</span>
+                      {item.channel === 'dotenv' && !!item.keys?.length && (
+                        <CopyText
+                          template={item.keys.map((key) => key + '=').join('\n')}
+                          label={msg('data.accessCopy')}
+                        />
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
           </ul>
-        </div>
+        </section>
       ))}
-      <div className="mt-6 flex flex-wrap justify-between gap-3 border-t pt-5 text-sm">
-        <a href={guide.notification_url} className="underline underline-offset-4" target="_blank" rel="noreferrer">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm">
+        <a
+          href={guide.notification_url}
+          className="underline underline-offset-4"
+          target="_blank"
+          rel="noreferrer"
+        >
           {msg('data.accessFeishu')}
         </a>
         {guide.checks?.feishu && <Configuration check={guide.checks.feishu} />}
       </div>
-    </Section>
+    </div>
   )
 }

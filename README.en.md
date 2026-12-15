@@ -49,6 +49,7 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 
 ## What You Can Do
 
+- **Market Watch** lets you compare symbols and timeframes across one, two, or four charts. Save your watchlist and layouts, then copy the visible date range and indicator settings for your agent to investigate.
 - **Verify strategies and indicators you discover online**: Hand any TradingView indicator formula or trading idea to your own agent to run out-of-sample tests with fees and slippage in minutes.
 - **TradingView-grade K-line and indicator replay**: Built on TradingView Lightweight Charts with fullscreen focus mode, resizable three-pane layouts, and intraday vs. daily drawdown views. Inspect frozen channel bands recorded at order time and click any fill for its rationale.
 - **Dedicated factor and indicator research**: Ships 369 public formulas (**Alpha101** reproduced from [arXiv:1601.00991](https://arxiv.org/abs/1601.00991), **Alpha158**, and **FactorMiner**) alongside classic factors. Compare quantile NAV, two-way turnover, and rolling Rank IC in one cockpit, with optional Polars, LightGBM / scikit-learn, and PyTorch CUDA extras.

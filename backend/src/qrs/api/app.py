@@ -32,12 +32,14 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 
+from qrs import __version__
 from qrs.api.queries import QueryService
 from qrs.api.queries.overview_models import OverviewSummary
 from qrs.config import Settings, get_settings
 from qrs.data.assets.market_watch import MarketWatchSnapshot, WatchMarket
 from qrs.data.query.access import AccessGuide, access_guide
 from qrs.data.query.benchmark_models import BenchmarkOverlay
+from qrs.data.query.data_status import DataStatus, PublicDataStatus, data_status
 from qrs.data.query.market_watch import MarketWatchQuery
 from qrs.data.query.terminal import Terminal
 from qrs.deployment.query.deployment_history import (
@@ -152,7 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
         dependencies=[Depends(readonly_guard)],
         title="QRS Read API",
-        version="0.1.0",
+        version=__version__,
         description="QRS 只读查询接口，以及冷态确定性回测的受限恢复入口。",
     )
 
@@ -177,7 +179,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 result = await call_next(request)
                 if (
                     application.state.full_workspace
-                    and request.url.path != "/api/data-access"
+                    and request.url.path not in {"/api/data-access", "/api/data-status"}
                     and request.method in {"GET", "POST"}
                     and result.status_code != 204
                 ):
@@ -302,6 +304,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def data_access(request: Request) -> AccessGuide:
         """按请求选择公开目录或本机字段检查，禁止跨入口缓存。"""
         return access_guide(None if public_readonly(request) else active_settings)
+
+    @application.get("/api/data-status", response_model_exclude_none=True)
+    def read_data_status(
+        request: Request, symbol: str | None = None
+    ) -> DataStatus | PublicDataStatus:
+        """公网仅构造静态目录，本机按需反查已发布版本。"""
+        if public_readonly(request):
+            return PublicDataStatus(access=access_guide())
+        return observe_read(lambda: data_status(active_settings, symbol))
 
     @application.get("/api/data-health")
     def read_data_health() -> Any:

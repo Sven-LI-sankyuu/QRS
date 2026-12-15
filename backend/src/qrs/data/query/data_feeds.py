@@ -61,15 +61,21 @@ class DataFeedQuery:
         """保存只读依赖，不初始化标准源或运维数据库。"""
         self.settings, self.registry = settings, registry
 
+    def revisions(self, *, history: bool = False) -> list[dict]:
+        """按最新发布时间排序，目录每源一行，标的反查使用完整版本序列。"""
+        return self.registry._rows(
+            """
+            SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
+                PARTITION BY feed_id ORDER BY created_at DESC,revision DESC
+            ) position FROM feed_revisions WHERE storage_kind='partitioned')
+            WHERE position=1 OR ? ORDER BY created_at DESC, revision DESC, feed_id
+        """,
+            (history,),
+        )
+
     def list(self) -> list[dict]:
         """一次选择每个标准源当前版本，响应不包含主体数组和内部路径。"""
-        versions = self.registry._rows("""
-            SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
-                PARTITION BY feed_id
-                ORDER BY created_at DESC,revision DESC
-            ) position FROM feed_revisions WHERE storage_kind='partitioned')
-            WHERE position=1
-        """)
+        versions = self.revisions()
         latest = {row["feed_id"]: row for row in versions}
         pipelines = {
             pipeline_feed_id(row["pipeline_id"], row["source_id"]): row
@@ -269,6 +275,16 @@ class DataFeedQuery:
             "definition": current_definition,
             "current": summary,
             "selected_revision": row["revision"],
+            "validation": {
+                "contract": manifest["contract"]["feed_id"],
+                "overlap_rows": manifest["merge_summary"]["overlap_rows"],
+                "changed_rows": manifest["merge_summary"]["changed_rows"],
+                "calendar_gap_count": manifest["merge_summary"].get(
+                    "calendar_gap_count", 0
+                ),
+                "audit_state": manifest["audit_state"],
+                "digest": row["manifest_sha256"],
+            },
             "selected_storage_kind": row["storage_kind"],
             "versions": versions,
             "runs": self._runs(feed_id, row),

@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react'
 import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
 import { DataAccess } from '@/components/data-access'
@@ -18,7 +19,6 @@ import {
   QueryError,
   RecordTable,
   Section,
-  TagList,
 } from '@/components/domain'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -220,23 +220,93 @@ function DatasetDrawer({ item, source }: { item: DatasetSummary; source?: DataSo
 
 export function DataPage() {
   const msg = useMessages()
-  const queryClient = useQueryClient()
-  const published = runtimeConfig().access_mode === 'public_readonly'
+  const client = useQueryClient()
+  const mode = runtimeConfig().access_mode
+  const published = mode === 'public_readonly'
+  const [tab, setTab] = useState(() =>
+    published
+      ? 'catalog'
+      : new URLSearchParams(window.location.search).has('pipeline')
+        ? 'operations'
+        : 'mine',
+  )
+  const status = useQuery({
+    queryKey: ['data-status', mode],
+    queryFn: ({ signal }) => api.dataStatus(signal),
+    staleTime: 60000,
+    refetchInterval: !published && tab === 'operations' ? 30000 : false,
+  })
+  const value = status.data
+  const local = value && 'available' in value && !published ? value : undefined
+  return (
+    <>
+      <PageHeader
+        title={msg('terms.data')}
+        actions={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              for (const key of [
+                'data-status',
+                'data-pipelines',
+                'data-runs',
+                'datasets',
+                'data-catalog',
+                'data-feed-detail',
+              ])
+                void client.invalidateQueries({ queryKey: [key] })
+            }}
+          >
+            {msg('data.refreshCatalog')}
+          </Button>
+        }
+      />
+      {published ? (
+        <h2 className="font-semibold">{msg('data.accessTitle')}</h2>
+      ) : (
+        <div className="overflow-x-auto">
+          <ViewTabs
+            value={tab}
+            onChange={setTab}
+            label={msg('data.dataManagementView')}
+            options={[
+              { value: 'mine', label: msg('data.mine') },
+              { value: 'catalog', label: msg('data.accessTitle') },
+              { value: 'operations', label: msg('data.updateLogs') },
+            ]}
+          />
+        </div>
+      )}
+      <QueryError error={status.error} />
+      {status.isPending && <LoadingState>{msg('data.loadingCatalog')}</LoadingState>}
+      {tab === 'catalog' && value && <DataAccess guide={value.access} />}
+      {tab === 'mine' && local && (
+        <>
+          <DataFeedCatalog status={local} onIssues={() => setTab('operations')} />
+          <OtherAssets />
+        </>
+      )}
+      {tab === 'operations' && !published && <DataOperations issues={local?.issues} />}
+    </>
+  )
+}
+
+function OtherAssets() {
+  const msg = useMessages()
   const [selected, setSelected] = useState<DatasetSummary | null>(null)
   const [allVersions, setAllVersions] = useState(false)
-  const [secondary, setSecondary] = useState(published ? 'capabilities' : 'operations')
+  const [secondary, setSecondary] = useState('')
   const datasets = useQuery({
     queryKey: ['datasets', allVersions],
     placeholderData: keepPreviousData,
     queryFn: ({ signal }) => api.datasets(signal, allVersions),
     staleTime: 60_000,
-    enabled: secondary === 'legacy' || secondary === 'derived',
   })
   const metadata = useQuery({
     queryKey: ['data-catalog'],
     queryFn: ({ signal }) => api.dataCatalog(signal),
     staleTime: 60_000,
-    enabled: !published && secondary !== 'operations',
   })
   const rows = (datasets.data ?? []).filter(
     (row) => row.asset_layer === (secondary === 'derived' ? 'derived' : 'legacy_slices'),
@@ -343,135 +413,85 @@ export function DataPage() {
   )
   return (
     <>
-      <PageHeader
-        title={msg('terms.data')}
-        actions={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void queryClient.invalidateQueries({ queryKey: ['data-access'] })
-              if (published) return
-              if (secondary === 'derived' || secondary === 'legacy') void datasets.refetch()
-              if (secondary !== 'operations') void metadata.refetch()
-              void queryClient.invalidateQueries({ queryKey: ['data-pipelines'] })
-              void queryClient.invalidateQueries({ queryKey: ['data-runs'] })
-              void queryClient.invalidateQueries({ queryKey: ['data-feeds'] })
-            }}
-          >
-            {msg('data.refreshCatalog')}
-          </Button>
-        }
-      />
-      {!published && (
-        <div className="overflow-x-auto">
-          <ViewTabs
-            value={secondary}
-            onChange={(value) => {
-              setSecondary(value)
-              setSelected(null)
-            }}
-            label={msg('data.dataManagementView')}
-            options={[
-              { value: 'operations', label: msg('data.scheduledAndRecentRuns') },
-              { value: 'derived', label: msg('data.derivedInputsAndUniverses') },
-              { value: 'legacy', label: msg('data.legacySnapshotsReadOnly') },
-              { value: 'capabilities', label: msg('data.accessTitle') },
-            ]}
-          />
-        </div>
-      )}
-      {secondary === 'capabilities' ? <DataAccess /> : <DataFeedCatalog />}
-      {secondary === 'operations' && <DataOperations />}
-      {(secondary === 'legacy' || secondary === 'derived') && (
-        <Section title={secondary === 'derived' ? msg('data.derivedInputs') : msg('data.legacySnapshots')}>
-          {datasets.isPending ? (
-            <LoadingState>{msg('data.loadingCatalog')}</LoadingState>
-          ) : datasets.isError && !datasets.data ? null : (
-            <DataTable
-              toolbarFilters={
-                <div className="mb-4 flex items-center justify-between gap-3 text-sm">
-                  <span>
-                    {msg('data.value', {
-                      v0: rows.length,
-                      v1: allVersions ? msg('data.version') : msg('data.dataset'),
-                    })}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-pressed={allVersions}
-                    onClick={() => setAllVersions(!allVersions)}
-                  >
-                    {allVersions ? msg('data.latestVersionOnly') : msg('data.allVersions')}
-                  </Button>
+      <QueryError error={datasets.error} />
+      <QueryError error={metadata.error} />
+      <div className="divide-y border-y">
+        {(['derived', 'legacy'] as const).map((id) => {
+          const derived = id === 'derived'
+          const count =
+            datasets.data && (!derived || metadata.data)
+              ? datasets.data.filter((row) => row.asset_layer === (derived ? 'derived' : 'legacy_slices'))
+                  .length + (derived ? (metadata.data?.universes.length ?? 0) : 0)
+              : null
+          return (
+            <div key={id}>
+              <button
+                type="button"
+                aria-expanded={secondary === id}
+                className="flex w-full items-center gap-3 py-4 text-left text-sm font-medium"
+                onClick={() => {
+                  setSecondary(secondary === id ? '' : id)
+                  setAllVersions(false)
+                }}
+              >
+                <ChevronRight
+                  className={'size-4 text-muted-foreground ' + (secondary === id ? 'rotate-90' : '')}
+                />
+                {derived ? msg('data.derivedInputsAndUniverses') : msg('data.legacySnapshotsReadOnly')}
+                <Badge variant="secondary">{count ?? '…'}</Badge>
+              </button>
+              {secondary === id && (
+                <div className="space-y-5 pb-5">
+                  {datasets.isPending ? (
+                    <LoadingState>{msg('data.loadingCatalog')}</LoadingState>
+                  ) : datasets.isError && !datasets.data ? null : (
+                    <DataTable
+                      toolbarFilters={
+                        <div className="mb-4 flex items-center justify-between gap-3 text-sm">
+                          <span>
+                            {msg('data.value', {
+                              v0: rows.length,
+                              v1: allVersions ? msg('data.version') : msg('data.dataset'),
+                            })}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            aria-pressed={allVersions}
+                            onClick={() => setAllVersions(!allVersions)}
+                          >
+                            {allVersions ? msg('data.latestVersionOnly') : msg('data.allVersions')}
+                          </Button>
+                        </div>
+                      }
+                      columns={columns}
+                      data={rows}
+                      getRowId={identity}
+                      onRowClick={setSelected}
+                      searchPlaceholder={msg('data.searchDatasetsAndVersions')}
+                      filters={datasetFilters}
+                      initialSorting={[{ id: 'completed_at', desc: true }]}
+                    />
+                  )}
+
+                  {secondary === 'derived' && metadata.data && (
+                    <Section title={msg('common.universeVersion')}>
+                      <RecordTable
+                        value={Object.fromEntries(
+                          (metadata.data?.universes ?? []).map((item) => [
+                            item.universe_id + '@' + item.revision,
+                            item.symbol_count + msg('data.instruments') + humanLabel(item.membership_mode),
+                          ]),
+                        )}
+                      />
+                    </Section>
+                  )}
                 </div>
-              }
-              columns={columns}
-              data={rows}
-              getRowId={identity}
-              searchPlaceholder={msg('data.searchDatasetsAndVersions')}
-              filters={datasetFilters}
-              initialSorting={[{ id: 'completed_at', desc: true }]}
-            />
-          )}
-          <QueryError error={datasets.error} />
-        </Section>
-      )}
-      {!published && (secondary === 'capabilities' || secondary === 'derived') && (
-        <div className="space-y-6">
-          <QueryError error={metadata.error} />
-          {metadata.isPending && <LoadingState>{msg('data.loadingProviderCatalog')}</LoadingState>}
-          {secondary === 'capabilities' && metadata.data && (
-            <Section title={msg('data.providerCapabilities')}>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{msg('common.source')}</TableHead>
-                    <TableHead>{msg('common.content')}</TableHead>
-                    <TableHead>{msg('data.researchAccess')}</TableHead>
-                    <TableHead>{msg('data.updateMethod')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {sources.map((source) => (
-                    <TableRow key={source.source_id}>
-                      <TableCell>{source.name}</TableCell>
-                      <TableCell>
-                        <TagList values={source.data_kinds.map((kind) => kinds[kind] ?? kind)} />
-                      </TableCell>
-                      <TableCell>
-                        {source.research_ready
-                          ? msg('data.auditEachVersion')
-                          : msg('data.pendingIntegration')}
-                      </TableCell>
-                      <TableCell>
-                        {source.supports_incremental_update
-                          ? msg('data.incrementalUpdatesSupported')
-                          : source.supports_ingestion
-                            ? msg('data.fullSnapshotResume')
-                            : msg('data.dedicatedPublicationWorkflow')}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Section>
-          )}
-          {secondary === 'derived' && metadata.data && (
-            <Section title={msg('common.universeVersion')}>
-              <RecordTable
-                value={Object.fromEntries(
-                  (metadata.data?.universes ?? []).map((item) => [
-                    item.universe_id + '@' + item.revision,
-                    item.symbol_count + msg('data.instruments') + humanLabel(item.membership_mode),
-                  ]),
-                )}
-              />
-            </Section>
-          )}
-        </div>
-      )}
+              )}
+            </div>
+          )
+        })}
+      </div>
       <Sheet
         open={selected !== null}
         onOpenChange={(open) => {

@@ -259,6 +259,36 @@ const publicGuide = z.strictObject({
 })
 const localGuide = publicGuide.extend({ checks: z.record(z.string(), accessCheck) })
 
+const statusSource = z.strictObject({
+  update_failed: z.boolean(),
+  feed_id: z.string(),
+  name: z.string(),
+  market: z.string(),
+  provider: z.string(),
+  data_kind: z.string(),
+  frequency: z.string(),
+  price_adjustment: z.string(),
+})
+const available = statusSource.extend({
+  revision: z.string(),
+  reference: z.string(),
+  updated_at: z.string(),
+  start: z.iso.date(),
+  end_exclusive: z.iso.date(),
+  subject_count: z.number(),
+  status: z.enum(['research_ready', 'display_only', 'conflict', 'needs_audit']),
+})
+const localStatus = z.strictObject({
+  available: z.array(available),
+  unpublished: z.array(statusSource),
+  access: localGuide,
+  issues: z.array(z.strictObject({ feed_id: z.string(), code: z.string(), action: z.string() })),
+  universes: z.array(
+    z.strictObject({ universe_id: z.string(), revision: z.string(), symbol_count: z.number() }),
+  ),
+})
+const publicStatus = z.strictObject({ access: publicGuide })
+
 export const api = {
   distribution: (signal?: AbortSignal) =>
     request(
@@ -295,41 +325,10 @@ export const api = {
       }),
       signal,
     ),
-  dataAccess: (signal?: AbortSignal) =>
-    request<components['schemas']['AccessGuide']>(
-      '/api/data-access',
-      runtimeConfig().access_mode === 'public_readonly' ? publicGuide : localGuide,
-      signal,
-    ),
-  dataHealth: (signal?: AbortSignal) =>
-    request(
-      '/api/data-health',
-      z.object({
-        status: z.string(),
-        scheduler: z.object({ healthy: z.boolean(), heartbeat_at: z.string().nullable() }),
-        credentials: z.record(z.string(), z.string()),
-        waiting_dependencies: z.array(
-          z.object({
-            pipeline_id: z.string(),
-            target_date: z.string(),
-            state: z.string(),
-            missing: z.array(z.string()),
-          }),
-        ),
-        network_proxies: z.object({
-          enabled: z.boolean().nullable(),
-          status: z.string(),
-          profiles: z.array(
-            z.object({
-              name: z.string(),
-              mode: z.string(),
-              connected: z.boolean().nullable(),
-              providers: z.array(z.string()),
-            }),
-          ),
-        }),
-        issues: z.array(z.object({ code: z.string(), feed_id: z.string().optional() })),
-      }),
+  dataStatus: (signal?: AbortSignal) =>
+    request<components['schemas']['DataStatus'] | components['schemas']['PublicDataStatus']>(
+      '/api/data-status',
+      runtimeConfig().access_mode === 'public_readonly' ? publicStatus : localStatus,
       signal,
     ),
   savePreferences: (convention: MarketColorConvention) =>

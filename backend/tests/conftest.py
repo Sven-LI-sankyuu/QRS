@@ -1,6 +1,8 @@
 """测试使用隔离的主机账户登记与临时存储，避免连接开发者工作区。"""
 
 import os
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -41,11 +43,32 @@ def demo_settings(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def full_research_cases(tmp_path_factory):
+def measure_stage():
+    """细分共享样本和单个重型用例的准备与计算耗时。"""
+
+    @contextmanager
+    def measure(name):
+        """记录固定阶段名和耗时，即使中途失败也保留证据。"""
+        start = time.monotonic()
+        try:
+            yield
+        finally:
+            if directory := os.getenv("QRS_CI_REPORT"):
+                with (Path(directory) / "durations.tsv").open("a") as stream:
+                    print(
+                        name, round(time.monotonic() - start, 3), sep="\t", file=stream
+                    )
+
+    return measure
+
+
+@pytest.fixture(scope="session")
+def full_research_cases(tmp_path_factory, measure_stage):
     """按会话共享正式研究样本。"""
     from support.replay_fixtures import full_research_cases
 
-    return full_research_cases(tmp_path_factory)
+    with measure_stage("shared-research"):
+        return full_research_cases(tmp_path_factory)
 
 
 @pytest.fixture

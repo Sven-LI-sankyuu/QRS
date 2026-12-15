@@ -6,7 +6,7 @@ export function createChart(host: HTMLElement, options?: Parameters<typeof creat
     ...options,
     layout: { ...options?.layout, attributionLogo: false },
   })
-  host.dataset.tradingview = 'Powered by TradingView'
+  host.dataset.tradingview = 'Lightweight Charts™ by TradingView'
   const axis = chart.timeScale()
   function sync() {
     host.style.setProperty('--credit-left', chart.priceScale('left').width() + 'px')

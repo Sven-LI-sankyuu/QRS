@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ViewTabs } from '@/components/view-tabs'
 import { api } from '@/lib/api'
+import type { components } from '@/lib/api-types.generated'
 import { DataHealth } from '@/components/data-health'
 import { formatBeijingTime } from '@/lib/format'
 import type { DataPipeline, DataRun } from '@/lib/data-operations-schemas'
@@ -79,9 +80,11 @@ const pipelineColumns: ColumnDef<DataPipeline>[] = [
       <div className="space-y-1">
         <Badge variant="secondary">{freshnessLabels[row.original.freshness]}</Badge>
         <div className="text-xs text-muted-foreground">
-          {row.original.scheduler_status === 'running'
-            ? msg('data.schedulerRunning')
-            : msg('data.schedulerStopped')}
+          {!row.original.enabled
+            ? msg('data.accessDisabled')
+            : row.original.scheduler_status === 'running'
+              ? msg('data.schedulerRunning')
+              : msg('data.schedulerStopped')}
         </div>
       </div>
     ),
@@ -115,11 +118,7 @@ const pipelineColumns: ColumnDef<DataPipeline>[] = [
   {
     id: 'retry',
     header: () => msg('data.nextScheduledRunBeijing'),
-    cell: ({ row }) => (
-      <span className="font-mono text-xs tabular-nums">
-        {at(row.original.last_run?.next_retry_at ?? row.original.next_run_at)}
-      </span>
-    ),
+    cell: ({ row }) => <span className="font-mono text-xs tabular-nums">{at(row.original.next_run_at)}</span>,
   },
 ]
 const runColumns: ColumnDef<DataRun>[] = [
@@ -171,7 +170,7 @@ const runColumns: ColumnDef<DataRun>[] = [
   },
 ]
 
-export function DataOperations() {
+export function DataOperations({ issues }: { issues?: components['schemas']['Issue'][] }) {
   useLocale()
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('pipeline'))
   const [view, setView] = useState(selected ? 'history' : 'manual')
@@ -184,7 +183,7 @@ export function DataOperations() {
     queryFn: ({ signal }) => api.dataPipelines(signal),
     staleTime: 60_000,
     refetchInterval: (query) =>
-      query.state.data?.pipelines.some((row) => row.last_run?.state === 'running') ? 5000 : false,
+      query.state.data?.pipelines.some((row) => row.last_run?.state === 'running') ? 5000 : 30000,
   })
   const selection = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -214,7 +213,11 @@ export function DataOperations() {
   const resetPage = () => setPagination((current) => ({ ...current, pageIndex: 0 }))
   return (
     <>
-      <DataHealth />
+      <DataHealth
+        issues={issues}
+        scheduler={pipelines.data?.scheduler}
+        enabled={pipelines.data?.pipelines.some((row) => row.enabled) ?? false}
+      />
       <Section title={msg('data.scheduledPipelines')}>
         {selected && (
           <Button

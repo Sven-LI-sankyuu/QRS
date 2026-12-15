@@ -13,21 +13,35 @@ group() (
   export QRS_RUNTIME_ROOT="$directory/runtime" XDG_STATE_HOME="$directory/state"
   export XDG_CACHE_HOME="$directory/cache" MPLCONFIGDIR="$directory/mpl"
   export PYTHONDONTWRITEBYTECODE=1
-  "$python" -m pytest "$@" -ra --durations=20 --tb=short --maxfail=0 \
-    -o "cache_dir=$directory/cache/pytest" --basetemp="$directory/tests" \
-    --junitxml="$directory/pytest.xml" > "$directory/pytest.log" 2>&1
-  if [[ "$name" != e2e ]]; then
+  if [[ "$name" != native ]]; then
+    "$python" -m pytest "$@" -ra --durations=20 --tb=short --maxfail=0 \
+      -o "cache_dir=$directory/cache/pytest" --basetemp="$directory/tests" \
+      --junitxml="$directory/pytest.xml" > "$directory/pytest.log" 2>&1
+  fi
+  if [[ "$name" == serial || "$name" == native ]]; then
+    local start=$SECONDS
     "$python" examples/classic_channel/run.py "$directory/native-channel" > "$directory/native.log" 2>&1
+    printf 'native\t%s\n' "$((SECONDS-start))" >> "$directory/durations.tsv"
   fi
 )
 case "$3" in
   serial) group serial backend/tests ;;
   parallel)
-    group e2e backend/tests/e2e & first=$!
-    group rest backend/tests --ignore=backend/tests/e2e & second=$!
+    # 单独运行原生示例和不依赖共享夹具的因子案例，其他端到端用例共享同一份研究样本。
+    group native & pids=("$!")
+    group rest backend/tests --ignore=backend/tests/e2e & pids+=("$!")
+    factor=backend/tests/e2e/test_factor_case1_e2e.py
+    modules=(backend/tests/e2e/test_*.py)
+    exclude=()
+    if [[ -f "$factor" && ${#modules[@]} -gt 1 ]]; then
+      group factor "$factor" & pids+=("$!")
+      exclude=("--ignore=$factor")
+    fi
+    group e2e backend/tests/e2e "${exclude[@]}" & pids+=("$!")
     status=0
-    wait "$first" || status=1
-    wait "$second" || status=1
+    for pid in "${pids[@]}"; do
+      wait "$pid" || status=1
+    done
     exit "$status" ;;
   *) exit 2 ;;
 esac

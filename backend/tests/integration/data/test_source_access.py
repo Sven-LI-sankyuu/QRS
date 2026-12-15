@@ -166,6 +166,10 @@ def test_public_catalog_is_invariant(local, monkeypatch, shared):
     with TestClient(create_app(local)) as client:
         public = client.get("/api/data-access", headers=headers)
         assert public.status_code == 200 and public.json() == expected
+        status = client.get("/api/data-status?symbol=AAPL", headers=headers)
+        assert status.status_code == 200
+        assert status.json() == {"access": expected}
+        assert "no-store" in status.headers["cache-control"]
         assert (
             "checks" not in public.json()
             and "no-store" in public.headers["cache-control"]
@@ -198,6 +202,9 @@ def test_public_catalog_is_invariant(local, monkeypatch, shared):
             lambda _: pytest.fail("公开入口读了本机配置"),
         )
         assert client.get("/api/data-access", headers=headers).content == public.content
+        assert client.get("/api/data-status", headers=headers).json() == {
+            "access": expected
+        }
         for path in (
             "data-health",
             "data-catalog",
@@ -245,3 +252,126 @@ def test_unreadable_settings_are_not_reported_as_complete(local, caplog):
     assert report["credentials"]["ALPACA_API_KEY"] == "missing"
     assert "private-marker" not in json.dumps(report) + caplog.text
     assert local.env_path.read_bytes().endswith(b"\xff")
+
+
+def test_status_offline_revisions_and_conflict(local, monkeypatch):
+    """从空工作区、不同覆盖的两个版本到修订冲突，命令和本机接口必须一致。"""
+    import pandas as pd
+    from typer.testing import CliRunner
+
+    from qrs.cli.app import app
+    from qrs.data.assets.feed_merge import HistoricalRevisionConflict, merge_feed
+    from qrs.data.assets.feeds import get_feed
+    from qrs.data.query.data_status import data_status
+
+    monkeypatch.setenv("QRS_WORKSPACE", str(local.workspace_root))
+    monkeypatch.setenv("QRS_STORAGE_ROOT", str(local.storage_root))
+    runner = CliRunner()
+    before = local.registry_path.exists()
+    empty = runner.invoke(app, ["data", "status", "--json"])
+    assert empty.exit_code == 0, empty.output
+    info = json.loads(empty.stdout)
+    assert info["available"] == info["issues"] == info["universes"] == []
+    assert "symbol_matches" not in info
+    assert local.registry_path.exists() == before
+    assert not (local.storage_root / "data_ops.db").exists()
+    feed = get_feed("massive.us_security_master.1d")
+    batch = pd.DataFrame(
+        {
+            "symbol": ["AAPL", "AAPLX"],
+            "timestamp": pd.to_datetime(
+                ["2026-12-08T05:00:00Z", "2026-12-09T05:00:00Z"]
+            ),
+            "available_at": pd.to_datetime(
+                ["2026-12-08T23:00:00Z", "2026-12-09T23:00:00Z"]
+            ),
+            "active": [True, True],
+        }
+    )
+
+    def publish(frame):
+        """走正式校验，确保测试使用真实合并日志。"""
+        return merge_feed(
+            local, feed.feed_id, frame, feed.contract(), eligibility="research"
+        )
+
+    first = publish(batch.iloc[:1])
+    second = publish(batch.iloc[1:])
+    assert data_status(local, "AAP").symbol_matches == []
+    with pytest.raises(HistoricalRevisionConflict):
+        publish(batch.iloc[:1].assign(active=False))
+    local.env_path.write_text("ALPACA_API_KEY=privateMarker\n")
+    result = runner.invoke(app, ["data", "status", "--symbol", "AAPL", "--json"])
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.stdout)
+    assert len(body["available"]) == 1
+    assert body["available"][0]["status"] == "conflict"
+    assert body["available"][0]["end_exclusive"] == "2026-12-10"
+    assert [v["revision"] for v in body["symbol_matches"]] == [
+        second["revision"],
+        first["revision"],
+    ]
+    assert all(v["end_exclusive"] == "2026-12-09" for v in body["symbol_matches"])
+    assert {v["code"] for v in body["issues"]} == {"HISTORICAL_REVISION_CONFLICT"}
+    with TestClient(create_app(local)) as client:
+        response = client.get("/api/data-status?symbol=AAPL")
+        assert response.status_code == 200
+        for key in ("issues", "available", "symbol_matches", "universes"):
+            assert body[key] == response.json()[key]
+        assert body["access"]["checks"] == response.json()["access"]["checks"]
+        assert "privateMarker" not in result.stdout + response.text
+        assert str(local.storage_root) not in result.stdout + response.text
+        detail = client.get(f"/api/data-feeds/{feed.feed_id}").json()
+        assert detail["validation"]["contract"] == feed.feed_id
+        assert len(detail["validation"]["digest"]) == 64
+    publish(batch.iloc[:1])
+    assert data_status(local).issues == []
+
+
+def test_status_scheduled_failure_and_heartbeat(local):
+    """定时任务按源归类，缺失的调度心跳和未发布资产分别报告。"""
+    from qrs.data.assets.feeds import get_feed
+    from qrs.data.pipelines.ops_store import DataOpsStore, timestamp
+    from qrs.data.query.data_status import data_status
+
+    store = DataOpsStore(local)
+    feed = get_feed("benchmark.global_core.1d")
+    key = "benchmark_library:example"
+    store.configure(
+        {
+            "pipeline_id": "benchmark",
+            "dataset_key": key,
+            "label": "基准",
+            "kind": "benchmark",
+            "calendar": "24/7",
+            "source_id": "yahoo_finance",
+            "schedule_rule": feed.schedule,
+            "enabled": True,
+        }
+    )
+    store.record_run_start(
+        "planned",
+        key,
+        pipeline_id="benchmark",
+        source_id="yahoo_finance",
+        trigger="scheduled",
+        target_date="2026-12-08",
+    )
+    store.record_run_failure(
+        "planned",
+        "AUTH_ERROR",
+        "private-config-marker",
+        evidence_path=None,
+        next_retry_at=None,
+    )
+    report = data_status(local)
+    assert not report.available
+    assert [v.feed_id for v in report.unpublished if v.update_failed] == [feed.feed_id]
+    assert {(i.feed_id, i.code) for i in report.issues} == {
+        ("scheduler", "SCHEDULER_HEARTBEAT_STALE"),
+        (feed.feed_id, "FEED_NEVER_PUBLISHED"),
+        (feed.feed_id, "AUTH_ERROR"),
+    }
+    assert "private-config-marker" not in report.model_dump_json()
+    store.heartbeat(1, timestamp())
+    assert all(i.feed_id != "scheduler" for i in data_status(local).issues)

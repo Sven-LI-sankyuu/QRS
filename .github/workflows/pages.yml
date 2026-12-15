@@ -78,18 +78,14 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Recheck current main and validation attempt
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ needs.verify.outputs.run }}
-        run: |
-          set -euo pipefail
-          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push"
-          current=$(gh api "$runs" --jq '.workflow_runs | max_by(.run_number) |
-            select(.status=="completed" and .conclusion=="success") |
-            "\(.id):\(.run_attempt):\(.head_sha)"')
-          test "$current" = "$EXPECTED:$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+        run: python3 scripts/ci/verify_run.py
       - name: Deploy website and manual
         id: deployment
         uses: actions/deploy-pages@v5

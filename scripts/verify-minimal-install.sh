@@ -49,11 +49,13 @@ import textwrap
 import zipfile
 from pathlib import Path
 
+from qrs import __version__
+
 root = Path(sys.argv[1])
 forbidden = {'vnpy', 'vnpy_ib', 'vnpy_portfoliostrategy', 'qlib', 'torch', 'lightgbm'}
 assert all(importlib.util.find_spec(name) is None for name in forbidden)
 packages = {d.metadata['Name']: d.version for d in importlib.metadata.distributions()}
-assert importlib.metadata.version('qrs-sven') == '0.1.0'
+assert importlib.metadata.version('qrs-sven') == __version__
 wheel = next((root / 'dist').glob('*.whl'))
 with zipfile.ZipFile(wheel) as archive:
     assert archive.testzip() is None

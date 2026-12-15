@@ -204,6 +204,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Data Status
+         * @description 公网仅构造静态目录，本机按需反查已发布版本。
+         */
+        get: operations["read_data_status_api_data_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/datasets": {
         parameters: {
             query?: never;
@@ -2254,6 +2274,51 @@ export interface components {
             name: string;
         };
         /**
+         * Available
+         * @description 已发布源当前版本，或精确查到的某个历史版本。
+         */
+        Available: {
+            /** Data Kind */
+            data_kind: string;
+            /**
+             * End Exclusive
+             * Format: date
+             */
+            end_exclusive: string;
+            /** Feed Id */
+            feed_id: string;
+            /** Frequency */
+            frequency: string;
+            /** Market */
+            market: string;
+            /** Name */
+            name: string;
+            /** Price Adjustment */
+            price_adjustment: string;
+            /** Provider */
+            provider: string;
+            /** Reference */
+            reference: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "research_ready" | "display_only" | "needs_audit" | "conflict";
+            /** Subject Count */
+            subject_count: number;
+            /** Update Failed */
+            update_failed: boolean;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
          * BenchmarkOverlay
          * @description 描述可叠加到实验结果图上的一项版本化基准。
          */
@@ -2415,6 +2480,23 @@ export interface components {
             /** Strategy Name */
             strategy_name: string;
             variant: components["schemas"]["ParameterVariantSummary"];
+        };
+        /**
+         * DataStatus
+         * @description 本机只读投影，未指定标的时不加载历史清单。
+         */
+        DataStatus: {
+            access: components["schemas"]["AccessGuide"];
+            /** Available */
+            available: components["schemas"]["Available"][];
+            /** Issues */
+            issues: components["schemas"]["Issue"][];
+            /** Symbol Matches */
+            symbol_matches?: components["schemas"]["SymbolMatch"][] | null;
+            /** Universes */
+            universes: components["schemas"]["UniverseVersion"][];
+            /** Unpublished */
+            unpublished: components["schemas"]["Source"][];
         };
         /**
          * DecisionRecord
@@ -3396,6 +3478,18 @@ export interface components {
             item: components["schemas"]["WatchSymbol"];
         };
         /**
+         * Issue
+         * @description 仅输出问题身份和处置建议，不回显供应商异常正文。
+         */
+        Issue: {
+            /** Action */
+            action: string;
+            /** Code */
+            code: string;
+            /** Feed Id */
+            feed_id: string;
+        };
+        /**
          * KillSwitchState
          * @description 首个触发原因持续保留，恢复必须记录人工操作者。
          */
@@ -4025,6 +4119,13 @@ export interface components {
             target: string;
         };
         /**
+         * PublicDataStatus
+         * @description 公网只返回公开目录，且不读取工作区。
+         */
+        PublicDataStatus: {
+            access: components["schemas"]["AccessGuide"];
+        };
+        /**
          * ReadinessCheck
          * @description 本地核验的归属、时刻和原始证据。
          */
@@ -4502,6 +4603,28 @@ export interface components {
             selected: components["schemas"]["Saved"] | null;
         };
         /**
+         * Source
+         * @description 未发布源也有身份和口径，但没有版本和覆盖。
+         */
+        Source: {
+            /** Data Kind */
+            data_kind: string;
+            /** Feed Id */
+            feed_id: string;
+            /** Frequency */
+            frequency: string;
+            /** Market */
+            market: string;
+            /** Name */
+            name: string;
+            /** Price Adjustment */
+            price_adjustment: string;
+            /** Provider */
+            provider: string;
+            /** Update Failed */
+            update_failed: boolean;
+        };
+        /**
          * StrategyDetail
          * @description 增加参数 Schema 和关联实验摘要。
          */
@@ -4622,6 +4745,65 @@ export interface components {
         Switch: {
             /** Layout Id */
             layout_id: string | null;
+        };
+        /**
+         * SymbolMatch
+         * @description 日期为标的自身的实际首末日边界，期间仍可能存在缺口。
+         */
+        SymbolMatch: {
+            /** Data Kind */
+            data_kind: string;
+            /**
+             * End Exclusive
+             * Format: date
+             */
+            end_exclusive: string;
+            /** Feed Id */
+            feed_id: string;
+            /** Frequency */
+            frequency: string;
+            /** Market */
+            market: string;
+            /** Name */
+            name: string;
+            /** Price Adjustment */
+            price_adjustment: string;
+            /** Provider */
+            provider: string;
+            /** Reference */
+            reference: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "research_ready" | "display_only" | "needs_audit" | "conflict";
+            /** Subject Count */
+            subject_count: number;
+            /** Symbol */
+            symbol: string;
+            /** Update Failed */
+            update_failed: boolean;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * UniverseVersion
+         * @description 动态历史标的池引用，不包含本机目录和原始来源。
+         */
+        UniverseVersion: {
+            /** Revision */
+            revision: string;
+            /** Symbol Count */
+            symbol_count: number;
+            /** Universe Id */
+            universe_id: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -5124,6 +5306,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_data_status_api_data_status_get: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataStatus"] | components["schemas"]["PublicDataStatus"];
                 };
             };
             /** @description Validation Error */

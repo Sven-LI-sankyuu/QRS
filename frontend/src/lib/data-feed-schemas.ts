@@ -15,7 +15,9 @@ export const dataFeedSchema = z.object({
   last_summary: z.string().nullable(),
   state: z.enum(['idle', 'missing', 'fresh', 'lagging', 'failed', 'running', 'incomplete']),
   symbol_freshness_summary: z.object({
-    current: z.number(), deferred: z.number(), max_lag_sessions: z.number().nullable(),
+    current: z.number(),
+    deferred: z.number(),
+    max_lag_sessions: z.number().nullable(),
     providers: z.array(z.string()),
   }),
   revision: z.string().nullable(),
@@ -50,6 +52,16 @@ export const dataFeedDetailSchema = z.object({
     key_columns: z.array(z.string()),
   }),
   current: dataFeedSchema,
+  validation: z
+    .object({
+      contract: z.string(),
+      overlap_rows: z.number(),
+      changed_rows: z.number(),
+      calendar_gap_count: z.number(),
+      audit_state: z.string(),
+      digest: z.string(),
+    })
+    .optional(),
   selected_revision: z.string().optional(),
   selected_storage_kind: z.enum(['legacy_reference', 'partitioned']).optional(),
   versions: z.array(
@@ -94,10 +106,18 @@ export const dataFeedDetailSchema = z.object({
     limit: z.number(),
   }),
   sample: z.array(z.record(z.string(), z.unknown())),
-  symbol_freshness: z.record(z.string(), z.object({
-    target_date: z.string(), actual_date: z.string(), lag_sessions: z.number(),
-    status: z.enum(['current', 'deferred']), provider_used: z.string(),
-  })).optional(),
+  symbol_freshness: z
+    .record(
+      z.string(),
+      z.object({
+        target_date: z.string(),
+        actual_date: z.string(),
+        lag_sessions: z.number(),
+        status: z.enum(['current', 'deferred']),
+        provider_used: z.string(),
+      }),
+    )
+    .optional(),
 })
 export type DataFeed = z.infer<typeof dataFeedSchema>
 export type DataFeedDetail = z.infer<typeof dataFeedDetailSchema>

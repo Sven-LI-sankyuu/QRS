@@ -1,13 +1,14 @@
 """从独立作业目录提取可发布证据。原始命令输出、配置与失败堆栈只留在运行器。"""
 
 import json
+import os
 import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-GROUPS = ("serial", "rest", "e2e")
+GROUPS = ("serial", "rest", "e2e", "factor", "native")
 
 
 def clean(text):
@@ -36,6 +37,7 @@ def reason(text):
         r"Could not resolve '[.\w/?-]+' in [\w./-]+",
         r"[\w.-]+ 失败，退出码 \d+",
         r"[\w./-]+\.(?:py|ts|tsx):\d+(?::\d+)?:? (?:error TS\d+|[A-Z]+\d+)",
+        r"[\w.-]+\.tsx?\(\d+,\d+\): error TS\d+",
         r"line \d+: syntax error",
         r"\b(?:[A-Z]\w*(?:Error|Exception|Expired)|FAILED)\b",
     ):
@@ -68,8 +70,21 @@ def publish(root, job, status):
     dest = root / "report"
     dest.mkdir()
     summary = [f"{job} exit={status}", f"bash scripts/check-ci.sh {job}"]
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        summary.append(
+            f"commit={os.environ['GITHUB_SHA']} run={os.environ['GITHUB_RUN_ID']} "
+            f"attempt={os.environ['GITHUB_RUN_ATTEMPT']} "
+            f"event={os.environ['GITHUB_EVENT_NAME']}"
+        )
     for name in GROUPS:
         directory = root / name
+        durations = directory / "durations.tsv"
+        if durations.is_file():
+            for row in durations.read_text().splitlines():
+                stage, seconds = row.split("\t")
+                if stage not in {"screen", "ablation", "shared-research", "native"}:
+                    raise ValueError("未登记的测试计时项")
+                summary.append(f"{name} {stage} {float(seconds):.3f}s")
         native = directory / "native-channel/storage/classic-channel/result.json"
         if native.is_file():
             result = json.loads(native.read_text())

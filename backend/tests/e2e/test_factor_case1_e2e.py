@@ -30,7 +30,7 @@ def _strict_json(text):
 
 
 def test_case1_offline_cli_freezes_registers_and_exposes_real_artifacts(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, measure_stage
 ):
     """从seed到目录查询核对真实工件与手算退市标签，所有网络访问均阻断。"""
     root = tmp_path / "case1"
@@ -41,9 +41,10 @@ def test_case1_offline_cli_freezes_registers_and_exposes_real_artifacts(
         assert seed.exit_code == 0, seed.output
         metadata = _strict_json(seed.output)
         assert metadata["version"] == "synthetic-research-v2"
-        screen = runner.invoke(
-            app, ["factor", "screen", "--demo", "--neutralize-industry", "--json"]
-        )
+        with measure_stage("screen"):
+            screen = runner.invoke(
+                app, ["factor", "screen", "--demo", "--neutralize-industry", "--json"]
+            )
         assert screen.exit_code == 0, screen.output
         report = _strict_json(screen.output)
         assert set(report["factors"]) == set(CASE1_FACTORS)
@@ -101,7 +102,8 @@ def test_case1_offline_cli_freezes_registers_and_exposes_real_artifacts(
             labels.date.eq(decision) & labels.instrument_id.eq("SYN15")
         ].iloc[0]
         assert row.forward_return_1 == pytest.approx(-0.35)
-        spread = runner.invoke(app, ["factor", "ablation", "--demo", "--json"])
+        with measure_stage("ablation"):
+            spread = runner.invoke(app, ["factor", "ablation", "--demo", "--json"])
         assert spread.exit_code == 0, spread.output
         ablation = _strict_json(spread.output)
         assert ablation["experiment_id"] != report["experiment_id"]

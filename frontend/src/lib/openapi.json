@@ -1303,6 +1303,98 @@
         "title": "AffectedDeployment",
         "type": "object"
       },
+      "Available": {
+        "description": "已发布源当前版本，或精确查到的某个历史版本。",
+        "properties": {
+          "data_kind": {
+            "title": "Data Kind",
+            "type": "string"
+          },
+          "end_exclusive": {
+            "format": "date",
+            "title": "End Exclusive",
+            "type": "string"
+          },
+          "feed_id": {
+            "title": "Feed Id",
+            "type": "string"
+          },
+          "frequency": {
+            "title": "Frequency",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_adjustment": {
+            "title": "Price Adjustment",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "research_ready",
+              "display_only",
+              "needs_audit",
+              "conflict"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject_count": {
+            "title": "Subject Count",
+            "type": "integer"
+          },
+          "update_failed": {
+            "title": "Update Failed",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feed_id",
+          "name",
+          "provider",
+          "market",
+          "data_kind",
+          "frequency",
+          "price_adjustment",
+          "update_failed",
+          "revision",
+          "reference",
+          "start",
+          "end_exclusive",
+          "subject_count",
+          "updated_at",
+          "status"
+        ],
+        "title": "Available",
+        "type": "object"
+      },
       "BenchmarkOverlay": {
         "additionalProperties": false,
         "description": "描述可叠加到实验结果图上的一项版本化基准。",
@@ -1725,6 +1817,65 @@
           "curve"
         ],
         "title": "ComparisonItem",
+        "type": "object"
+      },
+      "DataStatus": {
+        "description": "本机只读投影，未指定标的时不加载历史清单。",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/AccessGuide"
+          },
+          "available": {
+            "items": {
+              "$ref": "#/components/schemas/Available"
+            },
+            "title": "Available",
+            "type": "array"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "symbol_matches": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SymbolMatch"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Matches"
+          },
+          "universes": {
+            "items": {
+              "$ref": "#/components/schemas/UniverseVersion"
+            },
+            "title": "Universes",
+            "type": "array"
+          },
+          "unpublished": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "title": "Unpublished",
+            "type": "array"
+          }
+        },
+        "required": [
+          "access",
+          "available",
+          "unpublished",
+          "issues",
+          "universes"
+        ],
+        "title": "DataStatus",
         "type": "object"
       },
       "DecisionRecord": {
@@ -4496,6 +4647,30 @@
         "title": "Inputs",
         "type": "object"
       },
+      "Issue": {
+        "description": "仅输出问题身份和处置建议，不回显供应商异常正文。",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "feed_id": {
+            "title": "Feed Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feed_id",
+          "code",
+          "action"
+        ],
+        "title": "Issue",
+        "type": "object"
+      },
       "KillSwitchState": {
         "additionalProperties": false,
         "description": "首个触发原因持续保留，恢复必须记录人工操作者。",
@@ -6443,6 +6618,19 @@
         "title": "Preview",
         "type": "object"
       },
+      "PublicDataStatus": {
+        "description": "公网只返回公开目录，且不读取工作区。",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/AccessGuide"
+          }
+        },
+        "required": [
+          "access"
+        ],
+        "title": "PublicDataStatus",
+        "type": "object"
+      },
       "ReadinessCheck": {
         "description": "本地核验的归属、时刻和原始证据。",
         "properties": {
@@ -7821,6 +8009,55 @@
         "title": "Snapshot",
         "type": "object"
       },
+      "Source": {
+        "description": "未发布源也有身份和口径，但没有版本和覆盖。",
+        "properties": {
+          "data_kind": {
+            "title": "Data Kind",
+            "type": "string"
+          },
+          "feed_id": {
+            "title": "Feed Id",
+            "type": "string"
+          },
+          "frequency": {
+            "title": "Frequency",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_adjustment": {
+            "title": "Price Adjustment",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "update_failed": {
+            "title": "Update Failed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "feed_id",
+          "name",
+          "provider",
+          "market",
+          "data_kind",
+          "frequency",
+          "price_adjustment",
+          "update_failed"
+        ],
+        "title": "Source",
+        "type": "object"
+      },
       "StrategyDetail": {
         "additionalProperties": false,
         "description": "增加参数 Schema 和关联实验摘要。",
@@ -8107,6 +8344,127 @@
           "layout_id"
         ],
         "title": "Switch",
+        "type": "object"
+      },
+      "SymbolMatch": {
+        "description": "日期为标的自身的实际首末日边界，期间仍可能存在缺口。",
+        "properties": {
+          "data_kind": {
+            "title": "Data Kind",
+            "type": "string"
+          },
+          "end_exclusive": {
+            "format": "date",
+            "title": "End Exclusive",
+            "type": "string"
+          },
+          "feed_id": {
+            "title": "Feed Id",
+            "type": "string"
+          },
+          "frequency": {
+            "title": "Frequency",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_adjustment": {
+            "title": "Price Adjustment",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "research_ready",
+              "display_only",
+              "needs_audit",
+              "conflict"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject_count": {
+            "title": "Subject Count",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "update_failed": {
+            "title": "Update Failed",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feed_id",
+          "name",
+          "provider",
+          "market",
+          "data_kind",
+          "frequency",
+          "price_adjustment",
+          "update_failed",
+          "revision",
+          "reference",
+          "start",
+          "end_exclusive",
+          "subject_count",
+          "updated_at",
+          "status",
+          "symbol"
+        ],
+        "title": "SymbolMatch",
+        "type": "object"
+      },
+      "UniverseVersion": {
+        "description": "动态历史标的池引用，不包含本机目录和原始来源。",
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "symbol_count": {
+            "title": "Symbol Count",
+            "type": "integer"
+          },
+          "universe_id": {
+            "title": "Universe Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "universe_id",
+          "revision",
+          "symbol_count"
+        ],
+        "title": "UniverseVersion",
         "type": "object"
       },
       "ValidationError": {
@@ -8731,7 +9089,7 @@
   "info": {
     "description": "QRS 只读查询接口，以及冷态确定性回测的受限恢复入口。",
     "title": "QRS Read API",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9183,6 +9541,61 @@
           }
         },
         "summary": "Data Runs"
+      }
+    },
+    "/api/data-status": {
+      "get": {
+        "description": "公网仅构造静态目录，本机按需反查已发布版本。",
+        "operationId": "read_data_status_api_data_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DataStatus"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PublicDataStatus"
+                    }
+                  ],
+                  "title": "Response Read Data Status Api Data Status Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Data Status"
       }
     },
     "/api/datasets": {

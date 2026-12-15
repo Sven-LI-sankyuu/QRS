@@ -40,6 +40,62 @@ def register_commands(
             )
         )
 
+    @data_app.command("status")
+    def status(
+        symbol: str | None = typer.Option(None, "--symbol"),
+        json_output: bool = typer.Option(False, "--json"),
+    ):
+        """离线查看已发布数据、异常、准入与动态标的池，按精确代码反查所有版本。"""
+        from qrs.data.query.data_status import data_status
+
+        if symbol is not None and not symbol.strip():
+            raise typer.BadParameter("标的代码不得为空", param_hint="--symbol")
+        report = data_status(get_settings(), symbol)
+        if json_output:
+            typer.echo(
+                report.model_dump_json(
+                    exclude_none=True,
+                    exclude={
+                        "unpublished": True,
+                        "access": {"catalog", "notification_url", "reviewed"},
+                    },
+                )
+            )
+            return
+        typer.echo(
+            f"本地已发布 {len(report.available)} 份，待处理 {len(report.issues)} 项，"
+            f"动态标的池 {len(report.universes)} 个版本"
+        )
+        for asset in report.available:
+            typer.echo(
+                f"{asset.reference}  {asset.market}  {asset.frequency}  "
+                f"{asset.price_adjustment}  [{asset.start}, {asset.end_exclusive})  "
+                f"{asset.subject_count} 个标的  {asset.status}"
+            )
+        if symbol is not None:
+            typer.echo(f"{symbol} 匹配 {len(report.symbol_matches)} 个版本")
+            for row in report.symbol_matches:
+                typer.echo(
+                    f"{row.reference}  [{row.start}, {row.end_exclusive})  {row.status}"
+                )
+        for issue in report.issues:
+            typer.echo(f"{issue.feed_id}  {issue.code}  {issue.action}")
+        for version in report.universes:
+            typer.echo(
+                f"{version.universe_id}@{version.revision}  "
+                f"{version.symbol_count} 个标的"
+            )
+        typer.echo("接入配置（未联网）")
+        for name, check in report.access.checks.items():
+            typer.echo(
+                f"{name}  {check.configuration}"
+                + (
+                    "  缺少依赖 " + ", ".join(check.missing_packages)
+                    if check.missing_packages
+                    else ""
+                )
+            )
+
     @data_app.command("doctor")
     def doctor(json_output: bool = typer.Option(False, "--json"), online: bool = False):
         """只读诊断索引、凭据配置和调度；在线 HEAD 探测须显式启用。"""

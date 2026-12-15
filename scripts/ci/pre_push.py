@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 CORE = ("python-style", "core-tests", "minimal-wheel", "frontend")
@@ -85,6 +87,110 @@ def jobs_for(paths: set[str]) -> dict[str, list[str]]:
     return jobs or {"boundary": []}
 
 
+def requires_full(paths, unknown):
+    """只将影响明确的文档、界面和单领域改动留在快检，其余追加完整验证。"""
+    if unknown:
+        return True
+    domains = set()
+    for path in paths:
+        if path.startswith(("frontend/src/", "frontend/public/")) and path.endswith(
+            (".ts", ".tsx", ".css", ".json", ".svg", ".png", ".webp", ".ico")
+        ):
+            domains.add("frontend")
+        elif match := re.fullmatch(
+            r"backend/(?:src/qrs|tests/unit)/(analytics|data|experiment|factor|strategy)/(.+\.py)",
+            path,
+        ):
+            if ENTRY.match(path) or re.search(
+                r"/(?:__init__|.*(?:contract|schema)s?)\.py$", path
+            ):
+                return True
+            domains.add(match[1])
+        elif not (
+            (
+                path.startswith("docs/")
+                and path.endswith(
+                    (".md", ".png", ".svg", ".jpg", ".json", ".webp", ".webm", ".mp4")
+                )
+            )
+            or path
+            in {
+                "README.md",
+                "README.en.md",
+                "README.ko.md",
+                "README.ja.md",
+                "CONTRIBUTING.md",
+                "CHANGELOG.md",
+                "AGENTS.md",
+            }
+        ):
+            return True
+    return len(domains) > 1
+
+
+def event_scope(event, payload, sha):
+    """从推送前位置或拉取请求目标分支到实际合并提交计算范围，无法证明时扩大。"""
+    if not re.fullmatch("[0-9a-f]{40}", sha) or resolve("HEAD") != sha:
+        raise ValueError("事件提交与检出位置不符")
+    match event, payload:
+        case "push", {"before": str(base), "after": after} if after == sha:
+            pass
+        case "pull_request", {"pull_request": {"base": {"sha": str(base)}}}:
+            pass
+        case _:
+            base = None
+    if (
+        not base
+        or not re.fullmatch("[0-9a-f]{40}", base)
+        or base == ZERO
+        or subprocess.run(
+            ["git", "merge-base", "--is-ancestor", base, sha], stderr=subprocess.DEVNULL
+        ).returncode
+    ):
+        return None, set(git("ls-tree", "-r", "--name-only", "-z", sha).split("\0")) - {
+            ""
+        }
+    return base, set(
+        git("diff", "--no-renames", "--name-only", "-z", base, sha).split("\0")
+    ) - {""}
+
+
+def remote_checks(scope_only):
+    """工作流先选择依赖，再独立复算并执行提交快检，无本地钩子或历史回执依赖。"""
+    root = Path.cwd()
+    sha = os.environ["GITHUB_SHA"]
+    event = os.environ["GITHUB_EVENT_NAME"]
+    payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    base, paths = event_scope(event, payload, sha)
+    jobs = jobs_for(paths)
+    full = requires_full(paths, base is None) or (
+        os.environ["GITHUB_REPOSITORY"] == "Sven-LI-sankyuu/QRS"
+        and os.environ["GITHUB_REF"] == "refs/heads/main"
+    )
+    print(
+        "提交", sha, "基点", base or "未知", "完整验证", full, "快检", *jobs, flush=True
+    )
+    if scope_only:
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+            for key, value in {
+                "full": full,
+                "python": bool(
+                    jobs.keys() & {"unit", "entry", "style", "lock", "ci-contracts"}
+                ),
+                "node": "node" in jobs,
+                "ibkr": any(
+                    "/ibkr/" in p or "/unit/brokers/" in p for p in jobs.get("unit", [])
+                ),
+            }.items():
+                print(f"{key}={str(value).lower()}", file=out)
+        return 0
+    timing = {}
+    output = root / "temp/ci-quick"
+    results = validate(root, sha, jobs, output, remote=True, timing=timing)
+    print(json.dumps(dict(results=results, timing=timing), ensure_ascii=False))
+    return int(any(v in ("失败", "未验证") for v in results.values()))
+
+
 def pages_paths(pages):
     """从当前工作流读取推送路径，格式变化时要求重新核对。"""
     paths = re.findall(r"^      - '([^']+)'$", pages, re.M)
@@ -95,8 +201,15 @@ def pages_paths(pages):
 
 def forecast(sha: str, ref: str, url: str, paths: set[str], unknown: bool) -> list[str]:
     """从目标提交读取官网路径，远端策略、手工触发和大差异注明不确定。"""
-    repo = url.removesuffix(".git").split("/")[-1]
-    result = [f"ci.yml push → {', '.join(CORE)}（权限与触发限制待远端确认）"]
+    public = url.removesuffix(".git").endswith(
+        ("/Sven-LI-sankyuu/QRS", ":Sven-LI-sankyuu/QRS")
+    )
+    full = (public and ref == "refs/heads/main") or requires_full(paths, unknown)
+    result = [
+        "quick.yml → 快检",
+        "ci.yml → "
+        + (", ".join(CORE) if full else "预计仅快检，远端基点不明则追加完整验证"),
+    ]
     try:
         pages = git("show", f"{sha}:.github/workflows/pages.yml")
         ci = git("show", f"{sha}:.github/workflows/ci.yml")
@@ -104,6 +217,7 @@ def forecast(sha: str, ref: str, url: str, paths: set[str], unknown: bool) -> li
         if (
             not all(f"  {name}:\n" in ci for name in CORE)
             or "\n  push:\n  pull_request:" not in ci
+            or "--remote" not in git("show", f"{sha}:.github/workflows/quick.yml")
         ):
             raise ValueError
     except (subprocess.CalledProcessError, ValueError):
@@ -115,12 +229,7 @@ def forecast(sha: str, ref: str, url: str, paths: set[str], unknown: bool) -> li
         state = "路径范围待远端确认"
     else:
         state = "预计触发" if hit else "路径不匹配"
-    if (
-        not url.removesuffix(".git").endswith(
-            ("/Sven-LI-sankyuu/QRS", ":Sven-LI-sankyuu/QRS")
-        )
-        or repo != "QRS"
-    ):
+    if not public:
         state += "，部署仓库身份不符或未知"
     return [*result, f"pages.yml push → {state}，手工运行单独判断"]
 
@@ -166,12 +275,10 @@ def inputs(sha: str, jobs: dict, dest: Path, root: Path) -> None:
         if not row:
             continue
         mode, path = row.split("\t", 1)
-        if (
-            "types" in jobs
-            and path.startswith("frontend/")
-            and path.endswith(".tsbuildinfo")
+        if path.endswith((".tsbuildinfo", ".eslintcache")) or path.startswith(
+            ("frontend/node_modules/", "backend/.venv/")
         ):
-            raise ValueError(f"禁止在提交中携带编译缓存 {path}")
+            raise ValueError(f"禁止在提交中携带依赖或检查缓存 {path}")
         if (
             mode.startswith("160000")
             or "workspace" in Path(path).parts[:1]
@@ -198,20 +305,143 @@ def inputs(sha: str, jobs: dict, dest: Path, root: Path) -> None:
         (dest / "frontend/node_modules").symlink_to(deps, target_is_directory=True)
 
 
-def validate(
-    root: Path, sha: str, jobs: dict, output: Path, *, historical=False
-) -> dict:
-    """失败不截断其他独立检查。每项回执保留状态、耗时和复现入口。"""
-    source = output / "source"
-    results = {}
+@contextmanager
+def snapshot_path(root, output, enabled):
+    """锁定稳定路径供工具定位输入。并发、历史和远端检查各用独立的新目录。"""
+    output.mkdir(parents=True, exist_ok=True)
+    fresh = output / "source"
+    if not enabled or os.name != "posix":
+        yield fresh, None
+        return
+    import fcntl
+
+    cache = root / "temp/quick-frontend"
+    if cache.is_symlink() or (cache / "lock").is_symlink():
+        yield fresh, None
+        return
+    cache.mkdir(mode=0o700, exist_ok=True)
+    with (cache / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield fresh, None
+            return
+        source = cache / "source"
+        if source.exists() or source.is_symlink():
+            # 上次中断留下的源码不作为输入，也不清理来源不明的目录。
+            yield fresh, None
+            return
+        try:
+            yield source, cache
+        finally:
+            if source.exists():
+                source.rename(fresh)
+
+
+def cache_key(source):
+    """增删、改名、配置或依赖变化时清空增量输入，普通源码编辑交给工具按内容判断。"""
+    deps = (source / "frontend/node_modules").resolve()
+    digest = hashlib.sha256()
+    for path in (
+        deps / ".pnpm/lock.yaml",
+        deps / ".modules.yaml",
+        deps / ".bin/tsc",
+        deps / ".bin/eslint",
+    ):
+        if not path.is_file():
+            return None
+        digest.update(os.fsencode(path))
+        digest.update(str(path.stat().st_ctime_ns).encode())
+        digest.update(path.read_bytes())
+    for row in subprocess.check_output(
+        [
+            "git",
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+            "frontend",
+            "docs/manual",
+            "scripts/ci",
+            "scripts/check-ci.sh",
+        ],
+        cwd=source,
+    ).split(b"\0"):
+        if not row:
+            continue
+        _, name = row.split(b"\t", 1)
+        digest.update(
+            (
+                name
+                if name.startswith(b"frontend/src/")
+                and name.endswith((b".ts", b".tsx"))
+                else row
+            )
+            + b"\0"
+        )
+    return digest.hexdigest()
+
+
+@contextmanager
+def incremental(source, cache, timing):
+    """仅复用同一安装及配置生成的原生文件。始终让编译器重新读取源码和跨文件依赖。"""
+    timing["incremental"] = False
+    if cache is None or not (key := cache_key(source)):
+        yield
+        return
+    state = cache / "inputs.sha256"
+    names = ("tsconfig.app.tsbuildinfo", "tsconfig.node.tsbuildinfo", ".eslintcache")
+
+    def signature(folder):
+        """将工具文件字节和输入绑定，截断、替换或中断写入均令下次冷启。"""
+        hashes = [key]
+        for name in names:
+            path = folder / name
+            if path.is_symlink() or not path.is_file():
+                return None
+            hashes.append(hashlib.sha256(path.read_bytes()).hexdigest())
+        return " ".join(hashes)
+
+    frontend = source / "frontend"
+    if (
+        state.is_file()
+        and not state.is_symlink()
+        and (saved := signature(cache))
+        and state.read_bytes() == saved.encode()
+    ):
+        for name in names:
+            target = frontend / name
+            (cache / name).replace(target)
+            if name.endswith(".tsbuildinfo"):
+                os.utime(target, (1, 1))
+        timing["incremental"] = True
+    state.unlink(missing_ok=True)
+    yield
+    if (value := signature(frontend)) and key == cache_key(source):
+        for name in names:
+            (frontend / name).replace(cache / name)
+        state.write_text(value)
+
+
+def validate(root, sha, jobs, output, *, historical=False, timing=None, remote=False):
+    """每次从 Git 重新提取，任一输入准备失败均不放行。"""
+    start = time.monotonic()
+    timing = timing if timing is not None else {}
+    enabled = "types" in jobs and not historical and not remote
     try:
-        inputs(sha, jobs, source, root)
+        with snapshot_path(root, output, enabled) as (source, cache):
+            inputs(sha, jobs, source, root)
+            with incremental(source, cache, timing):
+                timing["snapshot"] = round(time.monotonic() - start, 3)
+                return run_checks(root, source, jobs, output, historical, timing)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"提取提交失败 {exc}", file=sys.stderr)
-        results = {name: "未验证" for name in jobs}
-        if isinstance(exc, ValueError):
-            results["boundary"] = "失败"
-        return results
+        print(f"准备或检查提交失败 {exc}", file=sys.stderr)
+        return {name: "失败" if name == "boundary" else "未验证" for name in jobs}
+
+
+def run_checks(root, source, jobs, output, historical, timing):
+    """失败不截断其他独立检查，分别记录等待和命令运行时间。"""
+    results = {}
     driver = source
     if historical:
         # 历史复测使用本次工具的固定副本，长检查期间编辑脚本不影响正在执行的 Bash。
@@ -286,12 +516,20 @@ def validate(
             str(source),
             str(root / "backend/.venv/bin/python"),
         ]
+        started = time.monotonic()
         status = subprocess.run(
             command, env=dict(os.environ, QRS_CI_OUTPUT=str(output / job))
         ).returncode
+        timing["jobs"][job] = {
+            "queue": round(started - queued, 3),
+            "command": round(time.monotonic() - started, 3),
+        }
         return "通过" if not status else "未验证" if status in (126, 127) else "失败"
 
     selected = [job for job in jobs if job != "boundary"]
+    selected.sort(key=lambda job: job not in {"types", "node", "lint"})
+    timing["jobs"] = {}
+    queued = time.monotonic()
     with ThreadPoolExecutor(max_workers=3) as pool:
         results.update(zip(selected, pool.map(check, selected), strict=True))
     return results
@@ -308,6 +546,13 @@ def main() -> int:
     parser.add_argument("remote", nargs="?", default="origin")
     parser.add_argument("url", nargs="?")
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--scope", action="store_true", help="从 Actions 事件选择检查")
+    mode.add_argument(
+        "--remote",
+        dest="event_check",
+        action="store_true",
+        help="执行 Actions 事件快检",
+    )
     mode.add_argument("--hook", action="store_true")
     mode.add_argument("--preview", action="store_true")
     mode.add_argument("--quick", action="store_true")
@@ -320,6 +565,8 @@ def main() -> int:
         help="使用当前工具复测引入快检之前的历史源码",
     )
     args = parser.parse_args()
+    if args.event_check or args.scope:
+        return remote_checks(args.scope)
     if args.historical and not args.quick:
         parser.error("历史工具模式仅供 --quick 独立复测")
     start = time.monotonic()
@@ -418,7 +665,12 @@ def main() -> int:
         if not args.preview:
             checking = time.monotonic()
             result = target["results"] = validate(
-                root, sha, jobs, output / sha, historical=args.historical
+                root,
+                sha,
+                jobs,
+                output / sha,
+                historical=args.historical,
+                timing=target.setdefault("timing", {}),
             )
             target["seconds"] = round(time.monotonic() - checking, 2)
             if any(value in ("失败", "未验证") for value in result.values()):
@@ -440,7 +692,7 @@ def main() -> int:
                     print("复现", shlex.join(command))
             for state in ("通过", "失败", "未验证", "可选工具缺失"):
                 print(state, [key for key, value in result.items() if value == state])
-    print("仅远端完整验证", *CORE, "及符合条件的官网作业")
+    print("远端快检和完整验证分别核实，官网按触发范围另查")
     print(f"耗时 {time.monotonic() - start:.1f}s")
     (output / "targets.json").write_text(
         json.dumps(targets, indent=2, ensure_ascii=False) + "\n"

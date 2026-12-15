@@ -255,7 +255,7 @@ def public_response(request):
         return JSONResponse({"detail": "local_only"}, status_code=403)
     if path.startswith("/api/terminal/") and not full_workspace:
         return JSONResponse({"detail": "此内容未公开"}, status_code=404)
-    if path == "/api/data-access":
+    if path in {"/api/data-access", "/api/data-status"}:
         return None
     if path.startswith(
         ("/api/data-", "/api/datasets", "/api/sources", "/api/universes")
