@@ -8,7 +8,6 @@ on:
       - 'frontend/**'
       - 'docs/manual/**'
       - 'docs/assets/preview-backtest.png'
-      - 'docs/assets/qrs-launch-*'
       - 'release/licenses/**'
       - '.github/workflows/pages.yml'
 

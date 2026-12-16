@@ -16,18 +16,13 @@
 
 <p align="center">
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>공식 사이트</strong></a> ·
-  🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4"><strong>데모 영상</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>문서</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>데이터 소스</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>기여 가이드</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">
-    <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20초 제품 핵심 미리보기: 데이터 연동, 인기 지표 검증, 캔들 차트로 거래 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
-  </a>
-  <br />
-  <sub>▶ 음성 포함 약 82초 공식 데모 영상 전체 보기: English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
+  <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20초 제품 핵심 미리보기: 데이터 연동, 인기 지표 검증, 캔들 차트로 거래 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
 </p>
 
 ---

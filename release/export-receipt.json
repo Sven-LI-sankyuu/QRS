@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "b6aa7e2e81020702827063b2e88844a96869dd00e3e9da5cf51612179019b3db",
+  "manifest_sha256": "e75cacd1dd4186dab135463ff090681964d7459e4ec54eb09d0c034de37ec95f",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -238,7 +238,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "e40d95e6c9465f1f8a4f5c0f216ce585e356929a36f37428b260be5a8eef65c4"
+      "sha256": "372eb523f750d8dad34f5932654dbf9b717eaa60371971ccbf2799f0e2173262"
     },
     {
       "path": ".githooks/pre-commit",
@@ -262,11 +262,11 @@
     },
     {
       "path": ".github/workflows/pages.yml",
-      "sha256": "a2baebbf523b749e5904eca1920a97ff06d36daa86ad7697b22b6e4f76e26269"
+      "sha256": "1f3a4d1eb87dc5021b71203c1c0002841a8014bd4630f9de589153cc2ab48670"
     },
     {
       "path": ".gitignore",
-      "sha256": "c2285e8d5bc7fac9453789431cfb0a630e8f077b0edaace20526e8dd527ac244"
+      "sha256": "8aee35a4280bb685a214e133dee8f4de553c2134ee22cfdbd9bf5cc4d8ba05d8"
     },
     {
       "path": "CHANGELOG.md",
@@ -290,19 +290,19 @@
     },
     {
       "path": "README.en.md",
-      "sha256": "368d81d400c3123450f3eca8d80a5275a0f5531e44196e1bbc05ee9d8d7c17da"
+      "sha256": "d08ba851c8ddec39accbf15b83394ed606f4225add542f9386890e96f325d4c1"
     },
     {
       "path": "README.ja.md",
-      "sha256": "1cad741a530bc953eb340df6fb33e160fdeac7395b6ea8202c6bca3671f80ae5"
+      "sha256": "abbee798bd1313eeb77e93a6f5bf9867f8588f904d8a1c14843a4a12758243ea"
     },
     {
       "path": "README.ko.md",
-      "sha256": "af5ef843aa4d1490f0786efcf942da4a5e6d5a22cc2bb2c723b209175689343f"
+      "sha256": "5d747ea3b4db3d7dc78e3fe2b0465f87feb1fcd1d168b0fb0c906523b9164cd4"
     },
     {
       "path": "README.md",
-      "sha256": "58f0c5851198120c630db044b3146c8298eb02bd9bd85d7eebb62f309328cefc"
+      "sha256": "4313424011fabfb0368ceac9f11d1899add671b8c7d084771b796f6f40448e81"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -2573,22 +2573,6 @@
       "sha256": "ae280270be24de959d492d811e39c8521c65db82ed00c82c639b2034e24b06f8"
     },
     {
-      "path": "docs/assets/qrs-launch-en.mp4",
-      "sha256": "99dda4933d052405787fab61440795a80f322bd12ba571471769d78e29d44271"
-    },
-    {
-      "path": "docs/assets/qrs-launch-en.webm",
-      "sha256": "2a1dc47c082d89082fa9101891001f57cf5e2f1506b3ae7d124be9c3df3c8fca"
-    },
-    {
-      "path": "docs/assets/qrs-launch-zh.mp4",
-      "sha256": "2574f016f520f3c3e11a800128ee246f421c32c0cf6b446053a38d3076ae8dd7"
-    },
-    {
-      "path": "docs/assets/qrs-launch-zh.webm",
-      "sha256": "e8096015ac37f84561d37ac9803ce8b7d615c45ea7d49ed52188e872a683aca7"
-    },
-    {
       "path": "docs/assets/qrs-teaser-20s.gif",
       "sha256": "c8d2debd8688fa007875c8f0dd1942c5ff0fe2f34caf55416469d5e6a9c29b93"
     },
@@ -2814,7 +2798,7 @@
     },
     {
       "path": "frontend/scripts/finalize-pages-dist.mjs",
-      "sha256": "0959b814f787b33b0d3735448facc2378b09283f6ad42aa6830398b342f8a665"
+      "sha256": "922c7616f460bc972160c5c4853b38ee2447de5a20dfd6d67d627c18a86c2342"
     },
     {
       "path": "frontend/scripts/pages-base.d.mts",
@@ -6862,7 +6846,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "b6aa7e2e81020702827063b2e88844a96869dd00e3e9da5cf51612179019b3db"
+      "sha256": "e75cacd1dd4186dab135463ff090681964d7459e4ec54eb09d0c034de37ec95f"
     },
     {
       "path": "release/rights-review.json",
@@ -6890,7 +6874,7 @@
     },
     {
       "path": "scripts/ci/inputs.py",
-      "sha256": "e086863eaafc66302edb9e9d8771ee2b31a7d5569d79d0c8648f34efdcd52ff5"
+      "sha256": "9c2f8d322d84a0ae397343cf9e8ca91148ca2987346a3d7e14d682da5d6099aa"
     },
     {
       "path": "scripts/ci/pre_push.py",

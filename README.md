@@ -16,18 +16,13 @@
 
 <p align="center">
   🌐 <a href="https://qrs.sven-li.com/"><strong>官网</strong></a> ·
-  🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm"><strong>演示视频</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr"><strong>在线手册</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/"><strong>数据源指南</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>贡献指南</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">
-    <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20 秒产品精华演示：数据接入、热门指标实测、K 线成交复盘与盘中回撤对比（公开示例）" width="100%" />
-  </a>
-  <br />
-  <sub>▶ 约 82 秒有声演示 · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a> · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a></sub>
+  <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20 秒产品精华演示：数据接入、热门指标实测、K 线成交复盘与盘中回撤对比（公开示例）" width="100%" />
 </p>
 
 ---

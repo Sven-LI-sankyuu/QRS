@@ -16,18 +16,13 @@
 
 <p align="center">
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>Website</strong></a> ·
-  🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm"><strong>Demo Video</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>Docs</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>Data Sources</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>Contributing</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">
-    <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
-  </a>
-  <br />
-  <sub>▶ 82-second demo with audio · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
+  <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
 </p>
 
 ---

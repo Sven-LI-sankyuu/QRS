@@ -20,6 +20,8 @@ def manifest():
         row.split("\t", 1)[1] for row in entries.split("\0") if row.startswith("100")
     }
     files = json.loads(Path("release/public-manifest.yaml").read_text())["files"]
+    if any(path.lower().endswith((".mp4", ".webm")) for path in files):
+        raise ValueError("视频请单独托管，公开源码仅保留预览和链接")
     if len(files) != len(set(files)) or set(files) - tracked:
         raise ValueError(f"发行文件重复、缺失或含链接 {set(files) - tracked}")
 
@@ -44,14 +46,6 @@ def assets():
             if not re.search("^# .+", text, re.M):
                 raise ValueError(f"英文手册缺少标题 {slug}")
     names = {"docs/assets/preview-backtest.png"}
-    script = Path("frontend/scripts/finalize-pages-dist.mjs")
-    if script.exists():
-        names.update(
-            "docs/assets/" + item
-            for item in re.findall(
-                r"qrs-launch-[\w-]+\.(?:mp4|webm)", script.read_text()
-            )
-        )
     for path in sources:
         names.update(re.findall(r"docs/assets/[\w.-]+", path.read_text()))
     entries = subprocess.check_output(

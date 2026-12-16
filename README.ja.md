@@ -16,18 +16,13 @@
 
 <p align="center">
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>公式サイト</strong></a> ·
-  🎬 <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4"><strong>デモ動画</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>ドキュメント</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>データソース</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>貢献ガイド</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">
-    <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
-  </a>
-  <br />
-  <sub>▶ 音声付き公式デモ動画（約82秒）：English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
+  <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
 </p>
 
 ---
