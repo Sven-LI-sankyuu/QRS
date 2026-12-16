@@ -270,7 +270,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "f95fed62676b1e224e559e6a949a5391bb0a4ebbdf25a0a477ad3cefbb557137"
+      "sha256": "6f9ef9a0791cf6073e5aebdf538f99cad1b6303c165dcdeadcf72ebbeee153f7"
     },
     {
       "path": "COMMERCIAL.md",
@@ -290,19 +290,19 @@
     },
     {
       "path": "README.en.md",
-      "sha256": "2684e67dfb3bd410b55c7a07aca0bfb13750cfb121bb3126a1084f7e613be02a"
+      "sha256": "5c0d0b889f32f91492c600f2d2f90f8e66586bbf2e14cd53847e6694d42af06b"
     },
     {
       "path": "README.ja.md",
-      "sha256": "b5d9cc4e2e698e9e27e5b853ce982868d5ec3e7ad09ea814c0382dc7716e5b78"
+      "sha256": "0c0d29d7eb94978fdeb6ae044becaa673257924bee7b7ce941e829b4b8dd9758"
     },
     {
       "path": "README.ko.md",
-      "sha256": "f2ddb9c9b6de6202d24d0d44290124f9ad55f08f8d18fa23a51b61af8a45d02d"
+      "sha256": "fb5c3326138296562a82c430dac1467bac493f8adcfaeed24fc78becb7749f68"
     },
     {
       "path": "README.md",
-      "sha256": "a150413bc54eaf6f079945566721237515eba25eefd82834a2aa411d861f5f47"
+      "sha256": "3ad6f03fa326ea437367803e3c85493fe9bfce69e901a195b11de598a2b22ba5"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -2630,7 +2630,7 @@
     },
     {
       "path": "docs/manual/en/tldr.md",
-      "sha256": "db6379af1d03e107174b5d516dedbf4f1fb3f359bcdeb205a6f4d08a15d986bd"
+      "sha256": "a12883d4b6f68c88a42673f55b29115f8d27f675cc3564bb7a46c1562fef2019"
     },
     {
       "path": "docs/manual/extending-qrs.md",
@@ -2662,7 +2662,7 @@
     },
     {
       "path": "docs/manual/tldr.md",
-      "sha256": "242eb5345cee5daf6f0ca9adc368c28037b0e2178fc27608e72ed712fb812a18"
+      "sha256": "9ab229c788fb1be0205e85cc2b7999ac253dfb1e6415ed757c7dd36e0b5139e5"
     },
     {
       "path": "examples/classic_channel/deployment.yaml",

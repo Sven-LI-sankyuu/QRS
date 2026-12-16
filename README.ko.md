@@ -32,7 +32,6 @@
 평소 사용하는 Coding Agent(**Claude Code**, **Codex**, **DeepSeek Harness**, **WorkBuddy**, **Cursor**, **Windsurf**, **OpenCode**, **Antigravity**)에 아래 문장을 그대로 보내세요:
 
 ```text
-처음 복제할 때는 최신 커밋만 가져와 주세요.
 https://github.com/Sven-LI-sankyuu/QRS 를 로컬에 배포하고,
 내장 합성 예제를 실행한 뒤 웹 인터페이스를 띄워 실험 결과를 확인할 수 있게 해 주세요.
 ```
@@ -152,7 +151,7 @@ TradingView의 SuperTrend와 Squeeze Momentum을 미래 참조 방지 Python 팩
 Python 3.13, `uv`, Git, Node.js / `pnpm`(버전은 `frontend/package.json` 참조)이 필요합니다:
 
 ```bash
-git clone --depth 1 https://github.com/Sven-LI-sankyuu/QRS.git
+git clone https://github.com/Sven-LI-sankyuu/QRS.git
 cd QRS
 
 # 1. 백엔드 설치(VN.py 확장 포함; 데이터 및 오프라인 팩터 전용은 ./backend)

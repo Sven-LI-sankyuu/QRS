@@ -32,7 +32,6 @@
 普段お使いの Coding Agent（**Claude Code**、**Codex**、**DeepSeek Harness**、**WorkBuddy**、**Cursor**、**Windsurf**、**OpenCode**、**Antigravity**）にそのまま次の一文を送ってください：
 
 ```text
-初回のクローンでは最新のコミットだけを取得してください。
 https://github.com/Sven-LI-sankyuu/QRS をローカル環境にセットアップし、
 同梱サンプルを一通り実行して Web 画面を起動し、実験結果を確認できるようにしてください。
 ```
@@ -152,7 +151,7 @@ TradingView の SuperTrend と Squeeze Momentum を未来データ防止付き P
 Python 3.13、`uv`、Git、Node.js / `pnpm`（バージョンは `frontend/package.json` を参照）が必要です：
 
 ```bash
-git clone --depth 1 https://github.com/Sven-LI-sankyuu/QRS.git
+git clone https://github.com/Sven-LI-sankyuu/QRS.git
 cd QRS
 
 # 1. バックエンド導入（VN.py 拡張込み。データ・オフライン因子のみなら ./backend）
