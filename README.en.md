@@ -32,6 +32,7 @@
 Send this prompt directly to your own coding agent (**Claude Code**, **Codex**, **DeepSeek Harness**, **WorkBuddy**, **Cursor**, **Windsurf**, **OpenCode**, or **Antigravity**):
 
 ```text
+For a fresh clone, fetch only the latest commit.
 Deploy https://github.com/Sven-LI-sankyuu/QRS locally, run the built-in synthetic
 example end to end, start the web interface, and confirm I can view the results.
 ```
@@ -152,6 +153,9 @@ Dropping the ambiguous "alpha" layer, QRS organizes research into four orthogona
 Requires Python 3.13, `uv`, Git, and Node.js / `pnpm` (versions specified in `frontend/package.json`):
 
 ```bash
+git clone --depth 1 https://github.com/Sven-LI-sankyuu/QRS.git
+cd QRS
+
 # 1. Install backend with VN.py extra (or ./backend for core data/factor/paper-sim only)
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python './backend[vnpy]'

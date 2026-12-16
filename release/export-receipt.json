@@ -110,7 +110,7 @@
     },
     {
       "path": ".agents/skills/qrs-backtest-ingest/pyproject.toml",
-      "sha256": "a391c593b903e71ba4e962783be2aa6658cda5e285afcac73e90f693d43d48e7"
+      "sha256": "5147b804041c994d4c2a0340dd1cbf4168d039ee2c0e731e8aae1950eea09692"
     },
     {
       "path": ".agents/skills/qrs-backtest-ingest/references/bundle-contract.md",
@@ -270,7 +270,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "e67dc27f8224d2fc101c2073ef27947f9b381f954eff150b89d1b21871501b05"
+      "sha256": "f95fed62676b1e224e559e6a949a5391bb0a4ebbdf25a0a477ad3cefbb557137"
     },
     {
       "path": "COMMERCIAL.md",
@@ -290,19 +290,19 @@
     },
     {
       "path": "README.en.md",
-      "sha256": "d08ba851c8ddec39accbf15b83394ed606f4225add542f9386890e96f325d4c1"
+      "sha256": "2684e67dfb3bd410b55c7a07aca0bfb13750cfb121bb3126a1084f7e613be02a"
     },
     {
       "path": "README.ja.md",
-      "sha256": "abbee798bd1313eeb77e93a6f5bf9867f8588f904d8a1c14843a4a12758243ea"
+      "sha256": "b5d9cc4e2e698e9e27e5b853ce982868d5ec3e7ad09ea814c0382dc7716e5b78"
     },
     {
       "path": "README.ko.md",
-      "sha256": "5d747ea3b4db3d7dc78e3fe2b0465f87feb1fcd1d168b0fb0c906523b9164cd4"
+      "sha256": "f2ddb9c9b6de6202d24d0d44290124f9ad55f08f8d18fa23a51b61af8a45d02d"
     },
     {
       "path": "README.md",
-      "sha256": "4313424011fabfb0368ceac9f11d1899add671b8c7d084771b796f6f40448e81"
+      "sha256": "a150413bc54eaf6f079945566721237515eba25eefd82834a2aa411d861f5f47"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -318,11 +318,11 @@
     },
     {
       "path": "backend/pyproject.toml",
-      "sha256": "7b75dfb632db7fa987cddfd51071f5e0c9a3b40285d23241940891b616f1fd40"
+      "sha256": "064a9eb8c3b63f70005a8f1e02281866d8dfb9a4069a079ded8a932c46e7b45e"
     },
     {
       "path": "backend/src/qrs/__init__.py",
-      "sha256": "88c4334a66d282d3f9c272bdb7070a7ef4a77fd1618eb03bfda42b3db231b08a"
+      "sha256": "db0f04b4f7cbd587c7df796e838514d472f67a5cf72f0677e925bd1cf1e8798b"
     },
     {
       "path": "backend/src/qrs/analytics/__init__.py",
@@ -2530,7 +2530,7 @@
     },
     {
       "path": "backend/uv.lock",
-      "sha256": "7f9c299329bf2da16f01250d377c3f9c1a230cdd6370d7c1e6c6b3b246363734"
+      "sha256": "135bd47eb5f21dba6a11a57aeba37b686fa68eeb0500637ac51388c74645d97c"
     },
     {
       "path": "docker-compose.yml",
@@ -2774,7 +2774,7 @@
     },
     {
       "path": "frontend/package.json",
-      "sha256": "b631aa9b33ec8daedeb3a980d6baff034d9bd6876e447ba7d40377adf736cc36"
+      "sha256": "ad255e0efe6647bd732f0c0a35283a5241d0351103985bcd53532a6f8fdd7454"
     },
     {
       "path": "frontend/pages.html",
@@ -3634,7 +3634,7 @@
     },
     {
       "path": "frontend/src/lib/openapi.json",
-      "sha256": "c373b6cce5ee478b60bd194b59fb99b905b0a3d3f50056533b45d4e05aeda841"
+      "sha256": "fe8cebd0a678579f2a577432dc91190fe68ebd4538a1e52375a01c0da4953699"
     },
     {
       "path": "frontend/src/lib/public-return.ts",
@@ -6854,7 +6854,7 @@
     },
     {
       "path": "release/sbom.json",
-      "sha256": "2335fbcdc7395cbf843907791d0107a88d98deb542bc9ebfdf9a76611309abe2"
+      "sha256": "aaf21e7e1f90cba2a9c0154e7c689d72bac2c7a755ed52c941bfbebf2f11efcc"
     },
     {
       "path": "scripts/audit-public-release.py",

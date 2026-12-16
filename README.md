@@ -32,6 +32,7 @@
 把下面这段话直接发给你日常在用的 Coding Agent（**Claude Code**、**Codex**、**DeepSeek Harness**、**WorkBuddy**、**Cursor**、**Windsurf**、**OpenCode** 或 **Antigravity**）：
 
 ```text
+首次克隆只拉取最新提交。
 帮我把 https://github.com/Sven-LI-sankyuu/QRS 部署到本地，
 跑通自带的案例并启动网页，确认我能打开页面查看实验结果。
 ```
@@ -152,6 +153,9 @@ QRS 停用语义混杂的 “Alpha” 层，用四个正交对象串联完整研
 要求 Python 3.13、`uv`、Git，前端 Node.js 与 `pnpm` 版本以 `frontend/package.json` 为准：
 
 ```bash
+git clone --depth 1 https://github.com/Sven-LI-sankyuu/QRS.git
+cd QRS
+
 # 1. 安装后端（含 VN.py 主框架扩展；仅用数据与离线因子可安装 ./backend）
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python './backend[vnpy]'
