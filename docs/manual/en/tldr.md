@@ -14,7 +14,7 @@ This step works with any coding agent that can read files and run terminal comma
 Deploy https://github.com/Sven-LI-sankyuu/QRS locally, run the built-in offline example, start the web UI, and verify I can open the experiment results.
 ```
 
-A standard clone is enough for a new installation. To reclaim the space used by videos in an older clone, save your local changes and workspace, then clone into a new directory. Verify access to your workspace and data before removing the old copy.
+A standard clone is enough for a new installation. To reclaim the space used by videos and animated previews in an older clone, save your local changes and workspace, then clone into a new directory. Verify access to your workspace and data before removing the old copy.
 
 If you already have a concrete trading idea to test (for example, checking a TradingView indicator or a moving-average rule on a US stock), send your question together with the repository link. Your agent can initialize the local workspace, run your rule directly on real history, report net return, drawdown, costs, and buy-and-hold comparison first, and then start the web UI when you want interactive K-line replay.
 

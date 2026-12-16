@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "e75cacd1dd4186dab135463ff090681964d7459e4ec54eb09d0c034de37ec95f",
+  "manifest_sha256": "4178a5c27b99a6e0275d13c180bc913f805920553d09448c7eeb7861a46f94a0",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -238,7 +238,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "372eb523f750d8dad34f5932654dbf9b717eaa60371971ccbf2799f0e2173262"
+      "sha256": "61f8a83804c7889521215766a706975418020ecd8c360e705ec57d2282443c91"
     },
     {
       "path": ".githooks/pre-commit",
@@ -270,7 +270,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "6f9ef9a0791cf6073e5aebdf538f99cad1b6303c165dcdeadcf72ebbeee153f7"
+      "sha256": "4dd69e46fd45064bb9a2d5a41a1a43c6042453b03e76129b44d5d330a7c4f397"
     },
     {
       "path": "COMMERCIAL.md",
@@ -290,19 +290,19 @@
     },
     {
       "path": "README.en.md",
-      "sha256": "5c0d0b889f32f91492c600f2d2f90f8e66586bbf2e14cd53847e6694d42af06b"
+      "sha256": "3f8a4c90a466bd168de8d27cd000ffe207f0eb0cf984dcb4bf1d1e01a0421280"
     },
     {
       "path": "README.ja.md",
-      "sha256": "0c0d29d7eb94978fdeb6ae044becaa673257924bee7b7ce941e829b4b8dd9758"
+      "sha256": "9e4315dc1b27884687c0551fe8d32c9c3e1efb2cf5211106d9635205bfffc38f"
     },
     {
       "path": "README.ko.md",
-      "sha256": "fb5c3326138296562a82c430dac1467bac493f8adcfaeed24fc78becb7749f68"
+      "sha256": "568c120ee6c1b367b31a416711855a20dfd737c5f2e639b8e14526fe7a64b6ef"
     },
     {
       "path": "README.md",
-      "sha256": "3ad6f03fa326ea437367803e3c85493fe9bfce69e901a195b11de598a2b22ba5"
+      "sha256": "762df235ce20baf7a3657797bc7abd0581bb6e35b60eb8ae7a87e7b7d41eb234"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -2573,12 +2573,12 @@
       "sha256": "ae280270be24de959d492d811e39c8521c65db82ed00c82c639b2034e24b06f8"
     },
     {
-      "path": "docs/assets/qrs-teaser-20s.gif",
-      "sha256": "c8d2debd8688fa007875c8f0dd1942c5ff0fe2f34caf55416469d5e6a9c29b93"
+      "path": "docs/assets/qrs-teaser-20s.webp",
+      "sha256": "ce21b45ced036cc6fe4fca5499fdd7aa587fddc3058b509a728c72e958a00524"
     },
     {
-      "path": "docs/assets/qrs-teaser-en-20s.gif",
-      "sha256": "f827ca9e37abce471fa6636e4be82d460ae8a0848866a8392e1d8261a8cab6e1"
+      "path": "docs/assets/qrs-teaser-en-20s.webp",
+      "sha256": "3e1f1432091ee27ea30e39bf1a047d3c7e2caa2259479a0b24c4a53b847cab61"
     },
     {
       "path": "docs/design/BacktestEngineCanonical.md",
@@ -2630,7 +2630,7 @@
     },
     {
       "path": "docs/manual/en/tldr.md",
-      "sha256": "a12883d4b6f68c88a42673f55b29115f8d27f675cc3564bb7a46c1562fef2019"
+      "sha256": "c54fef8832e029d6e857fc5c1e52136fdf9daa7503c9f05e11556b69f9d317d3"
     },
     {
       "path": "docs/manual/extending-qrs.md",
@@ -2662,7 +2662,7 @@
     },
     {
       "path": "docs/manual/tldr.md",
-      "sha256": "9ab229c788fb1be0205e85cc2b7999ac253dfb1e6415ed757c7dd36e0b5139e5"
+      "sha256": "c2f8f6233b7a1b5bfa9d6b350fd18b1dec3efab1cccab842a2136a9976c8af79"
     },
     {
       "path": "examples/classic_channel/deployment.yaml",
@@ -6846,7 +6846,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "e75cacd1dd4186dab135463ff090681964d7459e4ec54eb09d0c034de37ec95f"
+      "sha256": "4178a5c27b99a6e0275d13c180bc913f805920553d09448c7eeb7861a46f94a0"
     },
     {
       "path": "release/rights-review.json",

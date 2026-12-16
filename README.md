@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20 秒产品精华演示：数据接入、热门指标实测、K 线成交复盘与盘中回撤对比（公开示例）" width="100%" />
+  <img src="docs/assets/qrs-teaser-20s.webp" alt="QRS 20 秒产品精华演示：数据接入、热门指标实测、K 线成交复盘与盘中回撤对比（公开示例）" width="100%" />
 </p>
 
 ---

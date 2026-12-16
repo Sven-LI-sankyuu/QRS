@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
+  <img src="docs/assets/qrs-teaser-en-20s.webp" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
 </p>
 
 ---

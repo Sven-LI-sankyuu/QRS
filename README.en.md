@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
+  <img src="docs/assets/qrs-teaser-en-20s.webp" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
 </p>
 
 ---

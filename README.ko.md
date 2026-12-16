@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20초 제품 핵심 미리보기: 데이터 연동, 인기 지표 검증, 캔들 차트로 거래 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
+  <img src="docs/assets/qrs-teaser-en-20s.webp" alt="QRS 20초 제품 핵심 미리보기: 데이터 연동, 인기 지표 검증, 캔들 차트로 거래 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
 </p>
 
 ---
