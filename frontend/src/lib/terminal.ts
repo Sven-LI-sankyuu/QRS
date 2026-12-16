@@ -357,6 +357,36 @@ export function useLayers(bars: Bar[], layers: Layer[], ready: boolean) {
 }
 
 type Prices = Record<string, Quote | undefined>
+/** 现货和东方财富允许同源批量读取，其他产品逐标的查询。 */
+export function quoteBatches(keys: string[]) {
+  const shared = [keys.filter((k) => k.startsWith('spot:')), keys.filter((k) => /^(sh|sz|hk):/.test(k))]
+  return [
+    ...shared.flatMap((group) =>
+      Array.from({ length: Math.ceil(group.length / 16) }, (_, i) => group.slice(i * 16, (i + 1) * 16)),
+    ),
+    ...keys.filter((k) => !/^(spot|sh|sz|hk):/.test(k)).map((k) => [k]),
+  ]
+}
+
+/** 同源批次串行，不同来源可独立响应，避免单个来源占满并发配额。 */
+export function quoteSources(batches: string[][]) {
+  const sources: string[][][] = []
+  for (const kind of ['spot', 'east', 'yahoo', 'other']) {
+    const work = batches.filter(
+      ([k]) =>
+        (k.startsWith('spot:')
+          ? 'spot'
+          : /^(sh|sz|hk):/.test(k)
+            ? 'east'
+            : k.startsWith('yahoo:')
+              ? 'yahoo'
+              : 'other') === kind,
+    )
+    if (work.length) sources.push(work)
+  }
+  return sources
+}
+
 export function usePrices(keys: string) {
   const [prices, setPrices] = useState<Prices>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -365,8 +395,7 @@ export function usePrices(keys: string) {
     const controller = new AbortController()
     const { signal } = controller
     const list = keys.split(',').filter(Boolean)
-    const batches = [list.filter((k) => k.startsWith('spot:')), list.filter((k) => /^(sh|sz|hk):/.test(k))]
-    const singles = list.filter((k) => !/^(spot|sh|sz|hk):/.test(k))
+    const batches = quoteBatches(list)
     const timers = new Set<number>()
     async function request(group: string[]) {
       try {
@@ -402,15 +431,7 @@ export function usePrices(keys: string) {
         timers.add(timer)
       }
     }
-    for (const group of batches)
-      if (group.length)
-        void cycle(
-          Array.from({ length: Math.ceil(group.length / 16) }, (_, i) => group.slice(i * 16, (i + 1) * 16)),
-        )
-    for (const yahoo of [true, false]) {
-      const work = singles.filter((k) => k.startsWith('yahoo:') === yahoo)
-      if (work.length) void cycle(work.map((k) => [k]))
-    }
+    for (const work of quoteSources(batches)) void cycle(work)
     return () => {
       controller.abort()
       timers.forEach(clearTimeout)

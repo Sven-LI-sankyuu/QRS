@@ -17,12 +17,10 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
+from ci.inputs import SECRET_PATTERN
+
 PATTERNS = {
-    "secrets": re.compile(
-        r"(?:gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{24,}|"
-        r"https://open.feishu.cn/open-apis/bot/v2/hook/[0-9a-f-]{30,}|"
-        r"-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)"
-    ),
+    "secrets": SECRET_PATTERN,
     "accounts_and_private_domains": re.compile(r"\b(?:DU|U)\d{6,10}\b"),
     "local_paths": re.compile(r"/(?:Users|home)/[A-Za-z0-9_-]+/"),
 }

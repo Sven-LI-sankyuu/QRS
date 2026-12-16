@@ -336,6 +336,7 @@
   "data.lastUpdate": "Last updated",
   "data.ready": "Research ready",
   "data.displayOnly": "Display only",
+  "data.usageRestricted": "Audited · Restricted use",
   "data.needsAudit": "Needs review",
   "data.conflict": "Revision conflict",
   "data.getStarted": "Copy a request for your agent to add data",

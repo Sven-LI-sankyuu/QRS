@@ -1,0 +1,116 @@
+.guide {
+  --shade: rgba(9, 9, 11, 0.42);
+}
+.dark .guide {
+  --shade: rgba(0, 0, 0, 0.62);
+}
+.guide:has(.guide-hole[hidden]) {
+  background: var(--shade);
+}
+.guide-hole {
+  box-shadow: 0 0 0 200vmax var(--shade);
+  outline: 2px solid var(--color-sky-500);
+  outline-offset: -2px;
+}
+.guide-card[data-arrow]:not([data-arrow=''])::before {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--popover);
+  border: solid var(--border);
+  border-width: 1px 0 0 1px;
+}
+.guide-card[data-arrow='top']::before {
+  top: -7px;
+  left: calc(var(--guide-arrow) - 6px);
+  transform: rotate(45deg);
+}
+.guide-card[data-arrow='left']::before {
+  left: -7px;
+  top: calc(var(--guide-arrow) - 6px);
+  transform: rotate(-45deg);
+}
+.guide-card[data-arrow='right']::before {
+  right: -7px;
+  top: calc(var(--guide-arrow) - 6px);
+  transform: rotate(135deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .guide-hole {
+    animation: guide-outline 2.4s ease-in-out infinite;
+  }
+  .guide-card kbd:not([data-slot]) {
+    animation: guide-light 2.4s ease-in-out infinite;
+  }
+  .guide-type {
+    animation: guide-write 3.2s steps(14) infinite;
+  }
+  .guide-path {
+    stroke-dasharray: 1;
+    animation: guide-draw 3.2s ease-in-out infinite;
+  }
+  .guide-buy {
+    animation: guide-in 3.2s infinite;
+  }
+  .guide-sell {
+    animation: guide-out 3.2s infinite;
+  }
+  .guide button svg {
+    animation: guide-next 1.6s infinite;
+  }
+}
+@keyframes guide-outline {
+  50% {
+    outline-color: var(--color-sky-300);
+  }
+}
+@keyframes guide-light {
+  50% {
+    border-color: var(--color-sky-400);
+  }
+}
+@keyframes guide-write {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  42%,
+  100% {
+    clip-path: inset(0);
+  }
+}
+@keyframes guide-draw {
+  0%,
+  38% {
+    stroke-dashoffset: 1;
+  }
+  90%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes guide-in {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  58%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes guide-out {
+  0%,
+  65% {
+    opacity: 0;
+  }
+  74%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes guide-next {
+  50% {
+    transform: translateX(2px);
+  }
+}

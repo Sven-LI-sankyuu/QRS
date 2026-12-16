@@ -119,6 +119,7 @@
   "data.lastUpdate": "最終更新",
   "data.ready": "研究に利用可能",
   "data.displayOnly": "閲覧専用",
+  "data.usageRestricted": "審査済み · 利用制限あり",
   "data.needsAudit": "審査待ち",
   "data.conflict": "改訂の競合",
   "data.getStarted": "エージェントへの指示をコピーしてデータを追加",

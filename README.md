@@ -27,7 +27,7 @@
     <img src="docs/assets/qrs-teaser-20s.gif" alt="QRS 20 秒产品精华演示：数据接入、热门指标实测、K 线成交复盘与盘中回撤对比（公开示例）" width="100%" />
   </a>
   <br />
-  <sub>▶ 约 78 秒有声演示 · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a> · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a></sub>
+  <sub>▶ 约 82 秒有声演示 · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a> · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a></sub>
 </p>
 
 ---
@@ -173,6 +173,16 @@ cd frontend
 pnpm start
 ```
 
+默认先跑上面的十日经典回归。需要全年策略对照、双因子研究、14 标的轮动和已暂停的本地模拟时，另选空目录运行[离线首秀](examples/quickstart_showcase/README.md)。它需要数分钟或更长时间。前后端都绑定下方工作区，按 `showcase/result.json` 中的链接核验结果。
+
+```bash
+uv pip install --python .venv/bin/python './backend[vnpy,research]'
+.venv/bin/python examples/quickstart_showcase/run.py ./showcase
+export QRS_WORKSPACE="$PWD/showcase"
+export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
+export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
+```
+
 | 命令族 | 代表子命令 | 用途 |
 | --- | --- | --- |
 | `qrs init` / `workspace` | `--dir` / `--with-demo` / `register` | 初始化独立工作区并显式登记策略、因子与数据合同 |
@@ -187,7 +197,7 @@ pnpm start
 - 公开因子输入复用，先运行 `uv pip install --python .venv/bin/python './backend[research]'`，再运行 `.venv/bin/python examples/factor_research/run.py --workspace /absolute/empty/workspace`
 - 双因子到本地模拟，先运行 `uv pip install --python .venv/bin/python './backend[vnpy,research]'`，再运行 `.venv/bin/python examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
 - Binance 公开数据：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`
-- 贡献代码时，每个克隆配置一次 `git config core.hooksPath .githooks`，推送时自动快检。以下命令仅供按需预览、复测或运行全部作业。
+- 贡献代码时，每个克隆配置一次 `git config core.hooksPath .githooks`，推送时只做轻量本地检查。官方开源仓对拉取请求和 `main` 推送运行完整验证。以下命令供按需预览、复测或运行全部作业。
   ```bash
   python3 scripts/ci/pre_push.py --preview
   python3 scripts/ci/pre_push.py --quick

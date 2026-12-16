@@ -334,6 +334,7 @@
   "data.lastUpdate": "最近更新",
   "data.ready": "可用于研究",
   "data.displayOnly": "仅限看盘",
+  "data.usageRestricted": "已审核 · 限制使用",
   "data.needsAudit": "待审核",
   "data.conflict": "有修订冲突",
   "data.getStarted": "复制指令给 Agent，添加第一份数据",

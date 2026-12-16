@@ -398,10 +398,109 @@ def test_observer_recovery_budget(tmp_path, scenario):
         value = read_json(tmp_path / "observation-attempts/watch.json")
         assert value["state"] == (
             "exhausted"
-            if scenario in {"exhausted", "budget"}
-            else "waiting"
-            if scenario in {"budget", "identity"}
+            if scenario in {"exhausted", "budget", "identity"}
             else "observed"
         )
     first.submit.assert_not_called()
     first.cancel.assert_not_called()
+
+
+def test_client_id_busy_during_verified_reconnect(tmp_path):
+    """只在已核验的持续观察内重试握手冲突，重用原客户号和总预算。"""
+    from datetime import UTC, datetime
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+    from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+    from qrs.io import read_json
+
+    def adapter():
+        """使用真实适配器和回调，不建立网络连接。"""
+        return IBKRBrokerAdapter(
+            config=dict(
+                environment="paper",
+                host="127.0.0.1",
+                port=7497,
+                client_id=17,
+                account="DUFAKE",
+            ),
+            allow_orders=False,
+        )
+
+    runtime = object.__new__(BrokerDeploymentSession)
+    runtime.manifest = config = Mock(
+        deployment_id="sample", release_id="watch", observation_only=True
+    )
+    config.execution_policy.allow_order_submission = False
+    config.broker.headless = None
+    runtime.registry = Mock()
+    runtime.registry.directory.return_value = tmp_path
+    runtime.settings = None
+    runtime.database = tmp_path / "test"
+    runtime.clock = Mock()
+    runtime.clock.now.return_value = datetime.now(UTC)
+    first, busy, restored = adapter(), adapter(), adapter()
+    runtime.broker = first
+    config.create_broker.side_effect = [busy, restored]
+    runtime._retry_allowed = Mock(return_value=True)
+    runtime.disconnect = Mock()
+    waits = []
+    failure = TimeoutError()
+    first.session.snapshot_failure = failure
+
+    def handshake():
+        """同号握手遭网关拒绝后，旧会话无法伪装成新观察。"""
+        if runtime.broker is busy:
+            busy.session.error(-1, 0, 326, "in use")
+            busy.session.wait_for({"identity"}, 0)
+
+    runtime.connect = Mock(side_effect=handshake)
+    runtime.observe = Mock(
+        side_effect=[
+            failure,
+            {"account": {"observed_at": runtime.clock.now().isoformat()}},
+        ]
+    )
+    with pytest.raises(InterruptedError):
+        runtime.run_observer(
+            Mock(side_effect=InterruptedError),
+            wait=waits.append,
+            monotonic=lambda: sum(waits),
+        )
+    assert runtime.broker is restored and waits == [30, 30]
+    assert all(
+        x.session.clientid == 17 and not x.allow_orders for x in (first, busy, restored)
+    )
+    result = read_json(tmp_path / "observation-attempts/watch.json")
+    assert result["state"] == "observed" and result["attempts"] == 2
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["trading", "wrong_request", "prior_failure", "connected", "different_error"],
+)
+def test_client_id_conflict_outside_reconnect(case):
+    """有发送权、已握手、不同请求及先前错误均不转为客户号等待。"""
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+
+    broker = IBKRBrokerAdapter(
+        config=dict(
+            environment="paper",
+            host="127.0.0.1",
+            port=7497,
+            client_id=17,
+            account="DUFAKE",
+        ),
+        allow_orders=case == "trading",
+    )
+    if case != "trading":
+        broker.begin_observation()
+    api = broker.session
+    if case == "prior_failure":
+        api.fail("account mismatch")
+    if case == "connected":
+        api.mark("identity")
+    api.error(1 if case == "wrong_request" else -1, 0, 326, "in use")
+    error = RuntimeError("other" if case == "different_error" else api.failure)
+    assert broker.observation_recovery(error) is None

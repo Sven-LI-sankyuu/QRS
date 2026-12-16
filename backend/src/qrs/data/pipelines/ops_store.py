@@ -18,6 +18,12 @@ from typing import Any
 
 from qrs.config import Settings
 
+# 调度、目录和手工作业共用当前视图。已拒收的手工批次仍是失败，不能记成成功替代。
+ACTIVE_RUN = """state<>'superseded' AND (
+    pipeline_id IS NOT NULL OR state<>'failed'
+    OR json_extract(metadata_json,'$.archived_at') IS NULL
+)"""
+
 
 def timestamp() -> str:
     """生成带时区且可稳定排序的 UTC 时间。"""
@@ -260,40 +266,101 @@ class DataOpsStore:
                     if covered_dates is not None
                     else {current["target_date"]}
                 )
-                connection.executemany(
-                    """
-                    UPDATE data_runs SET state='superseded',next_retry_at=NULL
-                    WHERE dataset_key=? AND started_at<=? AND state='failed'
-                    AND pipeline_id=? AND source_id=? AND target_date=?
-                """,
-                    [
-                        (
-                            current["dataset_key"],
-                            current["started_at"],
-                            current["pipeline_id"],
-                            current["source_id"],
-                            day,
-                        )
-                        for day in dates
-                    ],
+                self._resolve_days(connection, current, dates, revision)
+                return
+            self._resolve_manual(connection, current, revision)
+
+    @staticmethod
+    def _resolve_days(connection, current, dates, revision):
+        """只按已核验的同源目标日结案，保留失败时的错误和取证。"""
+        connection.executemany(
+            """
+            UPDATE data_runs SET state='superseded',next_retry_at=NULL,
+                metadata_json=json_set(metadata_json,'$.resolved_by',?,
+                    '$.resolved_revision',?)
+            WHERE dataset_key=? AND finished_at<=? AND state='failed'
+            AND pipeline_id=? AND source_id=? AND target_date=?
+            """,
+            [
+                (
+                    current["run_id"],
+                    revision,
+                    current["dataset_key"],
+                    current["started_at"],
+                    current["pipeline_id"],
+                    current["source_id"],
+                    day,
                 )
-            else:
-                scope = json.loads(current["metadata_json"]).get("scope")
-                if scope:
-                    connection.execute(
-                        """
-                        UPDATE data_runs SET state='superseded',next_retry_at=NULL
-                        WHERE dataset_key=? AND started_at<=? AND state='failed'
-                        AND pipeline_id IS NULL AND source_id=? AND
-                        json_extract(metadata_json,'$.scope')=json(?)
-                    """,
-                        (
-                            current["dataset_key"],
-                            current["started_at"],
-                            current["source_id"],
-                            json.dumps(scope),
-                        ),
-                    )
+                for day in dates
+            ],
+        )
+
+    @staticmethod
+    def _resolve_manual(connection, current, revision):
+        """采集按完整请求摘要，合并按标的与时段。缺少范围证据时不归档。"""
+        metadata = json.loads(current["metadata_json"])
+        digest = metadata.get("request_hash")
+        scope = metadata.get("scope")
+        if not digest and not scope:
+            return
+        connection.execute(
+            """
+            UPDATE data_runs SET state='superseded',next_retry_at=NULL,
+                metadata_json=json_set(metadata_json,'$.resolved_by',?,
+                    '$.resolved_revision',?)
+            WHERE dataset_key=? AND finished_at<=? AND state='failed'
+            AND pipeline_id IS NULL AND source_id=?
+            AND json_extract(metadata_json,'$.archived_at') IS NULL
+            AND (json_extract(metadata_json,'$.request_hash')=?
+                OR (json_extract(metadata_json,'$.request_hash') IS NULL
+                    AND json_extract(metadata_json,'$.scope')=json(?)))
+            """,
+            (
+                current["run_id"],
+                revision,
+                current["dataset_key"],
+                current["started_at"],
+                current["source_id"],
+                digest or None,
+                json.dumps(scope) if scope and not digest else None,
+            ),
+        )
+
+    def resolve_feed_day(self, run_id: str, feed_id: str, revision: str, target: str):
+        """已核验日线补发后，用真实合并回执归档同源同日失败，不伪造调度成功。"""
+        run = self.run(run_id)
+        if (
+            run["state"] != "succeeded"
+            or run["pipeline_id"] is not None
+            or run["dataset_key"] != "feed:" + feed_id
+            or run["published_revision"] != revision
+        ):
+            raise ValueError("标准源补发与合并回执不一致")
+        with self.connect() as connection:
+            self._resolve_days(
+                connection, {**run, "pipeline_id": feed_id}, {target}, revision
+            )
+
+    def archive_manual_failure(self, run_id: str, reason: str) -> None:
+        """按单次运行归档已放弃的手工作业，禁止关闭调度、重试、未完成采集或修订冲突。"""
+        if not reason.strip():
+            raise ValueError("手工作业归档必须说明处置理由")
+        with self.connect() as connection:
+            changed = connection.execute(
+                """
+                UPDATE data_runs SET metadata_json=json_set(metadata_json,
+                    '$.archived_at', ?, '$.archive_reason', ?)
+                WHERE run_id=? AND state='failed' AND pipeline_id IS NULL
+                AND trigger='manual' AND next_retry_at IS NULL
+                AND error_code NOT IN (
+                    'HISTORICAL_REVISION_CONFLICT', 'ACQUISITION_INCOMPLETE'
+                )
+                AND json_extract(metadata_json,'$.archived_at') IS NULL
+                """,
+                (timestamp(), reason.strip(), run_id),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("仅允许归档尚未处置的终止手工失败")
 
     def record_run_failure(
         self,

@@ -83,17 +83,26 @@ def _merge_rows(old: pd.DataFrame, new: pd.DataFrame, keys: list[str]):
                 atol=1e-12,
                 equal_nan=True,
             )
-    bad_keys = equal.index[~equal.all(axis=1)]
+    # 只取一次冲突子集，避免对百万行复合索引逐笔重复定位。
+    mask = ~equal.all(axis=1)
+    bad_keys = equal.index[mask]
     differences = []
-    for key in bad_keys:
-        changed = [column for column in columns if not equal.loc[key, column]]
-        differences.append(
-            {
-                "key": list(key) if isinstance(key, tuple) else [key],
-                "before": before.loc[key, changed].to_dict(),
-                "after": after.loc[key, changed].to_dict(),
-            }
-        )
+    if len(bad_keys):
+        for key, flags, prior, current in zip(
+            bad_keys,
+            equal.loc[mask].to_dict("records"),
+            left.loc[mask].to_dict("records"),
+            right.loc[mask].to_dict("records"),
+            strict=True,
+        ):
+            changed = [column for column in columns if not flags[column]]
+            differences.append(
+                {
+                    "key": list(key) if isinstance(key, tuple) else [key],
+                    "before": {c: prior[c] for c in changed},
+                    "after": {c: current[c] for c in changed},
+                }
+            )
     appended = new.loc[~after.index.isin(common)].copy()
     retained = old.loc[~before.index.isin(bad_keys)].copy()
     replacements = new.loc[after.index.isin(bad_keys)].copy()

@@ -27,7 +27,7 @@
     <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
   </a>
   <br />
-  <sub>▶ 78-second demo with audio · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
+  <sub>▶ 82-second demo with audio · English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
 </p>
 
 ---
@@ -175,7 +175,17 @@ cd frontend
 pnpm start
 ```
 
-Optional Python extras include `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu` and `full`. Run `qrs --help` for CLI help. Contributors can run `git config core.hooksPath .githooks` once per clone to enable automatic checks on push. Use `python3 scripts/ci/pre_push.py --quick` to reproduce a check or `bash scripts/check-ci.sh all` for full local CI validation.
+Use the ten-session example above for a quick check. The optional [offline showcase](examples/quickstart_showcase/README.md) runs a year of paired backtests, a two-factor study, a 14-asset rotation and a finite paper replay that ends paused. Allow several minutes or more. Use a new empty directory, point both web processes at it and open the paths in `showcase/result.json`.
+
+```bash
+uv pip install --python .venv/bin/python './backend[vnpy,research]'
+.venv/bin/python examples/quickstart_showcase/run.py ./showcase
+export QRS_WORKSPACE="$PWD/showcase"
+export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
+export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
+```
+
+Optional Python extras include `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu` and `full`. Run `qrs --help` for CLI help. Contributors can run `git config core.hooksPath .githooks` once per clone to enable lightweight local push checks. The official repository runs full validation on pull requests and pushes to `main`. Use `python3 scripts/ci/pre_push.py --quick` to reproduce a check or `bash scripts/check-ci.sh all` for full local CI validation.
 
 </details>
 

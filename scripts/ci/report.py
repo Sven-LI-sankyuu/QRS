@@ -82,7 +82,13 @@ def publish(root, job, status):
         if durations.is_file():
             for row in durations.read_text().splitlines():
                 stage, seconds = row.split("\t")
-                if stage not in {"screen", "ablation", "shared-research", "native"}:
+                if stage not in {
+                    "screen",
+                    "ablation",
+                    "shared-research",
+                    "native",
+                    "showcase",
+                }:
                     raise ValueError("未登记的测试计时项")
                 summary.append(f"{name} {stage} {float(seconds):.3f}s")
         native = directory / "native-channel/storage/classic-channel/result.json"

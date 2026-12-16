@@ -294,3 +294,46 @@ def test_split_statement_gap_requires_continuous_original(tmp_path):
     result = report_coverage(database, now)
     assert result["state"] == "verified"
     assert datetime.fromisoformat(result["at"]) == end
+
+
+def test_explicit_reports_atomic_and_bound(tmp_path):
+    """显式原件签收核对账户、摘要和时区，后一个失败时前一个也不写入。"""
+    import hashlib
+    from types import SimpleNamespace
+
+    from qrs.brokers.adapters.ibkr.execution_history import ExecutionHistory
+
+    digest = hashlib.sha256(b"DUFIXTURE").hexdigest()[:20]
+    adapter = SimpleNamespace(config=SimpleNamespace(account_digest=digest))
+    database = tmp_path / "account.sqlite3"
+    now = datetime(2026, 12, 16, 12, tzinfo=UTC)
+    history = ExecutionHistory(database, adapter, None, "US/Eastern")
+
+    def sample(name, account):
+        """生成带真实字节摘要的独立测试报表。"""
+        path = tmp_path / name
+        path.write_bytes(ET.tostring(activity(account=account)))
+        return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    path, sha = sample("one.xml", "DUFIXTURE")
+    other, invalid = sample("other.xml", "DUOTHER")
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("CREATE TABLE broker_statement_entries(id TEXT, body TEXT)")
+        for bad in ("0" * 64, invalid):
+            with pytest.raises(ValueError):
+                history.ingest_reports({path: sha, other: bad}, now)
+            assert not db.execute(
+                "SELECT digest FROM ibkr_execution_reports"
+            ).fetchall()
+        for _ in range(2):
+            history.ingest_reports({path: sha}, now)
+        assert db.execute("SELECT digest FROM ibkr_execution_reports").fetchall() == [
+            (sha,)
+        ]
+        with pytest.raises(ValueError, match="时区"):
+            ExecutionHistory(database, adapter, None, "UTC").ingest_reports(
+                {path: sha}, now
+            )
+        path.write_bytes(b"modified")
+        with pytest.raises(ValueError, match="摘要"):
+            history.ingest_reports({path: sha}, now)

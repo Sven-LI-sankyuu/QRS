@@ -417,6 +417,7 @@ export function Panel({
         createPortal(
           <>
             <select
+              data-tour="mw-symbol-period"
               aria-label={msg('review.period')}
               className="h-7 bg-background text-xs sm:hidden"
               value={interval}
@@ -428,7 +429,7 @@ export function Panel({
                 </option>
               ))}
             </select>
-            <div className="hidden items-center border-x px-1 sm:flex">
+            <div data-tour="mw-symbol-period" className="hidden items-center border-x px-1 sm:flex">
               {intervals.map((i) => (
                 <ChartChoice
                   key={i}
@@ -440,26 +441,28 @@ export function Panel({
                 </ChartChoice>
               ))}
             </div>
-            <IndicatorMenu
-              layers={layers}
-              limit={8 - previews.length}
-              change={(next) => {
-                change(next, volume || next.some((l) => l.kind === 'VOL'))
-              }}
-              factors={workspace.data?.factors ?? []}
-              selected={factors}
-              toggle={(id) => setFactors(toggle(factors, id))}
-              edit={edit}
-              setEdit={setEdit}
-              volume={volume}
-              toggleVolume={() => (volume ? remove('volume') : changePane({ volume: true }))}
-              failed={!!workspace.data?.rejected || workspace.isError}
-            />
-            <ChartChoice title={msg('terminal.agent')} disabled={!bars.length} onClick={copy}>
-              {copied === 'ok' ? <Check /> : <Copy />}
-              <span className="hidden 2xl:inline">{msg('terminal.agent')}</span>
-              {copied === 'error' && msg('terminal.copyError')}
-            </ChartChoice>
+            <div data-tour="mw-indicators-agent" className="flex shrink-0 items-center gap-1">
+              <IndicatorMenu
+                layers={layers}
+                limit={8 - previews.length}
+                change={(next) => {
+                  change(next, volume || next.some((l) => l.kind === 'VOL'))
+                }}
+                factors={workspace.data?.factors ?? []}
+                selected={factors}
+                toggle={(id) => setFactors(toggle(factors, id))}
+                edit={edit}
+                setEdit={setEdit}
+                volume={volume}
+                toggleVolume={() => (volume ? remove('volume') : changePane({ volume: true }))}
+                failed={!!workspace.data?.rejected || workspace.isError}
+              />
+              <ChartChoice title={msg('terminal.agent')} disabled={!bars.length} onClick={copy}>
+                {copied === 'ok' ? <Check /> : <Copy />}
+                <span className="hidden 2xl:inline">{msg('terminal.agent')}</span>
+                {copied === 'error' && msg('terminal.copyError')}
+              </ChartChoice>
+            </div>
           </>,
           tools,
         )}

@@ -1188,6 +1188,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market-watch/pulse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pulse
+         * @description 本机只读入口，不初始化布局或请求上游。
+         */
+        get: operations["pulse_api_market_watch_pulse_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market-watch/sessions": {
         parameters: {
             query?: never;
@@ -1724,6 +1744,26 @@ export interface paths {
          * @description 由同源 HTTP 中间件核验身份，断开时异步生成器解除订阅。
          */
         get: operations["stream_api_terminal_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/symbol": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve Symbol
+         * @description 按完整标识校验直达链接，无上游请求。
+         */
+        get: operations["resolve_symbol_api_terminal_symbol_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2310,7 +2350,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "research_ready" | "display_only" | "needs_audit" | "conflict";
+            status: "research_ready" | "display_only" | "restricted" | "needs_audit" | "conflict";
             /** Subject Count */
             subject_count: number;
             /** Update Failed */
@@ -3801,10 +3841,16 @@ export interface components {
          * @description 使用数据库聚合与登记定义统计全局资产。
          */
         OverviewCounts: {
+            /** Active Live */
+            active_live?: number | null;
+            /** Active Paper */
+            active_paper?: number | null;
             /** Audited Datasets */
             audited_datasets: number | null;
             /** Backtest Experiments */
             backtest_experiments: number | null;
+            /** Completed Backtests */
+            completed_backtests?: number | null;
             /** Dataset Versions */
             dataset_versions: number | null;
             /** Datasets */
@@ -3815,10 +3861,14 @@ export interface components {
             factor_experiments: number | null;
             /** Factors */
             factors: number | null;
+            /** Latest Feed At */
+            latest_feed_at?: string | null;
             /** Live Deployments */
             live_deployments: number | null;
             /** Paper Deployments */
             paper_deployments: number | null;
+            /** Research Feeds */
+            research_feeds?: number | null;
             /** Strategies */
             strategies: number | null;
         };
@@ -3881,6 +3931,11 @@ export interface components {
             engine: string;
             /** Experiment Id */
             experiment_id: string;
+            /**
+             * Guide Example
+             * @default false
+             */
+            guide_example: boolean;
             /** Hypothesis */
             hypothesis: string;
             /** Max Ddpercent */
@@ -3907,6 +3962,16 @@ export interface components {
             strategy_name: string;
             /** Total Return */
             total_return: number | null;
+            /**
+             * Trend
+             * @default []
+             */
+            trend: [
+                string,
+                number | null
+            ][];
+            /** Trend Horizon */
+            trend_horizon?: number | null;
         };
         /**
          * OverviewFactor
@@ -4124,6 +4189,16 @@ export interface components {
          */
         PublicDataStatus: {
             access: components["schemas"]["AccessGuide"];
+        };
+        /**
+         * Pulse
+         * @description 首页仅需前六个自选身份与可用快照。
+         */
+        Pulse: {
+            /** Keys */
+            keys: string[];
+            /** Quotes */
+            quotes: components["schemas"]["WatchQuote"][];
         };
         /**
          * ReadinessCheck
@@ -4783,7 +4858,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "research_ready" | "display_only" | "needs_audit" | "conflict";
+            status: "research_ready" | "display_only" | "restricted" | "needs_audit" | "conflict";
             /** Subject Count */
             subject_count: number;
             /** Symbol */
@@ -7068,6 +7143,26 @@ export interface operations {
             };
         };
     };
+    pulse_api_market_watch_pulse_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pulse"];
+                };
+            };
+        };
+    };
     market_watch_sessions_api_market_watch_sessions_get: {
         parameters: {
             query?: {
@@ -7928,6 +8023,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_symbol_api_terminal_symbol_get: {
+        parameters: {
+            query: {
+                key: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchSymbol"];
                 };
             };
             /** @description Validation Error */

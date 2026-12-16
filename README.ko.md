@@ -27,7 +27,7 @@
     <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20초 제품 핵심 미리보기: 데이터 연동, 인기 지표 검증, 캔들 차트로 거래 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
   </a>
   <br />
-  <sub>▶ 음성 포함 약 78초 공식 데모 영상 전체 보기: English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
+  <sub>▶ 음성 포함 약 82초 공식 데모 영상 전체 보기: English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
 </p>
 
 ---
@@ -174,7 +174,17 @@ cd frontend
 pnpm start
 ```
 
-Python 확장 기능으로 `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`을 선택할 수 있습니다. 전체 명령은 `qrs --help`로 확인하세요. 기여할 때는 저장소를 복제한 뒤 `git config core.hooksPath .githooks`를 한 번 실행하면 푸시할 때마다 빠른 검사가 자동으로 실행됩니다. 개별 재검사에는 `python3 scripts/ci/pre_push.py --quick`을, 전체 로컬 CI 검증에는 `bash scripts/check-ci.sh all`을 사용하세요.
+빠른 확인에는 위의 10거래일 예제를 사용하세요. [오프라인 종합 예제](examples/quickstart_showcase/README.md)는 1년간의 비교 백테스트, 두 팩터 분석, 14종목 순환 매매와 일시 정지 상태로 끝나는 모의 거래를 실행합니다. 수 분 이상 걸릴 수 있습니다. 새 빈 디렉터리를 지정하고 두 서버에 같은 작업 공간을 설정한 뒤 `showcase/result.json`의 링크를 확인하세요.
+
+```bash
+uv pip install --python .venv/bin/python './backend[vnpy,research]'
+.venv/bin/python examples/quickstart_showcase/run.py ./showcase
+export QRS_WORKSPACE="$PWD/showcase"
+export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
+export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
+```
+
+Python 확장 기능으로 `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`을 선택할 수 있습니다. 전체 명령은 `qrs --help`로 확인하세요. 기여할 때는 저장소를 복제한 뒤 `git config core.hooksPath .githooks`를 한 번 실행하면 푸시할 때 로컬에서 간단한 검사를 실행합니다. 공식 저장소에서는 풀 리퀘스트와 `main` 브랜치 푸시에 대해 전체 검증을 실행합니다. 개별 재검사에는 `python3 scripts/ci/pre_push.py --quick`을, 전체 로컬 CI 검증에는 `bash scripts/check-ci.sh all`을 사용하세요.
 
 </details>
 

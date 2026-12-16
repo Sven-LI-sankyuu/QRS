@@ -96,7 +96,7 @@ export async function request<T>(path: string, body?: unknown, signal?: AbortSig
   if (!response.ok) throw Error(response.status === 409 ? msg('terminal.conflict') : msg('terminal.invalid'))
   return response.json()
 }
-export function useLayouts(pin?: string) {
+export function useLayouts(pin?: string, symbol?: string) {
   const local = runtimeConfig().allow_writes
   const navigate = useNavigate({ from: '/market-watch' })
   const [old, setOld] = useState(() => legacy(local))
@@ -118,6 +118,7 @@ export function useLayouts(pin?: string) {
   }
   const snapshot = useQuery({
     ...common,
+    enabled: local && !symbol,
     queryKey: ['watch-layout', pin],
     queryFn: ({ signal }) =>
       request<Api['Snapshot']>(
@@ -131,8 +132,13 @@ export function useLayouts(pin?: string) {
     queryKey: ['watch-favorites'],
     queryFn: ({ signal }) => request<Api['Favorites']>('watchlist', undefined, signal),
   })
-  const selected = snapshot.data?.selected
-  const layout = draft?.layout ?? selected?.layout ?? base
+  const selected = symbol ? undefined : snapshot.data?.selected
+  const [temporary, setTemporary] = useState<{ key: string; layout: Layout }>()
+  const layout = symbol
+    ? temporary?.key === symbol
+      ? temporary.layout
+      : { ...base, panes: [{ ...base.panes[0], key: symbol }] }
+    : (draft?.layout ?? selected?.layout ?? base)
   const version = draft ? draft.version : (selected?.version ?? null)
   const list = snapshot.data?.layouts ?? []
   const changed =
@@ -140,7 +146,7 @@ export function useLayouts(pin?: string) {
     (version !== (selected?.version ?? null) || layout.layout_id !== (selected?.layout.layout_id ?? ''))
   const groups = custom ?? favorites.data?.watchlist.groups ?? (!local && old ? old.groups : initial)
   const [focus, setFocus] = useState<{ key: string; index: number }>()
-  const focusKey = layout.layout_id + version
+  const focusKey = symbol ?? layout.layout_id + version
   const active = focus?.key === focusKey && focus.index < layout.grid ? focus.index : layout.active_slot - 1
   const setActive = (index: number) => setFocus({ key: focusKey, index })
   const remote = (rows: Favorite[], pane: Slot) => {
@@ -154,7 +160,8 @@ export function useLayouts(pin?: string) {
   }
   const edit = (patch: Partial<Layout>) => {
     const next = { ...layout, ...patch }
-    setDraft({ layout: next, version })
+    if (symbol) setTemporary({ key: symbol, layout: next })
+    else setDraft({ layout: next, version })
   }
   const patchPane = (index: number, patch: Partial<Slot>) => {
     const pane = { ...layout.panes[index], ...patch }
@@ -164,7 +171,7 @@ export function useLayouts(pin?: string) {
       pane.pane_ratios = Object.fromEntries(
         Object.entries(pane.pane_ratios ?? {}).filter(([key]) => names.has(key)),
       )
-      if (!local) remote(groups, pane)
+      if (!local && !symbol) remote(groups, pane)
     }
     edit({ panes: layout.panes.map((p, i) => (i === index ? pane : p)) })
   }
@@ -249,8 +256,11 @@ export function useLayouts(pin?: string) {
       setOld(null)
       localStorage.setItem(storage + '.imported', '1')
     })
-  const issue =
-    snapshot.data?.problem === 'missing'
+  const issue = symbol
+    ? favorites.isError
+      ? msg('terminal.invalid')
+      : ''
+    : snapshot.data?.problem === 'missing'
       ? msg('terminal.deleted')
       : snapshot.isError || favorites.isError || snapshot.data?.problem
         ? msg('terminal.invalid')
@@ -258,7 +268,7 @@ export function useLayouts(pin?: string) {
           ? msg('terminal.conflict')
           : ''
   return {
-    local,
+    local: local && !symbol,
     layout,
     version,
     groups,
@@ -273,8 +283,8 @@ export function useLayouts(pin?: string) {
     remove,
     importOld,
     busy: working,
-    dirty: !!draft,
-    loading: local && (snapshot.isPending || favorites.isPending),
+    dirty: !symbol && !!draft,
+    loading: local && ((!symbol && snapshot.isPending) || favorites.isPending),
     error: error || issue,
     pinned: !!pin,
     activated: snapshot.data?.active.layout_id === layout.layout_id,

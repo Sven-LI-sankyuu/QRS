@@ -397,3 +397,47 @@ def test_watch_provider_rows(workspace, monkeypatch):
     result["timestamp"][1] += 1
     with pytest.raises(ValueError):
         watch.history(workspace, symbol("yahoo:AAPL"), "1m", start, start + 180)
+
+
+def test_overview_pulse_is_local_cache_only(workspace, monkeypatch):
+    """概览与快照不发起行情查询，临时标的按完整身份解析，远端没有自选。"""
+    from qrs.data.sources.watch_symbols import WatchQuote
+
+    monkeypatch.setenv("QRS_PUBLIC_SCOPE", "workspace")
+    monkeypatch.setattr(watch, "quotes", lambda *_: pytest.fail("unexpected quote"))
+    with TestClient(create_app(workspace)) as client:
+        pulse = "/api/market-watch/pulse"
+        initial = client.get(pulse).json()
+        assert len(initial["keys"]) == 6 and initial["quotes"] == []
+        key = initial["keys"][1]
+        url = "/api/terminal/symbol?key="
+        assert client.get(url + key).json()["key"] == key
+        assert client.get(url + "UNKNOWN").status_code == 422
+        row = WatchQuote(
+            key=key,
+            price=42,
+            previous=41,
+            basis="24h",
+            at=10,
+            low=None,
+            high=None,
+            status="open",
+        )
+        client.app.state.terminal.cache["spot", "quotes", (key,)] = (0, [row])
+        assert client.get(pulse).json()["quotes"] == [row.model_dump()]
+        summary = client.get("/api/overview").json()
+        assert summary["counts"]["research_feeds"] == 0
+        assert summary["counts"]["active_paper"] == 0
+        client.headers["x-quant-reader"] = "public"
+        assert client.get(pulse).status_code == 403
+        remote = client.get("/api/overview").json()
+        assert (
+            remote["deployments"]
+            == remote["alerts"]
+            == remote["infrastructure"]["markets"]
+            == []
+        )
+        assert all(
+            remote["counts"][k] is None
+            for k in ("research_feeds", "active_paper", "datasets", "latest_feed_at")
+        )

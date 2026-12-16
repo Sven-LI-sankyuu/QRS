@@ -16,6 +16,7 @@ from qrs.data.query.watch_layouts import (
     Watchlist,
 )
 from qrs.data.query.watch_previews import Preview, read_preview, revisions
+from qrs.data.sources.watch_symbols import WatchQuote
 
 
 def local(request: Request):
@@ -162,3 +163,18 @@ def update(body: Favorites, store: Layouts = local_store) -> Favorites:
 def preview(layout: Id, pane: Id, layer: Id, store: Layouts = local_store) -> Result:
     """按稳定身份读取一个图层。"""
     return Result(**read_preview(store, layout, pane, layer))
+
+
+class Pulse(StrictModel):
+    """首页仅需前六个自选身份与可用快照。"""
+
+    keys: list[str]
+    quotes: list[WatchQuote]
+
+
+@router.get("/pulse")
+async def pulse(request: Request, store: Layouts = local_store) -> Pulse:
+    """本机只读入口，不初始化布局或请求上游。"""
+    watchlist, _ = store.watchlist()
+    keys = [k for group in watchlist.groups for k in group.keys][:6]
+    return Pulse(keys=keys, quotes=request.app.state.terminal.snapshots(keys))

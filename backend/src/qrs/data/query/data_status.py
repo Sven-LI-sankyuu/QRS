@@ -14,6 +14,7 @@ from qrs.config import Settings
 from qrs.data.assets.feeds import pipeline_feed_id, workspace_feeds
 from qrs.data.assets.index import DataIndex
 from qrs.data.pipelines.doctor import _rows
+from qrs.data.pipelines.ops_store import ACTIVE_RUN
 from qrs.data.universe.service import list_universes
 from qrs.io import FileIdentity, file_identity
 
@@ -50,7 +51,9 @@ class Available(Source):
     end_exclusive: date
     subject_count: int
     updated_at: str
-    status: Literal["research_ready", "display_only", "needs_audit", "conflict"]
+    status: Literal[
+        "research_ready", "display_only", "restricted", "needs_audit", "conflict"
+    ]
 
 
 class SymbolMatch(Available):
@@ -147,11 +150,19 @@ def _issues(operations: DataOperationsQuery) -> set[tuple[str, str]]:
                         else "FEED_NEVER_PUBLISHED",
                     )
                 )
+    return result | _failure_issues(store)
+
+
+def _failure_issues(store) -> set[tuple[str, str]]:
+    """读取仍未解除的来源故障，不查询行情。"""
+    result = set()
+    if not store.path.is_file():
+        return result
     with store.connect(readonly=True) as db:
-        failures = db.execute("""
+        failures = db.execute(f"""
             SELECT DISTINCT pipeline_id, source_id, dataset_key, error_code,
                 json_extract(metadata_json,'$.feed_id') feed_id
-            FROM data_runs WHERE state='failed'
+            FROM data_runs WHERE state='failed' AND {ACTIVE_RUN}
         """).fetchall()
     for row in failures:
         feed = row["feed_id"]
@@ -257,10 +268,12 @@ def _version(row, name, issues, current, symbol, failed):
     source = _source(identity, name, contract, current and failed)
     if current and lagging:
         issues.add((identity, "FEED_LAGGING"))
-    if row["audit_state"] != "passed" or row["eligibility"] == "none":
+    if row["audit_state"] != "passed":
         state = "needs_audit"
         if current:
             issues.add((identity, "AUDIT_REQUIRED"))
+    elif row["eligibility"] == "none":
+        state = "restricted"
     else:
         state = "research_ready" if row["eligibility"] == "research" else "display_only"
     if current and (identity, _CONFLICT) in issues:
@@ -343,3 +356,17 @@ def data_status(settings: Settings, symbol: str | None = None) -> DataStatus:
             if u.get("membership_mode") == "point_in_time_intervals"
         ],
     )
+
+
+def research_coverage(settings: Settings) -> tuple[int, str | None]:
+    """仅核验每个标准源的当前版本。复用数据页清单缓存与未解除冲突，跳过历史、标的和运维展开。"""
+    index = _StatusIndex(settings)
+    versions = DataFeedQuery(settings, index).revisions()
+    operations = DataOperationsQuery(settings, index)
+    issues = _failure_issues(operations.store)
+    ready = []
+    for row in versions:
+        asset, _ = _version(row, row["feed_id"], issues, True, None, False)
+        if asset.status == "research_ready":
+            ready.append(asset.updated_at)
+    return len(ready), max(ready, default=None)

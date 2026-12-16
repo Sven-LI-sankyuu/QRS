@@ -42,8 +42,6 @@ jobs:
       - working-directory: frontend
         run: pnpm install --frozen-lockfile
       - working-directory: frontend
-        run: pnpm lint
-      - working-directory: frontend
         run: pnpm build:pages
       - uses: actions/upload-pages-artifact@v3
         with:

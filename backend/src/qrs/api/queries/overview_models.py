@@ -43,6 +43,9 @@ class OverviewExperiment(RecentExperimentSummary):
     research_targets: list[str]
     research_preview: list[dict[str, Any]]
     result_note: str | None
+    trend: list[tuple[str, float | None]] = []
+    trend_horizon: int | None = None
+    guide_example: bool = False
 
 
 class OverviewAlert(QueryModel):
@@ -102,6 +105,11 @@ class OverviewCounts(QueryModel):
     paper_deployments: int | None
     live_deployments: int | None
     deployment_issues: int | None
+    active_paper: int | None = None
+    active_live: int | None = None
+    completed_backtests: int | None = None
+    research_feeds: int | None = None
+    latest_feed_at: str | None = None
     datasets: int | None
     dataset_versions: int | None
     audited_datasets: int | None

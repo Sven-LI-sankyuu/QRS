@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
+import { DataIssueSheet } from '@/components/data-health'
 import { CopyText } from '@/components/data-access'
 import { DataFeedDrawer } from '@/components/data-feed-drawer'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -58,7 +59,7 @@ function lastDay(end: string) {
   return new Date(Date.parse(end) - 86400000).toISOString().slice(0, 10)
 }
 
-export function DataFeedCatalog({ status, onIssues }: { status: LocalStatus; onIssues: () => void }) {
+export function DataFeedCatalog({ status, onViewLogs }: { status: LocalStatus; onViewLogs: () => void }) {
   const msg = useMessages()
   const [selected, setSelected] = useState<Row | null>(null)
   const [showAll, setShowAll] = useState(false)
@@ -92,6 +93,7 @@ export function DataFeedCatalog({ status, onIssues }: { status: LocalStatus; onI
     const labels = {
       research_ready: msg('data.ready'),
       display_only: msg('data.displayOnly'),
+      restricted: msg('data.usageRestricted'),
       needs_audit: msg('data.needsAudit'),
       conflict: msg('data.conflict'),
       failed: msg('common.updateFailed'),
@@ -213,20 +215,25 @@ export function DataFeedCatalog({ status, onIssues }: { status: LocalStatus; onI
           <span className="text-muted-foreground">{msg('data.latestCoverage')}</span>
           <div className="mt-1 font-semibold tabular-nums sm:text-lg">{latest ? lastDay(latest) : '—'}</div>
         </div>
-        <button
-          type="button"
-          disabled={!problemCount}
-          onClick={onIssues}
-          className="group px-1 sm:px-5 sm:text-left enabled:cursor-pointer enabled:text-destructive disabled:text-muted-foreground"
-        >
-          {msg('data.attention')}
-          <div className="mt-1 font-semibold tabular-nums sm:text-lg">
-            {problemCount}
-            {!!problemCount && (
-              <ArrowRight className="ml-2 inline-block size-4 transition-transform group-hover:translate-x-0.5" />
-            )}
-          </div>
-        </button>
+        <DataIssueSheet
+          issues={status.issues}
+          onViewLogs={onViewLogs}
+          trigger={
+            <button
+              type="button"
+              disabled={!problemCount}
+              className="group px-1 sm:px-5 sm:text-left enabled:cursor-pointer enabled:text-destructive disabled:text-muted-foreground"
+            >
+              {msg('data.attention')}
+              <div className="mt-1 font-semibold tabular-nums sm:text-lg">
+                {problemCount}
+                {!!problemCount && (
+                  <ArrowRight className="ml-2 inline-block size-4 transition-transform group-hover:translate-x-0.5" />
+                )}
+              </div>
+            </button>
+          }
+        />
       </div>
       {!status.available.length && (
         <div className="space-y-3 rounded-lg border border-dashed p-5">

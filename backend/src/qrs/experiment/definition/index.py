@@ -231,13 +231,22 @@ class Registry(FactorIndex, DataIndex):
             )
 
     def _store_list_projection(
-        self, summary: dict[str, Any], contract: dict[str, Any]
+        self,
+        summary: dict[str, Any],
+        contract: dict[str, Any],
+        *,
+        include_trend: bool = False,
     ) -> None:
         """仅更新派生检索字段，原始冻结合同和完整摘要保持原样。"""
-        from qrs.experiment.query.research_preview import research_preview
+        from qrs.experiment.query.research_preview import (
+            overview_trend,
+            research_preview,
+        )
 
         projection = dict(summary)
         projection.update(research_preview(self, summary))
+        if include_trend:
+            projection.update(overview_trend(self, projection))
         projection["selected_engine"] = (
             summary.get("selected_engine")
             or contract.get("engine")
@@ -452,6 +461,8 @@ class Registry(FactorIndex, DataIndex):
                     f"Experiment 列表投影缺失或过期: {row['experiment_id']}"
                 )
             payload = json.loads(row["list_json"])
+            payload.pop("trend", None)
+            payload.pop("trend_horizon", None)
             if any(
                 payload[key] != row[key]
                 for key in (
@@ -1012,7 +1023,9 @@ class Registry(FactorIndex, DataIndex):
             )
             if cursor.rowcount != 1:
                 raise KeyError(f"Registry 中不存在 {experiment_id}")
-        self._store_list_projection(summary.model_dump(mode="json"), contract)
+        self._store_list_projection(
+            summary.model_dump(mode="json"), contract, include_trend=True
+        )
 
     def lineage_runs(self) -> list[dict[str, Any]]:
         """只读已完成运行的冻结引用，不把完整参数和账户信息传给网页。"""

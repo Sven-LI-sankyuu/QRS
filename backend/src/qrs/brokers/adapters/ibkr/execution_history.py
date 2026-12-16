@@ -91,6 +91,10 @@ def _same_usd_fee(prior, row, compare):
     ) == row.commission.quantize(unit, rounding=ROUND_HALF_EVEN)
 
 
+class ExecutionCoverageGap(ValueError):
+    """逐笔已结日原件的时间覆盖仍有缺口。"""
+
+
 class ExecutionHistory:
     """历史覆盖只来自完整的官方已结日报表，已有零散流水不能填补缺口。"""
 
@@ -107,12 +111,30 @@ class ExecutionHistory:
                 "PRIMARY KEY(digest,start))"
             )
 
-    def _ingest(self, db, path, now):
+    def ingest_reports(self, reports: dict[Path, str], now: datetime) -> None:
+        """只签收显式选定的已归档原件。任一摘要、逐笔或时区冲突都回滚整批。"""
+        if self.zone is None or now.tzinfo is None or not reports:
+            raise ValueError("签收历史需要报表时区、带时区的时刻和非空原件集合")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "SELECT 1 FROM ibkr_execution_reports WHERE zone<>? LIMIT 1",
+                (self.zone.key,),
+            ).fetchone():
+                raise ValueError("已登记的 Flex 报表时区不一致")
+            for path, digest in reports.items():
+                if not digest or path.is_symlink() or not path.is_file():
+                    raise ValueError("缺少有效的 Flex 报表原件或摘要")
+                self._ingest(db, path, now, expected_digest=digest)
+
+    def _ingest(self, db, path, now, *, expected_digest=None):
         """整份报表在事务内签收，仅认可含明确逐笔分区的已结日。"""
         if path.stat().st_size > 100 * 1024 * 1024:
             raise ValueError("Flex 报表超过 100 MiB")
         raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
+        if expected_digest is not None and digest != expected_digest:
+            raise ValueError("Flex 已归档原件的摘要不一致")
         previous = db.execute(
             "SELECT zone FROM ibkr_execution_reports WHERE digest=?", (digest,)
         ).fetchone()
@@ -422,7 +444,7 @@ class ExecutionHistory:
         self.loaded = loaded
         cursor, limit = coverage(spans, start, min(end, boundary))
         if cursor < limit:
-            raise ValueError(
+            raise ExecutionCoverageGap(
                 "IBKR 历史逐笔流水缺少权威覆盖 "
                 f"[{cursor.isoformat()}, {limit.isoformat()})"
             )

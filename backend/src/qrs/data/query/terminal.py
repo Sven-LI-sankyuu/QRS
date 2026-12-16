@@ -162,6 +162,18 @@ class Terminal:
             status=status,
         )
 
+    def snapshots(self, keys):
+        """在终端既有的有界缓存中选择最新已知报价，保留来源时间，不触发联网。"""
+        latest = {}
+        for key, (_, rows) in self.cache.items():
+            if key[1] == "quotes":
+                for row in rows:
+                    if row.key in keys and (
+                        row.key not in latest or row.at >= latest[row.key].at
+                    ):
+                        latest[row.key] = row
+        return [latest[key] for key in keys if key in latest]
+
     async def quotes(self, items):
         """按源和产品批量缓存快照。"""
         key = (items[0].provider, "quotes", tuple(i.key for i in items))

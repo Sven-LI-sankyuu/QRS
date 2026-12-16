@@ -911,3 +911,61 @@ def test_observation_control_scope(tmp_path):
         control_specs(request | dict(specs=[]))
     with pytest.raises(ValueError):
         control_specs(request | dict(specs=[item | dict(deployment_id=None)]))
+
+
+def test_completed_focus_precedes_recent_limit(tmp_path, monkeypatch):
+    """八条未完成实验不挤掉更早的已完成结果，旧版无图目录保持可读。"""
+    import json
+
+    from qrs.api.queries import overview_query
+    from qrs.config import Settings
+    from qrs.experiment.definition.index import EXPERIMENT_LIST_VERSION, Registry
+    from qrs.experiment.query.research_preview import sample_path
+
+    query = overview_query.OverviewQuery()
+    query.settings = Settings(tmp_path, tmp_path / "storage")
+    query.settings.ensure_directories()
+    query.registry = Registry(query.settings)
+    query._strategy_summaries = Mock(return_value=[])
+    monkeypatch.setattr(overview_query, "list_factors", lambda _: [])
+    with query.registry._connect() as db:
+        for n in range(13):
+            key = f"run{n:02}"
+            mode = "research" if n == 0 else "backtest"
+            status = "completed" if n < 5 else "failed" if n == 5 else "running"
+            item = dict(
+                experiment_id=key,
+                strategy_id=None,
+                name=key,
+                created_at="2024-01-01",
+                mode=mode,
+                status=status,
+                selected_engine="research",
+                strategy_name=key,
+                hypothesis="test",
+            )
+            db.execute(
+                "INSERT INTO experiments(experiment_id,name,created_at,path,mode,"
+                "status,list_json,list_version) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    key,
+                    key,
+                    item["created_at"],
+                    "missing",
+                    mode,
+                    status,
+                    json.dumps(item),
+                    EXPERIMENT_LIST_VERSION,
+                ),
+            )
+    _, _, _, focus, recent, counts, _ = query._read_index([], ((),), 8)
+    assert counts["completed"] == 4
+    assert [r["name"] for r in focus["backtest"]] == ["run04", "run03"]
+    assert focus["research"][0]["trend"] == []
+    assert {r["status"] for r in recent} == {"failed", "running"}
+    rows = [{"date": i, "value": i} for i in range(100)]
+    rows[9]["value"] = 999
+    rows[60]["value"] = None
+    points = sample_path(rows, "value")
+    assert len(points) <= 24 and points[0] == ("0", 0) and points[-1] == ("99", 99)
+    assert ("9", 999) in points and ("60", None) in points

@@ -119,6 +119,7 @@
   "data.lastUpdate": "최근 업데이트",
   "data.ready": "연구 가능",
   "data.displayOnly": "조회 전용",
+  "data.usageRestricted": "검토 완료 · 사용 제한",
   "data.needsAudit": "검토 대기",
   "data.conflict": "수정 충돌",
   "data.getStarted": "에이전트에게 보낼 데이터 추가 요청 복사",

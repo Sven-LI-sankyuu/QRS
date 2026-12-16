@@ -19,7 +19,7 @@ Id = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")]
 Color = Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")]
 Parameter = Annotated[str, Field(pattern=r"^[\w .%+-]{1,64}$")] | int | float | bool
 identifier = TypeAdapter(Id)
-LOCAL = frozenset({"layouts", "watchlist", "activate", "delete", "previews"})
+LOCAL = frozenset({"layouts", "watchlist", "activate", "delete", "previews", "pulse"})
 
 
 class Conflict(ValueError):

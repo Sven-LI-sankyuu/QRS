@@ -537,6 +537,11 @@
 !examples/factor_to_deployment/source.json
 !examples/factor_to_deployment/strategy.py
 !examples/factor_to_deployment/verify.py
+!examples/quickstart_showcase/README.md
+!examples/quickstart_showcase/paper.py
+!examples/quickstart_showcase/run.py
+!examples/quickstart_showcase/trend.py
+!examples/quickstart_showcase/verify.py
 !frontend/.npmrc
 !frontend/.prettierrc.json
 !frontend/components.json
@@ -559,6 +564,7 @@
 !frontend/src/bootstrap.tsx
 !frontend/src/components/activity-review.tsx
 !frontend/src/components/alert-ribbon.tsx
+!frontend/src/components/alert-sheet.tsx
 !frontend/src/components/allocation-chart.tsx
 !frontend/src/components/artifact-recovery.tsx
 !frontend/src/components/associated-experiments.tsx
@@ -601,6 +607,8 @@
 !frontend/src/components/factor-relations-diagnostic.tsx
 !frontend/src/components/factor-research-result.tsx
 !frontend/src/components/factor-scoreboard.tsx
+!frontend/src/components/guide.css
+!frontend/src/components/guide.tsx
 !frontend/src/components/icons.tsx
 !frontend/src/components/language-select.tsx
 !frontend/src/components/layout.tsx
@@ -608,6 +616,7 @@
 !frontend/src/components/markdown-doc.tsx
 !frontend/src/components/market-progress.tsx
 !frontend/src/components/mermaid-doc.tsx
+!frontend/src/components/overview-focus.tsx
 !frontend/src/components/overview-tables.tsx
 !frontend/src/components/page-header-context.ts
 !frontend/src/components/performance-controls.tsx
@@ -700,6 +709,7 @@
 !frontend/src/lib/i18n/messages/en/experiment.json
 !frontend/src/lib/i18n/messages/en/factor.json
 !frontend/src/lib/i18n/messages/en/factorValue.json
+!frontend/src/lib/i18n/messages/en/guide.json
 !frontend/src/lib/i18n/messages/en/manual.json
 !frontend/src/lib/i18n/messages/en/review.json
 !frontend/src/lib/i18n/messages/en/terminal.json
@@ -712,6 +722,7 @@
 !frontend/src/lib/i18n/messages/ja/experiment.json
 !frontend/src/lib/i18n/messages/ja/factor.json
 !frontend/src/lib/i18n/messages/ja/factorValue.json
+!frontend/src/lib/i18n/messages/ja/guide.json
 !frontend/src/lib/i18n/messages/ja/manual.json
 !frontend/src/lib/i18n/messages/ja/review.json
 !frontend/src/lib/i18n/messages/ja/terminal.json
@@ -724,6 +735,7 @@
 !frontend/src/lib/i18n/messages/ko/experiment.json
 !frontend/src/lib/i18n/messages/ko/factor.json
 !frontend/src/lib/i18n/messages/ko/factorValue.json
+!frontend/src/lib/i18n/messages/ko/guide.json
 !frontend/src/lib/i18n/messages/ko/manual.json
 !frontend/src/lib/i18n/messages/ko/review.json
 !frontend/src/lib/i18n/messages/ko/terminal.json
@@ -739,6 +751,7 @@
 !frontend/src/lib/i18n/messages/zh/experiment.json
 !frontend/src/lib/i18n/messages/zh/factor.json
 !frontend/src/lib/i18n/messages/zh/factorValue.json
+!frontend/src/lib/i18n/messages/zh/guide.json
 !frontend/src/lib/i18n/messages/zh/manual.json
 !frontend/src/lib/i18n/messages/zh/review.json
 !frontend/src/lib/i18n/messages/zh/terminal.json

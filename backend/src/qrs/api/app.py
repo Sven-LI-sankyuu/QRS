@@ -762,14 +762,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/api/overview", response_model=OverviewSummary)
     def overview(request: Request) -> dict[str, object]:
         """一次读取首页研究摘要、部署状态及基础设施异常。"""
-        result = observe_read(query_service.overview)
+        result = observe_read(
+            lambda: query_service.overview(local=not public_readonly(request))
+        )
         if public_readonly(request):
             result = {
                 **result,
                 "errors": {},
                 "alerts": [],
                 "deployments": [],
-                "counts": {**result["counts"], "deployment_issues": None},
+                "dataset_count": None,
+                "infrastructure": {"markets": [], "data_jobs": None},
+                "counts": {
+                    **result["counts"],
+                    "deployment_issues": None,
+                    "datasets": None,
+                    "dataset_versions": None,
+                    "audited_datasets": None,
+                    "active_paper": None,
+                    "active_live": None,
+                },
             }
         return result
 

@@ -52,7 +52,11 @@ from qrs.data.sources.providers import (
     normalize_chunk,
     provider_versions,
 )
-from qrs.data.transport.provider_transport import credentials, safe_error
+from qrs.data.transport.provider_transport import (
+    AlpacaUnavailable,
+    credentials,
+    safe_error,
+)
 from qrs.io import read_json, sha256_file, write_json
 from qrs.storage.locking import exclusive_lock
 
@@ -308,6 +312,17 @@ def _reuse_sec_industry_chunks(
                 file["sha256"] = sha256_file(raw_path)
         completed[chunk.key] = record
     return completed
+
+
+class RetryableAcquisition(TimeoutError):
+    """完整记录了一批临时网络故障，允许调度续采同一份暂存。"""
+
+    def __init__(self, revision: str, count: int):
+        """保留原始暂存身份，不从错误文字提取路径。"""
+        self.revision = revision
+        super().__init__(
+            f"revision={revision} 的 {count} 个来源块暂时不可用，已保留进度"
+        )
 
 
 def ingest_dataset(
@@ -577,61 +592,60 @@ def _ingest_dataset_impl(
                         for group in groups
                     }
                     for future in as_completed(futures):
-                        for chunk in futures[future]:
-                            try:
-                                payload = future.result()
-                            except RuntimeError as exc:
-                                message = safe_error(exc, secret_values)
+                        group = futures[future]
+                        try:
+                            payload = future.result()
+                        except RuntimeError as exc:
+                            message = safe_error(exc, secret_values)
+                            at = datetime.now(UTC).isoformat()
+                            for chunk in group:
                                 state.setdefault("failed_chunks", {})[chunk.key] = {
                                     "subject": chunk.subject,
                                     "error": message,
-                                    "at": datetime.now(UTC).isoformat(),
+                                    "at": at,
+                                    "retryable": daily
+                                    and isinstance(exc, AlpacaUnavailable),
                                 }
-                                with stage("progress_write"):
-                                    write_json(staging / "progress.json", state)
-                                write_json(
-                                    staging / "failure.json",
-                                    {
-                                        "at": datetime.now(UTC).isoformat(),
-                                        "error": message,
-                                        "revision": revision,
-                                        "completed_chunks": len(state["completed"]),
-                                    },
-                                )
-                                logging.getLogger(__name__).error(
-                                    "Alpaca 行情块 %s [%s,%s) 失败，继续其他块: %s",
-                                    chunk.subject,
-                                    chunk.start,
-                                    chunk.end_exclusive,
-                                    message,
-                                )
-                                processed += 1
-                                continue
-                            encoded = json.dumps(
-                                payload, ensure_ascii=False, allow_nan=False
-                            )
-                            for value in secret_values.values():
-                                encoded = encoded.replace(value, "[redacted]")
-                            entry = _write_chunk(
-                                staging, request, chunk, json.loads(encoded)
-                            )
-                            state["completed"][chunk.key] = entry
-                            state.get("failed_chunks", {}).pop(chunk.key, None)
                             with stage("progress_write"):
                                 write_json(staging / "progress.json", state)
-                            processed += 1
-                            logging.getLogger(__name__).info(
-                                "revision=%s 完成=%s/%s 标的=%s 范围=[%s,%s) "
-                                "行数=%s 页数=%s",
-                                revision,
-                                len(state["completed"]),
-                                len(chunks),
-                                chunk.subject,
-                                chunk.start,
-                                chunk.end_exclusive,
-                                entry["rows"],
-                                len(payload.get("pages", [])),
+                            write_json(
+                                staging / "failure.json",
+                                dict(
+                                    at=at,
+                                    error=message,
+                                    revision=revision,
+                                    completed_chunks=len(state["completed"]),
+                                ),
                             )
+                            logging.getLogger(__name__).error(
+                                "Alpaca 行情批次 %s 失败，继续其他块: %s",
+                                [item.subject for item in group],
+                                message,
+                            )
+                            processed += len(group)
+                            continue
+                        encoded = json.dumps(
+                            payload, ensure_ascii=False, allow_nan=False
+                        )
+                        for value in secret_values.values():
+                            encoded = encoded.replace(value, "[redacted]")
+                        data = json.loads(encoded)
+                        for chunk in group:
+                            entry = _write_chunk(staging, request, chunk, data)
+                            state["completed"][chunk.key] = entry
+                            state.get("failed_chunks", {}).pop(chunk.key, None)
+                            processed += 1
+                        # 逐证券核验原件，整批写完才提交进度。未提交的批次重新获取。
+                        with stage("progress_write"):
+                            write_json(staging / "progress.json", state)
+                        logging.getLogger(__name__).info(
+                            "revision=%s 完成=%s/%s 标的=%s 页数=%s",
+                            revision,
+                            len(state["completed"]),
+                            len(chunks),
+                            [item.subject for item in group],
+                            len(data.get("pages", [])),
+                        )
             for chunk in chunks:
                 if chunk.key in state["completed"]:
                     continue
@@ -723,6 +737,11 @@ def _ingest_dataset_impl(
             record_chunks(len(chunks), len(state["completed"]), reused)
         if len(state["completed"]) != len(chunks):
             if state.get("failed_chunks"):
+                failures = state["failed_chunks"]
+                if set(failures) == set(known) - set(state["completed"]) and all(
+                    item.get("retryable") is True for item in failures.values()
+                ):
+                    raise RetryableAcquisition(revision, len(failures))
                 raise RuntimeError(
                     f"{len(state['failed_chunks'])} 个独立来源块失败，"
                     "全部文件保留暂存；"

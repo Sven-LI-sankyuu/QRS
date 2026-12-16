@@ -11,8 +11,6 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 JOBS = {"python-style", "core-tests", "minimal-wheel", "frontend"}
-SOURCE_EVENTS = {"push", "schedule", "workflow_dispatch"}
-QUICK_ONLY = "Quick checks only"
 
 
 def api(repo, path):
@@ -31,7 +29,7 @@ def api(repo, path):
     )
 
 
-def latest(repo, branch, sha, workflow, events):
+def latest(repo, branch, sha, workflow):
     """按同一工作流的运行号排序，先限定提交和事件，绝不按成功状态过滤。"""
     query = urlencode(dict(branch=branch, head_sha=sha, per_page=100))
     page = api(repo, f"actions/workflows/{workflow}/runs?{query}")
@@ -39,27 +37,23 @@ def latest(repo, branch, sha, workflow, events):
     if len(rows) != page["total_count"]:
         raise ValueError("运行记录不完整，无法确认最新批次")
     return max(
-        (row for row in rows if row["event"] in events),
+        (row for row in rows if row["event"] == "push"),
         key=lambda row: row["run_number"],
         default=None,
     )
 
 
-def validate(
-    run, jobs, repo, branch, sha, workflow_id, workflow="ci.yml", *, source=False
-):
-    """区分运行中、只选快检和完整成功。只有受信来源仓允许定时和手动触发。"""
-    events = SOURCE_EVENTS if source else {"push"}
+def validate(run, jobs, repo, branch, sha, workflow_id, workflow="ci.yml"):
+    """只接受指定分支、提交与批次的推送作业。"""
     if (
         workflow not in {"ci.yml", "pages.yml"}
-        or (source and workflow != "ci.yml")
         or branch != "main"
         or not re.fullmatch("[0-9a-f]{40}", sha)
         or run["repository"]["full_name"] != repo
         or run["head_repository"]["full_name"] != repo
         or run["head_sha"] != sha
         or run["head_branch"] != branch
-        or run["event"] not in events
+        or run["event"] != "push"
         or run["workflow_id"] != workflow_id
         or run["path"] != f".github/workflows/{workflow}"
         or run["html_url"] != f"https://github.com/{repo}/actions/runs/{run['id']}"
@@ -80,25 +74,8 @@ def validate(
         by_name[job["name"]] = job
     if run["status"] != "completed":
         return False
-    scope = by_name.get("scope") if workflow == "ci.yml" else None
-    if scope:
-        expected = expected | {"scope"}
     if by_name.keys() != expected:
         raise ValueError(f"作业不完整 {by_name.keys() ^ expected} {url}")
-    if scope and any(
-        step["name"] == QUICK_ONLY and step["conclusion"] == "success"
-        for step in scope["steps"]
-    ):
-        if (
-            source
-            and run["event"] == "push"
-            and run["conclusion"] == "success"
-            and scope["status"] == "completed"
-            and scope["conclusion"] == "success"
-            and all(by_name[name]["conclusion"] == "skipped" for name in JOBS)
-        ):
-            return None
-        raise ValueError(f"快检范围与完整作业不符 {url}")
     for job in jobs:
         if job["status"] != "completed" or job["conclusion"] != "success":
             raise ValueError(f"{job['name']} {job['conclusion']} {url}")
@@ -107,17 +84,12 @@ def validate(
     return True
 
 
-def wait_for(
-    repo, branch, sha, *, timeout=1800, workflow="ci.yml", source=False, dispatch=None
-):
-    """只在主仓授权同步首次缺失时调用一次触发函数，其他场景保持只读。"""
+def wait_for(repo, branch, sha, *, timeout=1800, workflow="ci.yml"):
+    """只读核对最新的推送验证。等待和正式放行前都核对远端位置。"""
     if branch != "main" or not re.fullmatch("[0-9a-f]{40}", sha):
         raise ValueError("必须指定 main 的完整提交")
-    if source and (workflow != "ci.yml" or api(repo, "")["default_branch"] != branch):
-        raise ValueError("主仓完整验证仅接受默认分支")
     deadline = time.monotonic() + timeout
     workflow_id = api(repo, f"actions/workflows/{workflow}")["id"]
-    events = SOURCE_EVENTS if source else {"push"}
     fields = (
         "id",
         "run_number",
@@ -129,16 +101,14 @@ def wait_for(
     )
 
     def check_tip():
-        """每次触发和放行前后核实远端位置。"""
+        """每次复核分支位置。"""
         if api(repo, "git/ref/heads/main")["object"]["sha"] != sha:
             raise ValueError(f"{repo} {branch} 已移动")
 
     def read():
         """仅查询目标提交的受信事件。"""
-        return latest(repo, branch, sha, workflow, events)
+        return latest(repo, branch, sha, workflow)
 
-    requested = False
-    observed = False
     while True:
         check_tip()
         run = read()
@@ -151,9 +121,7 @@ def wait_for(
             jobs = result["jobs"]
             if result["total_count"] != len(jobs):
                 raise ValueError("作业记录不完整")
-            state = validate(
-                run, jobs, repo, branch, sha, workflow_id, workflow, source=source
-            )
+            state = validate(run, jobs, repo, branch, sha, workflow_id, workflow)
         if state is True:
             current = read()
             if not current or any(run[k] != current[k] for k in fields):
@@ -163,25 +131,6 @@ def wait_for(
             return {
                 k: run[k] for k in (*fields, "html_url", "created_at", "updated_at")
             }
-        if state is None and source:
-            if observed:
-                raise ValueError("已观察到的完整验证消失，停止放行")
-            if not dispatch:
-                raise TimeoutError(f"主仓缺少完整验证，未触发 {sha}")
-            if not requested:
-                check_tip()
-                confirmed = read()
-                if (confirmed is None) != (run is None) or (
-                    run and any(confirmed[k] != run[k] for k in fields)
-                ):
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("触发前运行不断变化")
-                    continue
-                requested = True
-                dispatch(sha)
-                check_tip()
-        elif state is False and run["event"] != "push":
-            observed = True
         if time.monotonic() >= deadline:
             raise TimeoutError(f"未取得完整验证 {repo} {branch} {sha}")
         print(repo, branch, workflow, "等待全部作业", flush=True)

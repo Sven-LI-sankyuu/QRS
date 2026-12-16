@@ -2,49 +2,14 @@ name: Core validation
 
 on:
   push:
+    branches: [main]
   pull_request:
-  schedule:
-    - cron: '17 19 * * *'
-  workflow_dispatch:
-    inputs:
-      expected_sha:
-        description: 'Expected main commit (optional)'
-        required: false
-        type: string
 
 permissions:
   contents: read
 
 jobs:
-  scope:
-    if: github.event_name != 'schedule' || github.event.repository.private
-    runs-on: ubuntu-latest
-    outputs:
-      full: ${{ steps.select.outputs.full }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: select
-        env:
-          EXPECTED: ${{ inputs.expected_sha }}
-        run: |
-          case "$GITHUB_EVENT_NAME" in
-            push|pull_request) python3 scripts/ci/pre_push.py --scope ;;
-            schedule|workflow_dispatch)
-              test "$GITHUB_REF" = "refs/heads/main"
-              test -z "$EXPECTED" || test "$GITHUB_SHA" = "$EXPECTED"
-              echo "full=true" >> "$GITHUB_OUTPUT" ;;
-            *) exit 1 ;;
-          esac
-      - name: Quick checks only
-        if: steps.select.outputs.full == 'false'
-        run: echo 'No full validation for this change.' >> "$GITHUB_STEP_SUMMARY"
-
   minimal-wheel:
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,8 +29,6 @@ jobs:
           retention-days: 7
 
   core-tests:
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -85,8 +48,6 @@ jobs:
           retention-days: 7
 
   python-style:
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,8 +67,6 @@ jobs:
           retention-days: 7
 
   frontend:
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

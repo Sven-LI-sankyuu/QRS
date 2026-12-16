@@ -247,6 +247,15 @@ def test_published_deployment_sections(workspace, tmp_path, monkeypatch):
     with TestClient(create_app(settings)) as reader:
         base = "/api/deployments/first"
         status = reader.get(base + "/status").json()
+        overview = reader.get("/api/overview").json()
+        assert overview["counts"]["research_feeds"] is None
+        assert (
+            overview["counts"]["paper_deployments"]
+            + overview["counts"]["live_deployments"]
+            == 1
+        )
+        assert overview["experiment_count"] == 0
+        assert reader.get("/api/market-watch/pulse").status_code == 403
         assert status["readiness"]["phase"] == "preparing"
         assert status["readiness"]["checks"] == []
         for secret in ("private_source", "private/job-log", "sensitive-reference"):

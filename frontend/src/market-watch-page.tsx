@@ -406,7 +406,7 @@ function MarketPanel({ market }: { market: WatchMarket }) {
 
 export function MarketWatchPage() {
   useLocale()
-  const { market, layout } = route.useSearch()
+  const { market, layout, symbol } = route.useSearch()
   const config = runtimeConfig()
   if (!config.allow_review) return <EmptyState>{msg('common.unpublished')}</EmptyState>
   if (
@@ -414,6 +414,8 @@ export function MarketWatchPage() {
     (market || !config.allow_writes || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(layout))
   )
     return <EmptyState>{msg('terminal.linkConflict')}</EmptyState>
-  if (!market) return <Terminal key={layout} pin={layout} />
+  if (symbol !== undefined && (!symbol || market || layout !== undefined))
+    return <EmptyState>{msg('guide.invalidSymbol')}</EmptyState>
+  if (!market) return <Terminal key={layout} pin={layout} symbol={symbol} />
   return <MarketPanel key={market} market={market} />
 }

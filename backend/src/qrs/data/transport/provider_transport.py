@@ -27,6 +27,10 @@ from qrs.storage.locking import exclusive_lock
 MASSIVE_REQUEST_INTERVAL_SECONDS = 12.1
 
 
+class AlpacaUnavailable(RuntimeError):
+    """仅表示限流、短时服务错误或网络重试耗尽，认证和格式不属于此类。"""
+
+
 def shared_proxy_environment(env_path: Path | None = None) -> dict[str, str]:
     """只读核验既有共享代理，供授权会话使用，不修改进程环境。"""
     if env_path is None:
@@ -288,7 +292,7 @@ class AlpacaHttp:
                     )
             except (requests.Timeout, requests.ConnectionError):
                 if attempt + 1 == self.max_attempts:
-                    raise RuntimeError("Alpaca 网络请求达到重试上限") from None
+                    raise AlpacaUnavailable("Alpaca 网络请求达到重试上限") from None
                 with measure_stage("retry_wait"):
                     time.sleep(min(2**attempt, 30))
                 continue
@@ -299,7 +303,7 @@ class AlpacaHttp:
                 504,
             ):
                 if attempt + 1 == self.max_attempts:
-                    raise RuntimeError(
+                    raise AlpacaUnavailable(
                         f"Alpaca HTTP {response.status_code} 达到重试上限"
                     )
                 retry_after = response.headers.get("Retry-After", "")

@@ -13,10 +13,6 @@ import { SiteFooter, StaticSiteHeader } from '@/components/site-chrome'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-const ASCII_COLS = 92
-const ASCII_ROWS = 13
-const ASCII_RAMP = '  .:-=+/\\#'
-
 const TUI_PROMPT = () => msg('brand.backtestTrendRotationAcrossSpyTltGld')
 
 const TUI_STEPS = [
@@ -455,48 +451,127 @@ function ScrollReveal({ children, className, id }: { children: ReactNode; classN
   )
 }
 
-/** 生成 45°/135° 双轨驻波干涉 ASCII 字符矩阵，全系统等宽字体零缺字。 */
-function renderAsciiFrame(phase: number): string {
-  const rows: string[] = []
-  const maxIndex = ASCII_RAMP.length - 1
-  for (let y = 0; y < ASCII_ROWS; y += 1) {
-    let line = ''
-    const ny = (y - (ASCII_ROWS - 1) / 2) * 0.42
-    for (let x = 0; x < ASCII_COLS; x += 1) {
-      const nx = (x - (ASCII_COLS - 1) / 2) * 0.14
-      const diagA = Math.sin((nx + ny) * 1.15 - phase)
-      const diagB = Math.cos((nx - ny) * 0.92 + phase * 0.62)
-      const envelope = Math.exp(-(nx * nx) / 36 - (ny * ny) / 7.5)
-      const intensity = (diagA * 0.54 + diagB * 0.46 + 1) * 0.5 * (0.22 + 0.78 * envelope)
-      const index = Math.max(0, Math.min(maxIndex, Math.floor(intensity * maxIndex)))
-      line += ASCII_RAMP[index]
+/** 两束银线绕首屏上下展开。每根线沿着同一条空间曲线运动，转到侧面时自然收束成亮边。 */
+function drawHeroWeave(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  dark: boolean,
+) {
+  const { sin, cos, PI } = Math
+  const compact = width < 700
+  const count = compact ? 12 : 22
+  const ink = dark ? '213, 224, 246' : '45, 62, 92'
+  ctx.clearRect(0, 0, width, height)
+  for (const lower of [false, true]) {
+    ctx.save()
+    if (lower) {
+      ctx.translate(width, height)
+      ctx.rotate(PI)
     }
-    rows.push(line)
+    const t = time * 0.24 + (lower ? 2.1 : 0)
+    const depth = 0.36 + 0.64 * Math.min(1, Math.max(0, (width - 540) / 480))
+    const light = ctx.createLinearGradient(0, 0, width, 0)
+    const glint = 0.18 + 0.12 * sin(t * 0.82)
+    light.addColorStop(0, `rgba(${ink}, .58)`)
+    light.addColorStop(glint, `rgba(${ink}, 1)`)
+    light.addColorStop(0.49, `rgba(${ink}, .33)`)
+    light.addColorStop(0.82 - glint * 0.4, `rgba(${ink}, .92)`)
+    light.addColorStop(1, `rgba(${ink}, .58)`)
+    ctx.strokeStyle = light
+    ctx.lineWidth = compact ? 1.1 : 1.25
+
+    for (let i = 0; i < count; i++) {
+      const v = (i / (count - 1) - 0.5) * 2
+      const twist = v * 1.25
+      const shimmer = cos(3.2 * v - t) ** 4
+      const edge = 0.6 + 0.4 * cos(v * PI)
+      ctx.globalAlpha = (dark ? 1 : 0.8) * (0.33 + 0.39 * shimmer) * edge
+      // 两侧的波峰有相位差，交点沿画面横向滑动。小屏把波峰压到标志上方。
+      const y = (value: number) => height * (0.046 + value * depth)
+      const neck = 0.42 + 0.09 * sin(t * 0.87) + 0.035 * v
+      const crest = y(0.077 + 0.046 * cos(t + twist) + 0.036 * v)
+      const slope = y(0.22 + 0.15 * sin(t + twist) - 0.09 * v)
+      ctx.beginPath()
+      ctx.moveTo(-0.08 * width, y(0.21 + 0.14 * sin(t * 0.7) + 0.18 * v))
+      ctx.bezierCurveTo(
+        width * 0.15, slope,
+        width * (neck - 0.21), crest - height * depth * (0.13 + 0.11 * v),
+        width * neck, crest,
+      )
+      ctx.bezierCurveTo(
+        width * (neck + 0.21), crest + height * depth * (0.13 + 0.11 * v),
+        width * (0.83 + 0.11 * sin(t)), y(0.38 + 0.22 * sin(t * 0.9 + twist) - 0.32 * v),
+        width * 1.09, y(0.13 + 0.19 * cos(t * 0.73) + 0.18 * v),
+      )
+      ctx.stroke()
+    }
+    ctx.restore()
   }
-  return rows.join('\n')
 }
 
-/** 全幅冷淡 ASCII 字符画驻波背景。 */
-function AsciiSignalField() {
-  const [frame, setFrame] = useState<string>(() => renderAsciiFrame(0.9))
-
+/** 动画独立于 React 更新，离开首屏暂停。减少动态效果时只绘制静帧。 */
+function HeroWeave() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const dark = useDarkClass()
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    let phase = 0.9
-    const timer = window.setInterval(() => {
-      phase += 0.075
-      setFrame(renderAsciiFrame(phase))
-    }, 95)
-    return () => window.clearInterval(timer)
-  }, [])
+    const canvas = ref.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx) return
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let visible = false
+    let frame = 0
+    let last = 0
+    let time = 0
+    let width = 0
+    let height = 0
+    const paint = () => drawHeroWeave(ctx, width, height, time, dark)
+    const animate = (now: number) => {
+      if (now - last >= 1000 / 60 - 1) {
+        if (last) time += Math.min(now - last, 40) / 1000
+        last = now
+        paint()
+      }
+      frame = requestAnimationFrame(animate)
+    }
+    const sync = () => {
+      cancelAnimationFrame(frame)
+      last = 0
+      if (visible && !motion.matches && !document.hidden) frame = requestAnimationFrame(animate)
+    }
+    const resize = new ResizeObserver(([entry]) => {
+      width = entry.contentRect.width
+      height = entry.contentRect.height
+      const ratio = Math.min(window.devicePixelRatio, 2)
+      canvas.width = Math.round(width * ratio)
+      canvas.height = Math.round(height * ratio)
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+      paint()
+    })
+    const view = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting
+      sync()
+    })
+    resize.observe(canvas)
+    view.observe(canvas)
+    motion.addEventListener('change', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      resize.disconnect()
+      view.disconnect()
+      motion.removeEventListener('change', sync)
+      document.removeEventListener('visibilitychange', sync)
+      cancelAnimationFrame(frame)
+    }
+  }, [dark])
 
   return (
-    <pre
+    <canvas
+      ref={ref}
       aria-hidden="true"
-      className="pointer-events-none select-none overflow-hidden text-center font-mono text-[11px] leading-[1.6] tracking-[0.26em] text-foreground/[0.09] [mask-image:radial-gradient(ellipse_88%_76%_at_50%_50%,#000_32%,transparent_100%)] dark:text-foreground/[0.15] sm:text-xs"
-    >
-      {frame}
-    </pre>
+      className="pointer-events-none absolute inset-0 size-full [mask-image:radial-gradient(ellipse_58%_46%_at_center,transparent_55%,#000_93%)]"
+    />
   )
 }
 
@@ -1365,28 +1440,27 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
         </header>
       )}
 
-      {/* 第一幕：全屏首屏 Hero + 冷淡字符画驻波 + 前置一句部署条 */}
+      {/* 第一幕：银线环绕的研究提问与部署入口 */}
       <section
         id="hero"
         className="relative isolate flex min-h-[calc(100svh-var(--spacing-topbar))] w-full flex-col items-center justify-center overflow-hidden px-6 py-20 text-center"
       >
-        <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 -translate-y-1/2 overflow-hidden">
-          <AsciiSignalField />
-        </div>
+        <HeroWeave />
 
         <div className="relative z-10 mx-auto flex max-w-5xl flex-col items-center">
-          <div className="mb-8 flex size-14 items-center justify-center rounded-xl border bg-background/95 shadow-xs backdrop-blur-xs">
-            <QrsMark className="size-8 text-foreground" />
+          <div className="mb-6 flex items-center gap-3 text-foreground">
+            <QrsMark className="size-7 sm:size-8" />
+            <span className="text-[11px] font-medium uppercase tracking-[0.19em] sm:text-xs">
+              Quant Research System
+            </span>
           </div>
-          <div className="mb-4 font-mono text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-            QUANT RESEARCH SYSTEM · EARLY PREVIEW
-          </div>
-          <h1 className="rounded-2xl bg-background/60 px-4 py-1 text-4xl font-semibold tracking-[-0.04em] text-foreground backdrop-blur-[1px] sm:text-5xl lg:text-[56px] lg:leading-[1.12]">
+          <h1 className="px-1 py-1 text-[clamp(1.5rem,7.55vw,2.25rem)] font-semibold tracking-[-0.04em] text-foreground sm:text-5xl lg:text-[56px] lg:leading-[1.12]">
             <span className="inline-block">{msg('brand.aQuantitativeResearchWorkspace')}</span>{' '}
             <span className="inline-block">{msg('brand.builtForCodingAgents')}</span>
           </h1>
-          <p className="mt-5 max-w-2xl text-balance rounded-xl bg-background/85 px-4 py-2 text-sm leading-8 text-muted-foreground backdrop-blur-xs sm:text-base">
-            {msg('brand.turnMarketHypothesesIntoReproducibleFactorStudies')}
+          <p className="mt-5 max-w-2xl text-balance text-sm leading-7 text-muted-foreground sm:text-base sm:leading-8">
+            <span className="mb-1 block font-medium text-foreground">{msg('brand.researchQuestion')}</span>
+            {msg('brand.researchApproach')}
           </p>
 
           {/* 前置的本地部署对话条：首屏直接可复制发给 coding agent */}

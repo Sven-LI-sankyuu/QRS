@@ -1356,6 +1356,7 @@
             "enum": [
               "research_ready",
               "display_only",
+              "restricted",
               "needs_audit",
               "conflict"
             ],
@@ -5622,6 +5623,28 @@
         "additionalProperties": false,
         "description": "使用数据库聚合与登记定义统计全局资产。",
         "properties": {
+          "active_live": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Live"
+          },
+          "active_paper": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Paper"
+          },
           "audited_datasets": {
             "anyOf": [
               {
@@ -5643,6 +5666,17 @@
               }
             ],
             "title": "Backtest Experiments"
+          },
+          "completed_backtests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Backtests"
           },
           "dataset_versions": {
             "anyOf": [
@@ -5699,6 +5733,17 @@
             ],
             "title": "Factors"
           },
+          "latest_feed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Feed At"
+          },
           "live_deployments": {
             "anyOf": [
               {
@@ -5720,6 +5765,17 @@
               }
             ],
             "title": "Paper Deployments"
+          },
+          "research_feeds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Feeds"
           },
           "strategies": {
             "anyOf": [
@@ -5910,6 +5966,11 @@
             "title": "Experiment Id",
             "type": "string"
           },
+          "guide_example": {
+            "default": false,
+            "title": "Guide Example",
+            "type": "boolean"
+          },
           "hypothesis": {
             "title": "Hypothesis",
             "type": "string"
@@ -5999,6 +6060,42 @@
               }
             ],
             "title": "Total Return"
+          },
+          "trend": {
+            "default": [],
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Trend",
+            "type": "array"
+          },
+          "trend_horizon": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend Horizon"
           }
         },
         "required": [
@@ -6629,6 +6726,32 @@
           "access"
         ],
         "title": "PublicDataStatus",
+        "type": "object"
+      },
+      "Pulse": {
+        "additionalProperties": false,
+        "description": "首页仅需前六个自选身份与可用快照。",
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/WatchQuote"
+            },
+            "title": "Quotes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys",
+          "quotes"
+        ],
+        "title": "Pulse",
         "type": "object"
       },
       "ReadinessCheck": {
@@ -8399,6 +8522,7 @@
             "enum": [
               "research_ready",
               "display_only",
+              "restricted",
               "needs_audit",
               "conflict"
             ],
@@ -13867,6 +13991,25 @@
         "summary": "Preview"
       }
     },
+    "/api/market-watch/pulse": {
+      "get": {
+        "description": "本机只读入口，不初始化布局或请求上游。",
+        "operationId": "pulse_api_market_watch_pulse_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pulse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pulse"
+      }
+    },
     "/api/market-watch/sessions": {
       "get": {
         "description": "返回上一交易日及已有收盘日期，不触发供应商请求。",
@@ -15388,6 +15531,47 @@
           }
         },
         "summary": "Stream"
+      }
+    },
+    "/api/terminal/symbol": {
+      "get": {
+        "description": "按完整标识校验直达链接，无上游请求。",
+        "operationId": "resolve_symbol_api_terminal_symbol_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchSymbol"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Symbol"
       }
     },
     "/api/terminal/symbols": {

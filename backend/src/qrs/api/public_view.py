@@ -318,11 +318,21 @@ def public_response(request):
             }
             for r in strategies
         ]
+        from qrs.api.queries.overview_query import experiment_preview, focus_rows
+
+        studies.sort(key=lambda r: (r["created_at"], r["experiment_id"]), reverse=True)
+        completed = [r for r in studies if r["status"] == "completed"]
+        focus = focus_rows(
+            {
+                mode: [r for r in completed if r["mode"] == mode][:3]
+                for mode in ("backtest", "research")
+            }
+        )
         overview = OverviewSummary.model_validate(
             {
                 "strategy_count": len(strategies),
                 "experiment_count": len(studies),
-                "dataset_count": 0,
+                "dataset_count": None,
                 "generated_at": datetime.now(UTC).isoformat(),
                 "counts": {
                     "strategies": len(strategies),
@@ -337,10 +347,24 @@ def public_response(request):
                     "live_deployments": sum(
                         r.get("environment") == "live" for r in deployments
                     ),
-                    "deployment_issues": 0,
-                    "datasets": 0,
-                    "dataset_versions": 0,
-                    "audited_datasets": 0,
+                    "completed_backtests": sum(
+                        r["mode"] == "backtest" for r in completed
+                    ),
+                    "active_paper": sum(
+                        r["environment"] == "paper" and r["lifecycle"] == "active"
+                        for r in deployments
+                    ),
+                    "active_live": sum(
+                        r["environment"] == "live" and r["lifecycle"] == "active"
+                        for r in deployments
+                    ),
+                    "deployment_issues": sum(
+                        bool(r["status"]["health"]["active_issues"])
+                        for r in deployments
+                    ),
+                    "datasets": None,
+                    "dataset_versions": None,
+                    "audited_datasets": None,
                 },
                 "alerts": [],
                 "deployments": [],
@@ -360,8 +384,12 @@ def public_response(request):
                     }
                     for r in studies[:10]
                 ],
-                "recent_backtest_experiments": [],
-                "recent_factor_experiments": [],
+                "recent_backtest_experiments": [
+                    experiment_preview(r) for r in focus["backtest"]
+                ],
+                "recent_factor_experiments": [
+                    experiment_preview(r) for r in focus["research"]
+                ],
                 "recent_factors": [
                     {
                         **{
@@ -375,7 +403,7 @@ def public_response(request):
                 ],
                 "infrastructure": {
                     "markets": [],
-                    "data_jobs": {"total": 0, "succeeded": 0, "failed": 0},
+                    "data_jobs": None,
                 },
             }
         )

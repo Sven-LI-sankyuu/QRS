@@ -203,6 +203,9 @@ const overviewExperimentSchema = z.object({
   research_targets: z.array(z.string()),
   research_preview: z.array(researchMetricSchema),
   result_note: z.string().nullable(),
+  trend: z.array(z.tuple([z.string(), z.number().nullable()])),
+  trend_horizon: z.number().nullable(),
+  guide_example: z.boolean(),
 })
 
 export const overviewSchema = z.object({
@@ -218,6 +221,11 @@ export const overviewSchema = z.object({
     paper_deployments: z.number().nullable(),
     live_deployments: z.number().nullable(),
     deployment_issues: z.number().nullable(),
+    active_paper: z.number().nullable(),
+    active_live: z.number().nullable(),
+    completed_backtests: z.number().nullable(),
+    research_feeds: z.number().nullable(),
+    latest_feed_at: z.string().nullable(),
     datasets: z.number().nullable(),
     dataset_versions: z.number().nullable(),
     audited_datasets: z.number().nullable(),
@@ -278,6 +286,9 @@ export const overviewSchema = z.object({
       research_count: z.number(),
       latest_research_at: z.string().nullable(),
     }),
+  ),
+  recent_experiments: z.array(
+    overviewExperimentSchema.pick({ experiment_id: true, name: true, status: true }),
   ),
   recent_backtest_experiments: z.array(overviewExperimentSchema),
   recent_factor_experiments: z.array(overviewExperimentSchema),

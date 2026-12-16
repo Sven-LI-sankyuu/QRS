@@ -1,4 +1,4 @@
-"""离线比对发行清单、网站资源和已安装的前端依赖，任何不一致均阻止快检。"""
+"""离线比对发行清单和网站资源，提供本地推送与公开审计共用的凭据规则。"""
 
 import json
 import re
@@ -6,20 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-
-def frontend():
-    """核对 pnpm 安装快照和直接依赖声明。"""
-    import yaml
-
-    lock = Path("pnpm-lock.yaml").read_bytes()
-    if lock != Path("node_modules/.pnpm/lock.yaml").read_bytes():
-        raise ValueError("已安装前端依赖与待推锁文件不同")
-    installed = yaml.safe_load(lock)["importers"]["."]
-    package = json.loads(Path("package.json").read_text())
-    for group in ("dependencies", "devDependencies", "optionalDependencies"):
-        specs = {k: v["specifier"] for k, v in installed.get(group, {}).items()}
-        if specs != package.get(group, {}):
-            raise ValueError(f"锁文件未同步 {group}")
+SECRET_PATTERN = re.compile(
+    r"(?:gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{24,}|"
+    r"https://open.feishu.cn/open-apis/bot/v2/hook/[0-9a-f-]{30,}|"
+    r"-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)"
+)
 
 
 def manifest():
@@ -79,4 +70,4 @@ def assets():
 
 
 if __name__ == "__main__":
-    {"assets": assets, "inputs": manifest, "node": frontend}[sys.argv[1]]()
+    {"assets": assets, "inputs": manifest}[sys.argv[1]]()

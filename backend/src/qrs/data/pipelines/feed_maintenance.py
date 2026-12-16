@@ -12,11 +12,18 @@ from qrs.data.assets.index import DataIndex
 from qrs.data.sources.provider_contracts import IngestRequest, ingestion_request_hash
 from qrs.io import read_json, read_yaml
 
-from .ingestion import _validated_snapshot, audit_snapshot, ingest_dataset
+from .ingestion import (
+    RetryableAcquisition,
+    _validated_snapshot,
+    audit_snapshot,
+    ingest_dataset,
+)
 from .pipeline_catalog import feed_pipeline_config
 
 
-def scheduled_request(settings: Settings, feed_id: str, target: str) -> IngestRequest:
+def scheduled_request(
+    settings: Settings, feed_id: str, target: str, *, parent: dict | None = None
+) -> IngestRequest:
     """冻结增量日期，低频来源原有证券关系和修订政策全部保留。"""
     config = feed_pipeline_config(settings)[feed_id]
     value = deepcopy(
@@ -24,12 +31,15 @@ def scheduled_request(settings: Settings, feed_id: str, target: str) -> IngestRe
         or read_yaml(settings.backend_root / config["request_file"])
     )
     registry = DataIndex(settings)
-    rows = registry._rows(
-        "SELECT start,end_exclusive FROM feed_revisions WHERE feed_id=? "
-        "AND storage_kind='partitioned' "
-        "ORDER BY created_at DESC LIMIT 1",
-        (feed_id,),
-    )
+    if parent is not None:
+        rows = [parent]
+    else:
+        rows = registry._rows(
+            "SELECT start,end_exclusive FROM feed_revisions WHERE feed_id=? "
+            "AND storage_kind='partitioned' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (feed_id,),
+        )
     end = date.fromisoformat(target) + timedelta(days=1)
     overlap = config.get("overlap_days", 7)
     if type(overlap) is not int or overlap < 0:
@@ -79,6 +89,60 @@ def scheduled_request(settings: Settings, feed_id: str, target: str) -> IngestRe
             else date(end.year, ((end.month - 1) // 3) * 3 + 1, 1)
         ).isoformat()
     return IngestRequest.model_validate(value)
+
+
+def reconcile_daily_merge(registry, receipt, manifest, frame):
+    """同一日线请求经人工补发后结清失败。只认实际末日、审计原件及其精确合并版本。"""
+    from .ops_store import DataOpsStore
+
+    feed_id = receipt["feed_id"]
+    definition = get_feed(feed_id)
+    if (
+        definition.frequency != "1d"
+        or definition.data_kind != "equity_bars"
+        or manifest.get("source_id") != definition.provider
+    ):
+        return
+    store = DataOpsStore(registry.settings, initialize=False)
+    failures = store.unresolved(feed_id, definition.provider)
+    if not failures:
+        return
+    query = manifest.get("request", {}).get("query", {})
+    if not query.get("end_exclusive") or ingestion_request_hash(
+        manifest["request"]
+    ) != manifest.get("request_hash"):
+        return
+    target = (
+        date.fromisoformat(query["end_exclusive"]) - timedelta(days=1)
+    ).isoformat()
+    if not any(item["target_date"] == target for item in failures):
+        return
+    config = feed_pipeline_config(registry.settings).get(feed_id)
+    if not config or not (config.get("request") or config.get("request_file")):
+        return
+    version = feed_version(registry, feed_id, receipt["revision"])
+    if version["audit_state"] != "passed" or not version["parent_revision"]:
+        return
+    published = read_json(Path(version["path"]) / "manifest.json")
+    source = {key: manifest[key] for key in ("source_id", "dataset_id", "revision")}
+    if (
+        source not in published["source_refs"]
+        or published.get("preserve_daily_gaps", False)
+        != config.get("preserve_daily_gaps", False)
+        or frame.empty
+        or frame.timestamp.max().tz_convert(definition.timezone).date().isoformat()
+        != target
+    ):
+        return
+    parent = feed_version(registry, feed_id, version["parent_revision"])
+    if parent["end_exclusive"] > target:
+        return
+    expected = scheduled_request(registry.settings, feed_id, target, parent=parent)
+    if (
+        ingestion_request_hash(expected.model_dump(mode="json"))
+        == manifest["request_hash"]
+    ):
+        store.resolve_feed_day(receipt["run_id"], feed_id, version["revision"], target)
 
 
 def refresh_feed(settings: Settings, feed_id: str, target: str) -> dict[str, Any]:
@@ -173,7 +237,11 @@ def refresh_feed(settings: Settings, feed_id: str, target: str) -> dict[str, Any
             "request_hash"
         ) == ingestion_request_hash(request.model_dump(mode="json")):
             resume = candidate["revision"]
-    result = ingest_dataset(settings, request, resume=resume)
+    try:
+        result = ingest_dataset(settings, request, resume=resume)
+    except RetryableAcquisition as interrupted:
+        # 仅对已分类的临时失败续采一次，原入口重新核对代码、依赖、请求、分块和摘要。
+        result = ingest_dataset(settings, request, resume=interrupted.revision)
     if result["status"] != "published":
         raise RuntimeError("标准源获取尚未完整发布")
     path = Path(result["path"])

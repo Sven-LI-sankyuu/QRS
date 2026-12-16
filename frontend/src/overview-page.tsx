@@ -6,11 +6,13 @@ import { Link } from '@tanstack/react-router'
 import { AlertCircle, ArrowRight, RefreshCw } from 'lucide-react'
 import { AlertRibbon } from '@/components/alert-ribbon'
 import { DescriptionTable, PageHeader, QueryError, Section } from '@/components/domain'
-import { OverviewDeployments, OverviewExperiments, OverviewResearch } from '@/components/overview-tables'
+import { OverviewDeployments, OverviewResearch } from '@/components/overview-tables'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ViewTabs } from '@/components/view-tabs'
 import { formatBeijingTime } from '@/lib/format'
+import { Metrics, Focus, Pulse } from '@/components/overview-focus'
+import { runtimeConfig } from '@/lib/runtime-config'
 import { api } from '@/lib/api'
 
 const marketLabels = {
@@ -43,7 +45,7 @@ function OverviewSkeleton() {
 export function OverviewPage() {
   useLocale()
   const [dismissed, setDismissed] = useState<string[]>([])
-  const [experimentMode, setExperimentMode] = useState('backtest')
+  const local = runtimeConfig().allow_writes
   const [researchMode, setResearchMode] = useState('strategies')
   const query = useQuery({
     queryKey: ['overview'],
@@ -52,9 +54,9 @@ export function OverviewPage() {
     refetchInterval: 30_000,
   })
   const overview = query.data
-  const stalePaper = overview?.deployments.some(
-    (item) => item.environment === 'paper' && item.health === 'stale',
-  )
+  const [lastGood, remember] = useState<string>()
+  if (overview && !Object.keys(overview.errors).length && overview.generated_at !== lastGood)
+    remember(overview.generated_at)
   const keys = overview?.alerts.map((item) => item.occurrence + '/' + item.severity) ?? []
   const collapsed = keys.length > 0 && keys.every((key) => dismissed.includes(key))
   // 成功刷新后剔除已解除的对象，同一问题再次出现时重新展开。
@@ -64,13 +66,25 @@ export function OverviewPage() {
   const counts = overview?.counts
   const jobs = overview?.infrastructure.data_jobs
   const markets = overview?.infrastructure.markets ?? []
-  const lagging = markets.filter((item) => item.lagging).length
-  const published = markets
-    .map((item) => item.last_published_session)
-    .filter(Boolean)
-    .sort()
-    .at(-1)
-  const research = experimentMode === 'research'
+  const urgent = overview?.alerts.some(
+    (item) => item.severity === 'error' || item.source.startsWith('deployment:'),
+  )
+  const deployments =
+    local &&
+    overview &&
+    (overview.deployments.length > 0 ? (
+      <Section title={msg('common.deploymentStatus2')}>
+        <OverviewDeployments items={overview.deployments} />
+      </Section>
+    ) : counts?.paper_deployments === 0 && counts.live_deployments === 0 ? (
+      <Link
+        to="/deployments"
+        search={{ env: 'paper' }}
+        className="border-y py-2 text-sm text-muted-foreground hover:underline"
+      >
+        {msg('guide.empty')}
+      </Link>
+    ) : null)
   const factors = researchMode === 'factors'
   return (
     <>
@@ -104,13 +118,18 @@ export function OverviewPage() {
       {overview && (
         <AlertRibbon alerts={overview.alerts} collapsed={collapsed} onCollapse={() => setDismissed(keys)} />
       )}
-      <div className="pt-6 lg:pt-2">
+      <div className={overview?.alerts.length && !collapsed ? 'pt-6' : 'empty:hidden'}>
         {query.isError && overview && (
           <p role="alert" className="text-sm text-destructive">
             {msg('common.refreshFailedLastSuccess', { v0: formatBeijingTime(overview.generated_at) })}
           </p>
         )}
         <QueryError error={query.error as Error | null} />
+        {lastGood && overview && Object.keys(overview.errors).length > 0 && (
+          <p className="text-sm text-destructive">
+            {msg('common.refreshFailedLastSuccess', { v0: formatBeijingTime(lastGood) })}
+          </p>
+        )}
         {Object.entries(overview?.errors ?? {}).map(([area, reason]) => (
           <p key={area} role="alert" className="text-sm text-destructive">
             {area} · {reason}
@@ -123,105 +142,15 @@ export function OverviewPage() {
         overview &&
         counts && (
           <>
-            <div data-testid="overview-assets">
-              {stalePaper && !!counts.backtest_experiments && (
-                <Link to="/experiments" search={{ mode: 'backtest' }} className="mb-3 block text-sm underline">
-                  {msg('experiment.paperScope')}
-                </Link>
-              )}
-              <DescriptionTable
-                columns={2}
-                rows={[
-                  [
-                    msg('terms.deployments'),
-                    <Link to="/deployments" search={{ env: 'paper' }} className="hover:underline">
-                      {msg('common.paperLive', {
-                        v0: counts.paper_deployments ?? '—',
-                        v1: counts.live_deployments ?? '—',
-                      })}
-                      {counts.deployment_issues != null && counts.deployment_issues > 0 && (
-                        <span className="ml-2 text-destructive">
-                          {msg('common.issues2', { v0: counts.deployment_issues })}
-                        </span>
-                      )}
-                    </Link>,
-                  ],
-                  [
-                    msg('common.experiments'),
-                    <Link to="/experiments" search={{ mode: 'backtest' }} className="hover:underline">
-                      {msg('common.backtestsFactorStudies', {
-                        v0: counts.backtest_experiments ?? '—',
-                        v1: counts.factor_experiments ?? '—',
-                      })}
-                    </Link>,
-                  ],
-                  [
-                    msg('terms.strategyLibrary'),
-                    <Link to="/strategies" className="hover:underline">
-                      {msg('common.registeredStrategies', { v0: counts.strategies ?? '—' })}
-                    </Link>,
-                  ],
-                  [
-                    msg('terms.factorLibrary'),
-                    <Link to="/factors" className="hover:underline">
-                      {msg('common.registeredFactors', { v0: counts.factors ?? '—' })}
-                    </Link>,
-                  ],
-                  [
-                    msg('common.dataAssets'),
-                    <Link to="/data" className="hover:underline">
-                      {msg('common.datasetsVersions', {
-                        v0: counts.datasets ?? '—',
-                        v1: counts.dataset_versions ?? '—',
-                      })}
-                    </Link>,
-                  ],
-                  [
-                    msg('common.marketStatus'),
-                    <Link to="/market-watch" className="hover:underline">
-                      {lagging
-                        ? msg('common.marketsDelayed', { v0: lagging })
-                        : markets.length === 3 && markets.every((m) => m.target_session)
-                          ? msg('common.allThreeMarketsHealthy')
-                          : msg('common.coverageUnverified')}{' '}
-                      · {published ?? msg('common.unpublished')}
-                    </Link>,
-                  ],
-                ]}
-              />
+            <Metrics summary={overview} />
+            {urgent && deployments}
+            <div className={local ? 'grid gap-4 xl:grid-cols-[minmax(0,1.63fr)_minmax(0,1fr)]' : ''}>
+              <Focus summary={overview} />
+              {local && <Pulse />}
             </div>
-            {overview.deployments.length > 0 && (
-              <Section title={msg('common.deploymentStatus2')}>
-                <OverviewDeployments items={overview.deployments} />
-              </Section>
-            )}
+            {!urgent && deployments}
             {overview.strategy_count != null && (
               <>
-                <Section title={msg('common.recentResults')}>
-                  <ViewTabs
-                    value={experimentMode}
-                    onChange={setExperimentMode}
-                    label={msg('common.experimentType')}
-                    options={[
-                      { value: 'backtest', label: msg('common.strategyBacktests') },
-                      { value: 'research', label: msg('common.factorStudies') },
-                    ]}
-                  />
-                  <OverviewExperiments
-                    research={research}
-                    items={
-                      research ? overview.recent_factor_experiments : overview.recent_backtest_experiments
-                    }
-                  />
-                  <Link
-                    to="/experiments"
-                    search={{ mode: research ? 'research' : 'backtest' }}
-                    className="mt-3 inline-flex items-center gap-2 text-sm hover:underline"
-                  >
-                    {research ? msg('common.allFactorExperiments') : msg('common.allStrategyBacktests')}
-                    <ArrowRight className="size-4" />
-                  </Link>
-                </Section>
                 <Section title={msg('common.recentResearch2')}>
                   <ViewTabs
                     value={researchMode}
@@ -243,63 +172,65 @@ export function OverviewPage() {
                 </Section>
               </>
             )}
-            <Section title={msg('common.infrastructureOverview')}>
-              <DescriptionTable
-                rows={[
-                  [
-                    msg('common.threeMarkets'),
-                    <div className="flex flex-wrap gap-x-6 gap-y-2">
-                      {markets.map((item) => (
-                        <Link
-                          key={item.market}
-                          to="/market-watch"
-                          search={{ market: item.market }}
-                          className="hover:underline"
-                        >
-                          {marketLabels[item.market]}{' '}
-                          <span className="font-mono tabular-nums">
-                            {item.last_published_session ?? msg('common.unpublished')}
-                          </span>
-                          <span
-                            className={
-                              item.lagging
-                                ? 'ml-2 text-amber-700 dark:text-amber-400'
-                                : 'ml-2 text-muted-foreground'
-                            }
+            {local && (
+              <Section title={msg('common.infrastructureOverview')}>
+                <DescriptionTable
+                  rows={[
+                    [
+                      msg('common.threeMarkets'),
+                      <div className="flex flex-wrap gap-x-6 gap-y-2">
+                        {markets.map((item) => (
+                          <Link
+                            key={item.market}
+                            to="/market-watch"
+                            search={{ market: item.market }}
+                            className="hover:underline"
                           >
-                            {item.target_session === null
-                              ? msg('common.notConfigured')
-                              : item.lagging
-                                ? msg('common.delayed')
-                                : msg('common.healthy')}
-                          </span>
-                        </Link>
-                      ))}
-                    </div>,
-                  ],
-                  [
-                    msg('common.dataAndJobs'),
-                    <Link to="/data" className="hover:underline">
-                      {jobs ? (
-                        <>
-                          {msg('common.lastJobsSucceededFailedAuditedDatasets', {
-                            v0: jobs.total,
-                            v1: ' ',
-                            v2: jobs.succeeded,
-                            v3: ' ',
-                            v4: jobs.failed,
-                            v5: counts.audited_datasets ?? '—',
-                            v6: ' ',
-                          })}
-                        </>
-                      ) : (
-                        msg('common.jobsUnavailable')
-                      )}
-                    </Link>,
-                  ],
-                ]}
-              />
-            </Section>
+                            {marketLabels[item.market]}{' '}
+                            <span className="font-mono tabular-nums">
+                              {item.last_published_session ?? msg('common.unpublished')}
+                            </span>
+                            <span
+                              className={
+                                item.lagging
+                                  ? 'ml-2 text-amber-700 dark:text-amber-400'
+                                  : 'ml-2 text-muted-foreground'
+                              }
+                            >
+                              {item.target_session === null
+                                ? msg('common.notConfigured')
+                                : item.lagging
+                                  ? msg('common.delayed')
+                                  : msg('common.healthy')}
+                            </span>
+                          </Link>
+                        ))}
+                      </div>,
+                    ],
+                    [
+                      msg('common.dataAndJobs'),
+                      <Link to="/data" className="hover:underline">
+                        {jobs ? (
+                          <>
+                            {msg('common.lastJobsSucceededFailedAuditedDatasets', {
+                              v0: jobs.total,
+                              v1: ' ',
+                              v2: jobs.succeeded,
+                              v3: ' ',
+                              v4: jobs.failed,
+                              v5: counts.audited_datasets ?? '—',
+                              v6: ' ',
+                            })}
+                          </>
+                        ) : (
+                          msg('common.jobsUnavailable')
+                        )}
+                      </Link>,
+                    ],
+                  ]}
+                />
+              </Section>
+            )}
           </>
         )
       )}

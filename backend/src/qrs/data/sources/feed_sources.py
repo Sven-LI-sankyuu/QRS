@@ -227,7 +227,7 @@ def merge_registered_dataset(
     )
     if manifest["source_id"] in {"yahoo_finance", "benchmark_library"}:
         eligibility = "research"
-    return merge_feed(
+    receipt = merge_feed(
         registry.settings,
         feed_id,
         frame,
@@ -240,3 +240,8 @@ def merge_registered_dataset(
         eligibility=eligibility,
         preserve_daily_gaps=preserve_daily_gaps,
     )
+    if manifest.get("schema_version") == "provider-snapshot-1.0":
+        from qrs.data.pipelines.feed_maintenance import reconcile_daily_merge
+
+        reconcile_daily_merge(registry, receipt, manifest, frame)
+    return receipt

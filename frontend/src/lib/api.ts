@@ -276,7 +276,7 @@ const available = statusSource.extend({
   start: z.iso.date(),
   end_exclusive: z.iso.date(),
   subject_count: z.number(),
-  status: z.enum(['research_ready', 'display_only', 'conflict', 'needs_audit']),
+  status: z.enum(['research_ready', 'display_only', 'restricted', 'conflict', 'needs_audit']),
 })
 const localStatus = z.strictObject({
   available: z.array(available),

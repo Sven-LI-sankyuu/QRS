@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
 import { DataAccess } from '@/components/data-access'
@@ -244,8 +244,10 @@ export function DataPage() {
         title={msg('terms.data')}
         actions={
           <Button
-            size="sm"
-            variant="outline"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={msg('data.refreshCatalog')}
+            disabled={status.isFetching}
             onClick={() => {
               for (const key of [
                 'data-status',
@@ -258,7 +260,7 @@ export function DataPage() {
                 void client.invalidateQueries({ queryKey: [key] })
             }}
           >
-            {msg('data.refreshCatalog')}
+            <RefreshCw className={status.isFetching ? 'animate-spin' : undefined} />
           </Button>
         }
       />
@@ -283,7 +285,7 @@ export function DataPage() {
       {tab === 'catalog' && value && <DataAccess guide={value.access} />}
       {tab === 'mine' && local && (
         <>
-          <DataFeedCatalog status={local} onIssues={() => setTab('operations')} />
+          <DataFeedCatalog status={local} onViewLogs={() => setTab('operations')} />
           <OtherAssets />
         </>
       )}

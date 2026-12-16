@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 job="${1:-all}"
-case "$job" in quick|python-style|core-tests|minimal-wheel|frontend|all) ;; *) echo "未知作业：$job" >&2; exit 2 ;; esac
+case "$job" in python-style|core-tests|minimal-wheel|frontend|all) ;; *) echo "未知作业：$job" >&2; exit 2 ;; esac
 output="${QRS_CI_OUTPUT:-$(mktemp -d "$root/temp/ci-XXXXXXXX" 2>/dev/null || { mkdir -p "$root/temp"; mktemp -d "$root/temp/ci-XXXXXXXX"; })}"
 if [[ -d "$output" && -n "$(ls -A "$output")" ]]; then
   echo "证据目录已有内容，请使用新目录：$output" >&2
@@ -14,7 +14,7 @@ output="$(cd "$output" && pwd)"
 cd "$root"
 launcher=()
 selected="${QRS_DOWNLOAD_LAUNCHER:-$(git config --get qrs.downloadLauncher || test "$?" = 1)}"
-if [[ "$job" != quick && -n "$selected" && "$selected" != none ]]; then
+if [[ -n "$selected" && "$selected" != none ]]; then
   [[ -x "$selected" ]] || { echo "下载启动器不可执行：$selected" >&2; exit 2; }
   launcher=("$selected")
 fi
@@ -49,13 +49,13 @@ run() {
         grep -E '^\[minimal\] [a-z-]+$' "$output/minimal.log" | tail -1 || true
       fi
     fi
-    if [[ "$job" == quick ]]; then sleep 0.1; else sleep 0.5; fi
+    sleep 0.5
   done
   wait "$pid" || status=$?
   if (( status )); then
     detail=$(python3 "$root/scripts/ci/report.py" error "$output/$name.log")
     if [[ "$name" == suite ]]; then
-      for file in "$output"/*/{pytest,native}.log; do
+      for file in "$output"/*/{pytest,native,showcase}.log; do
         if [[ -s "$file" ]]; then
           detail+=" $(basename "$file") $(python3 "$root/scripts/ci/report.py" error "$file")"
         fi
@@ -70,12 +70,8 @@ run() {
         fi
       done
     fi
-    if [[ "$job" == quick ]]; then
-      echo "[$job] $name $detail，检查日志 $output/$name.log" >&2
-    else
-      echo "[$job] $name $detail，复现 bash scripts/check-ci.sh $job" >&2
-    fi
-    if [[ "${GITHUB_ACTIONS:-}" != true && "$job" != quick ]]; then
+    echo "[$job] $name $detail，复现 bash scripts/check-ci.sh $job" >&2
+    if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
       tail -30 "$output/$name.log" >&2
     fi
   fi
@@ -104,55 +100,6 @@ node_versions() {
   run node-version node -e 'const [major,minor]=process.versions.node.split(".").map(Number); if (!(major>=24 || major===22 && minor>=19)) process.exit(1)'
   run pnpm-version node -e 'if ("pnpm@" + require("node:child_process").execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim() !== require("./package.json").packageManager) process.exit(1)'
 }
-quick() {
-  local python="${3:-$root/backend/.venv/bin/python}"
-  if [[ ! -x "$python" ]]; then python=python3; fi
-  cd "$2"
-  export PYTHONPATH="$PWD/backend/src" UV_OFFLINE=1 COREPACK_ENABLE_NETWORK=0
-  export npm_config_offline=true RUFF_CACHE_DIR="$output/ruff"
-  if [[ "$1" == style || "$1" == entry || "$1" == unit ]]; then
-    local module=pytest
-    if [[ "$1" == style ]]; then module=ruff; fi
-    "$python" -c 'import importlib.util,sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 127)' "$module" ||
-      { echo "[quick] 缺少可用的 $module 工具" >&2; return 127; }
-  fi
-  local testfile=backend/tests/integration/platform/test_minimal_install.py
-  local -a tests=("$testfile::test_distribution_and_extras_are_declared_once")
-  case "$1" in
-    inputs)
-      run boundaries "$python" backend/hatch_build.py
-      run inputs "$python" "$root/scripts/ci/inputs.py" inputs ;;
-    assets) run "$1" "$python" "$root/scripts/ci/inputs.py" "$1" ;;
-    style) style ;;
-    ci-contracts) run ci-contracts "$python" -m unittest discover -s "$root/scripts/ci" ;;
-    syntax)
-      local status=0
-      run shell-syntax shell_syntax || status=1
-      run python-syntax "$python" -m compileall -q scripts || status=1
-      return "$status" ;;
-    actionlint) run workflows actionlint .github/workflows/*.yml ;;
-    entry|unit)
-      if [[ "$1" == entry ]]; then
-        tests=("$testfile::test_core_commands_and_query_do_not_import_optional_engines")
-      else
-        while IFS= read -r file; do tests+=("$file"); done < "$output/../units.txt"
-      fi
-      run "$1" "$python" -m pytest "${tests[@]}" --tb=short --basetemp="$output/tests" ;;
-    lock) run lock uv lock --check --offline --project backend ;;
-    node)
-      cd frontend
-      node_versions
-      run dependencies "$python" "$root/scripts/ci/inputs.py" node
-      run build-inputs node --input-type=module -e 'import { checkBuildInputs } from "./server/check-build-inputs.mjs"; checkBuildInputs()' ;;
-    types) cd frontend; run typecheck ./node_modules/.bin/tsc -b ;;
-    lint)
-      cd frontend
-      local -a files
-      mapfile -d '' -t files < "$output/../lint.paths"
-      run lint ./node_modules/.bin/eslint --cache --cache-strategy content -- "${files[@]}" ;;
-    *) exit 2 ;;
-  esac
-}
 prepare_python() {
   command -v uv >/dev/null
   export UV_PROJECT_ENVIRONMENT="${QRS_CI_ENV_ROOT:-$root/temp/ci-environments}/$1"
@@ -164,6 +111,9 @@ python_style() {
   prepare_python style
   style
   run shell-syntax shell_syntax
+  run python-syntax "$python" -m compileall -q scripts
+  run inputs "$python" scripts/ci/inputs.py inputs
+  run assets "$python" scripts/ci/inputs.py assets
   run ci-contracts "$python" -m unittest discover -s scripts/ci
 }
 core_tests() {
@@ -224,17 +174,14 @@ finish() {
   local status=$?
   echo "$status" > "$output/exit-code.txt"
   echo "[$job] 退出码 $status，证据 $output"
-  if [[ "$job" != quick ]]; then
-    python3 "$root/scripts/ci/report.py" publish "$output" "$job" "$status"
-    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-      sed 's/^/    /' "$output/report/summary.txt" >> "$GITHUB_STEP_SUMMARY"
-    fi
+  python3 "$root/scripts/ci/report.py" publish "$output" "$job" "$status"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    sed 's/^/    /' "$output/report/summary.txt" >> "$GITHUB_STEP_SUMMARY"
   fi
 }
 trap finish EXIT
 df -Pk "$output" > "$output/disk-before.txt"
 case "$job" in
-  quick) quick "$2" "$3" "${4:-}" ;;
   python-style) python_style ;;
   core-tests) core_tests ;;
   minimal-wheel) minimal_wheel ;;

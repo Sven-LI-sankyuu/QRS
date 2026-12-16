@@ -20,7 +20,8 @@ def research_preview(registry: Any, summary: dict[str, Any]) -> dict[str, Any]:
         return {"research_preview": [], "research_preview_error": str(exc)}
     if frozen.get("schema_version") != "3.0":
         return empty
-    keys = chosen.get("research_output_keys", [])
+    # 独立研究的单方案目录可能没有输出列表，按同一运行冻结的输出顺序取值。
+    keys = chosen.get("research_output_keys") or frozen["output_keys"]
     available = [item for item in frozen["results"] if item["output_key"] in keys]
     selection = summary.get("selection")
     if selection and selection.get("output_key") in keys:
@@ -44,6 +45,9 @@ def research_preview(registry: Any, summary: dict[str, Any]) -> dict[str, Any]:
             None,
         )
         rows = [item for item in available if item["output_key"] == output]
+        prediction = [item for item in rows if item["method"] == "cross_sectional"]
+        if prediction:
+            rows = prediction
         stage = next(
             (
                 value
@@ -88,3 +92,81 @@ def research_preview(registry: Any, summary: dict[str, Any]) -> dict[str, Any]:
         "research_preview": (displayed or metrics[:3])[:5],
         "research_preview_error": None,
     }
+
+
+def sample_path(rows, field, limit=24):
+    """保留首尾、各段极值和断点。缺口过多时省略曲线，避免跨缺口连线。"""
+    if not rows:
+        return []
+    points = [(str(row["date"]), row[field]) for row in rows]
+    keep = {0, len(points) - 1}
+    for i, (_, value) in enumerate(points):
+        if i and (value is None) != (points[i - 1][1] is None):
+            keep.update((i - 1, i))
+    if len(keep) > limit or not any(v is not None for _, v in points):
+        return []
+    if len(points) <= limit:
+        return points
+    buckets = (limit - len(keep)) // 2
+    for i in range(buckets):
+        indices = [
+            j
+            for j in range(i * len(points) // buckets, (i + 1) * len(points) // buckets)
+            if points[j][1] is not None
+        ]
+        if indices:
+            keep.add(min(indices, key=lambda j: points[j][1]))
+            keep.add(max(indices, key=lambda j: points[j][1]))
+    return [points[j] for j in sorted(keep)]
+
+
+def overview_trend(registry, row):
+    """只在生成实验目录时读取同一方案的规范账户路径或具名横截面序列。"""
+    from qrs.experiment.artifacts.lifecycle import WarmArtifactsUnavailable
+    from qrs.experiment.query.experiment_query import ExperimentQuery
+
+    chosen = row.get("representative_variant") or row.get("browser_variant")
+    if row["status"] != "completed" or not chosen or not chosen.get("result_run_id"):
+        return {}
+    query = ExperimentQuery(registry.settings, registry)
+    run = chosen["result_run_id"]
+    try:
+        if row["mode"] == "backtest":
+            account = query.run_diagnostics(run, "account")
+            if account.get("curve_basis") == "realized_balance":
+                return {}
+            return {"trend": sample_path(account["points"], "net_index")}
+        metric = next(
+            (
+                m
+                for m in row["research_preview"]
+                if m["metric"] == "mean_rank_ic"
+                and m["method"] == "cross_sectional"
+                and m["label_key"]
+            ),
+            None,
+        )
+        if not metric:
+            return {}
+        labels = query.run_factor_view(run, "summary")["summary"]["evaluation"][
+            "labels"
+        ]
+        horizons = [
+            label["horizon"]
+            for label in labels
+            if label["label_key"] == metric["label_key"]
+        ]
+        if len(horizons) != 1:
+            return {}
+        series = query.run_factor_view(
+            run,
+            "plots",
+            method="prediction_series",
+            **{
+                key: metric[key]
+                for key in ("output_key", "stage", "segment", "label_key")
+            },
+        )["plots"]["series"]
+        return {"trend": sample_path(series, "rank_ic"), "trend_horizon": horizons[0]}
+    except (FileNotFoundError, WarmArtifactsUnavailable):
+        return {}

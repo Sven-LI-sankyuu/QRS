@@ -258,6 +258,11 @@ class BrokerDeploymentSession(AccountOrderSession):
                     classify = getattr(self.broker, "observation_recovery", None)
                     mode = classify(error) if classify and verified else None
                     if mode not in {"read", "reconnect"} or not self._retry_allowed():
+                        if failures:
+                            failures += 1
+                            record(
+                                "exhausted", type(error).__name__ + " / non_retryable"
+                            )
                         raise
                     if not connected:
                         mode = "reconnect"
@@ -292,6 +297,10 @@ class BrokerDeploymentSession(AccountOrderSession):
 
                     verify_instruments(self, monotonic)
                 wait(config.observation.poll_seconds)
+        except (PermissionError, ValueError) as error:
+            if failures:
+                record("exhausted", type(error).__name__ + " / verification")
+            raise
         finally:
             self.disconnect()
 

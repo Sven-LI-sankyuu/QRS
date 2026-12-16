@@ -27,7 +27,7 @@
     <img src="docs/assets/qrs-teaser-en-20s.gif" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
   </a>
   <br />
-  <sub>▶ 音声付き公式デモ動画（約78秒）：English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
+  <sub>▶ 音声付き公式デモ動画（約82秒）：English <a href="https://qrs.sven-li.com/media/qrs-launch-en.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-en.mp4">MP4</a> · 中文版 <a href="https://qrs.sven-li.com/media/qrs-launch-zh.webm">WebM</a> / <a href="https://qrs.sven-li.com/media/qrs-launch-zh.mp4">MP4</a></sub>
 </p>
 
 ---
@@ -174,7 +174,17 @@ cd frontend
 pnpm start
 ```
 
-Python の追加機能は `vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full` から選べます。コマンド一覧は `qrs --help` で確認できます。開発時にクローンごとに一度 `git config core.hooksPath .githooks` を実行すると、プッシュ時に簡易チェックが自動で走ります。個別の再確認には `python3 scripts/ci/pre_push.py --quick`、ローカル CI の全項目の実行には `bash scripts/check-ci.sh all` を使います。
+最初の動作確認には上記の10営業日の例を使います。[オフラインの詳細例](examples/quickstart_showcase/README.md) では、1年分の比較バックテスト、2因子の検証、14銘柄の入れ替え、一時停止で終了する模擬取引を実行します。数分以上かかります。新しい空のディレクトリを指定し、両サーバーで同じ設定を使って `showcase/result.json` の各リンクを確認してください。
+
+```bash
+uv pip install --python .venv/bin/python './backend[vnpy,research]'
+.venv/bin/python examples/quickstart_showcase/run.py ./showcase
+export QRS_WORKSPACE="$PWD/showcase"
+export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
+export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
+```
+
+Python の追加機能は `vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full` から選べます。コマンド一覧は `qrs --help` で確認できます。開発時にクローンごとに一度 `git config core.hooksPath .githooks` を実行すると、プッシュ時にローカルで簡易チェックが行われます。公式リポジトリではプルリクエストと `main` へのプッシュ時に全項目を検証します。個別の再確認には `python3 scripts/ci/pre_push.py --quick`、ローカル CI の全項目の実行には `bash scripts/check-ci.sh all` を使います。
 
 </details>
 

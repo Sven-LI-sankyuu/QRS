@@ -42,6 +42,12 @@ async def safe(call):
         raise HTTPException(502, "unavailable") from None
 
 
+@router.get("/symbol")
+def resolve_symbol(key: Annotated[str, Query(max_length=40)]) -> WatchSymbol:
+    """按完整标识校验直达链接，无上游请求。"""
+    return selection(key)
+
+
 @router.get("/symbols")
 def symbols(q: Annotated[str, Query(max_length=40)] = "") -> list[WatchSymbol]:
     """本机精确检索，不批量请求上游。"""

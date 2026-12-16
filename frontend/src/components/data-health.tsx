@@ -1,17 +1,23 @@
 /** 调度器和待处理问题共用本机状态投影，不重复读取配置和行情。 */
+import type { ReactElement } from 'react'
+import { ArrowRight } from 'lucide-react'
+import { AlertItem, AlertSheet } from '@/components/alert-sheet'
+import { Button } from '@/components/ui/button'
 import type { components } from '@/lib/api-types.generated'
 import { useMessages } from '@/lib/i18n'
 import { formatBeijingTime } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 
-export function DataHealth({
+type Issue = components['schemas']['Issue']
+
+export function DataIssueSheet({
   issues,
-  scheduler,
-  enabled,
+  trigger,
+  onViewLogs,
 }: {
-  issues?: components['schemas']['Issue'][]
-  scheduler?: { status: string; heartbeat_at: string | null }
-  enabled: boolean
+  issues: Issue[]
+  trigger: ReactElement
+  onViewLogs?: () => void
 }) {
   const msg = useMessages()
   const reasons: Record<string, string> = {
@@ -25,7 +31,43 @@ export function DataHealth({
     ACQUISITION_INCOMPLETE: msg('data.awaitingContinuation'),
   }
   return (
-    <div className="space-y-3">
+    <AlertSheet
+      count={issues.length}
+      trigger={trigger}
+      action={
+        onViewLogs && (
+          <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onViewLogs}>
+            {msg('data.updateLogs')}
+            <ArrowRight />
+          </Button>
+        )
+      }
+    >
+      {issues.map((item) => (
+        <AlertItem
+          key={item.feed_id + '/' + item.code}
+          title={item.feed_id === 'scheduler' ? msg('data.schedulerStatus') : item.feed_id}
+          detail={reasons[item.code] ?? msg('common.updateFailed')}
+        >
+          <code className="block font-mono text-xs text-muted-foreground">{item.code}</code>
+        </AlertItem>
+      ))}
+    </AlertSheet>
+  )
+}
+
+export function DataHealth({
+  issues,
+  scheduler,
+  enabled,
+}: {
+  issues?: Issue[]
+  scheduler?: { status: string; heartbeat_at: string | null }
+  enabled: boolean
+}) {
+  const msg = useMessages()
+  return (
+    <div className="flex flex-wrap items-center gap-3">
       {scheduler && (
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <h2 className="font-semibold">{msg('data.schedulerStatus')}</h2>
@@ -44,20 +86,15 @@ export function DataHealth({
         </div>
       )}
       {!!issues?.length && (
-        <details className="rounded-lg border p-3 text-sm">
-          <summary className="cursor-pointer font-medium text-destructive">
-            {msg('data.attention')} · {issues.length}
-          </summary>
-          <ul className="mt-3 divide-y">
-            {issues.map((item) => (
-              <li key={item.feed_id + '/' + item.code} className="grid gap-1 py-2 break-all sm:grid-cols-3">
-                <span>{item.feed_id === 'scheduler' ? msg('data.schedulerStatus') : item.feed_id}</span>
-                <span>{reasons[item.code] ?? msg('common.updateFailed')}</span>
-                <code className="text-xs text-muted-foreground">{item.code}</code>
-              </li>
-            ))}
-          </ul>
-        </details>
+        <DataIssueSheet
+          issues={issues}
+          trigger={
+            <Button variant="ghost" size="sm" className="ml-auto text-destructive">
+              {msg('data.attention')} · {issues.length}
+              <ArrowRight />
+            </Button>
+          }
+        />
       )}
     </div>
   )

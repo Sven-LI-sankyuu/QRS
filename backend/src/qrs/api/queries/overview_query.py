@@ -17,7 +17,11 @@ from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from qrs.api.queries.overview_models import OverviewSummary, RecentExperimentSummary
+from qrs.api.queries.overview_models import (
+    OverviewExperiment,
+    OverviewSummary,
+    RecentExperimentSummary,
+)
 from qrs.data.assets.market_watch import WatchMarket
 from qrs.data.query.data_operations import DataOperationsQuery
 from qrs.data.query.market_watch import MarketWatchQuery
@@ -31,11 +35,11 @@ def _brief(text: str) -> str:
     return text.strip().split("\n\n", 1)[0][:100]
 
 
-def _experiment(row: dict[str, Any]) -> dict[str, Any]:
+def experiment_preview(row: dict[str, Any]) -> dict[str, Any]:
     """使用目录选中的同一方案，保留缺失及非代表性方案提示。"""
     chosen = row.get("representative_variant") or row.get("browser_variant")
     metrics = (chosen or {}).get("metrics") or {}
-    engine = row["selected_engine"]
+    engine = row.get("selected_engine") or "—"
     symbols = row.get("symbols", [])
     scope = (
         " / ".join(symbols)
@@ -61,9 +65,31 @@ def _experiment(row: dict[str, Any]) -> dict[str, Any]:
             for key in ("total_return", "max_ddpercent", "sharpe_ratio")
         },
         "research_targets": row.get("research_targets", []),
-        "research_preview": row.get("research_preview", [])[:1],
+        "research_preview": sorted(
+            row.get("research_preview", []), key=lambda m: m["metric"] != "mean_rank_ic"
+        )[:1],
+        "trend": row.get("trend", []),
+        "trend_horizon": row.get("trend_horizon"),
+        "guide_example": "guide-example" in row.get("tags", [])
+        and row.get("integrity_status") == "ok"
+        and bool(chosen and chosen.get("result_run_id")),
         "result_note": "；".join(notes) or None,
     }
+
+
+def focus_rows(experiments):
+    """各领域已按登记时间和编号倒序，先各留一条，再用最新记录补至三条。"""
+    ordered = sorted(
+        [
+            (item["created_at"], item["experiment_id"], mode)
+            for mode, items in experiments.items()
+            for item in items[1:]
+        ],
+        reverse=True,
+    )
+    remaining = 3 - sum(bool(items) for items in experiments.values())
+    extra = Counter(mode for _, _, mode in ordered[:remaining])
+    return {mode: items[: 1 + extra[mode]] for mode, items in experiments.items()}
 
 
 READ_ERRORS = (OSError, ValueError, sqlite3.DatabaseError)
@@ -177,7 +203,7 @@ class OverviewQuery:
     # 同时打开多个页面时只构建一次研究索引，实时账户与行情读取不持锁。
     _index_lock = Lock()
 
-    def overview(self, recent_limit: int = 8) -> dict[str, Any]:
+    def overview(self, recent_limit: int = 8, *, local: bool = True) -> dict[str, Any]:
         """严格读取真实索引与发布事实，不加载实验详情和行情明细。"""
         if not 1 <= recent_limit <= 20:
             raise ValueError("recent_limit 必须位于 1 到 20")
@@ -194,6 +220,14 @@ class OverviewQuery:
         except READ_ERRORS as exc:
             _failure(errors, "部署", exc)
             deployments = []
+        coverage, updated = None, None
+        if local:
+            from qrs.data.query.data_status import research_coverage
+
+            try:
+                coverage, updated = research_coverage(self.settings)
+            except (*READ_ERRORS, KeyError, TypeError) as exc:
+                _failure(errors, "数据覆盖", exc)
         sessions = {}
         for market in WatchMarket:
             try:
@@ -215,16 +249,18 @@ class OverviewQuery:
                 definitions,
                 factor_progress,
                 experiments,
+                recent_experiments,
                 experiment_counts,
                 dataset_counts,
             ) = self._overview_index(recent_limit)
-        except READ_ERRORS as exc:
+        except (*READ_ERRORS, KeyError, TypeError) as exc:
             _failure(errors, "研究索引", exc)
             (
                 strategies,
                 definitions,
                 factor_progress,
                 experiments,
+                recent_experiments,
                 experiment_counts,
                 dataset_counts,
             ) = (
@@ -232,6 +268,7 @@ class OverviewQuery:
                 [],
                 {},
                 dict(backtest=[], research=[]),
+                [],
                 {},
                 dict(versions=None, datasets=None, audited=None),
             )
@@ -353,15 +390,14 @@ class OverviewQuery:
         deployment_ok = not any(
             area == "部署" or area.startswith("部署/") for area in errors
         )
-        recent_experiments = sorted(
-            [*experiments["backtest"], *experiments["research"]],
-            key=lambda item: (item["created_at"], item["experiment_id"]),
-            reverse=True,
-        )[:recent_limit]
+        active = Counter(
+            item["environment"] for item in deployments if item["lifecycle"] == "active"
+        )
         return OverviewSummary.model_validate(
             {
                 "strategy_count": len(strategies) if research_ok else None,
-                "experiment_count": sum(experiment_counts.values())
+                "experiment_count": experiment_counts.get("backtest", 0)
+                + experiment_counts.get("research", 0)
                 if research_ok
                 else None,
                 "dataset_count": dataset_counts["versions"],
@@ -385,6 +421,13 @@ class OverviewQuery:
                     )
                     if deployment_ok
                     else None,
+                    "active_paper": active["paper"] if deployment_ok else None,
+                    "active_live": active["live"] if deployment_ok else None,
+                    "completed_backtests": experiment_counts.get("completed", 0)
+                    if research_ok
+                    else None,
+                    "research_feeds": coverage,
+                    "latest_feed_at": updated,
                     "deployment_issues": len(affected) if deployment_ok else None,
                     "datasets": dataset_counts["datasets"],
                     "dataset_versions": dataset_counts["versions"],
@@ -503,12 +546,22 @@ class OverviewQuery:
         definitions = list_factors(self.settings)
         factor_progress = self.registry.factor_progress()
         experiments = {}
+        recent_experiments = self.registry._rows(
+            "SELECT experiment_id, strategy_id, status, created_at, "
+            "json_extract(list_json,'$.name') name, "
+            "json_extract(list_json,'$.hypothesis') hypothesis, "
+            "json_extract(list_json,'$.strategy_name') strategy_name "
+            "FROM experiments ORDER BY created_at DESC,experiment_id DESC LIMIT ?",
+            (recent_limit,),
+        )
+        for item in recent_experiments:
+            RecentExperimentSummary.model_validate(dict(item))
         for mode in ("backtest", "research"):
             rows = self.registry._rows(
                 "SELECT experiment_id,strategy_id,mode,status,list_json,list_version "
-                "FROM experiments WHERE mode=? "
+                "FROM experiments WHERE mode=? AND status='completed' "
                 "ORDER BY created_at DESC,experiment_id DESC LIMIT ?",
-                (mode, recent_limit),
+                (mode, min(recent_limit, 3)),
             )
             if any(
                 row["list_version"] != EXPERIMENT_LIST_VERSION or not row["list_json"]
@@ -531,13 +584,16 @@ class OverviewQuery:
                     for key in ("experiment_id", "strategy_id", "mode", "status")
                 ):
                     raise ValueError("首页实验列表投影与索引身份不一致")
-                item = _experiment(payload)
+                item = experiment_preview(payload)
                 if (
                     row["strategy_id"] is not None
                     and row["strategy_id"] not in strategy_ids
                 ):
+                    item["guide_example"] = False
                     item["result_note"] = "策略定义缺失：" + row["strategy_id"]
+                OverviewExperiment.model_validate(item)
                 experiments[mode].append(item)
+        experiments = focus_rows(experiments)
         recent_ids = [
             item["experiment_id"] for items in experiments.values() for item in items
         ]
@@ -559,6 +615,10 @@ class OverviewQuery:
                 "SELECT mode,COUNT(*) n FROM experiments GROUP BY mode"
             )
         }
+        experiment_counts["completed"] = self.registry._rows(
+            "SELECT COUNT(*) n FROM experiments WHERE mode='backtest' "
+            "AND status='completed'"
+        )[0]["n"]
         dataset_counts = self.registry._rows(
             "SELECT COUNT(*) versions,"
             "COUNT(DISTINCT source_id || ':' || dataset_id) datasets,"
@@ -571,6 +631,7 @@ class OverviewQuery:
             definitions,
             factor_progress,
             experiments,
+            recent_experiments,
             experiment_counts,
             dataset_counts,
         )

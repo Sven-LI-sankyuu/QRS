@@ -145,7 +145,13 @@ const marketWatchRoute = createRoute({
   path: '/market-watch',
   component: lazyRouteComponent(() => import('@/market-watch-page'), 'MarketWatchPage'),
   validateSearch: (search) =>
-    z.object({ market: watchMarketSchema.optional(), layout: z.string().optional() }).parse(search),
+    z
+      .object({
+        market: watchMarketSchema.optional(),
+        layout: z.string().optional(),
+        symbol: z.string().optional(),
+      })
+      .parse(search),
 })
 const runRoute = createRoute({
   getParentRoute: () => rootRoute,

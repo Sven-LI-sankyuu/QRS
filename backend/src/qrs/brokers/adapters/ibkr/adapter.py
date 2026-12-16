@@ -138,6 +138,14 @@ class IBKRBrokerAdapter:
             return "read"
         if isinstance(error, TimeoutError) and session.snapshot_failure is error:
             return "reconnect"
+        # 仅已验证的持续观察可等待同号释放。不得切换客户号或接管其他连接。
+        if (
+            session.client_id_busy
+            and session.read_only_observer
+            and isinstance(error, RuntimeError)
+            and str(error) == session.failure
+        ):
+            return "reconnect"
         if session.transport_lost and (
             isinstance(error, (ConnectionError, TimeoutError))
             or (

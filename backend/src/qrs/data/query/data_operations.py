@@ -19,7 +19,7 @@ from qrs.data.assets.index import DataIndex
 from qrs.data.assets.market_watch import WatchMarket
 from qrs.data.pipelines.feed_schedule import schedule_window
 from qrs.data.pipelines.market_watch import WatchCalendar
-from qrs.data.pipelines.ops_store import DataOpsStore
+from qrs.data.pipelines.ops_store import ACTIVE_RUN, DataOpsStore
 from qrs.data.pipelines.pipeline_catalog import default_pipelines
 from qrs.data.pipelines.scheduler import pipeline_target
 
@@ -214,6 +214,9 @@ class DataOperationsQuery:
                 else None
             )
             if attempt and last:
+                if attempt["state"] == "superseded":
+                    # 当前表显示已被替代，失败原因仍可从该次运行的历史记录查到。
+                    attempt.update(error_code=None, error_summary=None)
                 attempt["reused_bytes"] = json.loads(last["metadata_json"]).get(
                     "reused_bytes"
                 )
@@ -304,7 +307,7 @@ class DataOperationsQuery:
             clauses.append("started_at>=?")
             args.append((datetime.now(UTC) - timedelta(days=recent_days)).isoformat())
         if active_only:
-            clauses.append("state<>'superseded'")
+            clauses.append(ACTIVE_RUN)
         if pipeline_id is not None:
             clauses.append("pipeline_id=?")
             args.append(pipeline_id)

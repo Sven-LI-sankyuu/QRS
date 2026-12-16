@@ -54,6 +54,16 @@ export QRS_WORKSPACE="$PWD/workspace"
 
 只需空工作区时使用 `.venv/bin/qrs init --dir workspace`；要复制可编辑案例可加 `--with-examples`。源码仓库根与 `backend/` 下默认工作区都位于仓库根的 `workspace/`；独立安装默认使用用户数据目录，也可显式指定路径。
 
+经典案例是默认安装检查。想在同一个工作区浏览全年两档仓位对照、动量与低波动研究、14 标的组合和已暂停的模拟账户时，另选空目录运行[离线首秀](../examples/quickstart_showcase/README.md)。安装后可断网执行，完整计算需要数分钟或更长时间。核对 `showcase/result.json` 中的实验、运行、部署与路径，再检查 `showcase/cleanup.json`。启动网页时，两个终端都保留下方三个绝对路径，将下节示例的工作区改为 `showcase`。
+
+```bash
+uv pip install --python .venv/bin/python './backend[vnpy,research]'
+.venv/bin/python examples/quickstart_showcase/run.py ./showcase
+export QRS_WORKSPACE="$PWD/showcase"
+export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
+export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
+```
+
 ## 打开网页
 
 进入 `frontend/` 目录准备前端（在子目录中执行可确保 Corepack 准确匹配 `frontend/package.json` 指定的 pnpm 版本）：
@@ -91,7 +101,7 @@ QRS_PAGES_BASE=/QRS/ pnpm preview:pages
 
 预览地址以命令实际输出为准，默认路径为 `/QRS/`。自定义域名根路径在构建与预览时均设 `QRS_PAGES_BASE=/`。产物位于 `frontend/dist-pages/`，含首页、英文入口 `/en/`、手册各章入口与 `404.html`。主应用仍使用 `pnpm build`，本地工作区与公网只读模式继续共用同一应用产物。
 
-贡献代码时，启用钩子后直接推送即可。远端独立快检，范围不明或影响较广时追加完整验证。主仓默认分支每天完整检查一次，也可按权限提前运行。验收时按实际提交查看最新批次，快检通过或四项作业跳过都不能作为完整验证成功的依据。具体命令和证据见[贡献指南](../CONTRIBUTING.md)。
+贡献代码时按[贡献指南](../CONTRIBUTING.md)启用本地钩子，开发时按改动运行测试。推送只执行边界、常见凭据和基础语法检查。官方开源仓对拉取请求和 `main` 推送运行完整验证。个人副本的工作流取决于仓库设置。远端已接收提交、自动验证通过和官网上线分别核对。
 
 公开仓库的 `.github/workflows/pages.yml` 在 `main` 分支的前端、手册、指定预览素材、许可资源或官网工作流变化时自动触发，也支持手动触发。构建和完整验证可同时进行。部署前会再次确认该提交仍是主分支最新提交，且同一批次的四项完整推送作业都已通过。推送成功后可在 Actions 查看进度，官网上线后再核对页面和静态资源。
 

@@ -308,10 +308,13 @@ export function ActivitySnapshot({
               v2: ' ',
               v3: snapshot.decision_count ?? '—',
               v4:
-                snapshot.closed_trade_count > 0 && msg('review.closed', { v0: snapshot.closed_trade_count }),
+                snapshot.closed_trade_count > 0
+                  ? msg('review.closed', { v0: snapshot.closed_trade_count })
+                  : '',
               v5:
-                snapshot.account_fill_count > 0 &&
-                msg('review.unassignedAccountFills', { v0: snapshot.account_fill_count }),
+                snapshot.account_fill_count > 0
+                  ? msg('review.unassignedAccountFills', { v0: snapshot.account_fill_count })
+                  : '',
             })}
           </div>
           {preview.map(({ item, showSummary }) => (

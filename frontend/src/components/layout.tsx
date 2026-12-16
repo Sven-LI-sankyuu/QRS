@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { QrsMark } from '@/components/icons'
 import { runtimeConfig } from '@/lib/runtime-config'
+import { Guide } from './guide'
 import { api } from '@/lib/api'
 import { AlertRibbonPortalContext, PageHeaderPortalContext } from '@/components/page-header-context'
 import {
@@ -171,6 +172,9 @@ function NavigationLink({ item, active }: { item: NavigationItem; active: boolea
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
+        data-tour={
+          item.to === '/data' ? 'nav-ops' : item.to === '/market-watch' ? 'nav-market-watch' : undefined
+        }
         tooltip={item.label}
         isActive={active}
         render={
@@ -214,52 +218,68 @@ function AppSidebar() {
     (!item.mode || activeMode === item.mode) &&
     (!item.env || activeEnvironment === item.env)
   return (
-    <Sidebar collapsible="icon">
-      <SidebarHeader className="h-topbar shrink-0 justify-center border-b border-sidebar-border px-2 py-0">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              size="lg"
-              className="h-8 gap-2 px-1 group-data-[collapsible=icon]:justify-center"
-              aria-label="QRS"
-              tooltip="QRS"
-              render={<Link to="/about" />}
-            >
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-                <QrsMark className="size-4" />
-              </span>
-              <span className="font-semibold tracking-tight group-data-[collapsible=icon]:hidden">QRS</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarMenu>
-            <NavigationLink item={overview} active={active(overview)} />
-          </SidebarMenu>
-        </SidebarGroup>
-        {groups.map((group) => (
-          <SidebarGroup key={group.items[0].to}>
-            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-            <SidebarGroupContent>
+    <Guide>
+      {(trigger) => (
+        <Sidebar collapsible="icon">
+          <SidebarHeader className="h-topbar shrink-0 justify-center border-b border-sidebar-border px-2 py-0">
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  size="lg"
+                  className="h-8 gap-2 px-1 group-data-[collapsible=icon]:justify-center"
+                  aria-label="QRS"
+                  tooltip="QRS"
+                  render={<Link to="/about" />}
+                >
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
+                    <QrsMark className="size-4" />
+                  </span>
+                  <span className="font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
+                    QRS
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarHeader>
+          <SidebarContent>
+            <SidebarGroup>
               <SidebarMenu>
-                {group.items.map((item) => (
-                  <NavigationLink key={item.mode ?? item.env ?? item.to} item={item} active={active(item)} />
-                ))}
+                <NavigationLink item={overview} active={active(overview)} />
               </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        ))}
-      </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu>
-          <NavigationLink item={documentation} active={active(documentation)} />
-          <NavigationLink item={settings} active={active(settings)} />
-        </SidebarMenu>
-      </SidebarFooter>
-      <SidebarRail title={msg('common.toggleSidebar')} aria-label={msg('common.toggleSidebar')} />
-    </Sidebar>
+            </SidebarGroup>
+            {groups.map((group, index) => (
+              <SidebarGroup
+                data-tour={['nav-strategy', 'nav-factor', 'nav-ops'][index]}
+                key={group.items[0].to}
+              >
+                <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {group.items
+                      .filter((item) => item.to !== '/market-watch' || runtimeConfig().allow_review)
+                      .map((item) => (
+                        <NavigationLink
+                          key={item.mode ?? item.env ?? item.to}
+                          item={item}
+                          active={active(item)}
+                        />
+                      ))}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ))}
+          </SidebarContent>
+          <SidebarFooter>
+            <SidebarMenu>
+              <NavigationLink item={documentation} active={active(documentation)} />
+              <NavigationLink item={settings} active={active(settings)} />
+              <SidebarMenuItem>{trigger}</SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarFooter>
+          <SidebarRail title={msg('common.toggleSidebar')} aria-label={msg('common.toggleSidebar')} />
+        </Sidebar>
+      )}
+    </Guide>
   )
 }
 
@@ -277,9 +297,7 @@ export function Layout() {
   useLocale()
   const location = useRouterState({ select: (state) => state.location })
   const terminal =
-    location.pathname === '/market-watch' &&
-    !location.search.market &&
-    runtimeConfig().allow_review
+    location.pathname === '/market-watch' && !location.search.market && runtimeConfig().allow_review
   const readingDocs = location.pathname.startsWith('/docs')
   const [pageHeaderTarget, setPageHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [alertTarget, setAlertTarget] = useState<HTMLDivElement | null>(null)

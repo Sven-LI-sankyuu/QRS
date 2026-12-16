@@ -1,11 +1,12 @@
 /** 工作区终端。偏好按访问权限保存，切换视图时卸载全部行情请求。 */
 import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Columns2, Grid2X2, List, Maximize2, Minimize2, Search, Square, Star, Table2 } from 'lucide-react'
 import { slot, useLayouts } from '@/lib/watch-layouts'
 import { LayoutMenu } from './layout-menu'
 import { useLocale, msg } from '@/lib/i18n'
-import { code, source, usePrices } from '@/lib/terminal'
+import { code, source, usePrices, read, type Item } from '@/lib/terminal'
 import { ChartChoice } from '../chart-choice'
 import { SidebarTrigger } from '../ui/sidebar'
 import { Sheet, SheetContent, SheetTitle } from '../ui/sheet'
@@ -13,9 +14,22 @@ import { Panel, type Selection } from './panel'
 import { SymbolSearch, Watchlist, type Details } from './watchlist'
 import './watch.css'
 
-export function Terminal({ pin }: { pin?: string }) {
-  const desk = useLayouts(pin)
-  if (desk.loading)
+export function Terminal({ pin, symbol }: { pin?: string; symbol?: string }) {
+  useLocale()
+  const desk = useLayouts(pin, symbol)
+  const target = useQuery({
+    queryKey: ['terminal-symbol', symbol],
+    enabled: !!symbol,
+    retry: false,
+    queryFn: ({ signal }) => read<Item>('symbol', { key: symbol! }, signal),
+  })
+  if (symbol && (target.isError || (target.data && target.data.key !== symbol)))
+    return (
+      <div role="alert" className="m-auto text-sm text-destructive">
+        {msg('guide.invalidSymbol')}
+      </div>
+    )
+  if (desk.loading || (symbol && target.isPending))
     return <div className="grid h-full place-items-center text-xs">{msg('review.loading')}</div>
   return <Workbench desk={desk} />
 }
@@ -91,6 +105,7 @@ function Workbench({ desk }: { desk: ReturnType<typeof useLayouts> }) {
       <div className="flex h-topbar shrink-0 items-center gap-1 border-b px-1">
         <SidebarTrigger aria-label={msg('common.toggleSidebar')} className="md:hidden" />
         <ChartChoice
+          data-tour="mw-symbol-period"
           className="font-semibold text-foreground"
           title={source(current) + '  /'}
           onClick={() => setSearch(-1)}
@@ -114,31 +129,37 @@ function Workbench({ desk }: { desk: ReturnType<typeof useLayouts> }) {
           <Star className={keys.includes(current) ? 'fill-amber-400 text-amber-400' : ''} />
         </ChartChoice>
         <div ref={setTools} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" />
-        {desk.local && <LayoutMenu desk={desk} />}
-        <ChartChoice
-          className="hidden md:flex"
-          title={msg('terminal.grid')}
-          onClick={() => {
-            const grid = count === 1 ? 2 : count === 2 ? 4 : 1
-            edit({ grid, active_slot: 1, panes: Array.from({ length: grid }, (_, i) => slots[i] ?? slot(i)) })
-            setActive(0)
-          }}
-        >
-          {count === 1 ? <Square /> : count === 2 ? <Columns2 /> : <Grid2X2 />}
-        </ChartChoice>
-        <ChartChoice
-          title={focus ? msg('review.exitFullScreen') : msg('review.fullScreen')}
-          onClick={() => setFocus(!focus)}
-        >
-          {focus ? <Minimize2 /> : <Maximize2 />}
-        </ChartChoice>
-        <ChartChoice
-          title={msg('terminal.overview')}
-          onClick={() => void navigate({ search: { market: 'cn' } })}
-        >
-          <Table2 />
-          <span className="hidden xl:inline">{msg('terminal.overview')}</span>
-        </ChartChoice>
+        <div data-tour="mw-layouts-grid" className="flex shrink-0 items-center gap-1">
+          {desk.local && <LayoutMenu desk={desk} />}
+          <ChartChoice
+            className="hidden md:flex"
+            title={msg('terminal.grid')}
+            onClick={() => {
+              const grid = count === 1 ? 2 : count === 2 ? 4 : 1
+              edit({
+                grid,
+                active_slot: 1,
+                panes: Array.from({ length: grid }, (_, i) => slots[i] ?? slot(i)),
+              })
+              setActive(0)
+            }}
+          >
+            {count === 1 ? <Square /> : count === 2 ? <Columns2 /> : <Grid2X2 />}
+          </ChartChoice>
+          <ChartChoice
+            title={focus ? msg('review.exitFullScreen') : msg('review.fullScreen')}
+            onClick={() => setFocus(!focus)}
+          >
+            {focus ? <Minimize2 /> : <Maximize2 />}
+          </ChartChoice>
+          <ChartChoice
+            title={msg('terminal.overview')}
+            onClick={() => void navigate({ search: { market: 'cn' } })}
+          >
+            <Table2 />
+            <span className="hidden xl:inline">{msg('terminal.overview')}</span>
+          </ChartChoice>
+        </div>
         <ChartChoice title={msg('terminal.watchlist')} className="lg:hidden" onClick={() => setDrawer(true)}>
           <List />
         </ChartChoice>
@@ -189,7 +210,12 @@ function Workbench({ desk }: { desk: ReturnType<typeof useLayouts> }) {
           ))}
         </div>
         {layout.watchlist_open && (
-          <aside className="hidden w-[24%] min-w-[260px] max-w-[400px] border-l lg:block">{list}</aside>
+          <aside
+            data-tour="mw-watchlist-details"
+            className="hidden w-[24%] min-w-[260px] max-w-[400px] border-l lg:block"
+          >
+            {list}
+          </aside>
         )}
       </div>
       <Sheet open={drawer} onOpenChange={setDrawer}>

@@ -130,6 +130,7 @@ class BrokerSession(MarketApi):
         self.market_provider: Any = None
         self.transport_lost = False
         self.transport_failure = None
+        self.client_id_busy = False
         self.callback_invalid = False
         self.read_only_observer = False
         self.closing = False
@@ -928,6 +929,14 @@ class BrokerSession(MarketApi):
                 "message": redact_broker_accounts(errorString, self.account),
             },
         )
+        if self.read_only_observer and reqId == -1 and errorCode == 326:
+            with self.condition:
+                if self.failure is None and not self.ready.intersection(
+                    {"identity", "handshake"}
+                ):
+                    self.client_id_busy = True
+                    self.fail("IBKR API 错误 code=326, request=-1")
+                    return
         if errorCode in CONNECTION_LOST_CODES or (reqId == -1 and errorCode == 1101):
             self.transport_lost = True
             if self.failure is None:

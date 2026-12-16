@@ -20,7 +20,7 @@ from qrs.data.assets.feeds import (
     workspace_feeds,
 )
 from qrs.data.pipelines.feed_schedule import schedule_label
-from qrs.data.pipelines.ops_store import DataOpsStore
+from qrs.data.pipelines.ops_store import ACTIVE_RUN, DataOpsStore
 from qrs.io import FileIdentity, file_identity, read_json
 
 from .data_operations import DataOperationsQuery, data_run_display_state
@@ -205,11 +205,11 @@ class DataFeedQuery:
         if not store.path.exists():
             return {}
         with store.connect(readonly=True) as connection:
-            rows = connection.execute("""
+            rows = connection.execute(f"""
                 WITH candidates AS (
                     SELECT *,COALESCE('feed:'||
                         json_extract(metadata_json,'$.feed_id'),dataset_key) feed_key
-                    FROM data_runs WHERE state<>'superseded'
+                    FROM data_runs WHERE {ACTIVE_RUN}
                 )
                 SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
                     PARTITION BY feed_key
