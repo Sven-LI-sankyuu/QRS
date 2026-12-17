@@ -18,6 +18,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from ci.inputs import SECRET_PATTERN
+from ci.licenses import verify as verify_licenses
 
 PATTERNS = {
     "secrets": SECRET_PATTERN,
@@ -123,12 +124,10 @@ def audit_licenses(root: Path) -> list:
             issues.append(
                 {"package": package["name"], "reason": "missing_license_text"}
             )
-        for evidence in package["license_evidence"]:
-            path = root / evidence["path"]
-            if not path.is_file() or sha256(path) != evidence["sha256"]:
-                issues.append(
-                    {"package": package["name"], "evidence_invalid": evidence["path"]}
-                )
+    try:
+        verify_licenses(root / "release/licenses", sbom["packages"])
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        issues.append({"reason": "license_evidence_invalid", "detail": str(exc)})
     notices = (root / "THIRD_PARTY_NOTICES.md").read_text()
     if (
         "TradingView Lightweight Charts" not in notices

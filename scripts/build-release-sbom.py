@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 import yaml
+from ci.licenses import render, verify
 
 ROOT = Path(__file__).resolve().parents[1]
 LICENSE_NAME = re.compile(r"license|licence|copyright|notice|copying", re.I)
@@ -23,27 +24,42 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def copy_evidence(paths: list[Path], destination: Path, origin: Path) -> list[dict]:
-    """按包内相对路径保存许可文本，拒绝越界和二进制材料。"""
+def collect(
+    paths: list[Path], origin: Path, prefix: str, texts: dict[str, bytes]
+) -> list[dict]:
+    """保留包内路径及原始字节，生成指向汇编的证据记录。"""
     records = []
     for path in sorted(set(paths)):
-        if not path.is_file() or path.stat().st_size > 2_000_000:
+        if not path.is_file():
             continue
-        try:
-            path.read_text()
-        except UnicodeError:
-            continue
+        if not path.resolve().is_relative_to(origin.resolve()):
+            raise ValueError(f"许可文件越界 {path}")
         relative = path.relative_to(origin)
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
+        if ".." in relative.parts:
+            raise ValueError(f"许可文件越界 {path}")
+        data = path.read_bytes()
+        if not data or len(data) > 2_000_000:
+            raise ValueError(f"许可文件大小异常 {path}")
+        data.decode("utf-8")
+        filename = (
+            "package-metadata.json"
+            if relative == Path("package.json")
+            else relative.as_posix()
+        )
+        name = f"{prefix}/{filename}"
+        if texts.setdefault(name, data) != data:
+            raise ValueError(f"同名许可内容冲突 {name}")
         records.append(
-            {"path": target.relative_to(ROOT).as_posix(), "sha256": digest(target)}
+            {
+                "path": f"release/licenses/{prefix.split('/')[0]}.txt",
+                "source": name,
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
         )
     return records
 
 
-def python_packages(license_root: Path, sites: list[Path]) -> list[dict]:
+def python_packages(texts: dict[str, bytes], sites: list[Path]) -> list[dict]:
     """覆盖锁中直接、传递、开发和可选包，证据只来自匹配版本的安装元数据。"""
     lock = tomllib.loads((ROOT / "backend/uv.lock").read_text())
     project = tomllib.loads((ROOT / "backend/pyproject.toml").read_text())["project"]
@@ -110,14 +126,14 @@ def python_packages(license_root: Path, sites: list[Path]) -> list[dict]:
                     and (".dist-info/" in str(item) or str(item).count("/") <= 2)
                 ]
                 origin = Path(installed.locate_file(""))
-                entry["license_evidence"] = copy_evidence(
-                    files, license_root / f"python/{name}-{version}", origin
+                entry["license_evidence"] = collect(
+                    files, origin, f"python/{name}-{version}", texts
                 )
         result.append(entry)
     return result
 
 
-def node_packages(license_root: Path) -> list[dict]:
+def node_packages(texts: dict[str, bytes]) -> list[dict]:
     """盘点完整 pnpm 锁，并收集实际安装包的许可证和 NOTICE。"""
     lock = yaml.safe_load((ROOT / "frontend/pnpm-lock.yaml").read_text())
     result = []
@@ -156,11 +172,8 @@ def node_packages(license_root: Path) -> list[dict]:
             )
             files = [p for p in path.parent.iterdir() if LICENSE_NAME.search(p.name)]
             files += [p for p in path.parent.glob("licenses/*") if p.is_file()]
-            entry["license_evidence"] = copy_evidence(
-                files,
-                license_root / f"node/{name.replace('/', '+')}-{version}",
-                path.parent,
-            )
+            prefix = f"node/{name.replace('/', '+')}-{version}"
+            entry["license_evidence"] = collect(files, path.parent, prefix, texts)
             if not entry["license_evidence"]:
                 # 部分上游只在源码头部附条款，先保留这些原声明。
                 embedded = []
@@ -171,32 +184,23 @@ def node_packages(license_root: Path) -> list[dict]:
                         or "Redistribution and use in source" in text
                     ):
                         embedded.append(source)
-                entry["license_evidence"] = copy_evidence(
-                    embedded,
-                    license_root / f"node/{name.replace('/', '+')}-{version}",
-                    path.parent,
+                entry["license_evidence"] = collect(
+                    embedded, path.parent, prefix, texts
                 )
             if not entry["license_evidence"]:
-                standard = license_root / "standard" / f"{info.get('license')}.txt"
-                if standard.is_file():
-                    destination = (
-                        license_root / f"node/{name.replace('/', '+')}-{version}"
-                    )
-                    destination.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(path, destination / "package-metadata.json")
+                standard = (
+                    ROOT / "release/licenses/standard" / f"{info.get('license')}.txt"
+                )
+                if (
+                    standard.is_file()
+                    and standard.parent == ROOT / "release/licenses/standard"
+                ):
                     entry["license_evidence"] = [
                         {
-                            "path": str(standard.relative_to(ROOT)),
+                            "path": standard.relative_to(ROOT).as_posix(),
                             "sha256": digest(standard),
                         },
-                        {
-                            "path": str(
-                                (destination / "package-metadata.json").relative_to(
-                                    ROOT
-                                )
-                            ),
-                            "sha256": digest(destination / "package-metadata.json"),
-                        },
+                        *collect([path], path.parent, prefix, texts),
                     ]
                     entry["status"] = (
                         "upstream_declares_license_without_notice_standard_text_preserved"
@@ -213,13 +217,18 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=ROOT / "release/sbom.json")
     parser.add_argument("--python-site", type=Path, action="append", default=[])
     args = parser.parse_args()
-    destination = ROOT / "release/licenses"
+    texts = {}
+    packages = python_packages(texts, args.python_site) + node_packages(texts)
+    destination = args.out.parent / "licenses"
     destination.mkdir(parents=True, exist_ok=True)
-    packages = python_packages(destination, args.python_site) + node_packages(
-        destination
-    )
+    standards = ROOT / "release/licenses/standard"
+    if (destination / "standard").resolve() != standards:
+        shutil.copytree(standards, destination / "standard", dirs_exist_ok=True)
+    for name, data in render(texts).items():
+        (destination / name).write_bytes(data)
+    verify(destination, packages)
     report = {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "format": "QRS dependency and license evidence inventory",
         "locks": {
             str(p.relative_to(ROOT)): digest(p)
@@ -236,7 +245,6 @@ def main() -> None:
             for name in ("IB API", "MetaTrader 5", "Wine", "CUDA", "Mihomo")
         ],
     }
-    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(
         json.dumps(

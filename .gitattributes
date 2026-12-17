@@ -1,0 +1,3 @@
+# 汇编按原始字节定位，检出时保留上游换行和空白。
+release/licenses/*.txt -text conflict-marker-size=32 whitespace=-trailing-space,-blank-at-eof
+release/licenses/standard/*.txt -text

@@ -40,22 +40,25 @@
       "name": "i18next",
       "source": "https://www.npmjs.com/package/i18next/v/27.2.12",
       "license": "MIT",
-      "evidence": "release/licenses/node/i18next-27.2.12/LICENSE",
-      "processing": "随前端依赖分发，保留原始许可与版权声明"
+      "evidence": "release/licenses/node.txt",
+      "processing": "随前端依赖分发，保留原始许可与版权声明",
+      "source_file": "node/i18next-27.2.12/LICENSE"
     },
     {
       "name": "react-i18next",
       "source": "https://www.npmjs.com/package/react-i18next/v/18.0.3",
       "license": "MIT",
-      "evidence": "release/licenses/node/react-i18next-18.0.3/LICENSE",
-      "processing": "随前端依赖分发，保留原始许可与版权声明"
+      "evidence": "release/licenses/node.txt",
+      "processing": "随前端依赖分发，保留原始许可与版权声明",
+      "source_file": "node/react-i18next-18.0.3/LICENSE"
     },
     {
       "name": "html-parse-stringify",
       "source": "https://www.npmjs.com/package/html-parse-stringify/v/4.0.1",
       "license": "MIT",
-      "evidence": "release/licenses/node/html-parse-stringify-4.0.1/LICENSE",
-      "processing": "随前端依赖分发，保留原始许可与版权声明"
+      "evidence": "release/licenses/node.txt",
+      "processing": "随前端依赖分发，保留原始许可与版权声明",
+      "source_file": "node/html-parse-stringify-4.0.1/LICENSE"
     }
   ],
   "npm_packages_without_license_file": "保留实际版本包元数据声明、可得源码头部条款与标准许可全文；不自行编造缺失版权行",
