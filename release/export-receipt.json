@@ -382,7 +382,7 @@
     },
     {
       "path": "backend/src/qrs/api/queries/overview_query.py",
-      "sha256": "dc4dc1efcb91bce40172d79906a157b7cba27179b3840a6143aae0c628379e65"
+      "sha256": "c4bd5a7ca3385a89b317f27a647940edadec028eed8abf5ddc415eb3285380e7"
     },
     {
       "path": "backend/src/qrs/api/queries/service.py",
@@ -602,7 +602,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/orders/session.py",
-      "sha256": "06a90d9f3ed7c42198ef14e06e2bfba898fea11db41409a2552be03a2c747f0a"
+      "sha256": "52735b246854a6b086d47d1187d1ef706d7235f66b0205c58c6f9063619bdf7e"
     },
     {
       "path": "backend/src/qrs/brokers/orders/working.py",
@@ -898,7 +898,7 @@
     },
     {
       "path": "backend/src/qrs/data/pipelines/ops_store.py",
-      "sha256": "a756ef4219448cdade71c8c650bbc8c745b29ca7d9ae1efa1bbd15a20afb0b07"
+      "sha256": "41627ed871ed117f797bf21e2e14e031f8051264391a85da024e3118cfed6f4b"
     },
     {
       "path": "backend/src/qrs/data/pipelines/pipeline_catalog.py",
@@ -986,7 +986,7 @@
     },
     {
       "path": "backend/src/qrs/data/query/data_operations.py",
-      "sha256": "cfaeb9147f3b081681ccea9d3dc320f7c9b4a2c7a92d039b7ca2e984e5730d78"
+      "sha256": "594a77082dc7d267c18ed645e67c423d2974fbeb24c840498b5c3f81beee098c"
     },
     {
       "path": "backend/src/qrs/data/query/data_status.py",
@@ -1258,7 +1258,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/observation/broker_observation.py",
-      "sha256": "a948755bfe015a9ffcb472d4c1426f2ccaecbace4604887726f7f8c1155fc45a"
+      "sha256": "fde66a805d19904fcca385fba5ee81aedcd64d757fdc80db96c1077c0eb90c13"
     },
     {
       "path": "backend/src/qrs/deployment/observation/decision_journals.py",
@@ -2262,7 +2262,7 @@
     },
     {
       "path": "backend/tests/integration/brokers/test_paper_sim_broker.py",
-      "sha256": "f46072a77bdf9780b652177dbdcfde56248508d0982e9d7e14650ea24908963f"
+      "sha256": "1196a42ed9e51979a8c933e27dab7d2310ce6d4a482e9f63050cb95ad4f545f6"
     },
     {
       "path": "backend/tests/integration/brokers/test_paper_sim_multiasset_accounting.py",
@@ -2294,7 +2294,7 @@
     },
     {
       "path": "backend/tests/integration/data/test_data_doctor.py",
-      "sha256": "6045dccb29383c153af51f5b27134e4dacfdc67f05fc2c43135ef2b3186e703b"
+      "sha256": "425c9bde6786bc59ae4843675a07653b4ee054431f64751f21a5d5e4d9dd1f48"
     },
     {
       "path": "backend/tests/integration/data/test_demo_seed.py",
@@ -2310,7 +2310,7 @@
     },
     {
       "path": "backend/tests/integration/data/test_operation_resolution.py",
-      "sha256": "4ef04e1083da459d6733feea8f0eaa94f27162696d8e4163f9eb00eef7452283"
+      "sha256": "e2b3491b466bda56120899eed91597822c7fc425585a102004ad3ec106f236b5"
     },
     {
       "path": "backend/tests/integration/data/test_pit_panel.py",
@@ -2606,11 +2606,11 @@
     },
     {
       "path": "docs/design/BrokerDeployment.md",
-      "sha256": "e890ea1eec034f1ca8452b4dfab4ad0b1be0ae56bbf5ec1dcc0b5f546a953e64"
+      "sha256": "a06eaf21540ae02e45504a00e97e98dcc5a603b2800d4fca589be9a567cbf013"
     },
     {
       "path": "docs/design/DataFeed.md",
-      "sha256": "8c31951eedff19bb81a5778b12b1ef9ede6e5197157d8e05accd642b94a79519"
+      "sha256": "fb12e0a34176d38adec204d07b3959c5336e1908d6e190059a12e0cc079a8b60"
     },
     {
       "path": "docs/design/FactorResearch.md",
@@ -3294,7 +3294,7 @@
     },
     {
       "path": "frontend/src/deployment-detail-page.tsx",
-      "sha256": "df4a3f851aa9292fc47e88e3be821621e470cdabc509f0e6fde0585265d80c92"
+      "sha256": "625952f68c55d8fa462fb56c7487dbff63520b718be82a3d52784f53e7076fd7"
     },
     {
       "path": "frontend/src/deployments-page.tsx",
@@ -3374,7 +3374,7 @@
     },
     {
       "path": "frontend/src/lib/deployment-query.ts",
-      "sha256": "dc7a3821b59d04e78db9c5503033bd5dc296769d3cffa7fda6acd040e356b06e"
+      "sha256": "f451b456e1c15be20348c2865a0a8be3dd9f88c01dcb0f21dc3d46f28abdb029"
     },
     {
       "path": "frontend/src/lib/deployment-schemas.ts",
@@ -3678,7 +3678,7 @@
     },
     {
       "path": "frontend/src/lib/terminal.ts",
-      "sha256": "f7ba124426af5be9253c70846aff7f2fce6c7d7c19bc5f4d266a54e1ff31d9ef"
+      "sha256": "523fa1275b2bc5f132b9b05908fe1012d92e83a2a1b993b2331bf90cc3c5098d"
     },
     {
       "path": "frontend/src/lib/theme-transition.ts",

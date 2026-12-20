@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 from qrs.data.instruments.calendar import session_clock, session_date
@@ -38,8 +39,10 @@ def account_database(settings, instance):
     )
 
 
-def publish_broker_observation(settings, deployment_id):
-    """按已保存的实际水位发布，拒绝同部署混合两条执行写入链。"""
+def publish_broker_observation(
+    settings, deployment_id, *, reset_from: Path | None = None
+):
+    """重置时只从停写的旧视图继承两个版本号，快照、分区和账户摘要从新账重建。"""
     from qrs.storage.locking import exclusive_lock
 
     registry = Deployments(settings)
@@ -52,6 +55,31 @@ def publish_broker_observation(settings, deployment_id):
         previous = (
             read_generation(directory) if (directory / "latest.json").exists() else None
         )
+        versions = previous
+        if reset_from is not None:
+            if (
+                previous
+                or (directory / "history").exists()
+                or (directory / "generations").exists()
+                or registry.control(deployment_id)["state"] != "paused"
+            ):
+                raise ValueError("重置仅允许在已暂停部署的全新观察目录首发")
+            versions = read_generation(reset_from)
+            old = type(instance).model_validate(versions["instance"])
+            if (
+                versions["deployment_id"] != deployment_id
+                or versions["execution_view"]["observation_source"] != "broker"
+                or old.model_copy(
+                    update={
+                        "started_at": instance.started_at,
+                        "baseline_at": instance.baseline_at,
+                    }
+                )
+                != instance
+                or old.started_at > instance.started_at
+                or old.baseline_at > instance.baseline_at
+            ):
+                raise ValueError("旧观察代与当前账户、部署或起点不符")
         state = (
             read_generation(directory, private=True)
             if previous
@@ -248,7 +276,7 @@ def publish_broker_observation(settings, deployment_id):
         for partition, rows in incoming.items():
             append_history(directory / "history" / f"{partition}.parquet", rows)
         generated = datetime.now(UTC).isoformat()
-        revision = (previous["revision"] if previous else 0) + 1
+        revision = (versions["revision"] if versions else 0) + 1
         # 保留历史发布的交易范围，只有旧快照缺少范围时也能从已验合同恢复。
         symbols = sorted(
             set(state["journal_symbols"])
@@ -290,11 +318,11 @@ def publish_broker_observation(settings, deployment_id):
             instance=instance.model_dump(mode="json"),
             revision=revision,
             history_revision=(
-                previous.get("history_revision", previous["revision"])
-                if previous
+                versions.get("history_revision", versions["revision"])
+                if versions
                 else 0
             )
-            + int(bool(incoming)),
+            + int(bool(incoming) or reset_from is not None),
             generated_at=generated,
             control=registry.control(deployment_id),
             bindings=[],

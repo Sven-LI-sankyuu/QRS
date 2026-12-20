@@ -64,3 +64,117 @@ def test_indexed_coverage_detects_internal_gap(tmp_path, monkeypatch):
     assert not indexed_sessions(*args)["lagging"]
     other = indexed_sessions(workspace, pipeline, dict(revision="other"), {}, now)
     assert other["coverage"] == "unverified" and not other["covered_dates"]
+
+
+def test_published_day_does_not_hide_a_later_failed_update(tmp_path):
+    """同日已有可用行情，后续解析失败要等同源核验才能结案。"""
+    import sqlite3
+    from datetime import UTC, datetime
+
+    from qrs.api.queries.overview_query import _data_alerts
+    from qrs.data.assets.feeds import pipeline_feed_id
+    from qrs.data.assets.index import ReadonlyDataIndex
+    from qrs.data.pipelines.ops_store import DataOpsStore
+    from qrs.data.query.data_operations import DataOperationsQuery
+    from qrs.io import sha256_file
+
+    cfg = Settings(tmp_path, tmp_path / "storage", tmp_path / "workspace")
+    cn = dict(
+        pipeline_id="cn",
+        label="看盘",
+        dataset_key="benchmark_library:cn-market-watch-1d",
+        kind="market_watch",
+        calendar="XSHG",
+        source_id="eastmoney",
+        schedule_rule="daily_post_close:XSHG:30",
+        enabled=True,
+    )
+    store = DataOpsStore(cfg)
+    store.configure(cn)
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    day = "2026-12-18"
+    sessions = {
+        "cn": dict(
+            source_id=cn["source_id"],
+            dataset_id=cn["dataset_key"].split(":")[1],
+            covered_dates=[day],
+            target_session=day,
+            last_published_session=day,
+            lagging=False,
+        )
+    }
+    query = DataOperationsQuery(cfg, ReadonlyDataIndex(cfg))
+
+    def attempt(key, hour, source="eastmoney"):
+        """为每次更新保留独立的时序和来源。"""
+        store.record_run_start(
+            key,
+            cn["dataset_key"],
+            pipeline_id="cn",
+            source_id=source,
+            trigger="scheduled",
+            target_date=day,
+            started_at=f"{day}T{hour:02}:00:00Z",
+            metadata={"pipeline": cn},
+        )
+        finished = f"{day}T{hour:02}:01:00Z"
+        if key == "bad":
+            store.record_run_failure(
+                key,
+                "PARSE_ERROR",
+                "坏样本",
+                evidence_path=None,
+                next_retry_at=None,
+                finished_at=finished,
+            )
+        else:
+            store.record_run_success(
+                key, "v1", covered_dates={day}, finished_at=finished
+            )
+
+    store.heartbeat(999, now.isoformat())
+    with store.connect() as db:
+        db.execute("UPDATE scheduler_heartbeats SET heartbeat_at=?", (now.isoformat(),))
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            dict(revision="v1", symbols=["test"], upstream_source_id=cn["source_id"])
+        )
+    )
+    cfg.registry_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(cfg.registry_path) as db:
+        db.execute(
+            "CREATE TABLE feed_revisions(feed_id,revision,end_exclusive,"
+            "audit_state,eligibility,path,manifest_sha256,storage_kind,created_at)"
+        )
+        db.execute(
+            "INSERT INTO feed_revisions VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                pipeline_feed_id("cn", cn["source_id"]),
+                "v1",
+                "2026-12-19",
+                "passed",
+                "display_only",
+                str(tmp_path),
+                sha256_file(manifest),
+                "partitioned",
+                "2026-12-18T08:01:00Z",
+            ),
+        )
+    attempt("good", 8)
+    attempt("bad", 9)
+    for source in [None, "other"]:
+        if source:
+            attempt("unrelated", 10, source)
+        assert store.run("bad")["state"] == "failed"
+        report = data_doctor(cfg, now=now)
+        assert [i["code"] for i in report["issues"]] == ["PARSE_ERROR"]
+        assert report["feeds"][0]["missing_dates"] == []
+        jobs = query.jobs(sessions=sessions, now=now)
+        assert jobs[0]["phase"] == "failed"
+        (alert,) = _data_alerts(jobs, sessions)
+        assert "维护失败" in alert["title"] and "缺" not in alert["title"]
+    attempt("verified", 11)
+    assert store.run("bad")["state"] == "superseded"
+    assert data_doctor(cfg, now=now)["status"] == "ok"
+    assert not _data_alerts(query.jobs(sessions=sessions, now=now), sessions)

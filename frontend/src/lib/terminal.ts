@@ -161,6 +161,9 @@ export function useHistory(key: string, interval: string, days: number, enabled:
     let timer = 0
     let reconnect = 1000
     let syncing = false
+    let repairTimer = 0
+    let repairAt = 0
+    let repairDelay = 1000
     let generation = 0
     let pending: Bar[] = []
     let failed = false
@@ -199,7 +202,18 @@ export function useHistory(key: string, interval: string, days: number, enabled:
       return true
     }
     const repair = async () => {
-      if (syncing || signal.aborted || !current.page || failed) return
+      if (syncing || signal.aborted || !current.page || failed || document.hidden) return
+      if (Date.now() < repairAt) {
+        if (!repairTimer) {
+          repairTimer = window.setTimeout(() => {
+            repairTimer = 0
+            void repair()
+          }, repairAt - Date.now())
+        }
+        return
+      }
+      clearTimeout(repairTimer)
+      repairTimer = 0
       syncing = true
       const epoch = generation
       try {
@@ -221,10 +235,27 @@ export function useHistory(key: string, interval: string, days: number, enabled:
         const buffer = pending
         pending = []
         for (const bar of buffer) if (!accept(bar)) throw Error(msg('terminal.gaps'))
-      } catch {
-        if (epoch === generation) push({ connection: 'interrupted' })
+        repairAt = 0
+        repairDelay = 1000
+      } catch (error) {
+        if (signal.aborted) return
+        const failure = error instanceof RequestFailure ? error : undefined
+        if (failed || (failure && [400, 401, 403, 404, 422].includes(failure.status))) {
+          failed = true
+          stream?.close()
+          clearTimeout(timer)
+          push({ connection: 'interrupted', error: failure?.message ?? msg('terminal.gaps') })
+          return
+        }
+        // 限流窗口由本轮历史读取持有，流重连和标签页恢复不能提前结束等待。
+        repairAt = Math.max(Date.now() + repairDelay, failure?.retryAt ?? 0)
+        repairDelay = Math.min(30000, repairDelay * 2)
+        push({ connection: 'interrupted' })
       } finally {
         syncing = false
+        if (!failed && !signal.aborted && (repairAt > Date.now() || (epoch !== generation && pending.length))) {
+          void repair()
+        }
       }
     }
     const startStream = () => {
@@ -237,7 +268,7 @@ export function useHistory(key: string, interval: string, days: number, enabled:
         push({ connection: 'interrupted' })
       }
       active.onerror = async () => {
-        if (signal.aborted || active !== stream) return
+        if (signal.aborted || failed || active !== stream) return
         active.close()
         stream = undefined
         lost()
@@ -248,7 +279,7 @@ export function useHistory(key: string, interval: string, days: number, enabled:
         reconnect = Math.min(30000, reconnect * 2)
       }
       active.onmessage = (e) => {
-        if (signal.aborted || active !== stream) return
+        if (signal.aborted || failed || active !== stream) return
         try {
           const event = streamMessage.parse(JSON.parse(e.data))
           if (
@@ -318,7 +349,7 @@ export function useHistory(key: string, interval: string, days: number, enabled:
         if (!current.bars.length) throw Error(msg('terminal.empty'))
         push({ busy: false })
       } catch (e) {
-        failed = !current.page
+        failed = failed || !current.page
         if (failed) stream?.close()
         push({ busy: false, error: e instanceof Error ? e.message : msg('terminal.failure') })
       }
@@ -334,6 +365,7 @@ export function useHistory(key: string, interval: string, days: number, enabled:
     signal.addEventListener('abort', () => {
       stream?.close()
       clearTimeout(timer)
+      clearTimeout(repairTimer)
     }, { once: true })
     document.addEventListener('visibilitychange', visible, { signal })
     if (!signal.aborted) void run()

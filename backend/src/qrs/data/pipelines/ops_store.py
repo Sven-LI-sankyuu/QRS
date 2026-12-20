@@ -232,6 +232,30 @@ class DataOpsStore:
                 )
             ]
 
+    def resolved_failures_since(self, pipeline, source, dataset, since):
+        """只取与尚存故障在时间上重叠的已结案批次，供概览判断影响范围缩小。"""
+        with self.connect(readonly=True) as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    """
+                SELECT f.target_date, f.error_code, MIN(f.started_at) first_at,
+                       done.started_at resolved_at
+                FROM data_runs done JOIN data_runs f
+                  ON json_extract(f.metadata_json,'$.resolved_by')=done.run_id
+                WHERE done.pipeline_id=? AND done.started_at>=?
+                  AND done.state='succeeded'
+                  AND f.pipeline_id=done.pipeline_id AND f.source_id=done.source_id
+                  AND f.dataset_key=done.dataset_key
+                  AND f.source_id=? AND f.dataset_key=?
+                  AND f.state='superseded'
+                GROUP BY f.target_date, f.error_code, done.run_id
+                ORDER BY done.started_at
+                """,
+                    (pipeline, since, source, dataset),
+                )
+            ]
+
     def record_run_success(
         self,
         run_id: str,

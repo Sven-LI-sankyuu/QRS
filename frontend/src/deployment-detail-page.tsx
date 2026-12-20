@@ -22,6 +22,7 @@ import { Events, Candidates, Reports } from '@/components/deployment-activity'
 import { DataTable } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
 import { api } from '@/lib/api'
+import { DeploymentQueryScope } from '@/lib/deployment-query'
 import { formatBeijingTime, formatNumber, formatScalar } from '@/lib/format'
 import { lifecycleLabels, gateLabels, healthLabels } from '@/lib/deployment-labels'
 import type { BrokerView, DeploymentStatus } from '@/lib/deployment-schemas'
@@ -350,8 +351,15 @@ export function DeploymentDetailPage() {
           : 5_000,
   })
   const published = status.data?.capabilities.public_sections != null
+  // 同一部署重置后，已打开的图表、固定分页和在途详情一起退出旧查询。
+  const revision = status.data?.revision
+  const [seen, setSeen] = useState({ id, revision, reset: 0 })
+  if (seen.id !== id || seen.revision !== revision) {
+    const reset = seen.id === id && revision !== undefined && seen.revision !== undefined && revision < seen.revision
+    setSeen({ id, revision, reset: reset ? status.dataUpdatedAt : seen.id === id ? seen.reset : 0 })
+  }
   const query = useQuery({
-    queryKey: ['deployment-view', id, 'review'],
+    queryKey: ['deployment-view', id, 'review', seen.reset],
     queryFn: async ({ signal }) => {
       const view = await api.deploymentView(id, signal)
       return {
@@ -365,7 +373,7 @@ export function DeploymentDetailPage() {
     staleTime: 30_000,
     // 只在发布代有变化时重读，避免按快照频率反复中断整页查询。
     refetchInterval: (current) =>
-      status.data && current.state.data && status.data.revision > current.state.data.source_sequence
+      status.data && current.state.data && status.data.revision !== current.state.data.source_sequence
         ? 30_000
         : false,
   })
@@ -379,7 +387,8 @@ export function DeploymentDetailPage() {
       </Badge>
     </>
   )
-  const view = query.data?.deployment_id === id ? query.data : undefined
+  const view = query.data?.deployment_id === id && revision ? query.data : undefined
+  const scope = [id, seen.reset, view?.created_at].join('/')
   return (
     <>
       <PageHeader
@@ -437,48 +446,50 @@ export function DeploymentDetailPage() {
       )}
 
       {state && !published && view && (
-        <div className="space-y-6" key={id}>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Lineage kind="deployment" identity={id} />
-            <span>
-              {msg('deployment.observation', {
-                v0: view.source_sequence,
-                v1: formatBeijingTime(view.generated_at),
-              })}
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={query.isFetching}
-              onClick={() => void query.refetch()}
+        <DeploymentQueryScope value={scope} key={scope}>
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Lineage kind="deployment" identity={id} />
+              <span>
+                {msg('deployment.observation', {
+                  v0: view.source_sequence,
+                  v1: formatBeijingTime(view.generated_at),
+                })}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                {state.revision !== view.source_sequence
+                  ? msg('deployment.viewNewObservation')
+                  : msg('deployment.refreshObservation')}
+              </Button>
+            </div>
+            <DeploymentResult view={view} />
+            <CollapsibleSection
+              title={
+                state.observation_source !== 'statement' && view.strategy_id
+                  ? msg('deployment.strategyDecisionsOrdersAndFills')
+                  : msg('deployment.ordersAndFills')
+              }
             >
-              {state.revision > view.source_sequence
-                ? msg('deployment.viewNewObservation')
-                : msg('deployment.refreshObservation')}
-            </Button>
+              <Events view={view} />
+            </CollapsibleSection>
+            {state.capabilities.candidates && (
+              <CollapsibleSection title={msg('deployment.marketStateAndCandidates')}>
+                <Candidates view={view} />
+              </CollapsibleSection>
+            )}
+            <DeploymentDiagnostics view={view} />
+            {state.observation_source !== 'statement' && view.strategy_id && (
+              <CollapsibleSection title={msg('deployment.executionDeviation')}>
+                <ExecutionDiff state={state} />
+              </CollapsibleSection>
+            )}
           </div>
-          <DeploymentResult view={view} />
-          <CollapsibleSection
-            title={
-              state.observation_source !== 'statement' && view.strategy_id
-                ? msg('deployment.strategyDecisionsOrdersAndFills')
-                : msg('deployment.ordersAndFills')
-            }
-          >
-            <Events view={view} />
-          </CollapsibleSection>
-          {state.capabilities.candidates && (
-            <CollapsibleSection title={msg('deployment.marketStateAndCandidates')}>
-              <Candidates view={view} />
-            </CollapsibleSection>
-          )}
-          <DeploymentDiagnostics view={view} />
-          {state.observation_source !== 'statement' && view.strategy_id && (
-            <CollapsibleSection title={msg('deployment.executionDeviation')}>
-              <ExecutionDiff state={state} />
-            </CollapsibleSection>
-          )}
-        </div>
+        </DeploymentQueryScope>
       )}
       {state?.readiness && <SessionReadiness report={state.readiness} />}
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (

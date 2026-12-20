@@ -102,7 +102,29 @@ def _failure(errors, area, exc):
     errors[area] = f"读取失败（{type(exc).__name__}）"
 
 
-def _data_alerts(jobs, sessions):
+def _failure_identity(rows, previous, resolved):
+    """只追溯同原因、相邻且曾同时未结的日期。扩展范围或结清后复发均更新批次。"""
+    start, end = rows[0]["target_date"], rows[-1]["target_date"]
+    joined = max(row["first_at"] for row in rows)
+    if not resolved:
+        return end, joined
+    neighbors = {
+        item["target_date"]: item["first_at"]
+        for item in resolved
+        if item["error_code"] == rows[-1]["error_code"]
+        and item["resolved_at"] >= joined
+    }
+    following = {earlier: later for later, earlier in previous.items()}
+    while previous.get(start) in neighbors:
+        start = previous[start]
+        joined = max(joined, neighbors[start])
+    while following.get(end) in neighbors:
+        end = following[end]
+        joined = max(joined, neighbors[end])
+    return end, joined
+
+
+def _data_alerts(jobs, sessions, store=None):
     """用数据源、目录、目标日三者共同证明维护失败和看盘缺口的关联。"""
     result = []
     linked = set()
@@ -145,7 +167,15 @@ def _data_alerts(jobs, sessions):
             if not matched or not reason:
                 scope += (day,)
             groups.setdefault((scope, matched), []).append(row)
+        resolved = None
         for (scope, matched), failures in groups.items():
+            if matched and store is not None and resolved is None:
+                resolved = store.resolved_failures_since(
+                    pipeline,
+                    failures[0]["source_id"],
+                    failures[0]["dataset_key"],
+                    min(row["first_at"] for row in job["failures"]),
+                )
             ranges = []
             previous = None
             for row in failures:
@@ -160,6 +190,11 @@ def _data_alerts(jobs, sessions):
                 previous = day
             for rows in ranges:
                 last = rows[-1]
+                anchor, episode = _failure_identity(
+                    rows,
+                    session.get("previous_dates", {}) if matched else {},
+                    resolved if matched and last["error_code"] else (),
+                )
                 dates = "、".join(str(r["target_date"]) for r in rows)
                 detail = (
                     last["source_id"] + " · " + (last["error_summary"] or "原因未记录")
@@ -186,8 +221,8 @@ def _data_alerts(jobs, sessions):
                     dict(
                         severity="error",
                         source="data_job:" + job["job_id"],
-                        scope=[*scope, last["target_date"]],
-                        episode=last["first_at"],
+                        scope=[*scope, anchor],
+                        episode=episode,
                         title=job["label"]
                         + (f"缺 {dates} 行情" if matched else f" · {dates} 维护失败"),
                         detail=detail,
@@ -289,13 +324,14 @@ class OverviewQuery:
             except READ_ERRORS as exc:
                 _failure(errors, "看盘/" + market.value, exc)
         mark("markets")
+        jobs = []
         try:
-            jobs = DataOperationsQuery(self.settings, self.registry).jobs(
-                sessions=sessions, now=now
-            )
+            operations = DataOperationsQuery(self.settings, self.registry)
+            jobs = operations.jobs(sessions=sessions, now=now)
+            data_alerts = _data_alerts(jobs, sessions, operations.store)
         except READ_ERRORS as exc:
             _failure(errors, "作业", exc)
-            jobs = []
+            data_alerts = _data_alerts(jobs, sessions)
         mark("jobs")
         try:
             (
@@ -433,7 +469,7 @@ class OverviewQuery:
                     "first_issue": issues[0]["message"] if issues else None,
                 }
             )
-        alerts.extend(_data_alerts(jobs, sessions))
+        alerts.extend(data_alerts)
         for alert in alerts:
             _identify(alert)
         alerts.sort(

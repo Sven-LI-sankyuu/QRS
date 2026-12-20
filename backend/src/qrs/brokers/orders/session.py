@@ -301,6 +301,10 @@ class AccountOrderSession:
 
             try:
                 result = lookup(request, start, end)
+                if result is not None:
+                    result = BrokerOrderStatus.model_validate(result)
+                    if result.request != request or not result.order_id:
+                        raise ValueError("订单回执与原请求不符")
             except HistoryClockGap as exc:
                 record("clock_gap", exc)
                 raise
@@ -310,9 +314,6 @@ class AccountOrderSession:
             if result is None:
                 record("unmatched")
                 raise ValueError("券商没有返回可唯一关联的原订单回执，结果仍未知")
-            result = BrokerOrderStatus.model_validate(result)
-            if result.request != request or not result.order_id:
-                raise ValueError("订单回执与原请求不符")
             record("matched")
             db.execute(
                 "UPDATE broker_submissions SET result=? "

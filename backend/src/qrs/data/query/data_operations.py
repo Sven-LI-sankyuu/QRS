@@ -253,15 +253,7 @@ class DataOperationsQuery:
                                 pd.Timestamp(target),
                             )
                         )
-                    if (
-                        current.get("source_id") == definition["source_id"]
-                        and current.get("dataset_id")
-                        == definition["dataset_key"].split(":", 1)[1]
-                    ):
-                        covered = set(current.get("covered_dates", ()))
-                        failures = [
-                            row for row in failures if row["target_date"] not in covered
-                        ]
+            # 覆盖日期只说明行情可用性。失败是否已解除以写入时的核验为准。
             dependency = dependency_waits.get(pipeline_id)
             if dependency and dependency["target_date"] != target:
                 dependency = None

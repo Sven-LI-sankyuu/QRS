@@ -244,7 +244,14 @@ def test_unknown_submission_survives_restart_without_resend(tmp_path, monkeypatc
         assert order == receipt[0].request and calls[0] == start
         if len(calls) == 1:
             raise HistoryClockGap(start, end, start - timedelta(days=1), start)
-        return None if len(calls) == 2 else receipt[0]
+        if len(calls) == 2:
+            return None
+        if len(calls) == 3:
+            wrong = order.model_copy(update={"client_order_id": "other"})
+            return receipt[0].model_copy(update={"request": wrong})
+        if len(calls) == 4:
+            return {}
+        return receipt[0]
 
     monkeypatch.setattr(restored.broker, "lookup_submission", lookup, raising=False)
     assert _submission_checks(restored.database)[0]["state"] == "missing"
@@ -256,9 +263,25 @@ def test_unknown_submission_survives_restart_without_resend(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="仍未知"):
         restored.reconcile_submission("lost")
     assert _submission_checks(restored.database)[-1]["name"] == "unmatched"
+    for count in (3, 4):
+        with pytest.raises(ValueError):
+            restored.reconcile_submission("lost")
+        (recent,) = _submission_checks(restored.database)
+        assert recent["state"] == "failed"
+        with sqlite3.connect(restored.database) as db:
+            assert (
+                db.execute("SELECT count(*) FROM broker_submission_checks").fetchone()[
+                    0
+                ]
+                == count
+            )
+            assert db.execute("SELECT result FROM broker_submissions").fetchone() == (
+                None,
+            )
+        assert restored.kill_switch.status().state == "halted"
     for _ in range(2):
         assert restored.reconcile_submission("lost") == receipt[0]
-    assert len(calls) == 3 and not _submission_checks(restored.database)
+    assert len(calls) == 5 and not _submission_checks(restored.database)
     assert restored.kill_switch.status().state == "halted"
     assert restored.broker.account_snapshot().cash == 900
 
@@ -303,14 +326,12 @@ def test_day_orders_expire_and_gtc_orders_remain(tmp_path):
     assert broker.positions()[0].quantity == 1
 
 
-def test_paper_manifest_reaches_existing_web_queries(tmp_path, monkeypatch):
-    """从真实账户期初登记，经成交、历史发布到现有网页接口核对同一资金事实。"""
-    from qrs.api.app import create_app
+def _registered_web_session(tmp_path, monkeypatch):
+    """通过登记命令保留网页验收所需的真实期初快照。"""
     from qrs.cli.app import app
     from qrs.config import get_settings
     from qrs.deployment.definition.deployment_registry import Deployments
     from qrs.deployment.definition.manifest import load_deployment_manifest
-    from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
 
     _, template = registered_manifest(tmp_path / "template")
     raw = template.model_dump(mode="json")
@@ -331,6 +352,15 @@ def test_paper_manifest_reaches_existing_web_queries(tmp_path, monkeypatch):
     session.connect()
     change_owner(session, "claim", None)
     session.arm(confirm=True)
+    return settings, manifest, session
+
+
+def test_paper_manifest_reaches_existing_web_queries(tmp_path, monkeypatch):
+    """从真实账户期初登记，经成交、历史发布到现有网页接口核对同一资金事实。"""
+    from qrs.api.app import create_app
+    from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
+
+    settings, manifest, session = _registered_web_session(tmp_path, monkeypatch)
     now = datetime.now(UTC)
     session.broker.process_quote(
         BrokerQuote(symbol="TEST", bid=99, ask=100, observed_at=now)
@@ -380,3 +410,34 @@ def test_paper_manifest_reaches_existing_web_queries(tmp_path, monkeypatch):
         == status["execution_gate"]
     )
     session.disconnect()
+
+
+def test_reset_observation_continues_versions_and_expires_old_pages(
+    tmp_path, monkeypatch
+):
+    """同一账户在空目录首发沿用已归档版本。旧分页即使遇到新数据也不能复用。"""
+    from qrs.deployment.definition.deployment_registry import Deployments
+    from qrs.deployment.observation.broker_observation import publish_broker_observation
+    from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
+
+    settings, manifest, session = _registered_web_session(tmp_path, monkeypatch)
+    name = manifest.deployment_id
+    session.observe(publish=True)
+    session.disconnect()
+    registry = Deployments(settings)
+    history = DeploymentHistoryQuery(settings)
+    old = history.published(name)
+    directory = settings.storage_root / "deployment_views" / name
+    prior = directory.rename(tmp_path / "archived")
+    with pytest.raises(ValueError, match="已暂停"):
+        publish_broker_observation(settings, name, reset_from=prior)
+    registry.transition(name, "paused", "隔离重建")
+    new = publish_broker_observation(settings, name, reset_from=prior)
+    assert new["revision"] == old["revision"] + 1
+    assert new["history_revision"] == old["history_revision"] + 1
+    with pytest.raises(ValueError, match="重新分页"):
+        history.history(name, "snapshots", revision=old["revision"])
+    assert history.history(name, "snapshots", revision=new["revision"])["total"] > 0
+    with pytest.raises(ValueError, match="首发"):
+        publish_broker_observation(settings, name, reset_from=prior)
+    assert registry.control(name)["state"] == "paused"

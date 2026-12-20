@@ -177,3 +177,55 @@ def test_audited_restriction_does_not_grant_research(store):
     assert status.issues == []
     assert status.available[0].status == status.symbol_matches[0].status == "restricted"
     assert research_coverage(store.settings) == (0, None)
+
+
+@pytest.mark.parametrize("first_fixed", ["2026-12-17", "2026-12-18"])
+def test_overlapping_failures_keep_identity_until_resolved(store, first_fixed):
+    """用真实结案行恢复同一事件。扩大范围、结清后复发更新身份，缩小不变。"""
+    from qrs.api.queries.overview_query import _data_alerts, _identify
+
+    days = ["2026-12-17", "2026-12-18"]
+    job = dict(
+        kind="maintenance",
+        enabled=True,
+        pipeline_id=FEED,
+        job_id="sample",
+        label="看盘",
+        dataset_id=FEED,
+        next_run_at=None,
+    )
+    session = dict(
+        source_id="alpaca",
+        dataset_id=FEED,
+        target_session=days[-1],
+        last_published_session="2026-12-16",
+        previous_dates={days[1]: days[0]},
+    )
+
+    def alerts():
+        """同时核对展示范围和已读身份。"""
+        rows = store.unresolved()
+        missing = [r["target_date"] for r in rows]
+        session.update(
+            covered_dates=[d for d in days if d not in missing],
+            lagging=bool(missing),
+            missing_dates=missing,
+        )
+        job["failures"] = rows
+        result = _data_alerts([job], {FEED: session}, store)
+        for alert in result:
+            _identify(alert)
+            assert [d for d in days if d in alert["title"]] == missing
+        return [(a["issue_id"], a["occurrence"]) for a in result]
+
+    _run(store, "one", day=days[0])
+    first = alerts()
+    _run(store, "two", day=days[1])
+    expanded = alerts()
+    assert len(expanded) == 1 and expanded != first
+    _run(store, "partial", day=first_fixed, error=None)
+    assert alerts() == expanded
+    _run(store, "complete", day=next(d for d in days if d != first_fixed), error=None)
+    assert not alerts()
+    _run(store, "again", day=days[0])
+    assert alerts() not in [first, expanded]
