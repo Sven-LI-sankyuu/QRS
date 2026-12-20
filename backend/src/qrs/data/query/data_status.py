@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -12,15 +12,14 @@ from pydantic import BaseModel
 
 from qrs.config import Settings
 from qrs.data.assets.feeds import pipeline_feed_id, workspace_feeds
-from qrs.data.assets.index import DataIndex
-from qrs.data.pipelines.doctor import _rows
+from qrs.data.assets.index import ReadonlyDataIndex
 from qrs.data.pipelines.ops_store import ACTIVE_RUN
 from qrs.data.universe.service import list_universes
 from qrs.io import FileIdentity, file_identity
 
 from .access import AccessGuide, access_guide
 from .data_feeds import DataFeedQuery
-from .data_operations import DataOperationsQuery
+from .data_operations import DataOperationsQuery, maintenance_issues
 
 
 class PublicDataStatus(BaseModel):
@@ -88,18 +87,6 @@ class DataStatus(PublicDataStatus):
     universes: list[UniverseVersion]
 
 
-class _StatusIndex(DataIndex):
-    """复用数据查询方法，通过诊断的只读连接访问索引，空目录不建表。"""
-
-    def __init__(self, settings: Settings):
-        """只绑定现有索引位置。"""
-        self.settings = settings
-
-    def _rows(self, sql, parameters=()):
-        """在尚未初始化的工作区返回空清单，其他 SQL 错误直接暴露。"""
-        return _rows(self.settings.registry_path, sql, parameters)
-
-
 _CONFLICT = "HISTORICAL_REVISION_CONFLICT"
 _ACTIONS = {
     _CONFLICT: "核对冲突样本和历史版本，确认修订口径后重新合并",
@@ -128,28 +115,47 @@ def _failed_updates(feeds: DataFeedQuery) -> set[str]:
     return {feed for feed, run in latest.items() if run["state"] == "failed"}
 
 
-def _issues(operations: DataOperationsQuery) -> set[tuple[str, str]]:
+def _issues(operations: DataOperationsQuery, versions) -> set[tuple[str, str]]:
     """按源和原因合并未解除的失败，同范围成功后账本会将旧失败标为 superseded。"""
     result = set()
     store = operations.store
     if not store.path.is_file():
         return result
-    scheduled = operations.pipelines() if store.pipelines() else None
-    if scheduled:
-        enabled = [p for p in scheduled["pipelines"] if p["enabled"]]
-        if enabled and scheduled["scheduler"]["status"] != "running":
-            result.add(("scheduler", "SCHEDULER_HEARTBEAT_STALE"))
-        for p in enabled:
-            feed = pipeline_feed_id(p["pipeline_id"], p["source_id"])
-            if p["freshness"] != "fresh":
-                result.add(
-                    (
-                        feed,
-                        "FEED_LAGGING"
-                        if p["freshness"] == "lagging"
-                        else "FEED_NEVER_PUBLISHED",
-                    )
+    from .market_watch import indexed_sessions
+
+    definitions = store.pipelines()
+    if definitions:
+        clock = datetime.now(UTC)
+        current = {v["feed_id"]: v for v in reversed(versions)}
+        sessions = {}
+        for pipeline in definitions:
+            if not pipeline["enabled"] or pipeline["kind"] != "market_watch":
+                continue
+            key = pipeline["pipeline_id"]
+            feed = pipeline_feed_id(key, pipeline["source_id"])
+            row = current.get(feed)
+            if not row or row["audit_state"] != "passed":
+                continue
+            path = Path(row["path"]) / "manifest.json"
+            try:
+                manifest = _evidence(
+                    path, file_identity(path), row["manifest_sha256"], None
+                )[4]
+                sessions[key] = indexed_sessions(
+                    operations.settings, pipeline, row, manifest, clock
                 )
+            except (ValueError, KeyError, TypeError, OSError):
+                result.add((feed, "MANIFEST_INVALID"))
+        view = operations.pipelines(
+            sessions=sessions,
+            now=clock,
+            versions=[v for v in current.values() if v["audit_state"] == "passed"],
+        )
+        result.update(
+            (feed, code)
+            for feed, code in maintenance_issues(view)
+            if code != "FEED_NEVER_PUBLISHED" or feed not in current
+        )
     return result | _failure_issues(store)
 
 
@@ -162,12 +168,10 @@ def _failure_issues(store) -> set[tuple[str, str]]:
         failures = db.execute(f"""
             SELECT DISTINCT pipeline_id, source_id, dataset_key, error_code,
                 json_extract(metadata_json,'$.feed_id') feed_id
-            FROM data_runs WHERE state='failed' AND {ACTIVE_RUN}
+            FROM data_runs WHERE pipeline_id IS NULL AND state='failed' AND {ACTIVE_RUN}
         """).fetchall()
     for row in failures:
         feed = row["feed_id"]
-        if not feed and row["pipeline_id"]:
-            feed = pipeline_feed_id(row["pipeline_id"], row["source_id"])
         if not feed and row["dataset_key"].startswith("feed:"):
             feed = row["dataset_key"][5:]
         result.add(
@@ -203,6 +207,7 @@ class _Manifest(BaseModel):
     audit_state: str
     subject_count: int
     symbol_freshness: dict = {}
+    symbols: list[str] = []
 
 
 class _Partition(BaseModel):
@@ -215,7 +220,6 @@ class _SymbolManifest(_Manifest):
     """仅标的反查需要读取所有分区边界。"""
 
     partitions: list[_Partition]
-    symbols: list[str]
 
 
 @lru_cache(maxsize=256)
@@ -250,14 +254,20 @@ def _evidence(path: Path, identity: FileIdentity, digest: str, symbol: str | Non
             min(x["first"] for x in ranges),
             date.fromisoformat(max(x["last"] for x in ranges)) + timedelta(days=1),
         )
-    return fields, manifest.contract, lagging, bounds
+    return (
+        fields,
+        manifest.contract,
+        lagging,
+        bounds,
+        dict(symbols=manifest.symbols, symbol_freshness=manifest.symbol_freshness),
+    )
 
 
 def _version(row, name, issues, current, symbol, failed):
     """核验冻结口径、版本资格和标的覆盖，当前失败不改变历史版本资格。"""
     identity = row["feed_id"]
     path = Path(row["path"]) / "manifest.json"
-    fields, contract, lagging, bounds = _evidence(
+    fields, contract, lagging, bounds, _ = _evidence(
         path, file_identity(path), row["manifest_sha256"], symbol
     )
     if (
@@ -305,11 +315,11 @@ def data_status(settings: Settings, symbol: str | None = None) -> DataStatus:
     """每源只列最新版本，反查另遍历所有已发布版本，逐个核对标的边界。"""
     if symbol is not None and not symbol.strip():
         raise ValueError("标的代码不得为空")
-    index = _StatusIndex(settings)
+    index = ReadonlyDataIndex(settings)
     feeds = DataFeedQuery(settings, index)
     versions = feeds.revisions(history=symbol is not None)
     failed = _failed_updates(feeds)
-    issues = _issues(DataOperationsQuery(settings, index))
+    issues = _issues(DataOperationsQuery(settings, index), versions)
     definitions = {d.feed_id: d for d in workspace_feeds(settings)}
     seen, available, matches = set(), [], []
     for row in versions:
@@ -360,7 +370,7 @@ def data_status(settings: Settings, symbol: str | None = None) -> DataStatus:
 
 def research_coverage(settings: Settings) -> tuple[int, str | None]:
     """仅核验每个标准源的当前版本。复用数据页清单缓存与未解除冲突，跳过历史、标的和运维展开。"""
-    index = _StatusIndex(settings)
+    index = ReadonlyDataIndex(settings)
     versions = DataFeedQuery(settings, index).revisions()
     operations = DataOperationsQuery(settings, index)
     issues = _failure_issues(operations.store)

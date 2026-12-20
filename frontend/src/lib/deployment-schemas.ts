@@ -7,6 +7,18 @@ import type { components } from '@/lib/api-types.generated'
 export type DeploymentStatus = components['schemas']['DeploymentStatus']
 export type DeploymentSummary = components['schemas']['DeploymentDirectoryEntry']
 
+const readiness = z.object({
+  phase: z.enum(['preparing', 'entry', 'outside', 'rest', 'closed', 'unscheduled', 'unknown']),
+  checks: z.array(z.object({
+    name: z.string(),
+    state: z.enum(['missing', 'pending', 'failed', 'verified', 'unknown', 'mismatch', 'expired', 'blocked', 'stale']),
+    at: z.string().nullish(),
+    start: z.string().nullish(),
+    evidence: z.string().nullish(),
+    version: z.string().nullish(),
+  })),
+}).nullish()
+
 /** 后端负责完整结构校验，浏览器只核验身份、版本和状态边界。 */
 export const deploymentStatusSchema = z.custom<DeploymentStatus>(
   (value) =>
@@ -17,6 +29,7 @@ export const deploymentStatusSchema = z.custom<DeploymentStatus>(
     typeof value.revision === 'number' &&
     'data_revision' in value &&
     typeof value.data_revision === 'string' &&
+    (!('readiness' in value) || readiness.safeParse(value.readiness).success) &&
     'health' in value &&
     !!value.health &&
     typeof value.health === 'object' &&

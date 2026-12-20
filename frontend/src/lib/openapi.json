@@ -6793,6 +6793,17 @@
             "title": "Owner",
             "type": "string"
           },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
           "state": {
             "enum": [
               "missing",
@@ -8040,6 +8051,7 @@
               "outside",
               "rest",
               "closed",
+              "unscheduled",
               "unknown"
             ],
             "title": "Phase",

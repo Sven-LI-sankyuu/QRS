@@ -1,4 +1,8 @@
 {
+  "deployment.readiness.unscheduled": "거래 시간 미설정",
+  "deployment.readiness.lookup": "원주문 내역 조회",
+  "deployment.readiness.clock": "검증된 시각 범위",
+  "deployment.readiness.unmatched": "고유 확인 내역 없음",
   "deployment.time": "시각",
   "deployment.eventType": "이벤트 유형",
   "deployment.reasonOrOutcome": "사유 또는 결과",

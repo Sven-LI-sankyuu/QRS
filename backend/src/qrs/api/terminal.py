@@ -1,5 +1,8 @@
 """本机和受信工作区的只读行情查询。跨域工作区关联在上层组合，响应禁止缓存内部诊断。"""
 
+import logging
+import traceback
+from pathlib import Path
 from typing import Annotated, Literal
 
 import requests
@@ -9,8 +12,14 @@ from pydantic import BaseModel, Field, FiniteFloat
 
 from qrs.api.queries.terminal_research import WatchResearch, research
 from qrs.data.query.indicators import compute_layers
-from qrs.data.query.terminal import Busy, WatchEvent, WatchPage
-from qrs.data.sources.watch_symbols import WatchQuote, WatchSymbol, search, symbol
+from qrs.data.query.terminal import Busy, InvalidWindow, WatchEvent, WatchPage
+from qrs.data.sources.watch_symbols import (
+    QuoteProtocolError,
+    WatchQuote,
+    WatchSymbol,
+    search,
+    symbol,
+)
 
 router = APIRouter(prefix="/api/terminal")
 
@@ -30,16 +39,35 @@ async def safe(call):
     """仅公开可翻译的错误码，保留超时与限流的区别。"""
     try:
         return await call
+    except InvalidWindow:
+        raise HTTPException(422, "window") from None
     except Busy:
         raise HTTPException(429, "busy") from None
     except requests.Timeout:
         raise HTTPException(504, "timeout") from None
     except requests.HTTPError as exc:
-        raise HTTPException(
-            429 if exc.response.status_code == 429 else 502, "upstream"
-        ) from None
-    except (OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError):
-        raise HTTPException(502, "unavailable") from None
+        response = exc.response
+        if response is not None and response.status_code == 429:
+            delay = response.headers.get("Retry-After", "")
+            headers = (
+                {"Retry-After": delay} if delay.isdecimal() and len(delay) <= 6 else {}
+            )
+            raise HTTPException(429, "upstream_rate", headers=headers) from None
+        refused = response is not None and response.status_code in (401, 403)
+        raise HTTPException(502, "upstream_denied" if refused else "upstream") from None
+    except QuoteProtocolError:
+        raise HTTPException(502, "upstream_protocol") from None
+    except requests.RequestException:
+        raise HTTPException(502, "upstream_transport") from None
+    except Exception as exc:
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        logging.getLogger("uvicorn.error").error(
+            "terminal internal type=%s file=%s line=%d",
+            type(exc).__name__,
+            Path(frame.filename).name,
+            frame.lineno,
+        )
+        raise HTTPException(500, "internal") from None
 
 
 @router.get("/symbol")

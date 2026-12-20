@@ -200,12 +200,20 @@ class Deployments:
         deployment_id: str,
         state: Literal["active", "paused", "ended"],
         reason: str,
+        *,
+        paused_revision: int | None = None,
     ) -> dict[str, Any]:
         """记录显式生命周期操作，结束后保留历史且禁止重新启用。"""
         if not reason.strip():
             raise ValueError("生命周期操作需要说明原因")
         with exclusive_lock(self.root / "registry.lock"):
             previous = self.control(deployment_id)
+            if paused_revision is not None and (
+                state != "active"
+                or previous["state"] != "paused"
+                or previous["revision"] != paused_revision
+            ):
+                raise PermissionError("暂停安排已变化，禁止沿用旧的接续请求")
             if previous["state"] == "ended":
                 raise ValueError("已结束 Deployment 不能再次启动")
             value = {

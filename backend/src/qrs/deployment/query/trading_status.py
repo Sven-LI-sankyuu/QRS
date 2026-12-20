@@ -132,12 +132,16 @@ class TradingStatusQuery:
         result["observers"] = observed
         health = result["health"]
         if observed is None:
+            health["observation_readable"] = False
             health["warnings"].append("观察服务清单无法核验")
             if health["status"] == "ok":
                 health["status"] = "degraded"
         elif observed:
             required = [v for v in observed.values() if v["state"] != "stopped"]
             if required:
+                health["observation_readable"] = all(
+                    v["state"] == "verified" for v in required
+                )
                 health["active_issues"] = [
                     i
                     for i in health["active_issues"]

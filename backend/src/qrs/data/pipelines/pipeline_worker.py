@@ -120,8 +120,15 @@ def _execute(settings, store, run_id, run):
                     ),
                 )
         covered = {target}
-        if prior and pipeline["kind"] == "market_watch":
-            from .display_feeds import covered_sessions, display_frames, display_source
+        if pipeline["kind"] == "market_watch":
+            from qrs.data.assets.market_watch import WatchMarket
+
+            from .display_feeds import (
+                covered_sessions,
+                display_frames,
+                display_source,
+                watch_sessions,
+            )
 
             source = display_source(
                 settings, run["dataset_key"].split(":", 1)[1], revision
@@ -134,12 +141,15 @@ def _execute(settings, store, run_id, run):
                 manifest["symbols"],
                 run["source_id"],
             )
+            covered = set(
+                watch_sessions(covered, WatchMarket(pipeline["pipeline_id"]), settings)
+            )
         if target not in covered:
             raise ValueError(f"FEED_MISSING_SESSIONS：{target} 未通过同源完整覆盖核验")
         store.record_run_success(
             run_id,
             revision,
-            covered_dates=covered.intersection(item["target_date"] for item in prior),
+            covered_dates=covered,
         )
     except Exception as error:
         message = safe_error(error, credentials(settings))

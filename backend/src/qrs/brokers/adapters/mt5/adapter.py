@@ -17,6 +17,7 @@ from qrs.brokers.contracts import (
     BrokerQuote,
     BrokerStatementEntry,
     BrokerSymbolSpec,
+    HistoryClockGap,
     validate_interval,
     validate_order,
 )
@@ -103,6 +104,35 @@ class MT5Broker:
                 )
                 if response.status_code >= 500:
                     raise requests.ConnectionError("bridge_unavailable")
+                if (
+                    response.status_code == 400
+                    and path in {"/history/orders", "/history/deals"}
+                    and not write
+                ):
+                    try:
+                        envelope = BridgeResponse.model_validate(response.json())
+                    except ValueError:
+                        response.raise_for_status()
+                        raise
+                    if envelope.magic != self.magic:
+                        raise PermissionError("bridge_magic_mismatch")
+                    detail = envelope.result
+                    if (
+                        isinstance(detail, dict)
+                        and set(detail) == {"error_code", "valid_from", "valid_until"}
+                        and detail["error_code"] == "unverified_server_clock_interval"
+                    ):
+                        raise HistoryClockGap(
+                            *(
+                                datetime.fromisoformat(v)
+                                for v in (
+                                    params["start"],
+                                    params["end_exclusive"],
+                                    detail["valid_from"],
+                                    detail["valid_until"],
+                                )
+                            )
+                        )
                 response.raise_for_status()
                 if response.status_code != 200:
                     raise ValueError("bridge_invalid_http_status")
@@ -131,6 +161,9 @@ class MT5Broker:
             except requests.HTTPError as error:
                 self.connected = False
                 self.error_code = f"http_{error.response.status_code}"
+                raise
+            except HistoryClockGap:
+                # 请求越界只阻断这次对账，连接及已核实的快照仍然有效。
                 raise
             except (ValueError, PermissionError):
                 self.connected = False
@@ -321,6 +354,7 @@ class MT5Broker:
         interval = {"start": start.isoformat(), "end_exclusive": end.isoformat()}
         history = self._rpc("/history/orders", interval)
         current = self._rpc("/orders")
+        deals = self._rpc("/history/deals", interval)
         matched = [
             r for r in (*current, *history) if r["comment"] == request.client_order_id
         ]
@@ -366,9 +400,7 @@ class MT5Broker:
         if state is None:
             raise ValueError("券商状态仍待确认")
         fills = [
-            r
-            for r in self._rpc("/history/deals", interval)
-            if r.get("order") == row["ticket"] and r["type"] in {0, 1}
+            r for r in deals if r.get("order") == row["ticket"] and r["type"] in {0, 1}
         ]
         if len({r["ticket"] for r in fills}) != len(fills) or any(
             r["symbol"] != request.symbol

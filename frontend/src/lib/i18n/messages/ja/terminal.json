@@ -1,4 +1,9 @@
 {
+  "terminal.protocol": "相場内容または銘柄の不一致",
+  "terminal.denied": "配信元がアクセスを拒否",
+  "terminal.busy": "ローカル要求上限",
+  "terminal.disconnect": "配信元との接続が中断",
+  "terminal.internal": "相場処理エラー",
   "terminal.agent": "エージェントに渡す",
   "terminal.calculating": "計算中",
   "terminal.cancel": "キャンセル",

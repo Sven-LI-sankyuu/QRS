@@ -17,11 +17,11 @@ from qrs.config import Settings
 from qrs.data.assets.feeds import get_feed, pipeline_feed_id
 from qrs.data.assets.index import DataIndex
 from qrs.data.assets.market_watch import WatchMarket
+from qrs.data.instruments.calendar import calendar_from
 from qrs.data.pipelines.feed_schedule import schedule_window
 from qrs.data.pipelines.market_watch import WatchCalendar
 from qrs.data.pipelines.ops_store import ACTIVE_RUN, DataOpsStore
 from qrs.data.pipelines.pipeline_catalog import default_pipelines
-from qrs.data.pipelines.scheduler import pipeline_target
 
 
 def data_run_display_state(run: dict) -> str:
@@ -55,6 +55,64 @@ def _manual_group(run_id, dataset, source, code, metadata):
     ).hexdigest()
 
 
+def maintenance_issues(view):
+    """体检和目录共享已启用范围的维护问题，不改写最近任务或资产资格。"""
+    issues = set()
+    for item in view["pipelines"]:
+        if not item["enabled"]:
+            continue
+        feed = pipeline_feed_id(item["pipeline_id"], item["source_id"])
+        if view["scheduler"]["status"] != "running":
+            issues.add(("scheduler", "SCHEDULER_HEARTBEAT_STALE"))
+        if item["freshness"] != "fresh":
+            issues.add(
+                (
+                    feed,
+                    "FEED_LAGGING"
+                    if item["freshness"] == "lagging"
+                    else "FEED_NEVER_PUBLISHED",
+                )
+            )
+        for row in item["unresolved"]:
+            issues.add((feed, row["error_code"] or "ACQUISITION_FAILED"))
+        if (item["dependency_state"] or {}).get("state") == "failed":
+            issues.add((feed, "FEED_DEPENDENCY_NOT_READY"))
+    return issues
+
+
+def _lag(calendar, published, target):
+    """按来源的交易时段计算差距，全天数据才按自然日。"""
+    if not published or not target:
+        return None
+    if published >= target:
+        return 0
+    if calendar in {"24/7", "per_record"}:
+        return (pd.Timestamp(target) - pd.Timestamp(published)).days
+    return len(
+        calendar_from(calendar, published).sessions_in_range(
+            pd.Timestamp(published) + pd.Timedelta(days=1), target
+        )
+    )
+
+
+def _retry(row, target, window, now, enabled):
+    """只有当前目标在下个例行窗口前仍会重试时才对外承诺。"""
+    value = row["next_retry_at"]
+    if (
+        not enabled
+        or not value
+        or row["target_date"] != target
+        or target != window["target_date"]
+    ):
+        return None
+    at = datetime.fromisoformat(value)
+    if at <= now or (
+        window["next_run_at"] and at >= datetime.fromisoformat(window["next_run_at"])
+    ):
+        return None
+    return value
+
+
 class DataOperationsQuery:
     """统一输出当前流水线与有界历史，读取不初始化或补写数据库。"""
 
@@ -65,7 +123,12 @@ class DataOperationsQuery:
         self.store = DataOpsStore(settings, initialize=False)
 
     def pipelines(
-        self, *, sessions: dict | None = None, pipeline_id: str | None = None
+        self,
+        *,
+        sessions: dict | None = None,
+        pipeline_id: str | None = None,
+        now: datetime | None = None,
+        versions=None,
     ) -> dict[str, Any]:
         """按四项定义关联最新运行和调度心跳，保留无运行和缺数据事实。"""
         configured = self.store.pipelines()
@@ -79,12 +142,16 @@ class DataOperationsQuery:
             with self.store.connect(readonly=True) as connection:
                 rows = connection.execute("""
                     SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
-                        PARTITION BY pipeline_id,source_id ORDER BY target_date DESC,
+                        PARTITION BY pipeline_id,source_id,dataset_key
+                        ORDER BY target_date DESC,
                             started_at DESC,run_id DESC
                     ) n FROM data_runs WHERE pipeline_id IS NOT NULL) WHERE n=1
                 """).fetchall()
                 latest = {
-                    (row["pipeline_id"], row["source_id"]): dict(row) for row in rows
+                    (row["pipeline_id"], row["source_id"], row["dataset_key"]): dict(
+                        row
+                    )
+                    for row in rows
                 }
                 row = connection.execute(
                     "SELECT * FROM scheduler_heartbeats WHERE scheduler_id='data'"
@@ -99,7 +166,7 @@ class DataOperationsQuery:
                             "SELECT * FROM data_dependency_waits"
                         )
                     }
-        now = datetime.now(UTC)
+        now = now or datetime.now(UTC)
         scheduler_running = bool(
             heartbeat
             and heartbeat["status"] == "running"
@@ -112,12 +179,17 @@ class DataOperationsQuery:
             "heartbeat_at": heartbeat["heartbeat_at"] if heartbeat else None,
             "pid": heartbeat["pid"] if heartbeat else None,
         }
-        feed_rows = self.registry._rows(
-            "SELECT feed_id,end_exclusive,revision FROM (SELECT *,ROW_NUMBER() OVER ("
-            "PARTITION BY feed_id ORDER BY "
-            "created_at DESC, revision DESC) n FROM feed_revisions "
-            "WHERE storage_kind='partitioned') "
-            "WHERE n=1 AND audit_state='passed'"
+        feed_rows = (
+            versions
+            if versions is not None
+            else self.registry._rows(
+                "SELECT feed_id,end_exclusive,revision FROM ("
+                "SELECT *,ROW_NUMBER() OVER ("
+                "PARTITION BY feed_id ORDER BY "
+                "created_at DESC, revision DESC) n FROM feed_revisions "
+                "WHERE storage_kind='partitioned') "
+                "WHERE n=1 AND audit_state='passed'"
+            )
         )
         feed_versions = {row["feed_id"]: row for row in feed_rows}
         unresolved = self.store.unresolved(pipeline_id)
@@ -132,9 +204,14 @@ class DataOperationsQuery:
                 if (row["pipeline_id"], row["source_id"], row["dataset_key"])
                 == (pipeline_id, definition["source_id"], definition["dataset_key"])
             ]
+            feed_definition = get_feed(feed_id, self.settings)
+            window = schedule_window(
+                definition["schedule_rule"], feed_definition.scheduling_timezone, now
+            )
+            enabled = bool(configured and definition["enabled"])
             current = None
             if definition["kind"] == "feed" or pipeline_id == "benchmark":
-                target = pipeline_target(self.settings, pipeline_id)
+                target = window["target_date"]
                 published = (
                     (pd.Timestamp(version["end_exclusive"]) - pd.Timedelta(days=1))
                     .date()
@@ -142,11 +219,7 @@ class DataOperationsQuery:
                     if version
                     else None
                 )
-                lag = (
-                    (pd.Timestamp(target) - pd.Timestamp(published)).days
-                    if published
-                    else None
-                )
+                lag = _lag(feed_definition.calendar, published, target)
             else:
                 from .market_watch import MarketWatchQuery
 
@@ -155,7 +228,7 @@ class DataOperationsQuery:
                     if sessions is not None
                     else MarketWatchQuery(
                         self.settings, WatchMarket(pipeline_id), registry=self.registry
-                    ).sessions(include_pipeline=False)
+                    ).sessions(include_pipeline=False, now=now)
                 )
                 if current is None:
                     target = published = lag = None
@@ -165,7 +238,7 @@ class DataOperationsQuery:
                         current["last_published_session"],
                     )
                     lag = None if published is None else 0
-                    if published and published < target:
+                    if published and target and published < target:
                         calendar = WatchCalendar(
                             WatchMarket(pipeline_id),
                             self.settings,
@@ -189,11 +262,13 @@ class DataOperationsQuery:
                         failures = [
                             row for row in failures if row["target_date"] not in covered
                         ]
-            feed_definition = get_feed(feed_id, self.settings)
-            window = schedule_window(
-                definition["schedule_rule"], feed_definition.scheduling_timezone, now
+            dependency = dependency_waits.get(pipeline_id)
+            if dependency and dependency["target_date"] != target:
+                dependency = None
+            running = enabled and scheduler_running
+            last = latest.get(
+                (pipeline_id, definition["source_id"], definition["dataset_key"])
             )
-            last = latest.get((pipeline_id, definition["source_id"]))
             attempt = (
                 {
                     key: last[key]
@@ -213,7 +288,20 @@ class DataOperationsQuery:
                 if last
                 else None
             )
+            for failure in failures:
+                failure["next_retry_at"] = _retry(
+                    failure,
+                    target,
+                    window,
+                    now,
+                    running
+                    and last is not None
+                    and last["run_id"] == failure["run_id"],
+                )
             if attempt and last:
+                attempt["next_retry_at"] = _retry(
+                    attempt, target, window, now, running and last["state"] == "failed"
+                )
                 if attempt["state"] == "superseded":
                     # 当前表显示已被替代，失败原因仍可从该次运行的历史记录查到。
                     attempt.update(error_code=None, error_summary=None)
@@ -234,23 +322,21 @@ class DataOperationsQuery:
                             "schedule_rule",
                         )
                     },
-                    "enabled": bool(configured and definition["enabled"]),
-                    "next_run_at": window["next_run_at"]
-                    if configured and definition["enabled"]
-                    else None,
+                    "enabled": enabled,
+                    "next_run_at": window["next_run_at"] if running else None,
                     "data_end_date": published,
                     "expected_session": target,
                     "lag_sessions": lag,
                     "freshness": "missing"
                     if published is None
                     else "lagging"
-                    if published < target
+                    if lag or (current and current.get("missing_dates"))
                     else "fresh",
                     "published_revision": version["revision"] if version else None,
                     "scheduler_status": scheduler["status"],
                     "last_run": attempt,
                     "unresolved": failures,
-                    "dependency_state": dependency_waits.get(pipeline_id),
+                    "dependency_state": dependency,
                 }
             )
         return {"scheduler": scheduler, "pipelines": result}
@@ -401,9 +487,11 @@ class DataOperationsQuery:
             "facets": {"states": sorted(facet_states)},
         }
 
-    def jobs(self, *, sessions: dict | None = None) -> list[dict[str, Any]]:
+    def jobs(
+        self, *, sessions: dict | None = None, now: datetime | None = None
+    ) -> list[dict[str, Any]]:
         """展示当前维护与最近手工获取分别投影且不返回已替代失败。"""
-        view = self.pipelines(sessions=sessions)
+        view = self.pipelines(sessions=sessions, now=now)
         jobs = []
         for pipeline in view["pipelines"]:
             run = pipeline["last_run"]
@@ -498,6 +586,10 @@ def service_summary(pipeline: dict, scheduler: dict) -> dict | None:
         if run
         else "waiting_for_data"
     )
+    if pipeline["unresolved"]:
+        phase = "failed"
+    elif phase == "ready" and pipeline["freshness"] != "fresh":
+        phase = "waiting_for_data"
     return {
         "phase": phase,
         "phase_raw": phase,
@@ -520,5 +612,7 @@ def service_summary(pipeline: dict, scheduler: dict) -> dict | None:
         "source_revision": pipeline["published_revision"],
         "healthy": pipeline["freshness"] == "fresh"
         and scheduler["status"] == "running"
-        and bool(run and run["state"] == "succeeded"),
+        and not pipeline["unresolved"]
+        and phase == "ready"
+        and pipeline["enabled"],
     }

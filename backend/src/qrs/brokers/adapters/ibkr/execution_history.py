@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from qrs.brokers.contracts import BrokerOrderStatus, BrokerStatementEntry
 
+from .market_closure import verified_spans
 from .statements.envelope import report_statements
 from .statements.records import fills
 
@@ -96,7 +97,7 @@ class ExecutionCoverageGap(ValueError):
 
 
 class ExecutionHistory:
-    """历史覆盖只来自完整的官方已结日报表，已有零散流水不能填补缺口。"""
+    """已结日依赖官方逐笔报告，模拟盘可单独核验无交易的完整休市日。"""
 
     def __init__(self, database, adapter, directory, timezone):
         """绑定已经核验身份的部署账户库与专属报表目录。"""
@@ -443,6 +444,18 @@ class ExecutionHistory:
             rows = self.entries(db, start, end)
         self.loaded = loaded
         cursor, limit = coverage(spans, start, min(end, boundary))
+        if (
+            self.zone
+            and getattr(getattr(self.adapter, "config", None), "environment", None)
+            == "paper"
+        ):
+            # 先提交真实迟到回报。证据冲突只阻断读取，不能回滚已收到的事实。
+            with closing(sqlite3.connect(self.database)) as db:
+                db.execute("BEGIN")
+                closed = verified_spans(
+                    db, self.adapter.config.account_digest, self.zone.key, now
+                )
+            cursor, limit = coverage(sorted(spans + closed), start, min(end, boundary))
         if cursor < limit:
             raise ExecutionCoverageGap(
                 "IBKR 历史逐笔流水缺少权威覆盖 "
@@ -464,14 +477,20 @@ def coverage(spans, start, boundary):
     return min(cursor, boundary), limit
 
 
-def report_coverage(database, now):
-    """只读已签收的已结日逐笔报表，保留首段起点及全部缺日，不证明资金核平。"""
+def report_coverage(database, now, *, paper_account=None):
+    """默认只读报表。显式指定模拟账户时合并独立休市证明，保留首个缺口。"""
     with closing(
         sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
     ) as db:
+        db.execute("BEGIN")
         rows = db.execute(
             "SELECT start,end,zone FROM ibkr_execution_reports ORDER BY start"
         ).fetchall()
+        closed = (
+            verified_spans(db, paper_account, rows[0][2], now)
+            if rows and paper_account
+            else []
+        )
     if not rows:
         return None
     zones = {r[2] for r in rows}
@@ -483,7 +502,7 @@ def report_coverage(database, now):
     )
     if start >= midnight or any(datetime.fromisoformat(r[1]) > midnight for r in rows):
         raise ValueError("报表时间越界")
-    cursor, limit = coverage([r[:2] for r in rows], start, midnight)
+    cursor, limit = coverage(sorted([r[:2] for r in rows] + closed), start, midnight)
     return dict(
         name="history",
         owner="account",

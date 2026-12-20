@@ -2,15 +2,23 @@
 
 import time
 from datetime import datetime, timedelta
-from functools import lru_cache
+from functools import lru_cache, wraps
+from json import JSONDecodeError
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import exchange_calendars as xcals
+from pydantic import ValidationError
 
+from qrs.data.pipelines.timing import stage
 from qrs.data.sources import eastmoney
 from qrs.data.sources.binance import watch as binance
-from qrs.data.sources.watch_symbols import SECONDS, WatchBar, WatchQuote
+from qrs.data.sources.watch_symbols import (
+    SECONDS,
+    QuoteProtocolError,
+    WatchBar,
+    WatchQuote,
+)
 from qrs.data.sources.yahoo.daily import API_TEMPLATES, USER_AGENT
 from qrs.data.transport.transport_policy import build_http_session
 
@@ -69,8 +77,12 @@ def _yahoo(get, item, **params):
     """核对代码、报价品种和币种，拒绝同名跨市场结果。"""
     payload = get(API_TEMPLATES[0].format(symbol=quote(item.code, safe="")), **params)
     chart = payload["chart"]
-    if chart["error"] or len(chart["result"]) != 1:
-        raise ValueError
+    if (
+        chart["error"]
+        or not isinstance(chart["result"], list)
+        or len(chart["result"]) != 1
+    ):
+        raise QuoteProtocolError
     result = chart["result"][0]
     meta = result["meta"]
     expected = {
@@ -87,7 +99,7 @@ def _yahoo(get, item, **params):
         or item.currency != "%"
         and meta.get("currency") != item.currency
     ):
-        raise ValueError("行情身份不符")
+        raise QuoteProtocolError("行情身份不符")
     return result
 
 
@@ -116,7 +128,12 @@ def _rows(session, get, item, interval, start, end, zone):
             },
         )
         response.raise_for_status()
-        for row in eastmoney.kline_rows(response.json(), secid(item)):
+        try:
+            with stage("parse"):
+                records = eastmoney.kline_rows(response.json(), secid(item))
+        except ValueError as exc:
+            raise QuoteProtocolError("identity") from exc
+        for row in records:
             dt = datetime.fromisoformat(row[0]).replace(tzinfo=zone)
             yield dt, row[1], row[3], row[4], row[2], row[5] if row[5] != "-" else None
     else:
@@ -134,7 +151,7 @@ def _rows(session, get, item, interval, start, end, zone):
         if meta["dataGranularity"] not in (
             {"60m", "1h"} if interval == "1h" else {interval}
         ):
-            raise ValueError
+            raise QuoteProtocolError
         values = result["indicators"]["quote"][0]
         for i, t in enumerate(result["timestamp"]):
             if interval != "1d" and t % 60:
@@ -142,7 +159,7 @@ def _rows(session, get, item, interval, start, end, zone):
                     "regularMarketTime"
                 ):
                     continue
-                raise ValueError("上游分钟时间不对齐")
+                raise QuoteProtocolError("上游分钟时间不对齐")
             dt = datetime.fromtimestamp(t, zone)
             ohlc = [values[key][i] for key in ("open", "high", "low", "close")]
             if None in ohlc:
@@ -162,11 +179,30 @@ def _get(session):
             url, params=params, headers={"User-Agent": USER_AGENT}, max_attempts=1
         )
         response.raise_for_status()
-        return response.json()
+        with stage("parse"):
+            value = response.json()
+        if not isinstance(value, (dict, list)):
+            raise QuoteProtocolError("fields")
+        return value
 
     return request
 
 
+def _protocol(parse):
+    """将来源解码缺项和模型校验失败留在适配器，不在接口猜测异常来源。"""
+
+    @wraps(parse)
+    def validate(*args, **kwargs):
+        """保留传输异常类型，禁止把原始响应发送至浏览器。"""
+        try:
+            return parse(*args, **kwargs)
+        except (KeyError, IndexError, ValidationError, JSONDecodeError) as exc:
+            raise QuoteProtocolError("fields") from exc
+
+    return validate
+
+
+@_protocol
 def history(settings, item, interval, start, end):
     """按唯一开盘时刻组织一页行情，严格区分无交易会话和缺失。"""
     now = time.time()
@@ -186,7 +222,7 @@ def history(settings, item, interval, start, end):
                     t = int(dt.timestamp())
                     key = dt.date() if interval == "1d" else t
                     if key not in grid:
-                        raise ValueError("上游会话或周期不一致")
+                        raise QuoteProtocolError("上游会话或周期不一致")
                     a, b = grid[key]
                     if start <= a < end and a <= now:
                         bars.append(
@@ -204,7 +240,7 @@ def history(settings, item, interval, start, end):
                             )
                         )
     if [bar.time for bar in bars] != sorted({bar.time for bar in bars}):
-        raise ValueError("重复或乱序")
+        raise QuoteProtocolError("重复或乱序")
     missing = set(expected).difference(b.time for b in bars)
     previous = {b: a for a, b in zip(expected, expected[1:], strict=False)}
     return (
@@ -217,6 +253,7 @@ def history(settings, item, interval, start, end):
     )
 
 
+@_protocol
 def quotes(settings, items):
     """同一来源的自选快照；未返回的行单独标记，不补价格。"""
     item = items[0]
@@ -234,8 +271,18 @@ def quotes(settings, items):
                 fltt=2,
             )
             result = []
+            if (
+                not isinstance(payload, dict)
+                or not isinstance(payload.get("data"), dict)
+                or not isinstance(payload["data"].get("diff"), list)
+            ):
+                raise QuoteProtocolError("fields")
+            seen = set()
             for row in payload["data"]["diff"]:
                 i = ids[f"{row['f13']}.{row['f12']}"]
+                if i.key in seen:
+                    raise QuoteProtocolError("identity")
+                seen.add(i.key)
                 if row["f2"] == "-":
                     continue
                 result.append(
@@ -252,7 +299,7 @@ def quotes(settings, items):
                 )
             return result
         if len(items) != 1:
-            raise ValueError
+            raise QuoteProtocolError
         meta = _yahoo(get, item, interval="1d", range="1d")["meta"]
         return [
             WatchQuote(

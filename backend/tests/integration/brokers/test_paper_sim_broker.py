@@ -211,9 +211,10 @@ def test_unknown_submission_survives_restart_without_resend(tmp_path, monkeypatc
 
     def lost_reply(request):
         """写入真实模拟成交后抛出连接超时。"""
-        original(request)
+        receipt.append(original(request))
         raise TimeoutError("reply_lost")
 
+    receipt = []
     monkeypatch.setattr(session.broker, "submit_order", lost_reply)
     request = BrokerOrderRequest(
         client_order_id="lost",
@@ -230,6 +231,35 @@ def test_unknown_submission_survives_restart_without_resend(tmp_path, monkeypatc
     assert restored.broker.positions()[0].quantity == 1
     with pytest.raises(PermissionError, match="outcome_unknown"):
         restored.submit_order(request)
+    assert restored.broker.account_snapshot().cash == 900
+
+    from qrs.brokers.contracts import HistoryClockGap
+    from qrs.deployment.query.readiness import _submission_checks
+
+    calls = []
+
+    def lookup(order, start, end):
+        """依次返回时间缺口、空查询和迟到的唯一成交。"""
+        calls.append(start)
+        assert order == receipt[0].request and calls[0] == start
+        if len(calls) == 1:
+            raise HistoryClockGap(start, end, start - timedelta(days=1), start)
+        return None if len(calls) == 2 else receipt[0]
+
+    monkeypatch.setattr(restored.broker, "lookup_submission", lookup, raising=False)
+    assert _submission_checks(restored.database)[0]["state"] == "missing"
+    with pytest.raises(HistoryClockGap):
+        restored.reconcile_submission("lost")
+    checks = _submission_checks(restored.database)
+    assert [item["name"] for item in checks] == ["lookup", "clock", "gap"]
+    assert checks[-1]["start"] == calls[0].isoformat()
+    with pytest.raises(ValueError, match="仍未知"):
+        restored.reconcile_submission("lost")
+    assert _submission_checks(restored.database)[-1]["name"] == "unmatched"
+    for _ in range(2):
+        assert restored.reconcile_submission("lost") == receipt[0]
+    assert len(calls) == 3 and not _submission_checks(restored.database)
+    assert restored.kill_switch.status().state == "halted"
     assert restored.broker.account_snapshot().cash == 900
 
 

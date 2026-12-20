@@ -94,13 +94,10 @@ def snapshot(settings, instance, release, *, pid=None):
     if not row:
         return None
     body = json.loads(row[1])
+    if pid is not None and body.get("observer_pid") != pid:
+        return None
     if (
-        (
-            body.get("observer_pid") is not None
-            and pid is not None
-            and body["observer_pid"] != pid
-        )
-        or body["positions_complete"] is not True
+        body["positions_complete"] is not True
         or datetime.fromisoformat(body["account"]["observed_at"])
         != datetime.fromisoformat(row[0])
         or not isinstance(body["open_orders"], list)

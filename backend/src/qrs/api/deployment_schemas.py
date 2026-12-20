@@ -137,12 +137,15 @@ class ReadinessCheck(BaseModel):
     at: str | None = None
     evidence: str | None = None
     version: str | None = None
+    start: str | None = None
 
 
 class SessionReadiness(BaseModel):
     """时间和检查结果仅供展示。"""
 
-    phase: Literal["preparing", "entry", "outside", "rest", "closed", "unknown"]
+    phase: Literal[
+        "preparing", "entry", "outside", "rest", "closed", "unscheduled", "unknown"
+    ]
     as_of: str | None = None
     session: str | None = None
     deadline: str | None = None

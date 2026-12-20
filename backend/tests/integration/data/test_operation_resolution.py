@@ -141,9 +141,6 @@ def test_verified_manual_merge_only_settles_matching_day(store, monkeypatch, tmp
             enabled=True,
         )
     )
-    monkeypatch.setattr(
-        "qrs.data.query.data_operations.pipeline_target", lambda *args: "2026-12-14"
-    )
     registry = Mock()
     registry._rows.return_value = []
     view = DataOperationsQuery(store.settings, registry).pipelines()["pipelines"][0]

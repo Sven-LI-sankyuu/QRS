@@ -19,18 +19,10 @@ from qrs.data.transport.transport_policy import (
     build_http_session,
     resolve_transport_policy,
 )
-from qrs.io import read_json
+from qrs.io import read_json, sha256_file
+from qrs.storage.sqlite_index import readonly_rows
 
 from .scheduler import validate_dependency_graph
-
-
-def _rows(path: Path, query: str, parameters=()) -> list[dict]:
-    """仅打开已存在数据库，连接立即关闭，不初始化表或修复索引。"""
-    if not path.exists():
-        return []
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.5) as db:
-        db.row_factory = sqlite3.Row
-        return [dict(row) for row in db.execute(query, parameters)]
 
 
 def data_doctor(
@@ -53,27 +45,14 @@ def data_doctor(
         dag = {"status": "failed", "reason": str(error)}
         issues.append({"code": "DEPENDENCY_GRAPH_INVALID", "summary": str(error)})
     try:
-        versions = _rows(
+        versions = readonly_rows(
             registry,
             "SELECT * FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY feed_id "
-            "ORDER BY created_at DESC) n "
+            "ORDER BY created_at DESC, revision DESC) n "
             "FROM feed_revisions WHERE storage_kind='partitioned') WHERE n=1",
         )
-        pipelines = _rows(ops, "SELECT * FROM data_pipelines WHERE enabled=1")
-        heartbeats = _rows(
-            ops, "SELECT * FROM scheduler_heartbeats WHERE scheduler_id=?", ("data",)
-        )
-        tables = _rows(
-            ops,
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name='data_dependency_waits'",
-        )
-        if tables:
-            waiting = _rows(
-                ops,
-                "SELECT * FROM data_dependency_waits WHERE state='waiting_dependency'",
-            )
-        conflicts = _rows(
+        pipelines = readonly_rows(ops, "SELECT * FROM data_pipelines WHERE enabled=1")
+        conflicts = readonly_rows(
             ops,
             "SELECT run_id,pipeline_id,dataset_key,started_at,evidence_path "
             "FROM data_runs WHERE state='failed' "
@@ -82,10 +61,16 @@ def data_doctor(
     except sqlite3.DatabaseError as error:
         issues.append({"code": "SQLITE_INVALID", "summary": type(error).__name__})
         versions = []
-        heartbeats = []
+        pipelines = []
     from qrs.data.assets.feeds import get_feed, pipeline_feed_id
+    from qrs.data.assets.index import ReadonlyDataIndex
+    from qrs.data.query.data_operations import DataOperationsQuery, maintenance_issues
+    from qrs.data.query.market_watch import indexed_sessions
 
-    from .feed_schedule import schedule_window
+    sessions = {}
+    verified = []
+    heartbeat_ok = False
+    heartbeat_at = None
 
     enabled = {pipeline_feed_id(p["pipeline_id"], p["source_id"]): p for p in pipelines}
     for row in versions:
@@ -107,7 +92,10 @@ def data_doctor(
         else:
             try:
                 manifest = read_json(path)
-                if manifest["revision"] != row["revision"]:
+                if (
+                    manifest["revision"] != row["revision"]
+                    or sha256_file(path) != row["manifest_sha256"]
+                ):
                     raise ValueError("版本不一致")
                 entry["status"] = "published"
                 entry["symbol_freshness"] = manifest.get("symbol_freshness", {})
@@ -116,44 +104,27 @@ def data_doctor(
                     for key, value in entry["symbol_freshness"].items()
                     if value["status"] != "current"
                 }
-                if entry["enabled"]:
-                    definition = get_feed(row["feed_id"])
+                if row["audit_state"] != "passed":
+                    entry["status"] = "needs_audit"
+                    issues.append({"code": "AUDIT_REQUIRED", "feed_id": row["feed_id"]})
+                else:
+                    verified.append(row)
+                if entry["enabled"] and row["audit_state"] == "passed":
                     pipeline = enabled[row["feed_id"]]
-                    target = schedule_window(
-                        pipeline["schedule_rule"], definition.scheduling_timezone, clock
-                    )["target_date"]
-                    entry["target_date"] = target
-                    actual = (
-                        __import__("datetime").date.fromisoformat(row["end_exclusive"])
-                        - __import__("datetime").timedelta(days=1)
-                    ).isoformat()
-                    entry["actual_date"] = actual
-                    if target:
-                        entry["lag_calendar_days"] = max(
-                            0,
-                            (
-                                __import__("datetime").date.fromisoformat(target)
-                                - __import__("datetime").date.fromisoformat(actual)
-                            ).days,
+                    if pipeline["kind"] == "market_watch":
+                        current = indexed_sessions(
+                            settings, pipeline, row, manifest, clock
                         )
-                        if (
-                            definition.calendar not in {"24/7", "per_record"}
-                            and actual < target
-                        ):
-                            import exchange_calendars as xcals
-                            import pandas as pd
-
-                            cal = xcals.get_calendar(
-                                definition.calendar, start=actual, end=target
-                            )
-                            entry["lag_sessions"] = len(
-                                cal.sessions_in_range(
-                                    pd.Timestamp(actual) + pd.Timedelta(days=1), target
-                                )
-                            )
-                        else:
-                            entry["lag_sessions"] = entry["lag_calendar_days"]
-            except (ValueError, KeyError, OSError) as error:
+                        sessions[pipeline["pipeline_id"]] = current
+                        entry["coverage"] = current["coverage"]
+                        entry["missing_dates"] = current.get("missing_dates")
+            except (
+                ValueError,
+                KeyError,
+                OSError,
+                TypeError,
+                sqlite3.DatabaseError,
+            ) as error:
                 entry["status"] = "invalid_manifest"
                 issues.append(
                     {
@@ -166,17 +137,60 @@ def data_doctor(
     known = {row["feed_id"] for row in versions}
     for feed_id in sorted(set(enabled) - known):
         feeds.append({"feed_id": feed_id, "enabled": True, "status": "never_published"})
-        issues.append({"code": "FEED_NEVER_PUBLISHED", "feed_id": feed_id})
-    heartbeat = heartbeats[0] if heartbeats else None
-    heartbeat_ok = bool(
-        heartbeat
-        and heartbeat["status"] == "running"
-        and 0
-        <= (clock - datetime.fromisoformat(heartbeat["heartbeat_at"])).total_seconds()
-        < 90
-    )
-    if pipelines and not heartbeat_ok:
-        issues.append({"code": "SCHEDULER_HEARTBEAT_STALE"})
+    if pipelines:
+        try:
+            view = DataOperationsQuery(settings, ReadonlyDataIndex(settings)).pipelines(
+                sessions=sessions, now=clock, versions=verified
+            )
+            heartbeat_ok = view["scheduler"]["status"] == "running"
+            heartbeat_at = view["scheduler"]["heartbeat_at"]
+            facts = {
+                pipeline_feed_id(item["pipeline_id"], item["source_id"]): item
+                for item in view["pipelines"]
+                if item["enabled"]
+            }
+            for item in facts.values():
+                dependency = item["dependency_state"]
+                if dependency and dependency["state"] == "waiting_dependency":
+                    waiting.append(dependency)
+            for feed in feeds:
+                item = facts.get(feed["feed_id"])
+                if not item:
+                    continue
+                feed.update(
+                    target_date=item["expected_session"],
+                    actual_date=item["data_end_date"],
+                    lag_sessions=item["lag_sessions"],
+                    next_run_at=item["next_run_at"],
+                    unresolved=[
+                        {
+                            k: r[k]
+                            for k in (
+                                "target_date",
+                                "error_code",
+                                "attempts",
+                                "next_retry_at",
+                            )
+                        }
+                        for r in item["unresolved"]
+                    ],
+                )
+                if feed["actual_date"] and feed["target_date"]:
+                    feed["lag_calendar_days"] = max(
+                        0,
+                        (
+                            datetime.fromisoformat(feed["target_date"])
+                            - datetime.fromisoformat(feed["actual_date"])
+                        ).days,
+                    )
+            for feed_id, code in sorted(maintenance_issues(view)):
+                if feed_id in known and code == "FEED_NEVER_PUBLISHED":
+                    continue
+                issues.append({"code": code, "feed_id": feed_id})
+        except (ValueError, KeyError, OSError, sqlite3.DatabaseError) as exc:
+            issues.append(
+                {"code": "MAINTENANCE_INVALID", "summary": type(exc).__name__}
+            )
     if conflicts:
         issues.append(
             {"code": "UNRESOLVED_HISTORICAL_REVISION_CONFLICT", "count": len(conflicts)}
@@ -224,7 +238,7 @@ def data_doctor(
         "access": guide.model_dump(mode="json", exclude_none=True),
         "scheduler": {
             "healthy": heartbeat_ok,
-            "heartbeat_at": heartbeat["heartbeat_at"] if heartbeat else None,
+            "heartbeat_at": heartbeat_at,
         },
         "dependency_graph": dag,
         "waiting_dependencies": [

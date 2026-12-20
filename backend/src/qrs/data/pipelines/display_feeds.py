@@ -560,3 +560,22 @@ def covered_sessions(frames, symbols, provider):
             complete &= frame["provider_used"].eq(provider)
         dates.append(set(frame.loc[complete, "date"]))
     return set.intersection(*dates)
+
+
+def watch_sessions(dates, market, settings):
+    """仅当天与上一交易日均有完整同源日线时才具备展示资格。"""
+    from itertools import pairwise
+
+    from .market_watch import WatchCalendar
+
+    if not dates:
+        return ()
+    calendar = WatchCalendar(market, settings, first=min(dates))
+    expected = [
+        day.date().isoformat()
+        for day in calendar.calendar.sessions_in_range(min(dates), max(dates))
+        if day.date().isoformat() not in calendar.excluded
+    ]
+    return tuple(
+        day for prior, day in pairwise(expected) if prior in dates and day in dates
+    )

@@ -9,6 +9,26 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from qrs.data.instruments.binance import BinanceInstrument
 
 
+class HistoryClockGap(ValueError):
+    """桥接时钟未覆盖原查询，报告首段缺失范围，不移动原起点。"""
+
+    def __init__(self, start, end, left, right):
+        """只接受有效且确有缺口的带时区区间。"""
+        if (
+            any(t.utcoffset() is None for t in (start, end, left, right))
+            or start >= end
+            or left >= right
+            or (left <= start and end <= right)
+        ):
+            raise ValueError("无效的历史时钟区间")
+        self.verified = (left, right)
+        self.gap = (start, min(end, left)) if start < left else (max(start, right), end)
+        super().__init__(
+            "unverified_server_clock_interval "
+            f"[{self.gap[0].isoformat()}, {self.gap[1].isoformat()})"
+        )
+
+
 class QuoteUnavailable(ValueError):
     """订阅正在等待可用双边报价；调用方须保留缺口并等待下一次行情。"""
 

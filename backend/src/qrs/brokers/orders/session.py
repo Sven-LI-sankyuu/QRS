@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus, HistoryClockGap
 from qrs.brokers.risk.limits import check_broker_order
 from qrs.storage.locking import exclusive_lock
 
@@ -278,12 +278,42 @@ class AccountOrderSession:
                 raise ValueError("原请求缺少可核验的发送起点")
             request = BrokerOrderRequest.model_validate_json(previous[0])
             start = datetime.fromisoformat(json.loads(receipt[0])["at"])
-            result = lookup(request, start, self.clock.now())
+            end = self.clock.now()
+
+            def record(state, gap=None):
+                """只记录核对证据，失败也保留原单未知和原账户停单。"""
+                body = dict(
+                    start=start.isoformat(), end_exclusive=end.isoformat(), state=state
+                )
+                if gap is not None:
+                    body["clock"] = [d.isoformat() for d in gap.verified]
+                    body["gap"] = [d.isoformat() for d in gap.gap]
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS broker_submission_checks "
+                    "(client_id TEXT NOT NULL,body TEXT NOT NULL)"
+                )
+                db.execute(
+                    "INSERT INTO broker_submission_checks VALUES (?,?)",
+                    (client_id, json.dumps(body)),
+                )
+                if state != "matched":
+                    db.commit()
+
+            try:
+                result = lookup(request, start, end)
+            except HistoryClockGap as exc:
+                record("clock_gap", exc)
+                raise
+            except Exception:
+                record("failed")
+                raise
             if result is None:
+                record("unmatched")
                 raise ValueError("券商没有返回可唯一关联的原订单回执，结果仍未知")
             result = BrokerOrderStatus.model_validate(result)
             if result.request != request or not result.order_id:
                 raise ValueError("订单回执与原请求不符")
+            record("matched")
             db.execute(
                 "UPDATE broker_submissions SET result=? "
                 "WHERE client_id=? AND result IS NULL",

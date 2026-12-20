@@ -1,6 +1,7 @@
 """持久化账户级停单开关；独立于 Run，跨发布和进程重启保持锁定。"""
 
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Literal
@@ -59,7 +60,7 @@ class KillSwitchStore:
         return KillSwitchState.model_validate_json(row[0]) if row else KillSwitchState()
 
     def halt(
-        self, reason: str, trigger_source="manual", operator="system"
+        self, reason: str, trigger_source="manual", operator="system", *, explicit=False
     ) -> KillSwitchState:
         """原子锁定且保留首次触发证据，重复风控不会覆盖人工原因。"""
         if not reason.strip() or not operator.strip():
@@ -74,7 +75,10 @@ class KillSwitchStore:
                 if row
                 else KillSwitchState()
             )
-            if previous.state == "halted":
+            if previous.state == "halted" and not (
+                previous.reason == "strategy_session_stopping"
+                and (explicit or trigger_source != "manual")
+            ):
                 return previous
             state = KillSwitchState(
                 state="halted",
@@ -84,10 +88,23 @@ class KillSwitchStore:
                 resumed_at=previous.resumed_at,
                 operator=operator,
             )
+            if previous.state == "halted":
+                # 保留首次原因。另记收盘后新增的人工或风控否决，防止接续误解锁。
+                db.execute(
+                    "INSERT INTO deployment_kill_switch_events(body) VALUES (?)",
+                    (state.model_dump_json(),),
+                )
+                return previous
             self._save(db, state)
             return state
 
-    def resume(self, *, confirm: bool, operator: str) -> KillSwitchState:
+    def resume(
+        self,
+        *,
+        confirm: bool,
+        operator: str,
+        guard: Callable[[sqlite3.Connection, KillSwitchState], None] | None = None,
+    ) -> KillSwitchState:
         """显式确认只清账户停单锁，不授予运行器 ARM 权限。"""
         if confirm is not True or not operator.strip():
             raise ValueError("恢复需要 --confirm 和明确操作者")
@@ -101,6 +118,8 @@ class KillSwitchStore:
                 if row
                 else KillSwitchState()
             )
+            if guard is not None:
+                guard(db, previous)
             state = previous.model_copy(
                 update={
                     "state": "armed",

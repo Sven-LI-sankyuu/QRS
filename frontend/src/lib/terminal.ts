@@ -1,5 +1,6 @@
 /** 本机浏览数据。每格只订阅已选身份，历史、尾部与计算结果各自校验。 */
 import { useEffect, useRef, useState } from 'react'
+import { businessFetch, confirmSession, sessionEnd } from './public-return'
 import { z } from 'zod'
 import type { components } from './api-types.generated'
 import { msg } from './i18n'
@@ -51,26 +52,44 @@ function url(path: string, args: Record<string, string>) {
   return '/api/terminal/' + path + '?' + new URLSearchParams(args)
 }
 
+class RequestFailure extends Error {
+  constructor(message: string, readonly status: number, readonly retryAt: number) {
+    super(message)
+  }
+}
+
 export async function read<T>(
   path: string,
   args: Record<string, string>,
   signal: AbortSignal,
   body?: unknown,
 ): Promise<T> {
-  const response = await fetch(url(path, args), {
+  const response = await businessFetch(url(path, args), {
     signal,
     ...(body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : {}),
   })
-  if (!response.ok)
-    throw Error(
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null))?.detail
+    const labels: Record<string, string> = {
+      upstream_protocol: msg('terminal.protocol'),
+      upstream_denied: msg('terminal.denied'),
+      upstream_transport: msg('terminal.disconnect'),
+      busy: msg('terminal.busy'),
+      internal: msg('terminal.internal'),
+    }
+    throw new RequestFailure(
+      Object.hasOwn(labels, detail) ? labels[detail] :
       response.status === 429
         ? msg('terminal.rate')
         : response.status === 504
           ? msg('terminal.timeout')
           : msg('terminal.failure'),
+      response.status,
+      Date.now() + (Number(response.headers.get('Retry-After')) || 0) * 1000,
     )
+  }
   return response.json()
 }
 
@@ -136,10 +155,11 @@ export function useHistory(key: string, interval: string, days: number, enabled:
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
-    const { signal } = controller
+    const signal = AbortSignal.any([controller.signal, sessionEnd])
     let current: Data = initial
     let stream: EventSource | undefined
     let timer = 0
+    let reconnect = 1000
     let syncing = false
     let generation = 0
     let pending: Bar[] = []
@@ -208,15 +228,27 @@ export function useHistory(key: string, interval: string, days: number, enabled:
       }
     }
     const startStream = () => {
-      stream = new EventSource(url('stream', { key, interval }))
+      if (signal.aborted || failed) return
+      const active = new EventSource(url('stream', { key, interval }))
+      stream = active
       const lost = () => {
         generation++
         pending = []
         push({ connection: 'interrupted' })
       }
-      stream.onerror = lost
-      stream.onmessage = (e) => {
-        if (signal.aborted) return
+      active.onerror = async () => {
+        if (signal.aborted || active !== stream) return
+        active.close()
+        stream = undefined
+        lost()
+        await confirmSession()
+        if (signal.aborted || failed || stream) return
+        clearTimeout(timer)
+        timer = window.setTimeout(startStream, reconnect)
+        reconnect = Math.min(30000, reconnect * 2)
+      }
+      active.onmessage = (e) => {
+        if (signal.aborted || active !== stream) return
         try {
           const event = streamMessage.parse(JSON.parse(e.data))
           if (
@@ -228,6 +260,7 @@ export function useHistory(key: string, interval: string, days: number, enabled:
             lost()
             return
           }
+          reconnect = 1000
           const bar = event.bar
           if (syncing || event.state === 'sync' || current.connection !== 'live' || !accept(bar)) {
             pending = mergeBars(pending, [bar]).slice(-8)
@@ -238,17 +271,27 @@ export function useHistory(key: string, interval: string, days: number, enabled:
         }
       }
     }
+    let polling = false
     const poll = async () => {
+      if (signal.aborted || document.hidden || polling || failed) return
+      polling = true
+      let delay = 30000
       try {
         const page = await load()
         push({
           bars: mergeBars(current.bars, page.bars),
           connection: page.status === 'closed' ? 'closed' : 'delayed',
         })
-      } catch {
+      } catch (error) {
         push({ connection: 'interrupted' })
+        if (error instanceof RequestFailure) {
+          if ([400, 403, 422].includes(error.status)) failed = true
+          delay = Math.max(delay, error.retryAt - Date.now())
+        }
+      } finally {
+        polling = false
       }
-      if (!signal.aborted) timer = window.setTimeout(poll, 30000)
+      if (!signal.aborted && !failed) timer = window.setTimeout(poll, delay)
     }
     const run = async () => {
       try {
@@ -262,7 +305,7 @@ export function useHistory(key: string, interval: string, days: number, enabled:
           connection: liveKey(key) ? current.connection : page.status === 'closed' ? 'closed' : 'delayed',
         })
         if (pending.length) void repair()
-        if (!stream) timer = window.setTimeout(poll, 30000)
+        if (!liveKey(key)) timer = window.setTimeout(poll, 30000)
         let cursor = page.start
         while (cursor > page.since && !signal.aborted && current.bars.length < 20000) {
           const older = await load(cursor)
@@ -280,12 +323,21 @@ export function useHistory(key: string, interval: string, days: number, enabled:
         push({ busy: false, error: e instanceof Error ? e.message : msg('terminal.failure') })
       }
     }
-    void run()
-    return () => {
-      controller.abort()
+    const visible = () => {
+      if (document.hidden || !current.page) return
+      if (liveKey(key)) void repair()
+      else {
+        clearTimeout(timer)
+        void poll()
+      }
+    }
+    signal.addEventListener('abort', () => {
       stream?.close()
       clearTimeout(timer)
-    }
+    }, { once: true })
+    document.addEventListener('visibilitychange', visible, { signal })
+    if (!signal.aborted) void run()
+    return () => controller.abort()
   }, [key, interval, days, attempt, enabled])
   return { ...data, retry: () => setAttempt((v) => v + 1) }
 }
@@ -304,7 +356,7 @@ export function useLayers(bars: Bar[], layers: Layer[], ready: boolean) {
     const layers: Layer[] = JSON.parse(formula)
     if (!ready || !layers.length) return
     const controller = new AbortController()
-    const { signal } = controller
+    const signal = AbortSignal.any([controller.signal, sessionEnd])
     let last: { bars: Bar[]; lines: Result[] } | undefined
     let running = false
     let pending: Bar[] | undefined
@@ -390,40 +442,63 @@ export function quoteSources(batches: string[][]) {
 export function usePrices(keys: string) {
   const [prices, setPrices] = useState<Prices>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [again, setAgain] = useState('')
+  const retry = useRef<(key: string) => void>(() => {})
   useEffect(() => {
     const controller = new AbortController()
-    const { signal } = controller
+    const signal = AbortSignal.any([controller.signal, sessionEnd])
     const list = keys.split(',').filter(Boolean)
     const batches = quoteBatches(list)
     const timers = new Set<number>()
-    async function request(group: string[]) {
+    const blocked = new Map<string, number>()
+    const latest = new Map<string, number>()
+    let order = 0
+    async function request(keys: string[], manual = false) {
+      const group = keys.filter((k) => {
+        const until = blocked.get(k) ?? 0
+        return until <= Date.now() || (manual && until === Infinity)
+      })
+      if (!group.length || signal.aborted) return
+      const id = ++order
+      group.forEach((k) => latest.set(k, id))
+      const fresh = (key: string) => latest.get(key) === id
       try {
         const rows = await read<Quote[]>('quotes', { keys: group.join(',') }, signal)
         if (signal.aborted) return
-        setPrices((prev) => ({ ...prev, ...Object.fromEntries(rows.map((r) => [r.key, r])) }))
+        if (rows.some((r) => !group.includes(r.key))) throw Error(msg('terminal.failure'))
+        group.filter(fresh).forEach((k) => blocked.delete(k))
+        const updates = rows.filter((r) => fresh(r.key))
+        setPrices((prev) => ({ ...prev, ...Object.fromEntries(updates.map((r) => [r.key, r])) }))
         setErrors((prev) => ({
           ...prev,
           ...Object.fromEntries(
-            group.map((k) => [k, rows.some((r) => r.key === k) ? '' : msg('terminal.empty')]),
+            group.filter(fresh).map((k) => [k, rows.some((r) => r.key === k) ? '' : msg('terminal.empty')]),
           ),
         }))
       } catch (e) {
+        if (e instanceof RequestFailure) {
+          const until = [400, 403, 422].includes(e.status) ? Infinity : e.retryAt
+          group.filter(fresh).forEach((k) => blocked.set(k, until))
+        }
         if (!signal.aborted)
           setErrors((prev) => ({
             ...prev,
             ...Object.fromEntries(
-              group.map((k) => [k, e instanceof Error ? e.message : msg('terminal.failure')]),
+              group.filter(fresh).map((k) => [k, e instanceof Error ? e.message : msg('terminal.failure')]),
             ),
           }))
       }
     }
+    const active = new Set<string[][]>()
+    const work = quoteSources(batches)
     const cycle = async (groups: string[][]) => {
+      if (active.has(groups)) return
+      active.add(groups)
       for (const batch of groups) {
-        if (signal.aborted) return
+        if (signal.aborted || document.hidden) break
         await request(batch)
       }
-      if (!signal.aborted) {
+      active.delete(groups)
+      if (!signal.aborted && !document.hidden) {
         const timer = window.setTimeout(() => {
           timers.delete(timer)
           void cycle(groups)
@@ -431,30 +506,18 @@ export function usePrices(keys: string) {
         timers.add(timer)
       }
     }
-    for (const work of quoteSources(batches)) void cycle(work)
-    return () => {
-      controller.abort()
+    const refresh = () => {
       timers.forEach(clearTimeout)
+      timers.clear()
+      if (!signal.aborted && !document.hidden) work.forEach((groups) => void cycle(groups))
     }
-  }, [keys])
-  useEffect(() => {
-    if (!again) return
-    const controller = new AbortController()
-    void read<Quote[]>('quotes', { keys: again }, controller.signal)
-      .then((rows) => {
-        if (controller.signal.aborted) return
-        if (!rows.length) throw Error(msg('terminal.empty'))
-        setPrices((p) => ({ ...p, [again]: rows[0] }))
-        setErrors((e) => ({ ...e, [again]: '' }))
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted)
-          setErrors((p) => ({ ...p, [again]: e instanceof Error ? e.message : msg('terminal.failure') }))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setAgain('')
-      })
+    retry.current = (key) => {
+      if (list.includes(key)) void request([key], true)
+    }
+    signal.addEventListener('abort', refresh, { once: true })
+    document.addEventListener('visibilitychange', refresh, { signal })
+    refresh()
     return () => controller.abort()
-  }, [again])
-  return { prices, errors, retry: setAgain }
+  }, [keys])
+  return { prices, errors, retry: (key: string) => retry.current(key) }
 }

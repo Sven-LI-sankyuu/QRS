@@ -97,7 +97,7 @@ const pipelineColumns: ColumnDef<DataPipeline>[] = [
       return run ? (
         <div className="min-w-48 max-w-80 whitespace-normal text-xs">
           {row.original.unresolved.map((item) => (
-            <div className="text-destructive" key={item.target_date}>
+            <div className="text-destructive" key={item.target_date + "/" + item.error_code}>
               {msg('data.failures', { v0: item.target_date, v1: item.attempts, v2: item.error_summary })}
             </div>
           ))}

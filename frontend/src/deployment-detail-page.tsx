@@ -29,6 +29,10 @@ import type { BrokerView, DeploymentStatus } from '@/lib/deployment-schemas'
 function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['readiness']> }) {
   useLocale()
   const messages: Record<string, string> = {
+    unscheduled: msg('deployment.readiness.unscheduled'),
+    lookup: msg('deployment.readiness.lookup'),
+    clock: msg('deployment.readiness.clock'),
+    unmatched: msg('deployment.readiness.unmatched'),
     history: msg('deployment.readiness.history'),
     observer: msg('deployment.readiness.observer'),
     retry: msg('deployment.readiness.retry'),
@@ -102,8 +106,14 @@ function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['re
           <span>{label(item.owner)}</span>
           <strong>{item.owner === 'data' ? item.name : label(item.name)}</strong>
           <span>{label(item.state)}</span>
-          {item.at && <time>{formatBeijingTime(item.at)}</time>}
-          {item.version && <code className="break-all text-xs">{item.version}</code>}
+          {['lookup', 'clock', 'gap'].includes(item.name) && item.start && item.at ? (
+            <time>[{formatBeijingTime(item.start)}, {formatBeijingTime(item.at)})</time>
+          ) : (
+            <>
+              {item.at && <time>{formatBeijingTime(item.at)}</time>}
+              {item.version && <code className="break-all text-xs">{item.version}</code>}
+            </>
+          )}
           {item.evidence && <code className="break-all text-xs text-muted-foreground">{item.evidence}</code>}
         </div>
       ))}
@@ -402,7 +412,6 @@ export function DeploymentDetailPage() {
         </div>
       )}
       <QueryError error={status.error ?? query.error} />
-      {state?.readiness && <SessionReadiness report={state.readiness} />}
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
         <div className="border-l-2 border-amber-600 px-3 py-1 text-sm" data-testid="deployment-alerts">
           <p role="status">
@@ -471,6 +480,7 @@ export function DeploymentDetailPage() {
           )}
         </div>
       )}
+      {state?.readiness && <SessionReadiness report={state.readiness} />}
       {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
         <CollapsibleSection id="deployment-issues" title={msg('deployment.currentIssues')}>
           {state.health.active_issues.map((issue) => {

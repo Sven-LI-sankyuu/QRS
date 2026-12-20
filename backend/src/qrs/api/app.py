@@ -96,7 +96,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     deployment_queries: DeploymentHistoryQuery
     notification_query: NotificationQuery
     startup_lock = Lock()
-    version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    version = (
+        os.getenv("QRS_BUILD_ID")
+        or hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    )
     logging.getLogger("uvicorn.access").addFilter(redact_access)
 
     def bind_workspace() -> None:
@@ -743,8 +746,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @application.get("/health")
-    def health() -> dict[str, str]:
+    def health(response: Response) -> dict[str, str]:
         """返回查询进程存活状态，业务归属由目录与详情接口校验。"""
+        response.headers["X-QRS-Health"] = "api"
+        response.headers["X-QRS-API-Build"] = version
         return {"status": "ok"}
 
     @application.get("/api/sources")

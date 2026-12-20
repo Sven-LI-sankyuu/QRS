@@ -17,6 +17,19 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 
+class ClockGap(ValueError):
+    """仅为已通过参数检查的历史请求报告时钟证据范围。"""
+
+    def __init__(self, left, right):
+        """保留可信半开区间，不披露终端配置和账号。"""
+        self.result = dict(
+            error_code="unverified_server_clock_interval",
+            valid_from=left.isoformat(),
+            valid_until=right.isoformat(),
+        )
+        super().__init__(self.result["error_code"])
+
+
 def plain(value):
     """递归转换官方 namedtuple，保持原生字段和数值。"""
     if hasattr(value, "_asdict"):
@@ -213,6 +226,10 @@ class BridgeBackend:
             )
             if start.utcoffset() is None or end.utcoffset() is None or start >= end:
                 raise ValueError("invalid_history_interval")
+            if self.clock_window:
+                left, right, _ = self.clock_window
+                if start < left or end > right:
+                    raise ClockGap(left, right)
             rows = self.call(
                 "history_deals_get" if path.endswith("deals") else "history_orders_get",
                 start + self.clock_offset(start),
@@ -455,6 +472,8 @@ def create_server(backend, token, port=0, host="127.0.0.1"):
                 result = backend.dispatch(parts.path, args)
             except PermissionError as error:
                 status, result = 403, {"error_code": str(error)}
+            except ClockGap as gap:
+                status, result = 400, gap.result
             except (KeyError, ValueError, TypeError):
                 status, result = 400, {"error_code": "invalid_request"}
             except (RuntimeError, OSError):

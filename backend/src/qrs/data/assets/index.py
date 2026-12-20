@@ -10,7 +10,7 @@ from qrs.config import Settings
 from qrs.data.assets.archives import verified_archives
 from qrs.data.assets.feeds import initialize_feed_tables
 from qrs.io import read_json
-from qrs.storage.sqlite_index import SQLiteIndex
+from qrs.storage.sqlite_index import SQLiteIndex, readonly_rows
 
 
 class DataIndex(SQLiteIndex):
@@ -276,3 +276,15 @@ def _scan_revision(settings: Settings, manifest_path: Path) -> tuple[object, ...
         str(revision_path),
         manifest["created_at"],
     )
+
+
+class ReadonlyDataIndex(DataIndex):
+    """复用数据查询方法，通过诊断的只读连接访问索引，空目录不建表。"""
+
+    def __init__(self, settings: Settings):
+        """只绑定现有索引位置。"""
+        self.settings = settings
+
+    def _rows(self, sql, parameters=()):
+        """在尚未初始化的工作区返回空清单，其他 SQL 错误直接暴露。"""
+        return readonly_rows(self.settings.registry_path, sql, parameters)

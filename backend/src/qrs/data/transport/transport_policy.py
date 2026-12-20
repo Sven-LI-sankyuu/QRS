@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import socket
@@ -26,6 +27,7 @@ from qrs.io import read_json, read_yaml, write_json
 from .provider_transport import credentials, exclusive_lock
 
 _evidence = ContextVar("transport_evidence", default=None)
+terminal_operation = ContextVar("terminal_operation", default=None)
 _budget = ContextVar("request_budget", default=None)
 
 
@@ -297,6 +299,7 @@ class ProviderSession(requests.Session):
         import json
 
         while budget["remaining"]:
+            waiting = time.monotonic()
             with measure_stage("rate_limit"):
                 self._take_token()
             budget["remaining"] -= 1
@@ -339,6 +342,18 @@ class ProviderSession(requests.Session):
                     failure.transport_diagnostic = True
                     raise failure from None
             finally:
+                if operation := terminal_operation.get():
+                    logging.getLogger("uvicorn.error").info(
+                        "terminal send source=%s op=%s attempt=%d stage=%s "
+                        "status=%s rate_ms=%.1f network_ms=%.1f",
+                        self.provider_id,
+                        operation,
+                        attempt,
+                        stage,
+                        status,
+                        (start - waiting) * 1000,
+                        (time.monotonic() - start) * 1000,
+                    )
                 if path := _evidence.get():
                     with path.open("a", encoding="utf-8") as stream:
                         print(

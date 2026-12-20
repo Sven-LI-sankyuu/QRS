@@ -349,11 +349,12 @@ function loginDestination(value) {
 }
 
 const server = createServer((request, response) => {
+  response.setHeader('X-QRS-Web-Build', version)
   const start = performance.now()
   let route = 'other'
   response.once('close', () => {
     console.log(JSON.stringify({
-      at: new Date().toISOString(), version, route,
+      at: new Date().toISOString(), version, route, mode: publicTradingOnly ? 'public' : 'local',
       status: response.writableFinished ? response.statusCode : 499,
       elapsed_ms: Math.round(performance.now() - start),
     }))
@@ -363,7 +364,9 @@ const server = createServer((request, response) => {
     url = originTarget(request.url)
     // 仅记录固定路由名，资源标识、查询参数和身份信息不进入日志。
     const match = /^\/api\/(overview|runtime-config|deployments|experiments|strategies|factors|data-jobs|data-runs|data-pipelines|market-watch|auth)(?:\/|$)/.exec(url.pathname)
-    if (match) {
+    if (/^\/api\/terminal\/(symbols?|quotes|history|research|stream|indicators)$/.test(url.pathname)) {
+      route = url.pathname
+    } else if (match) {
       const suffix = /\/(status|history|market-review|candles|account-snapshot|performance|events)$/.exec(url.pathname)
       route = '/api/' + match[1] + (suffix ? '/:id/' + suffix[1] : '')
     } else if (url.pathname === '/' || url.pathname === '/health') route = url.pathname
@@ -417,6 +420,7 @@ const server = createServer((request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Referrer-Policy', 'no-referrer')
     if (pathname === '/health') {
+      response.setHeader('X-QRS-Health', 'public-frontend')
       response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
       response.end('ok')
       return

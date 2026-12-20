@@ -23,14 +23,14 @@ export const dataPipelineSchema = z.object({
   schedule_rule: z.string(),
   enabled: z.boolean(),
   data_end_date: z.string().nullable(),
-  expected_session: z.string(),
+  expected_session: z.string().nullable(),
   lag_sessions: z.number().nullable(),
   freshness: z.enum(['fresh', 'lagging', 'missing']),
   published_revision: z.string().nullable(),
   scheduler_status: z.enum(['running', 'stopped']),
   last_run: attemptSchema.nullable(),
   next_run_at: z.string().nullable(),
-  unresolved: z.array(z.object({target_date: z.string().nullable(), attempts: z.number(), error_summary: z.string().nullable()})),
+  unresolved: z.array(z.object({error_code: z.string().nullable(), target_date: z.string().nullable(), attempts: z.number(), error_summary: z.string().nullable()})),
 })
 export const dataPipelinesSchema = z.object({
   scheduler: z.object({

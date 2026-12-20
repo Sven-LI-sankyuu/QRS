@@ -1,4 +1,8 @@
 {
+  "deployment.readiness.unscheduled": "取引時間未設定",
+  "deployment.readiness.lookup": "注文履歴照会",
+  "deployment.readiness.clock": "検証済み時刻範囲",
+  "deployment.readiness.unmatched": "一致する応答なし",
   "deployment.time": "時刻",
   "deployment.eventType": "イベント種別",
   "deployment.reasonOrOutcome": "理由または結果",

@@ -1,4 +1,8 @@
 {
+  "deployment.readiness.unscheduled": "未配置交易时段",
+  "deployment.readiness.lookup": "原单历史查询",
+  "deployment.readiness.clock": "已验证时钟区间",
+  "deployment.readiness.unmatched": "缺少唯一回执",
   "deployment.actualHoldingsByMarketValue": "实际证券市值构成",
   "deployment.time": "时间",
   "deployment.eventType": "事件类型",

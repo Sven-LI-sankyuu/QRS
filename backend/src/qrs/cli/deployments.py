@@ -61,7 +61,7 @@ def register_commands(app: typer.Typer) -> None:
 
         settings = get_settings()
         switch = deployment_kill_switch(settings, deployment_id)
-        state = switch.halt(reason, operator=getpass.getuser())
+        state = switch.halt(reason, operator=getpass.getuser(), explicit=True)
         output(state.model_dump(mode="json"))
         if cancel_open_orders:
             from qrs.deployment.definition.manifest import (
@@ -118,7 +118,9 @@ def register_commands(app: typer.Typer) -> None:
             session.disconnect()
 
     @app.command("resume")
-    def resume(deployment_id: str, confirm: bool = False) -> None:
+    def resume(
+        deployment_id: str, confirm: bool = False, session_guard: Path | None = None
+    ) -> None:
         """人工清除账户停单锁，运行器仍须独立授权。"""
         import getpass
 
@@ -126,6 +128,15 @@ def register_commands(app: typer.Typer) -> None:
 
         if not confirm:
             raise typer.BadParameter("恢复账户停单锁必须指定 --confirm")
+        if session_guard is not None:
+            from qrs.deployment.controls.kill_switch import resume_paper_session
+
+            output(
+                resume_paper_session(
+                    get_settings(), deployment_id, session_guard, getpass.getuser()
+                )
+            )
+            return
         output(
             deployment_kill_switch(get_settings(), deployment_id)
             .resume(confirm=True, operator=getpass.getuser())

@@ -223,3 +223,33 @@ def test_read_only_cancellation_and_positive_order_reconciliation(bridge):
     with pytest.raises(requests.HTTPError):
         broker.cancel_order("11")
     assert not fake.sent
+
+
+def test_bridge_history_gap_is_not_a_generic_bad_request(bridge):
+    """合法终点、跨窗一秒、左侧越界及普通参数错误走同一个真实桥接。"""
+    from qrs.brokers.contracts import HistoryClockGap
+
+    broker, fake, _, backend = bridge
+    left = datetime(2026, 1, 1, tzinfo=UTC)
+    right = left + timedelta(days=1)
+    backend.clock_window = (left, right, timedelta(hours=2))
+    fake.deals.clear()
+    fake.orders.clear()
+    for path in ("/history/orders", "/history/deals"):
+
+        def read(start, end, path=path):
+            """使用原适配器发送只读半开区间。"""
+            return broker._rpc(
+                path, dict(start=start.isoformat(), end_exclusive=end.isoformat())
+            )
+
+        assert read(left, right) == []
+        with pytest.raises(HistoryClockGap) as failure:
+            read(left, right + timedelta(seconds=1))
+        assert failure.value.gap == (right, right + timedelta(seconds=1))
+        with pytest.raises(HistoryClockGap) as failure:
+            read(left - timedelta(seconds=1), right + timedelta(days=1))
+        assert failure.value.gap == (left - timedelta(seconds=1), left)
+        with pytest.raises(requests.HTTPError):
+            read(right, left)
+    assert not fake.sent

@@ -549,6 +549,36 @@ async def workspace_projection(request, response):
         and content_type.split(";")[0] == "text/event-stream"
     ):
         return response
+    if (
+        request.url.path.startswith("/api/terminal/")
+        and response.status_code >= 400
+        and content_type.startswith("application/json")
+    ):
+        body = json.loads(b"".join([part async for part in response.body_iterator]))
+        code = body.get("detail") if isinstance(body, dict) else None
+        allowed = {
+            "busy",
+            "timeout",
+            "upstream_rate",
+            "upstream_denied",
+            "upstream",
+            "upstream_protocol",
+            "upstream_transport",
+            "internal",
+            "window",
+            "symbol",
+            "interval",
+            "batch",
+        }
+        if isinstance(code, str) and code in allowed:
+            delay = response.headers.get("Retry-After", "")
+            return JSONResponse(
+                {"detail": code},
+                status_code=response.status_code,
+                headers={"Retry-After": delay}
+                if response.status_code == 429 and delay.isdecimal() and len(delay) <= 6
+                else {},
+            )
     if response.status_code >= 400 or not content_type.startswith("application/json"):
         return JSONResponse(
             {"detail": "只读查询不可用"},

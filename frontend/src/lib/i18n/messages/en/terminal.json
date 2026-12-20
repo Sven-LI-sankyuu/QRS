@@ -1,4 +1,9 @@
 {
+  "terminal.protocol": "Invalid market data or symbol",
+  "terminal.denied": "Provider denied access",
+  "terminal.busy": "Local request limit reached",
+  "terminal.disconnect": "Provider connection interrupted",
+  "terminal.internal": "Market data processing failed",
   "terminal.agent": "Copy for agent",
   "terminal.calculating": "Computing",
   "terminal.cancel": "Cancel",

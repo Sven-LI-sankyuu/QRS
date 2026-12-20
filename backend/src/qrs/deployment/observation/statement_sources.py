@@ -27,7 +27,7 @@ from qrs.brokers.adapters.ibkr.statements import (
 )
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployment, Deployments
-from qrs.io import read_json, sha256_file
+from qrs.io import FileIdentity, file_identity, read_json, sha256_file
 from qrs.storage.atomic import atomic_json
 from qrs.storage.locking import exclusive_lock
 
@@ -44,15 +44,15 @@ def _root(settings: Settings, instance: Deployment) -> Path:
     )
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=128)
 def _parse_cached(
-    path: Path, digest: str, stamp: tuple[int, int], account: str
+    path: Path, digest: str, stamp: FileIdentity, account: str
 ) -> AccountActivity:
     """按原件摘要和文件身份缓存不可变记录；改写文件会触发重新核验。"""
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("已登记报表原件发生改写")
-    if (path.stat().st_mtime_ns, path.stat().st_size) != stamp:
+    if file_identity(path) != stamp:
         raise ValueError("报表原件正在改变")
     return parse_activity(raw, account)
 
@@ -87,7 +87,7 @@ def load_activity(
         activity = _parse_cached(
             path,
             source["sha256"],
-            (path.stat().st_mtime_ns, path.stat().st_size),
+            file_identity(path),
             instance.account_digest,
         )
         if (activity.environment, activity.currency) != (

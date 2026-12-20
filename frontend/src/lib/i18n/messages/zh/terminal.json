@@ -1,4 +1,9 @@
 {
+  "terminal.protocol": "行情内容或标的不符",
+  "terminal.denied": "行情源拒绝访问",
+  "terminal.busy": "本机行情请求已满",
+  "terminal.disconnect": "行情源连接中断",
+  "terminal.internal": "本机行情处理失败",
   "terminal.agent": "交给 Agent 研究",
   "terminal.calculating": "计算中",
   "terminal.cancel": "取消",

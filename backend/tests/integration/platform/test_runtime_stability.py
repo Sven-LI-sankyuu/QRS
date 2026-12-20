@@ -281,7 +281,7 @@ def test_data_recovery_and_terminal_failure(tmp_path, monkeypatch):
     for symbol in ("a", "b"):
         frames[symbol] = pd.DataFrame(
             dict(
-                date=[old, new],
+                date=["2026-12-10", old, new],
                 open=1,
                 high=2,
                 low=1,
@@ -290,13 +290,14 @@ def test_data_recovery_and_terminal_failure(tmp_path, monkeypatch):
                 provider_used="eastmoney",
             )
         )
-    frames["b"].loc[0, "provider_used"] = "other"
-    assert run("second", new) == 0
-    assert send.call_count == 1 and store.run("first")["state"] == "failed"
-    frames["b"].loc[0, "provider_used"] = "eastmoney"
+    frames["b"].loc[1, "provider_used"] = "other"
+    assert run("second", new) == 1
+    assert send.call_count == 2 and store.run("first")["state"] == "failed"
+    frames["b"].loc[1, "provider_used"] = "eastmoney"
     assert run("third", new) == run("fourth", new) == 0
     assert store.run("first")["state"] == "superseded"
     assert [c.args[0].payload.metadata["subtype"] for c in send.call_args_list] == [
+        "fault",
         "fault",
         "recovery",
     ]
@@ -969,3 +970,74 @@ def test_completed_focus_precedes_recent_limit(tmp_path, monkeypatch):
     points = sample_path(rows, "value")
     assert len(points) <= 24 and points[0] == ("0", 0) and points[-1] == ("99", 99)
     assert ("9", 999) in points and ("60", None) in points
+
+
+def test_continuous_failure_is_one_alert_and_partial_repair_is_stable():
+    """重复失败、相邻交易日和局部补齐使用同一个末日事件。"""
+    from qrs.api.queries.overview_query import _data_alerts, _identify
+    from qrs.data.query.data_operations import _retry
+
+    now = datetime(2026, 12, 20, tzinfo=UTC)
+    days = ["2026-12-17", "2026-12-18"]
+    later = "2026-12-21T07:30:00+00:00"
+    window = dict(target_date=days[1], next_run_at=later)
+    rows = [
+        dict(
+            source_id="example",
+            target_date=day,
+            first_at=day + "T07:40:00Z",
+            error_code="UPSTREAM_DISCONNECTED",
+            error_summary="连接失败",
+            attempts=6,
+            next_retry_at=later,
+        )
+        for day in days
+    ]
+    for row in rows:
+        row["next_retry_at"] = _retry(row, days[-1], window, now, True)
+        assert row["next_retry_at"] is None
+    job = dict(
+        kind="maintenance",
+        enabled=True,
+        pipeline_id="cn",
+        job_id="test",
+        label="看盘",
+        dataset_id="sample",
+        next_run_at=later,
+        failures=rows,
+    )
+    session = dict(
+        target_session=days[1],
+        last_published_session="2026-12-16",
+        source_id="example",
+        dataset_id="sample",
+        lagging=True,
+        covered_dates=[],
+        missing_dates=days,
+        previous_dates={days[1]: days[0]},
+    )
+
+    def alerts():
+        """运行实际归组及事件标识函数。"""
+        result = _data_alerts([job], {"cn": session})
+        for item in result:
+            _identify(item)
+        return result
+
+    (first,) = alerts()
+    assert first["detail"].count("失败 6 次") == 2 and "下次重试" not in first["detail"]
+    assert all(day in first["title"] for day in days)
+    rows[-1]["attempts"] = 7
+    rows[-1]["error_summary"] = "新文案"
+    assert alerts()[0]["occurrence"] == first["occurrence"]
+    rows[0]["error_code"] = "OTHER"
+    assert len(alerts()) == 2
+    job["failures"] = rows[1:]
+    session.update(missing_dates=days[1:], covered_dates=days[:1])
+    (second,) = alerts()
+    assert (
+        days[0] not in second["title"] and first["occurrence"] == second["occurrence"]
+    )
+    job["failures"] = []
+    session.update(lagging=False, missing_dates=[], covered_dates=days)
+    assert not alerts()

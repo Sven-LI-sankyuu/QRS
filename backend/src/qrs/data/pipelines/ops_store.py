@@ -225,8 +225,8 @@ class DataOpsStore:
                     FROM data_runs WHERE pipeline_id IS NOT NULL AND state='failed'
                         AND (? IS NULL OR pipeline_id=?) AND (? IS NULL OR source_id=?)
                     WINDOW scope AS (PARTITION BY pipeline_id,source_id,
-                        dataset_key,target_date)
-                ) WHERE n=1 ORDER BY target_date
+                        dataset_key,target_date,error_code)
+                ) WHERE n=1 ORDER BY target_date,first_at
             """,
                     (pipeline_id, pipeline_id, source_id, source_id),
                 )
@@ -266,6 +266,12 @@ class DataOpsStore:
                     if covered_dates is not None
                     else {current["target_date"]}
                 )
+                if covered_dates is not None:
+                    connection.execute(
+                        "UPDATE data_runs SET metadata_json=json_set(metadata_json,"
+                        "'$.covered_dates', json(?)) WHERE run_id=?",
+                        (json.dumps(sorted(dates)), run_id),
+                    )
                 self._resolve_days(connection, current, dates, revision)
                 return
             self._resolve_manual(connection, current, revision)
@@ -275,7 +281,7 @@ class DataOpsStore:
         """只按已核验的同源目标日结案，保留失败时的错误和取证。"""
         connection.executemany(
             """
-            UPDATE data_runs SET state='superseded',next_retry_at=NULL,
+            UPDATE data_runs SET state='superseded',
                 metadata_json=json_set(metadata_json,'$.resolved_by',?,
                     '$.resolved_revision',?)
             WHERE dataset_key=? AND finished_at<=? AND state='failed'
@@ -305,7 +311,7 @@ class DataOpsStore:
             return
         connection.execute(
             """
-            UPDATE data_runs SET state='superseded',next_retry_at=NULL,
+            UPDATE data_runs SET state='superseded',
                 metadata_json=json_set(metadata_json,'$.resolved_by',?,
                     '$.resolved_revision',?)
             WHERE dataset_key=? AND finished_at<=? AND state='failed'

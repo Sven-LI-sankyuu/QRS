@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import lru_cache
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +19,68 @@ from qrs.data.sources.benchmark import load_benchmark_catalog
 from qrs.io import FileIdentity, file_identity, read_json
 
 
+def indexed_sessions(settings, pipeline, row, manifest, clock):
+    """读取同源同版本的发布回执。旧版本只有水位时保留未核验标记。"""
+    import json
+
+    from qrs.storage.sqlite_index import readonly_rows
+
+    ops = settings.storage_root / "data_ops.db"
+    key = pipeline["pipeline_id"]
+    target = previous_session(clock, WatchMarket(key), settings)
+    receipts = readonly_rows(
+        ops,
+        """
+        SELECT json_extract(metadata_json,'$.covered_dates') dates
+        FROM data_runs WHERE pipeline_id=? AND source_id=?
+        AND dataset_key=?
+        AND state='succeeded' AND published_revision=? AND
+        json_type(metadata_json,'$.covered_dates')='array'
+        ORDER BY finished_at DESC LIMIT 1""",
+        (
+            key,
+            pipeline["source_id"],
+            pipeline["dataset_key"],
+            row["revision"],
+        ),
+    )
+    dates = json.loads(receipts[0]["dates"]) if receipts else []
+
+    marks = manifest.get("symbol_freshness", {})
+    latest = max((d for d in dates if d <= target), default=None)
+    if not receipts and marks and set(marks) == set(manifest["symbols"]):
+        latest = min(v["actual_date"] for v in marks.values())
+    return dict(
+        coverage="verified" if receipts else "unverified",
+        target_session=target,
+        last_published_session=latest,
+        covered_dates=dates,
+        **coverage_gaps(WatchMarket(key), settings, dates, target),
+        source_id=pipeline["source_id"],
+        dataset_id=pipeline["dataset_key"].split(":", 1)[1],
+    )
+
+
+def coverage_gaps(market, settings, dates, target):
+    """按本市场有效时段核对从首个完整日期到目标日的全部缺口。"""
+    available = {day for day in dates if target and day <= target}
+    if not available:
+        return {}
+    first = min(available)
+    calendar = WatchCalendar(market, settings, first=first)
+    expected = [
+        day.date().isoformat()
+        for day in calendar.calendar.sessions_in_range(first, target)
+        if day.date().isoformat() not in calendar.excluded
+    ]
+    missing = [day for day in expected if day not in available]
+    return dict(
+        previous_dates=dict(zip(expected[1:], expected, strict=False)),
+        missing_dates=missing,
+        lagging=bool(missing),
+    )
+
+
 @lru_cache(maxsize=24)
 def _source_sessions(
     root: Path,
@@ -29,22 +90,16 @@ def _source_sessions(
     market: WatchMarket,
 ) -> tuple[str, ...]:
     """每个不可变版本核验一次内容，真实共同日期决定可展示范围。"""
-    from qrs.data.pipelines.display_feeds import covered_sessions, display_frames
+    from qrs.data.pipelines.display_feeds import (
+        covered_sessions,
+        display_frames,
+        watch_sessions,
+    )
 
     manifest = read_json(root / "manifest.json")
     frames = display_frames(root, manifest)
     dates = covered_sessions(frames, manifest["symbols"], provider)
-    if not dates:
-        return ()
-    calendar = WatchCalendar(market, settings, first=min(dates))
-    expected = [
-        day.date().isoformat()
-        for day in calendar.calendar.sessions_in_range(min(dates), max(dates))
-        if day.date().isoformat() not in calendar.excluded
-    ]
-    return tuple(
-        day for prior, day in pairwise(expected) if prior in dates and day in dates
-    )
+    return watch_sessions(dates, market, settings)
 
 
 @lru_cache(maxsize=96)
@@ -110,8 +165,11 @@ class MarketWatchQuery:
             root, identity, manifest["upstream_source_id"], self.settings, self.market
         )
 
-    def sessions(self, *, include_pipeline: bool = True) -> dict[str, Any]:
+    def sessions(
+        self, *, include_pipeline: bool = True, now: datetime | None = None
+    ) -> dict[str, Any]:
         """目标未发布时默认选择最近真实日期，明确提供滞后事实。"""
+        now = now or datetime.now(UTC)
         catalog = (
             self.settings.config_root
             / "data/benchmark-library"
@@ -119,7 +177,7 @@ class MarketWatchQuery:
         )
         source = self._source()
         target = (
-            previous_session(market=self.market, settings=self.settings)
+            previous_session(now, market=self.market, settings=self.settings)
             if source or catalog.is_file()
             else None
         )
@@ -142,6 +200,7 @@ class MarketWatchQuery:
             result["source_id"] = manifest["upstream_source_id"]
             result["dataset_id"] = manifest["dataset_id"]
             result["covered_dates"] = values
+        result.update(coverage_gaps(self.market, self.settings, values, target))
         if include_pipeline:
             from .data_operations import DataOperationsQuery, service_summary
 
@@ -149,14 +208,22 @@ class MarketWatchQuery:
                 self.registry if self.registry is not None else DataIndex(self.settings)
             )
             operations = DataOperationsQuery(self.settings, registry).pipelines(
-                sessions={self.market.value: result}, pipeline_id=self.market.value
+                sessions={self.market.value: result},
+                pipeline_id=self.market.value,
+                now=now,
             )
             if operations["pipelines"]:
                 result["pipeline"] = operations["pipelines"][0]
                 result["service"] = service_summary(
                     result["pipeline"], operations["scheduler"]
                 )
-            for field in ("source_id", "dataset_id", "covered_dates"):
+            for field in (
+                "source_id",
+                "dataset_id",
+                "covered_dates",
+                "missing_dates",
+                "previous_dates",
+            ):
                 result.pop(field, None)
         return result
 

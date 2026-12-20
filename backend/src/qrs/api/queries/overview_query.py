@@ -13,6 +13,7 @@ import sqlite3
 from collections import Counter
 from datetime import UTC, datetime
 from threading import Lock
+from time import perf_counter
 from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -124,63 +125,100 @@ def _data_alerts(jobs, sessions):
                     target_path=path,
                 )
             )
+        groups = {}
         for row in job["failures"]:
-            target = row["target_date"]
+            day = row["target_date"]
             matched = bool(
                 session
                 and session.get("source_id") == row["source_id"]
                 and session.get("dataset_id") == job["dataset_id"]
-                and target
+                and day
                 and "covered_dates" in session
-                and target not in session["covered_dates"]
+                and day not in session["covered_dates"]
                 and session.get("target_session")
-                and target <= session["target_session"]
+                and day <= session["target_session"]
             )
-            if matched and session["target_session"] == target:
-                linked.add(pipeline)
-            next_at = row["next_retry_at"] or job["next_run_at"]
-            detail = f"{row['source_id']} · {row['attempts']} 次失败"
-            detail += " · " + (row["error_summary"] or "原因未记录")
             if matched:
-                detail += f" · 最近发布 {session['last_published_session'] or '缺失'}"
-            if next_at:
-                detail += (
-                    " · 下次调度 "
-                    + datetime.fromisoformat(next_at)
-                    .astimezone(ZoneInfo("Asia/Shanghai"))
-                    .strftime("%m-%d %H:%M")
-                    + "（北京）"
+                linked.add((pipeline, day))
+            reason = row["error_code"]
+            scope = (row["source_id"], job["dataset_id"], reason)
+            if not matched or not reason:
+                scope += (day,)
+            groups.setdefault((scope, matched), []).append(row)
+        for (scope, matched), failures in groups.items():
+            ranges = []
+            previous = None
+            for row in failures:
+                day = row["target_date"]
+                if (
+                    not ranges
+                    or not matched
+                    or session.get("previous_dates", {}).get(day) != previous
+                ):
+                    ranges.append([])
+                ranges[-1].append(row)
+                previous = day
+            for rows in ranges:
+                last = rows[-1]
+                dates = "、".join(str(r["target_date"]) for r in rows)
+                detail = (
+                    last["source_id"] + " · " + (last["error_summary"] or "原因未记录")
                 )
-            result.append(
-                dict(
-                    severity="error",
-                    source="data_job:" + job["job_id"],
-                    scope=[
-                        row["source_id"],
-                        job["dataset_id"],
-                        target,
-                        row["error_code"],
-                    ],
-                    episode=row["first_at"],
-                    title=job["label"]
-                    + (f"缺 {target} 行情" if matched else f" · {target} 维护失败"),
-                    detail=detail,
-                    target_path=path,
-                    related_path="/market-watch?market=" + pipeline
-                    if matched
-                    else None,
+                detail += " · " + "，".join(
+                    f"{r['target_date']} 失败 {r['attempts']} 次" for r in rows
                 )
-            )
+                if matched:
+                    detail += (
+                        f" · 最近发布 {session['last_published_session'] or '缺失'}"
+                    )
+                retry = last["next_retry_at"]
+                next_at = retry or job["next_run_at"]
+                if next_at:
+                    at = datetime.fromisoformat(next_at).astimezone(
+                        ZoneInfo("Asia/Shanghai")
+                    )
+                    detail += (
+                        (" · 下次重试 " if retry else " · 下次调度 ")
+                        + at.strftime("%m-%d %H:%M")
+                        + "（北京）"
+                    )
+                result.append(
+                    dict(
+                        severity="error",
+                        source="data_job:" + job["job_id"],
+                        scope=[*scope, last["target_date"]],
+                        episode=last["first_at"],
+                        title=job["label"]
+                        + (f"缺 {dates} 行情" if matched else f" · {dates} 维护失败"),
+                        detail=detail,
+                        target_path=path,
+                        related_path="/market-watch?market=" + pipeline
+                        if matched
+                        else None,
+                    )
+                )
     labels = {"cn": "A 股", "us": "美股", "commodities": "大宗商品"}
+    disabled = {
+        job["pipeline_id"]
+        for job in jobs
+        if job.get("kind") == "maintenance" and not job["enabled"]
+    }
     for market, row in sessions.items():
-        if row["lagging"] and market not in linked:
+        if market in disabled:
+            continue
+        gaps = [
+            day
+            for day in row.get("missing_dates", [row["target_session"]])
+            if day and (market, day) not in linked
+        ]
+        if row["lagging"] and gaps:
             result.append(
                 dict(
                     severity="warning",
                     source="market_watch:" + market,
                     title=labels[market] + "看盘滞后",
                     detail=f"最近发布 {row['last_published_session'] or '缺失'}，"
-                    f"目标 {row['target_session']}",
+                    f"缺少 {'、'.join(gaps)}",
                     scope=[row.get("source_id"), row["target_session"]],
                     target_path="/market-watch?market=" + market,
                 )
@@ -209,17 +247,30 @@ class OverviewQuery:
             raise ValueError("recent_limit 必须位于 1 到 20")
         from qrs.ops.query import ops_alerts
 
+        now = datetime.now(UTC)
+        started = perf_counter()
+        times = {}
+
+        def mark(stage):
+            """同一请求按墙钟记录各读取阶段。"""
+            nonlocal started
+            end = perf_counter()
+            times[stage] = round((end - started) * 1000, 1)
+            started = end
+
         errors = {}
         try:
             alerts = ops_alerts(self.settings)
         except READ_ERRORS as exc:
             _failure(errors, "服务", exc)
             alerts = []
+        mark("ops")
         try:
             deployments = self.deployment_query.summaries(errors=errors)
         except READ_ERRORS as exc:
             _failure(errors, "部署", exc)
             deployments = []
+        mark("deployments")
         coverage, updated = None, None
         if local:
             from qrs.data.query.data_status import research_coverage
@@ -228,21 +279,24 @@ class OverviewQuery:
                 coverage, updated = research_coverage(self.settings)
             except (*READ_ERRORS, KeyError, TypeError) as exc:
                 _failure(errors, "数据覆盖", exc)
+        mark("coverage")
         sessions = {}
         for market in WatchMarket:
             try:
                 sessions[market] = MarketWatchQuery(
                     self.settings, market, registry=self.registry
-                ).sessions(include_pipeline=False)
+                ).sessions(include_pipeline=False, now=now)
             except READ_ERRORS as exc:
                 _failure(errors, "看盘/" + market.value, exc)
+        mark("markets")
         try:
             jobs = DataOperationsQuery(self.settings, self.registry).jobs(
-                sessions=sessions
+                sessions=sessions, now=now
             )
         except READ_ERRORS as exc:
             _failure(errors, "作业", exc)
             jobs = []
+        mark("jobs")
         try:
             (
                 strategies,
@@ -272,6 +326,7 @@ class OverviewQuery:
                 {},
                 dict(versions=None, datasets=None, audited=None),
             )
+        mark("index")
         deployment_counts = Counter(item["strategy_id"] for item in deployments)
         recent_jobs = sorted(
             jobs,
@@ -392,6 +447,10 @@ class OverviewQuery:
         )
         active = Counter(
             item["environment"] for item in deployments if item["lifecycle"] == "active"
+        )
+        mark("alerts")
+        logging.getLogger("uvicorn.error").info(
+            "overview local=%s stages_ms=%s", local, times
         )
         return OverviewSummary.model_validate(
             {

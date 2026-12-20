@@ -5,6 +5,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+
+class QuoteProtocolError(ValueError):
+    """行情字段、时段或标的与请求不符。"""
+
+
 SECONDS = {
     "1m": 60,
     "5m": 300,

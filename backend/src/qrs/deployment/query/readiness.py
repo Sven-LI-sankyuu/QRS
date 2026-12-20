@@ -1,5 +1,6 @@
 """按部署声明核对交易时段、本地发布及账户证据。查询不创建目录、连接券商或改变权限。"""
 
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -10,6 +11,7 @@ from pydantic import Field
 from yaml import YAMLError
 
 from qrs.contracts import StrictModel
+from qrs.deployment.observation.broker_observation import account_database
 from qrs.deployment.releases.input_revisions import require_session_input
 from qrs.io import read_json, read_yaml, sha256_file
 
@@ -170,13 +172,103 @@ ERRORS = (
 )
 
 
+def _submission_checks(ledger):
+    """交易结果以原账本为准。历史读取成功并不证明原票已核平。"""
+    if not _one(
+        ledger, "SELECT name FROM sqlite_master WHERE name='broker_submissions'"
+    ):
+        return []
+    pending = _one(
+        ledger,
+        "SELECT client_id FROM broker_submissions WHERE result IS NULL "
+        "ORDER BY rowid LIMIT 1",
+    )
+    if not pending:
+        return []
+    receipt = None
+    if _one(
+        ledger, "SELECT name FROM sqlite_master WHERE name='broker_submission_checks'"
+    ):
+        receipt = _one(
+            ledger,
+            "SELECT body FROM broker_submission_checks WHERE client_id=? "
+            "ORDER BY rowid DESC LIMIT 1",
+            (pending["client_id"],),
+        )
+    if receipt is None:
+        return [dict(owner="account", name="lookup", state="missing")]
+    item = json.loads(receipt["body"])
+    result = [
+        dict(
+            owner="account",
+            name="lookup",
+            state="verified" if item["state"] == "unmatched" else "failed",
+            at=item["end_exclusive"],
+            start=item["start"],
+        )
+    ]
+    if item["state"] == "clock_gap":
+        result.append(
+            dict(
+                owner="account",
+                name="clock",
+                state="verified",
+                at=item["clock"][1],
+                start=item["clock"][0],
+            )
+        )
+        result.append(
+            dict(
+                owner="account",
+                name="gap",
+                state="blocked",
+                at=item["gap"][1],
+                start=item["gap"][0],
+            )
+        )
+    if item["state"] == "unmatched":
+        result.append(dict(owner="account", name="unmatched", state="blocked"))
+    return result
+
+
 def readiness(settings, instance, status, now=None):
     """逐项报告并行阻断。结果仅用于说明，不作为发送许可。"""
     name = instance.deployment_id
     path = settings.config_root / "deployments" / (name + ".yaml")
-    if not path.is_file():
-        return None
     now = now or datetime.now(UTC)
+    if not path.is_file():
+        observers = status.get("observers")
+        checks = (
+            _submission_checks(account_database(settings, instance))
+            if status.get("observation_source") == "broker"
+            else []
+        )
+        if not observers and not checks:
+            return None
+        for item in (observers or {}).values():
+            if item["state"] != "stopped":
+                checks.append(
+                    dict(
+                        owner="account",
+                        name="observation",
+                        state=item["state"],
+                        at=item.get("at"),
+                        version=item["release"],
+                    )
+                )
+        checks.append(
+            dict(
+                owner="operations",
+                name="execution",
+                state="verified"
+                if status["lifecycle"] == "active"
+                and status["execution_gate"]["state"] == "armed"
+                else "blocked",
+            )
+        )
+        return dict(
+            phase="unscheduled", as_of=now.isoformat(), checks=checks, alerts=False
+        )
     plan = Schedule.model_validate(read_yaml(path))
     if plan.calendar != instance.calendar and not plan.cycle_minutes:
         raise ValueError("时段日历与部署不一致")
@@ -211,14 +303,9 @@ def readiness(settings, instance, status, now=None):
     )
     checks = result["checks"]
     root = settings.storage_root / "deployments" / name
-    ledger = (
-        settings.storage_root
-        / "broker_trading"
-        / instance.environment
-        / instance.account_digest
-        / "state.sqlite3"
-    )
+    ledger = account_database(settings, instance)
 
+    checks.extend(_submission_checks(ledger))
     for feed in plan.feeds:
         try:
             fact = _feed(settings, feed, prior, now)
@@ -374,7 +461,13 @@ def readiness(settings, instance, status, now=None):
         try:
             from qrs.brokers.adapters.ibkr.execution_history import report_coverage
 
-            history = report_coverage(ledger, now)
+            history = report_coverage(
+                ledger,
+                now,
+                paper_account=instance.account_digest
+                if instance.environment == "paper"
+                else None,
+            )
             checks.append(
                 history or dict(owner="account", name="history", state="missing")
             )

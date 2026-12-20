@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "019fd391ca42747c57a8ec6b0f4b75b380eaae95a1fc8e2bd0e52875c2f64ec0",
+  "manifest_sha256": "607662cb36956036a077675443d0b25f96ff6a6812b5b91d9732051bc3c9c036",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -238,7 +238,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "79613072762095419790a8ea950222bd8ed0e09588e42c7462e725919aeeaea5"
+      "sha256": "baf1475ef1e5b859e036bfdb6294f087c76346c3ff1847f5cf51def19a607f76"
     },
     {
       "path": ".gitattributes",
@@ -354,11 +354,11 @@
     },
     {
       "path": "backend/src/qrs/api/app.py",
-      "sha256": "a7b01f12077f1d9616c7ab1adb6eb2f0fd5f98763ad8cc0a1bd1beb420103f0c"
+      "sha256": "0fe901fd45be965c22c59f76f1dcd357e00d4b2284dd2e6ebf1c2cc318e45a98"
     },
     {
       "path": "backend/src/qrs/api/deployment_schemas.py",
-      "sha256": "a7a23cec8ff710c92236f269690cc01c6f624b617d2c09cb8717f7d3b31d1737"
+      "sha256": "f01bbc316505ec08cf89db36943ceca48392b04327b94bee102519431b09ef6b"
     },
     {
       "path": "backend/src/qrs/api/distribution.py",
@@ -366,7 +366,7 @@
     },
     {
       "path": "backend/src/qrs/api/public_view.py",
-      "sha256": "7ee7c4dd6081c1d353eebba901d95a181770e27e4b738211eb52cf58fa8203e7"
+      "sha256": "ea4873061ef45ef830551012b8ce409fd412e5266143823de51048cb335428c4"
     },
     {
       "path": "backend/src/qrs/api/queries/__init__.py",
@@ -382,7 +382,7 @@
     },
     {
       "path": "backend/src/qrs/api/queries/overview_query.py",
-      "sha256": "7c313b8269506524db5c3a8263ee34fc51a9f8361a0494ab3dd7267b8b692a50"
+      "sha256": "dc4dc1efcb91bce40172d79906a157b7cba27179b3840a6143aae0c628379e65"
     },
     {
       "path": "backend/src/qrs/api/queries/service.py",
@@ -394,7 +394,7 @@
     },
     {
       "path": "backend/src/qrs/api/terminal.py",
-      "sha256": "e5e4b21cd5020afd3edca2c94e22d27388cc6e6a8752241ba0725fc29919a6e2"
+      "sha256": "1b0fd3185d3b792d5299734137c7fd6438331129e1383d0fab7a0a31b38cc1df"
     },
     {
       "path": "backend/src/qrs/api/watch_layouts.py",
@@ -462,7 +462,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/adapters/ibkr/execution_history.py",
-      "sha256": "f5206ed08356b25c4f63a5a1db477222f67f9ad64766e9bb17a0a64d65f08737"
+      "sha256": "b60c6c24eda28845999c2f2656cb15dcba2e8209a495a3fd784751fc07e50c34"
     },
     {
       "path": "backend/src/qrs/brokers/adapters/ibkr/flex_account.py",
@@ -507,6 +507,10 @@
     {
       "path": "backend/src/qrs/brokers/adapters/ibkr/market.py",
       "sha256": "98a1ae2589fcaccaea15452901a1a964ce9173e329b5bc08111043c2031311c4"
+    },
+    {
+      "path": "backend/src/qrs/brokers/adapters/ibkr/market_closure.py",
+      "sha256": "cf32dce8a9a0259bd87a41d491e422eb1f0b78ba6070ab5856ded37bbbc7b10e"
     },
     {
       "path": "backend/src/qrs/brokers/adapters/ibkr/native_facts.py",
@@ -554,7 +558,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/adapters/mt5/adapter.py",
-      "sha256": "1fdcd5bed0898ef0660c6fdfbf09715634dfbcd806f4d95d7b89e094d5efbea8"
+      "sha256": "9855898e7c1696d410bd8f47d22350091e8f94842b75129b43ca8ecfb95939df"
     },
     {
       "path": "backend/src/qrs/brokers/adapters/mt5/bridge_contract.py",
@@ -562,7 +566,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/adapters/mt5/bridge_server.py",
-      "sha256": "8158a651266fe07332e7113c394a17be5a25311194515f3c69e28c6101c883fe"
+      "sha256": "bb2d28fd832948ed80891383a1e60d6860c9729af3ef41f9539d5ce3a806521b"
     },
     {
       "path": "backend/src/qrs/brokers/adapters/mt5/terminal.py",
@@ -586,7 +590,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/contracts.py",
-      "sha256": "bd441c7f699b66da4cfe4c0df1ca9bf1839cdfcc6bc655b45b68c8c5819d8684"
+      "sha256": "1418199491c0316bfc7c5c204b42fba4079cc6f28c16616c1153fe1cea68fd9b"
     },
     {
       "path": "backend/src/qrs/brokers/orders/instructions.py",
@@ -598,7 +602,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/orders/session.py",
-      "sha256": "8ab81343e2a43460bd963e32e64840180f28ee2e0117fc9f61f649ab02901056"
+      "sha256": "06a90d9f3ed7c42198ef14e06e2bfba898fea11db41409a2552be03a2c747f0a"
     },
     {
       "path": "backend/src/qrs/brokers/orders/working.py",
@@ -622,7 +626,7 @@
     },
     {
       "path": "backend/src/qrs/brokers/risk/stop.py",
-      "sha256": "ac58ac1436db57889dde1788e96b74453f609840df0dfa0b7550df8b913c76b2"
+      "sha256": "515dd13b440f50bf9f0813134c0b979a38a8f7844bd48b463446ec1c9d6643ab"
     },
     {
       "path": "backend/src/qrs/cli/__init__.py",
@@ -650,7 +654,7 @@
     },
     {
       "path": "backend/src/qrs/cli/deployments.py",
-      "sha256": "9d3d32cdc7cd018ad4cf77bfe3cfb8edc68f00124433bea4241b450e543e0669"
+      "sha256": "e17249bb9e92fe2ca8be2851456c110b98626ae096a7f0593238e546976fb0a2"
     },
     {
       "path": "backend/src/qrs/cli/external_backtests.py",
@@ -766,7 +770,7 @@
     },
     {
       "path": "backend/src/qrs/data/assets/index.py",
-      "sha256": "7a1af9f216ca0df652c92fb0f5c82a83c1c9b424fe5a631eee4d32e4f44a4462"
+      "sha256": "d5e07e831d55b0c3b34a0c8a0440c7b8f09007ab55abb3bd83c639b9f5caaf84"
     },
     {
       "path": "backend/src/qrs/data/assets/market_history.py",
@@ -850,11 +854,11 @@
     },
     {
       "path": "backend/src/qrs/data/pipelines/display_feeds.py",
-      "sha256": "55cfe2718a3fcb9da29d4f81aaba283d1e3ce02957e1d3f72bc2e734322b393f"
+      "sha256": "349d1e5ffea277aaab7f2a0f02c5bb1b88cb26507ad360dd784a141758425efc"
     },
     {
       "path": "backend/src/qrs/data/pipelines/doctor.py",
-      "sha256": "54012371eb7669608322067cabb3c71f6e813a9be13de8755c04377b7c4272fc"
+      "sha256": "2c02a0de9332c817eda400e8970f0e73488dfe966b8e9f625ec6b8eb3de4f412"
     },
     {
       "path": "backend/src/qrs/data/pipelines/feed_maintenance.py",
@@ -894,7 +898,7 @@
     },
     {
       "path": "backend/src/qrs/data/pipelines/ops_store.py",
-      "sha256": "8a8cf4534474a0049727da411612bd8a9bde33f3088288b57b4b04c90fb71106"
+      "sha256": "a756ef4219448cdade71c8c650bbc8c745b29ca7d9ae1efa1bbd15a20afb0b07"
     },
     {
       "path": "backend/src/qrs/data/pipelines/pipeline_catalog.py",
@@ -906,7 +910,7 @@
     },
     {
       "path": "backend/src/qrs/data/pipelines/pipeline_worker.py",
-      "sha256": "1d889e038ebf7384254c62bf3fc26df91d07b3ca86773a197632bbd38b54e1be"
+      "sha256": "ce0b68ddfc27380920c1f848384cd598ea8eb0142c3177d8ebdc25fd0a772553"
     },
     {
       "path": "backend/src/qrs/data/pipelines/scheduler.py",
@@ -970,7 +974,7 @@
     },
     {
       "path": "backend/src/qrs/data/query/data_feeds.py",
-      "sha256": "90baf7510549bc42f17d7702a8606ac138347aa8eb231cddff71fec845ba092e"
+      "sha256": "4fd26e88ac6c4953728d0dd588cb96aff6fc4f81917ef4ea45f9ee01d2315972"
     },
     {
       "path": "backend/src/qrs/data/query/data_health.py",
@@ -982,11 +986,11 @@
     },
     {
       "path": "backend/src/qrs/data/query/data_operations.py",
-      "sha256": "8a58e5614088c3c9f177bafb2e24a0e7eefd63e1a38ebf098127c67b5cb11a93"
+      "sha256": "cfaeb9147f3b081681ccea9d3dc320f7c9b4a2c7a92d039b7ca2e984e5730d78"
     },
     {
       "path": "backend/src/qrs/data/query/data_status.py",
-      "sha256": "fd888e33eda5404b914034a02a156cbf783cff4a32cc1125b4c2121d0d0227bd"
+      "sha256": "941566de9cd02fd4d5d3c34834b2cf0a32c9b44f082b5145bffbfe3d7a839624"
     },
     {
       "path": "backend/src/qrs/data/query/indicators.py",
@@ -994,11 +998,11 @@
     },
     {
       "path": "backend/src/qrs/data/query/market_watch.py",
-      "sha256": "5156b8ed0ea33d0dc1acbd027e13e5c91eb230151dbd9d6483e3ea125ed9cc4e"
+      "sha256": "27a254a179da851f74afade92f05a25e48b3a62cb148c7688a0f012bb98b25b1"
     },
     {
       "path": "backend/src/qrs/data/query/terminal.py",
-      "sha256": "c47517e33f36d0d9b5a87a3f3855b665ea225438bb39974369bc92c267d6a85d"
+      "sha256": "e997ce283ce47e9effa1a9acceefb485145e1f4413a4658b640238cb224b48c4"
     },
     {
       "path": "backend/src/qrs/data/query/watch_layouts.py",
@@ -1074,7 +1078,7 @@
     },
     {
       "path": "backend/src/qrs/data/sources/binance/watch.py",
-      "sha256": "b0f4f73214801ae1167bbb3b053d07491783ac541f388b943940b3c4a4787a72"
+      "sha256": "8e1252cec75888de49a581034ccd795e90bf160826b514c3607dff8f32e283fa"
     },
     {
       "path": "backend/src/qrs/data/sources/deribit/deribit.py",
@@ -1162,11 +1166,11 @@
     },
     {
       "path": "backend/src/qrs/data/sources/watch.py",
-      "sha256": "0cb3da9e6748602abba3dcd6428c30e2fe360054cd35bacaa8ce9f733dd38475"
+      "sha256": "46c1a9e66afe92434a1b55b3b3d90461646cec657a4948e0cf5c41dfcac53ae8"
     },
     {
       "path": "backend/src/qrs/data/sources/watch_symbols.py",
-      "sha256": "6c7941bccebe9172b0b2f7d0065145792e3eed2f67f1d5ff3ff8239c12e98f70"
+      "sha256": "fe00fb906266f2689360c3d80db69869b0aa09a6319733c23b96321f67b0745d"
     },
     {
       "path": "backend/src/qrs/data/sources/yahoo/daily.py",
@@ -1190,7 +1194,7 @@
     },
     {
       "path": "backend/src/qrs/data/transport/transport_policy.py",
-      "sha256": "48acb6a6415b98c5cfb84f12c0dba6828fb40cfe0f005c2b41b12743a50d9cca"
+      "sha256": "a7285f2cda1e360b38558da49f084978b5d89a17b5b55d3c49edd047c091a599"
     },
     {
       "path": "backend/src/qrs/data/universe/__init__.py",
@@ -1218,7 +1222,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/controls/kill_switch.py",
-      "sha256": "2a8c911a5563e4d7e9c81778d7deb04916bf40d4e12e28e3d6fe35784ac780d0"
+      "sha256": "7fe263efbe429779306689638d082b6cb0232fe2ef402d3a96726b31037381dc"
     },
     {
       "path": "backend/src/qrs/deployment/controls/release_handoff.py",
@@ -1226,7 +1230,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/definition/deployment_registry.py",
-      "sha256": "b320b68bd55cfd45ef3fcf1f1e0a8a7e1323daa03347039520085f2f22a1f831"
+      "sha256": "b0beae74294aace8be4b423f1363500dab4cf5bfc77c02437fe8b54189822cb6"
     },
     {
       "path": "backend/src/qrs/deployment/definition/deployments.py",
@@ -1286,7 +1290,11 @@
     },
     {
       "path": "backend/src/qrs/deployment/observation/health_probe.py",
-      "sha256": "0ae52767b32723de2e544123d38f46fb6d11cbdbd98b73acd534e0e4c10dbfcb"
+      "sha256": "106303ee6dea6318a83d3db97b825dac521441d08c48cb86ad90686fe282103a"
+    },
+    {
+      "path": "backend/src/qrs/deployment/observation/market_closure.py",
+      "sha256": "54324bf771faa26514048ff4a509943ce9be4379abf4b65e22c84fee8f2192c0"
     },
     {
       "path": "backend/src/qrs/deployment/observation/notification_activation.py",
@@ -1322,7 +1330,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/observation/observation_duty.py",
-      "sha256": "969b179f1bbd7b70379013da0351b9ab1afa2f291c9a2438859c861af85f5260"
+      "sha256": "d5e1d57efc1093f201f211d1b03354ecaf6bc8b695924b008d762bf0829be062"
     },
     {
       "path": "backend/src/qrs/deployment/observation/observation_history.py",
@@ -1370,7 +1378,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/observation/statement_sources.py",
-      "sha256": "dc640ec4d26701f28ed90bc36f5e7ec4c17b2bb6265e163f91b54dce293f04c8"
+      "sha256": "05414bb5f37d2ecf96ac794e009e545ed6f5910da2218567ee235c40f7e48752"
     },
     {
       "path": "backend/src/qrs/deployment/observation/statement_sync.py",
@@ -1394,7 +1402,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/query/readiness.py",
-      "sha256": "98542975965a93c7f626ce72912730bd6518694198ea1e1be487a4ce12056fe3"
+      "sha256": "e232e589eed4c44fa191b6c898fc7b0ab8ef8e68bb823fa748fa3dc6c128dc2f"
     },
     {
       "path": "backend/src/qrs/deployment/query/statement_sync.py",
@@ -1410,7 +1418,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/query/trading_status.py",
-      "sha256": "468b24f3e5520618da371d4290e74c589cc922f394f0676cb757bf0fee9beab8"
+      "sha256": "55671bdebc4241f07170dff629d05a8618e3e86f715d60c99511fc936b83f56f"
     },
     {
       "path": "backend/src/qrs/deployment/releases/input_revisions.py",
@@ -2042,7 +2050,7 @@
     },
     {
       "path": "backend/src/qrs/storage/sqlite_index.py",
-      "sha256": "5bb17d7a8231515b3aab41f2beac4e952ccfbd8062ff3f4809caf463db807ba8"
+      "sha256": "417299c5a3bc686d0b3c274529afa7c2e702881eba2e7ab8061bdcdc03b49d4f"
     },
     {
       "path": "backend/src/qrs/storage/workspace_sources.py",
@@ -2238,7 +2246,7 @@
     },
     {
       "path": "backend/tests/integration/brokers/test_mt5_broker.py",
-      "sha256": "163fb3ded0ef831c8d505adbe0fbee66f7f3646d85b8f01a109d679ee79b1440"
+      "sha256": "dec50e878af6cb08561867d944213be03af7f72bd98f1ddde06ed2976cd69476"
     },
     {
       "path": "backend/tests/integration/brokers/test_mt5_headless_config.py",
@@ -2254,7 +2262,7 @@
     },
     {
       "path": "backend/tests/integration/brokers/test_paper_sim_broker.py",
-      "sha256": "39169a3800c65e7cef762feb9edbba716b9802ff816c8abfa6d9eea3b64b15c6"
+      "sha256": "f46072a77bdf9780b652177dbdcfde56248508d0982e9d7e14650ea24908963f"
     },
     {
       "path": "backend/tests/integration/brokers/test_paper_sim_multiasset_accounting.py",
@@ -2286,7 +2294,7 @@
     },
     {
       "path": "backend/tests/integration/data/test_data_doctor.py",
-      "sha256": "04c82c2f284b187c52e679f809ae21c1d67c84960aa4e9bb966794d98d086d4b"
+      "sha256": "6045dccb29383c153af51f5b27134e4dacfdc67f05fc2c43135ef2b3186e703b"
     },
     {
       "path": "backend/tests/integration/data/test_demo_seed.py",
@@ -2302,7 +2310,7 @@
     },
     {
       "path": "backend/tests/integration/data/test_operation_resolution.py",
-      "sha256": "7e1875d595abc6aed1733c673dea215247a641254311576f419ba9288e3101e4"
+      "sha256": "4ef04e1083da459d6733feea8f0eaa94f27162696d8e4163f9eb00eef7452283"
     },
     {
       "path": "backend/tests/integration/data/test_pit_panel.py",
@@ -2326,7 +2334,7 @@
     },
     {
       "path": "backend/tests/integration/data/test_terminal.py",
-      "sha256": "16ce275a8ce9dafab83751ca476e13a1fa05995602697404c899de5948cc342c"
+      "sha256": "d10d69c10536db47b13eaeabd21f02f611228a3ae78a6bb558b2f3626459b6f6"
     },
     {
       "path": "backend/tests/integration/data/test_transport_policy.py",
@@ -2341,12 +2349,20 @@
       "sha256": "547d4ecd1036de30829d2ab5a7d0aa4de56afe73956657950caf7b38e599b346"
     },
     {
+      "path": "backend/tests/integration/deployment/test_market_closure.py",
+      "sha256": "47942449453dad2f47d0a108316140fed5e1b62bef3bdc4ed40942984c5b6df1"
+    },
+    {
       "path": "backend/tests/integration/deployment/test_replay_review.py",
       "sha256": "2ddc5f40385da88ef3ec6b35c9d46d5f49b782a34bf314326e8a8f3d30f3001c"
     },
     {
       "path": "backend/tests/integration/deployment/test_session_readiness.py",
       "sha256": "be43eb84aa7c1eb2d592f5aee696e628417894580758d9422d47a59a4eba2b67"
+    },
+    {
+      "path": "backend/tests/integration/deployment/test_session_resume.py",
+      "sha256": "473532fca640658c4ec1c38c10e5556b01beda7283152b7847d3428d95b7e263"
     },
     {
       "path": "backend/tests/integration/deployment/test_strategy_binding.py",
@@ -2410,7 +2426,7 @@
     },
     {
       "path": "backend/tests/integration/platform/test_runtime_stability.py",
-      "sha256": "d2a8f08e96eab19a06607b4ad56b4d877ec757a9d8d5f4bb9023a2948493cbef"
+      "sha256": "de779520e5ebca93e3580ef12bfae9873cf4c0f55f799e1644c8ca82786e6acf"
     },
     {
       "path": "backend/tests/integration/platform/test_workspace_registration.py",
@@ -2590,11 +2606,11 @@
     },
     {
       "path": "docs/design/BrokerDeployment.md",
-      "sha256": "e58da7f32566e6c44416321f553d4b93a703a0534211cfe0f83156de272a1def"
+      "sha256": "b274b4990f2463dff0656d901411f4c15d82a217c25fad93819da79b85f0180a"
     },
     {
       "path": "docs/design/DataFeed.md",
-      "sha256": "8d99ad90d1b14d8429ffe7c3311d458f3b00e332e90a3466d25ea9115c7a89ab"
+      "sha256": "8c31951eedff19bb81a5778b12b1ef9ede6e5197157d8e05accd642b94a79519"
     },
     {
       "path": "docs/design/FactorResearch.md",
@@ -2606,7 +2622,7 @@
     },
     {
       "path": "docs/design/Notifications.md",
-      "sha256": "96a75722acf2e7e963a0fc85fc4d5be9ead80e631d193df5bb2d23957ab231f4"
+      "sha256": "754fdce07873495ed5e20cc3bb516d8c4723609eb8326c1d24c8c092a12098e5"
     },
     {
       "path": "docs/design/StrategyCoreParity.md",
@@ -2822,7 +2838,7 @@
     },
     {
       "path": "frontend/server/serve.mjs",
-      "sha256": "abf42391ba809a530ac157cb2639d973ab21e5f9bf12f0efe06607859083fb67"
+      "sha256": "5d53cf2a485ea9b18acc439326fc204f366f9e90f63413b6f08bac8339ea0b1c"
     },
     {
       "path": "frontend/server/serve.test.mjs",
@@ -2902,7 +2918,7 @@
     },
     {
       "path": "frontend/src/components/data-operations.tsx",
-      "sha256": "6572c31a670098415170116def8195f5a7d99c9584e94cc9fa3a1c4152ba5cd2"
+      "sha256": "9708db222665a255fba41700def62dbb9f499f89e9856dc28df166f949969449"
     },
     {
       "path": "frontend/src/components/data-table/column-header.tsx",
@@ -3278,7 +3294,7 @@
     },
     {
       "path": "frontend/src/deployment-detail-page.tsx",
-      "sha256": "255f293a0822adf46680bbb75215067b67f3181a8da363ed4441f069e855aff1"
+      "sha256": "df4a3f851aa9292fc47e88e3be821621e470cdabc509f0e6fde0585265d80c92"
     },
     {
       "path": "frontend/src/deployments-page.tsx",
@@ -3318,11 +3334,11 @@
     },
     {
       "path": "frontend/src/lib/api-types.generated.ts",
-      "sha256": "2cef55e5c84b3e4ac71a688917118ba21b3cf1120d424fdf65348c93860ad1e8"
+      "sha256": "f69c21c8fa27feaeb0b34bd78c3ccdee7879349a2261b9ae13490174f932d375"
     },
     {
       "path": "frontend/src/lib/api.ts",
-      "sha256": "8c7b4d71ef02a60276206fb16c8e02e15922039a1b7696c9f030eb89aa311fc2"
+      "sha256": "dbc8a0df8c68d62e6d862acd66e8fbad89fe32dbb534f80bea9f7f00254a2380"
     },
     {
       "path": "frontend/src/lib/breadcrumbs.ts",
@@ -3350,7 +3366,7 @@
     },
     {
       "path": "frontend/src/lib/data-operations-schemas.ts",
-      "sha256": "adb3d7f9bcfb64c8622fe76c7a682f4eda7ae99797d0c39eff07d36d061dc49c"
+      "sha256": "f6ded5a05cb4e18fec15bbd64290f0f51718e0fe2b0aee99b0bdeceac8bbde8e"
     },
     {
       "path": "frontend/src/lib/deployment-labels.ts",
@@ -3362,7 +3378,7 @@
     },
     {
       "path": "frontend/src/lib/deployment-schemas.ts",
-      "sha256": "a9e9120689d763fbb681cc9ca601f961caf9d101c773a83d049e47521a1be494"
+      "sha256": "923216edbd116fcfc2f7b207e0c99fe44b9c244b8818fd7fb2bdd6c998aa5e8e"
     },
     {
       "path": "frontend/src/lib/docs-headings.ts",
@@ -3406,7 +3422,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/deployment.json",
-      "sha256": "cef4df1ba73030ad4f66c703d58fb767632c8c8d8caf3bdb8d2f7d2c7398728d"
+      "sha256": "2e336a0e763797c3b90340fd4d52af3a55174d1dfd77df4c0bc47222813b8a98"
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/deploymentHealth.json",
@@ -3438,7 +3454,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/terminal.json",
-      "sha256": "021613352ede589429aaad571384395576999c661900e74e08c66e2784fee438"
+      "sha256": "851d4beb45fac0160b203eee84c193b111e6ea05f6b07d23bd9e1ec0cc60c34c"
     },
     {
       "path": "frontend/src/lib/i18n/messages/en/terms.json",
@@ -3458,7 +3474,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/deployment.json",
-      "sha256": "8d3b63ede41641db3b0c389a9145d36501a9c07dfa78ebc3b8fda6c3aa6b0a7c"
+      "sha256": "208e3cce27e137f160b08f3a7ce50e0921a095fd911a56a21629637782192ec0"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/deploymentHealth.json",
@@ -3490,7 +3506,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/terminal.json",
-      "sha256": "e95084b601a4db6b02b7c0e5f87d470ecd0611026d957ff6f4afdf08b23cc07e"
+      "sha256": "16ea0cd72640c4e8194b997bcec4fd7bd2e41aff26d9e7be8d0de48a00f4b4db"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ja/terms.json",
@@ -3510,7 +3526,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/deployment.json",
-      "sha256": "2f2604054dc94470d31d1f675f3ef2da75b87f42790e94dad0d6865fefdb2257"
+      "sha256": "cfca0c85ac0cda93d1fe3e54bd60939c95ba5225a578d8ca763d88fa60725558"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/deploymentHealth.json",
@@ -3542,7 +3558,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/terminal.json",
-      "sha256": "4334aa8ce97008f259fc1f84debeb86c5cdcdb2a77fdfdca1d37613f8d7208b0"
+      "sha256": "2e56a3c1c63d8da5969b88c5f20ce16ffb9bb7327ec4ddfacdc4dbce94b19d17"
     },
     {
       "path": "frontend/src/lib/i18n/messages/ko/terms.json",
@@ -3574,7 +3590,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/deployment.json",
-      "sha256": "fbe7c07bcb210dbeced837440520dc2f83507a9ba0f7d318528e34e4ffdc97ec"
+      "sha256": "12a2a5ea5b3db2a7876587e20c9b30b7c1bfe6fdae3515977910754a575df510"
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/deploymentHealth.json",
@@ -3606,7 +3622,7 @@
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/terminal.json",
-      "sha256": "ee99a8f2aa8807520376511a048a908d608fa5de988a267d74736794de2a5884"
+      "sha256": "636b85532c9c8dc32b1ea05dfba688c5e6d7ba52e26edc118e79f040b9a9f341"
     },
     {
       "path": "frontend/src/lib/i18n/messages/zh/terms.json",
@@ -3638,11 +3654,11 @@
     },
     {
       "path": "frontend/src/lib/openapi.json",
-      "sha256": "fe8cebd0a678579f2a577432dc91190fe68ebd4538a1e52375a01c0da4953699"
+      "sha256": "4f5d4bca39a52e8eb40a0918a86f888f619f9382b0108914e40c194a85b6f5e4"
     },
     {
       "path": "frontend/src/lib/public-return.ts",
-      "sha256": "6692f3e840ddc59eb33b8f1daf91a06b6e5add8968fffbedda19ef3fda953bb3"
+      "sha256": "53e06444dedb692455e46b6672118a5cbe29e2189a2716a96ab4aac936209409"
     },
     {
       "path": "frontend/src/lib/research-output-keys.ts",
@@ -3662,7 +3678,7 @@
     },
     {
       "path": "frontend/src/lib/terminal.ts",
-      "sha256": "a3136e6123bf0ba4d066831be6542e9b4417164cf7c4db7e1550914df51534f0"
+      "sha256": "f7ba124426af5be9253c70846aff7f2fce6c7d7c19bc5f4d266a54e1ff31d9ef"
     },
     {
       "path": "frontend/src/lib/theme-transition.ts",
@@ -3678,7 +3694,7 @@
     },
     {
       "path": "frontend/src/lib/watch-layouts.ts",
-      "sha256": "2091382b9906a9325e2a6edee214926899d31224a6cc8090558cff664be6ad25"
+      "sha256": "6989f91e2bcf51c18f7247cb44929e8a987c4ba581c785c39c8961af83b83b8d"
     },
     {
       "path": "frontend/src/lib/watch-previews.ts",
@@ -3694,7 +3710,7 @@
     },
     {
       "path": "frontend/src/overview-page.tsx",
-      "sha256": "2e6e7c99aaf2294f5bb583d205851fe4d32125d74dc7431d663b71443f4773b0"
+      "sha256": "3ae8beabea9788a3a37e2c97e5e0139d7a17737b54751b38472afb35c31d1568"
     },
     {
       "path": "frontend/src/pages-home.tsx",
@@ -4190,7 +4206,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "019fd391ca42747c57a8ec6b0f4b75b380eaae95a1fc8e2bd0e52875c2f64ec0"
+      "sha256": "607662cb36956036a077675443d0b25f96ff6a6812b5b91d9732051bc3c9c036"
     },
     {
       "path": "release/rights-review.json",

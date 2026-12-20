@@ -60,7 +60,7 @@ export function OverviewPage() {
   const keys = overview?.alerts.map((item) => item.occurrence + '/' + item.severity) ?? []
   const collapsed = keys.length > 0 && keys.every((key) => dismissed.includes(key))
   // 成功刷新后剔除已解除的对象，同一问题再次出现时重新展开。
-  if (overview && dismissed.some((key) => !keys.includes(key))) {
+  if (overview && !query.isError && !Object.keys(overview.errors).length && dismissed.some((key) => !keys.includes(key))) {
     setDismissed(dismissed.filter((key) => keys.includes(key)))
   }
   const counts = overview?.counts

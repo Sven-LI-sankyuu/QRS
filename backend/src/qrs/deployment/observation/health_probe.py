@@ -83,6 +83,7 @@ class HealthProbe:
         observers = None
         checked = None
         readable = False
+        report = {}
         try:
             status = self.query.status(deployment_id, include_probe=False)
             observers = status.get("observers", {})
@@ -202,6 +203,12 @@ class HealthProbe:
                 or source
                 in {"ops", "notification_producer", "observer", "verification"}
             )
+            if source == "readiness":
+                known = bool(
+                    report.get("alerts")
+                    and report.get("checks")
+                    and all(c["state"] == "verified" for c in report["checks"])
+                )
             if source == "ops":
                 known = ops_known
             duty = source == "observation"

@@ -38,7 +38,7 @@ import {
   deliverySchema,
   deploymentReportSchema,
 } from '@/lib/deployment-schemas'
-import { goToPublicLogin } from '@/lib/public-return'
+import { businessFetch, sessionEnd } from '@/lib/public-return'
 import {
   benchmarkOverlaySchema,
   accountDiagnosticsSchema,
@@ -88,7 +88,7 @@ export class ApiError extends Error {
 
 /** 仅对网关、超时、限流及网络错误重试两次，业务故障立即呈现。 */
 export function shouldRetryQuery(failureCount: number, error: Error): boolean {
-  if (failureCount >= 2) return false
+  if (sessionEnd.aborted || failureCount >= 2) return false
   if (error instanceof ApiError) return [502, 503, 504, 408, 429].includes(error.status)
   return error instanceof TypeError
 }
@@ -116,8 +116,7 @@ async function responseError(response: Response, path: string): Promise<ApiError
 }
 
 async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal })
-  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly') goToPublicLogin()
+  const response = await businessFetch(path, { signal })
   if (!response.ok) throw await responseError(response, path)
   const payload: unknown = await response.json()
   const warm = z
@@ -164,15 +163,14 @@ async function optionalRequest<T>(
   schema: z.ZodType<T>,
   signal?: AbortSignal,
 ): Promise<T | null> {
-  const response = await fetch(path, { signal })
-  if (response.status === 401 && runtimeConfig().access_mode === 'public_readonly') goToPublicLogin()
+  const response = await businessFetch(path, { signal })
   if (response.status === 404) return null
   if (!response.ok) throw await responseError(response, path)
   return parseResponse(path, schema, await response.json())
 }
 
 async function post<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
-  const response = await fetch(path, {
+  const response = await businessFetch(path, {
     method: 'POST',
     ...(body === undefined
       ? {}
@@ -840,6 +838,7 @@ export function deploymentActivity(
 }
 
 export const queryClient = new QueryClient()
+sessionEnd.addEventListener('abort', () => void queryClient.cancelQueries(), { once: true })
 export const experimentQuery = (id: string) => ({
   queryKey: ['experiment', id],
   queryFn: ({ signal }: { signal: AbortSignal }) => api.experiment(id, signal),

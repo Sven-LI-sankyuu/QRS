@@ -7,7 +7,12 @@ import time
 import requests
 from websockets.asyncio.client import connect
 
-from qrs.data.sources.watch_symbols import SECONDS, WatchBar, WatchQuote
+from qrs.data.sources.watch_symbols import (
+    SECONDS,
+    QuoteProtocolError,
+    WatchBar,
+    WatchQuote,
+)
 from qrs.data.transport.transport_policy import build_http_session
 
 SPOT = "https://data-api.binance.vision/api/v3/"
@@ -29,20 +34,23 @@ def history(get, item, interval, start, end):
     )
     received = time.time_ns() // 1000000
     bars = []
+    if not isinstance(rows, list):
+        raise QuoteProtocolError("fields")
     for row in rows:
         if (
-            len(row) != 12
+            not isinstance(row, list)
+            or len(row) != 12
             or row[6] + 1 - row[0] != SECONDS[interval] * 1000
             or row[0] % 1000
         ):
-            raise ValueError("K 线起止不符")
+            raise QuoteProtocolError("K 线起止不符")
         opened = row[0] // 1000
         closed = (row[6] + 1) // 1000
         if (
             not start <= opened < end
             or (opened + (259200 if interval == "1w" else 0)) % SECONDS[interval]
         ):
-            raise ValueError("K 线不在请求网格内")
+            raise QuoteProtocolError("K 线不在请求网格内")
         bars.append(
             WatchBar(
                 time=opened,
@@ -79,8 +87,12 @@ def quotes(get, items):
         ]
     symbols = {i.code: i for i in items}
     result = []
+    if not isinstance(rows, list):
+        raise QuoteProtocolError("fields")
     for row in rows:
-        item = symbols[row["symbol"]]
+        if not isinstance(row, dict) or row.get("symbol") not in symbols:
+            raise QuoteProtocolError("identity")
+        item = symbols.pop(row["symbol"])
         if item.basis == "mark":
             result.append(
                 WatchQuote(

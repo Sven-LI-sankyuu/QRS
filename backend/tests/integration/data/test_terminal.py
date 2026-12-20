@@ -441,3 +441,78 @@ def test_overview_pulse_is_local_cache_only(workspace, monkeypatch):
             remote["counts"][k] is None
             for k in ("research_feeds", "active_paper", "datasets", "latest_feed_at")
         )
+
+
+def test_terminal_failure_boundary(workspace, monkeypatch, caplog):
+    """限流、身份、网络、参数和代码缺陷分别返回受控原因，禁止响应和日志泄漏。"""
+    import requests
+
+    from qrs.data.sources.watch_symbols import QuoteProtocolError
+
+    def fail(*args):
+        """构造同一查询入口下的各种失败。"""
+        raise _error
+
+    monkeypatch.setenv("QRS_PUBLIC_SCOPE", "workspace")
+    monkeypatch.setattr(watch, "quotes", fail)
+    response = requests.Response()
+    response.status_code = 429
+    response.headers["Retry-After"] = "83"
+    with TestClient(create_app(workspace)) as client:
+        for _error, status, detail in [
+            (requests.Timeout(), 504, "timeout"),
+            (requests.ConnectionError(), 502, "upstream_transport"),
+            (requests.HTTPError(response=response), 429, "upstream_rate"),
+            (QuoteProtocolError(), 502, "upstream_protocol"),
+            (TypeError("private-sample"), 500, "internal"),
+        ]:
+            result = client.get("/api/terminal/quotes?keys=spot:BTCUSDT")
+            assert result.status_code == status and result.json()["detail"] == detail
+            public = client.get(
+                "/api/terminal/quotes?keys=spot:BTCUSDT",
+                headers={"x-quant-reader": "public"},
+            )
+            assert public.status_code == status and public.json() == {"detail": detail}
+            if status == 429:
+                assert public.headers["Retry-After"] == "83"
+                assert result.headers["Retry-After"] == "83"
+        assert "private-sample" not in caplog.text and "test_terminal.py" in caplog.text
+        result = client.get(
+            "/api/terminal/history?key=spot:BTCUSDT&interval=1d&until=1"
+        )
+        assert result.status_code == 422
+
+
+def test_cancelled_reader_keeps_slot_until_completion(tmp_path):
+    """两个读者依次退出时，阻塞的实际发送仍占用该来源名额。"""
+    from threading import Event
+
+    started, finish = Event(), Event()
+    sends = []
+
+    def slow(settings):
+        """模拟不可中断的供应商传输。"""
+        sends.append(1)
+        started.set()
+        assert finish.wait(5)
+        return []
+
+    async def scenario():
+        """取消共享读取后其他来源首批仍可返回。"""
+        service = terminal.Terminal(None)
+        key = ("slow", "quotes", ("A",))
+        tasks = [asyncio.create_task(service._call(key, 1, slow)) for _ in range(2)]
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            for task in tasks:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                assert key in service.pending and len(sends) == 1
+            assert await service._call(("fast", "first"), 1, lambda _: 42) == 42
+        finally:
+            finish.set()
+        assert await service._call(key, 1, slow) == []
+        assert not service.pending and len(sends) == 1
+
+    asyncio.run(scenario())

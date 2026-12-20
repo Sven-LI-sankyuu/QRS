@@ -1,4 +1,9 @@
 {
+  "terminal.protocol": "시세 또는 종목 불일치",
+  "terminal.denied": "시세 공급자 접근 거부",
+  "terminal.busy": "로컬 요청 한도 초과",
+  "terminal.disconnect": "시세 공급자 연결 끊김",
+  "terminal.internal": "시세 처리 오류",
   "terminal.agent": "에이전트에 전달",
   "terminal.calculating": "계산 중",
   "terminal.cancel": "취소",

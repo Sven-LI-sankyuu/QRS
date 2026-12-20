@@ -1,4 +1,8 @@
 {
+  "deployment.readiness.unscheduled": "No trading schedule",
+  "deployment.readiness.lookup": "Order history lookup",
+  "deployment.readiness.clock": "Verified clock range",
+  "deployment.readiness.unmatched": "No unique receipt",
   "deployment.actualHoldingsByMarketValue": "Actual holdings by market value",
   "deployment.time": "Time",
   "deployment.eventType": "Event type",

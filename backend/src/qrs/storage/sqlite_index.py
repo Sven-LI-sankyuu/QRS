@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from pathlib import Path
 from typing import Any
 
 from qrs.config import Settings
@@ -38,3 +39,14 @@ class SQLiteIndex:
         """执行只读查询并转成普通字典。"""
         with self._connect() as connection:
             return [dict(row) for row in connection.execute(sql, parameters).fetchall()]
+
+
+def readonly_rows(path: Path, query: str, parameters=()) -> list[dict]:
+    """仅打开已存在数据库，连接立即关闭，不初始化表或修复索引。"""
+    if not path.exists():
+        return []
+    with closing(
+        sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5)
+    ) as db:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute(query, parameters)]

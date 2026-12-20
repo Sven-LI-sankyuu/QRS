@@ -4216,6 +4216,8 @@ export interface components {
              * @enum {string}
              */
             owner: "data" | "strategy" | "operations" | "account";
+            /** Start */
+            start?: string | null;
             /**
              * State
              * @enum {string}
@@ -4655,7 +4657,7 @@ export interface components {
              * Phase
              * @enum {string}
              */
-            phase: "preparing" | "entry" | "outside" | "rest" | "closed" | "unknown";
+            phase: "preparing" | "entry" | "outside" | "rest" | "closed" | "unscheduled" | "unknown";
             /** Session */
             session?: string | null;
             /** Submitted At */

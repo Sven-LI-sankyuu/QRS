@@ -60,6 +60,7 @@
 !backend/src/qrs/brokers/adapters/ibkr/ibkr_statements.py
 !backend/src/qrs/brokers/adapters/ibkr/ibkr_streaming.py
 !backend/src/qrs/brokers/adapters/ibkr/market.py
+!backend/src/qrs/brokers/adapters/ibkr/market_closure.py
 !backend/src/qrs/brokers/adapters/ibkr/native_facts.py
 !backend/src/qrs/brokers/adapters/ibkr/persistence.py
 !backend/src/qrs/brokers/adapters/ibkr/preview.py
@@ -255,6 +256,7 @@
 !backend/src/qrs/deployment/observation/event_reports.py
 !backend/src/qrs/deployment/observation/futures_observer.py
 !backend/src/qrs/deployment/observation/health_probe.py
+!backend/src/qrs/deployment/observation/market_closure.py
 !backend/src/qrs/deployment/observation/notification_activation.py
 !backend/src/qrs/deployment/observation/notification_archive.py
 !backend/src/qrs/deployment/observation/notification_content_migration.py

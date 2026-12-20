@@ -1,3 +1,4 @@
+import { businessFetch } from './public-return'
 /** 命名布局仅在本机初始化。远程读者沿用浏览器自选和内置指标。 */
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
@@ -86,7 +87,7 @@ function blank(): Layout {
   }
 }
 export async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api/market-watch/' + path, {
+  const response = await businessFetch('/api/market-watch/' + path, {
     signal,
     cache: 'no-store',
     ...(body

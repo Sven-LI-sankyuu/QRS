@@ -191,7 +191,9 @@ class DataFeedQuery:
                     if attempt
                     else None,
                     "last_error": attempt.get("error_summary") if attempt else None,
-                    "next_retry_at": attempt.get("next_retry_at") if attempt else None,
+                    "next_retry_at": attempt.get("next_retry_at")
+                    if pipeline and attempt is pipeline["last_run"] and attempt
+                    else None,
                     "scheduler_status": pipeline["scheduler_status"]
                     if pipeline
                     else None,
