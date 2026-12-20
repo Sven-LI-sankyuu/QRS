@@ -154,8 +154,11 @@ class TradingStatusQuery:
                         dict(
                             source="observation",
                             code=item["service"],
-                            message="持续观察未取得有效快照",
-                            observed_at=item.get("at"),
+                            message="完整快照无法归属到本次观察进程"
+                            if item.get("last_complete_at")
+                            and item["state"] == "unknown"
+                            else "持续观察未取得有效快照",
+                            observed_at=item.get("at") or item.get("last_complete_at"),
                         )
                     )
                     if health["status"] == "ok":

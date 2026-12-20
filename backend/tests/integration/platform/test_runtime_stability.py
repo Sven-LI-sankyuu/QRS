@@ -1041,3 +1041,54 @@ def test_continuous_failure_is_one_alert_and_partial_repair_is_stable():
     job["failures"] = []
     session.update(lagging=False, missing_dates=[], covered_dates=days)
     assert not alerts()
+
+
+def test_observer_process_cannot_claim_another_snapshot(tmp_path, monkeypatch):
+    """保留同发布完整时间。旧进程、无进程标记和本进程分别判断。"""
+    import json
+    import sqlite3
+
+    from qrs.deployment.observation import observation_duty as duty
+
+    now = datetime.now(UTC)
+    path = tmp_path / "ledger.sqlite3"
+    instance = SimpleNamespace(deployment_id="demo")
+    spec = SimpleNamespace(
+        observation_release="sample",
+        healthcheck=SimpleNamespace(startup_seconds=60, max_age_seconds=30),
+    )
+    row = dict(
+        pid=42,
+        desired_state="running",
+        actual_state="running",
+        started_at=(now - timedelta(seconds=90)).isoformat(),
+        last_health_ok_at=now.isoformat(),
+    )
+    monkeypatch.setattr(duty, "account_database", lambda *_: path)
+    monkeypatch.setattr(duty, "duties", lambda *_: {"watch": (spec, row)})
+    monkeypatch.setattr(duty, "frozen_observer", lambda *_: "verified")
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE broker_observations (at TEXT,body TEXT)")
+        for pid, age, expected in [
+            (41, 95, "stale"),
+            (None, 5, "unknown"),
+            (41, 2, "unknown"),
+            (42, 1, "verified"),
+        ]:
+            at = (now - timedelta(seconds=age)).isoformat()
+            body = dict(
+                release_id="sample",
+                observer_pid=pid,
+                positions_complete=True,
+                open_orders=[],
+                positions=[],
+                account=dict(observed_at=at),
+            )
+            db.execute(
+                "INSERT INTO broker_observations VALUES (?,?)", (at, json.dumps(body))
+            )
+            db.commit()
+            item = duty.observations(None, instance, now)["watch"]
+            assert item["state"] == expected
+            assert (item["at"] or item["last_complete_at"]) == at
+            assert bool(item["at"]) == (pid == 42)

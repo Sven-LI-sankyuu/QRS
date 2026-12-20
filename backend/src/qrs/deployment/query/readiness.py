@@ -252,10 +252,20 @@ def readiness(settings, instance, status, now=None):
                         owner="account",
                         name="observation",
                         state=item["state"],
-                        at=item.get("at"),
+                        at=item.get("at") or item.get("last_complete_at"),
                         version=item["release"],
                     )
                 )
+                if item.get("last_complete_at"):
+                    checks.append(
+                        dict(
+                            owner="operations",
+                            name="observer",
+                            state=item["state"],
+                            at=item.get("checked_at"),
+                            evidence=item["service"],
+                        )
+                    )
         checks.append(
             dict(
                 owner="operations",

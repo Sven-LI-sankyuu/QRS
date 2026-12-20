@@ -78,7 +78,7 @@ def frozen_observer(settings, instance, release):
     return registered["sha256"]
 
 
-def snapshot(settings, instance, release, *, pid=None):
+def snapshot(settings, instance, release, *, pid=None, evidence=None):
     """读取最后一份指定发布的整户记录，其他发布不能代替本次观察。"""
     path = account_database(settings, instance)
     if not path.exists():
@@ -94,8 +94,6 @@ def snapshot(settings, instance, release, *, pid=None):
     if not row:
         return None
     body = json.loads(row[1])
-    if pid is not None and body.get("observer_pid") != pid:
-        return None
     if (
         body["positions_complete"] is not True
         or datetime.fromisoformat(body["account"]["observed_at"])
@@ -104,6 +102,10 @@ def snapshot(settings, instance, release, *, pid=None):
         or not isinstance(body["positions"], list)
     ):
         raise ValueError("整户快照不完整")
+    if pid is not None and body.get("observer_pid") != pid:
+        if evidence is not None:
+            evidence["last_complete_at"] = row[0]
+        return None
     return row[0]
 
 
@@ -126,7 +128,9 @@ def observations(settings, instance, now=None):
             continue
         try:
             item["digest"] = frozen_observer(settings, instance, release)
-            at = item["at"] = snapshot(settings, instance, release, pid=row.get("pid"))
+            at = item["at"] = snapshot(
+                settings, instance, release, pid=row.get("pid"), evidence=item
+            )
             started = (
                 datetime.fromisoformat(row["started_at"]) if row["started_at"] else None
             )
@@ -184,6 +188,21 @@ def observations(settings, instance, now=None):
                 item.update(state="verified")
             elif grace:
                 item.update(state="pending", reason="等待本次启动后的完整快照")
+            elif (
+                not at
+                and item.get("last_complete_at")
+                and started
+                and (
+                    started
+                    <= datetime.fromisoformat(item["last_complete_at"])
+                    <= checked
+                    and (
+                        checked - datetime.fromisoformat(item["last_complete_at"])
+                    ).total_seconds()
+                    < 45
+                )
+            ):
+                item.update(state="unknown", reason="完整快照无法归属到本次观察进程")
             else:
                 item.update(
                     state="stale",

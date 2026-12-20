@@ -1330,7 +1330,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/observation/observation_duty.py",
-      "sha256": "d5e1d57efc1093f201f211d1b03354ecaf6bc8b695924b008d762bf0829be062"
+      "sha256": "fc50dba21ff5ef4321d8eb5b1b8d714f5fa8436736170754a7372b1a6f2ce450"
     },
     {
       "path": "backend/src/qrs/deployment/observation/observation_history.py",
@@ -1402,7 +1402,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/query/readiness.py",
-      "sha256": "e232e589eed4c44fa191b6c898fc7b0ab8ef8e68bb823fa748fa3dc6c128dc2f"
+      "sha256": "d5c20e6984459557253004b2fcd24de98148452b83a6ff10972685c4ef3b90af"
     },
     {
       "path": "backend/src/qrs/deployment/query/statement_sync.py",
@@ -1418,7 +1418,7 @@
     },
     {
       "path": "backend/src/qrs/deployment/query/trading_status.py",
-      "sha256": "55671bdebc4241f07170dff629d05a8618e3e86f715d60c99511fc936b83f56f"
+      "sha256": "1fed1e9cb57eb927823a9768e4afd86ee1bb59879144752fa137b93e8cab98b0"
     },
     {
       "path": "backend/src/qrs/deployment/releases/input_revisions.py",
@@ -2426,7 +2426,7 @@
     },
     {
       "path": "backend/tests/integration/platform/test_runtime_stability.py",
-      "sha256": "de779520e5ebca93e3580ef12bfae9873cf4c0f55f799e1644c8ca82786e6acf"
+      "sha256": "7483a9b2ad190c78f8fa680363034d2eff7c6ab9ad3686ea4dbc2cfbfb41837d"
     },
     {
       "path": "backend/tests/integration/platform/test_workspace_registration.py",
@@ -2606,7 +2606,7 @@
     },
     {
       "path": "docs/design/BrokerDeployment.md",
-      "sha256": "b274b4990f2463dff0656d901411f4c15d82a217c25fad93819da79b85f0180a"
+      "sha256": "e890ea1eec034f1ca8452b4dfab4ad0b1be0ae56bbf5ec1dcc0b5f546a953e64"
     },
     {
       "path": "docs/design/DataFeed.md",
