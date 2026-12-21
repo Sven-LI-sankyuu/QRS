@@ -257,6 +257,7 @@
 !backend/src/qrs/deployment/observation/futures_observer.py
 !backend/src/qrs/deployment/observation/health_probe.py
 !backend/src/qrs/deployment/observation/market_closure.py
+!backend/src/qrs/deployment/observation/market_health.py
 !backend/src/qrs/deployment/observation/notification_activation.py
 !backend/src/qrs/deployment/observation/notification_archive.py
 !backend/src/qrs/deployment/observation/notification_content_migration.py

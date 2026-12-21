@@ -187,6 +187,38 @@ class BrokerPosition(BrokerModel):
         return self
 
 
+class EntryCondition(BrokerModel):
+    """入场及其资金动作共同依赖的观察窗口与最低卖价。"""
+
+    identity: str = Field(min_length=1)
+    symbol: str = Field(min_length=1)
+    eligible_at: AwareDatetime
+    expires_at: AwareDatetime
+    minimum_ask: Decimal = Field(gt=0)
+
+    @model_validator(mode="after")
+    def valid_window(self):
+        """空窗口无法依赖有效报价，拒绝登记。"""
+        if self.eligible_at >= self.expires_at:
+            raise ValueError("条件观察截止必须晚于生效时间")
+        return self
+
+    def satisfied(self, broker, now):
+        """在发送端再次确认同一条件，失价时禁止本次动作。"""
+        if not self.eligible_at <= now < self.expires_at:
+            return False
+        try:
+            quote = broker.latest_quote(self.symbol)
+        except QuoteUnavailable:
+            return False
+        return (
+            quote.symbol == self.symbol
+            and self.eligible_at <= quote.observed_at <= now
+            and (now - quote.observed_at).total_seconds() <= 10
+            and quote.ask >= self.minimum_ask
+        )
+
+
 class BrokerOrderRequest(BrokerModel):
     """稳定客户订单身份；减仓声明必须由券商边界再次验证。"""
 
@@ -201,6 +233,9 @@ class BrokerOrderRequest(BrokerModel):
     reduce_only: bool = False
     position_id: str | None = None
     replaces_order_id: str | None = None
+    condition: EntryCondition | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def valid_price(self):

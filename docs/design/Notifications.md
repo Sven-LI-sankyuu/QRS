@@ -97,6 +97,8 @@ flowchart LR
 3. **平台服务归平台报**：仅无 `deployment_id` 的共享服务（`web_api`、`web_frontend`、`public_tunnel`、`platform_maintenance`）由 `ops/notifications.py` 按 `display_name` 发射平台事件。`HealthProbe` 停止把 `notification_sender` 心跳超时附加到各个部署，避免单点平台抖动向全部部署扇出。
 4. **正常停机不告警**：由显式运维命令触发的受控停止（`desired_state="stopped"`）不进入普通故障边沿；预期运行的进程即使退出码为 0 也须检查。 运行器因异常自行暂停部署时，预期运行的进程故障仍按 L2 报告，使用 `runtime` 开关；资金紧急使用 `risk` 开关，二者与生命周期责任分别表达。
 
+部署行情按 `market` 来源区分关键双边报价缺失、分钟缺口和核验超时。同一部署同类故障共用事故，保留受影响标的与错误码。外围请求被拒只进入诊断。普通行情故障沿用 L2 确认和恢复窗口，账户资金及保护责任仍按 L0 独立处理。只有交易时段内同一发布和连接、原受影响标的重新获得所需行情且持续稳定，才可判定恢复。退订、到期、休市、重启或账户更新不能单独证明恢复。
+
 ### 3. 告警降噪状态机（Debounce + Recovery Soak + Flap Suppression）
 
 `HealthProbe` 为每个部署维护持久化的降噪状态（保存在 `storage/health_probes/<deployment_id>.json`），彻底消除瞬时抖动与重启循环轰炸：

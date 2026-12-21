@@ -20,6 +20,15 @@ class OrderIntent(BrokerOrderRequest):
     @model_validator(mode="after")
     def valid_activation(self):
         """禁止空有效区间。"""
+        if self.condition and not (
+            self.condition.eligible_at
+            <= self.effective_at
+            < self.expires_at
+            <= self.condition.expires_at
+            and self.action == "submit"
+            and self.order_type == "limit"
+        ):
+            raise ValueError("依赖观察条件的动作超出有效窗口")
         if self.expires_at <= self.effective_at:
             raise ValueError("订单有效期必须晚于激活时间")
         if (self.action != "submit") != (self.target_client_order_id is not None):
@@ -34,7 +43,7 @@ class OrderIntent(BrokerOrderRequest):
         """在有效时间内无损转换，时间门禁仍保留于审计记录。"""
         if now.utcoffset() is None or not self.effective_at <= now < self.expires_at:
             raise ValueError("order_outside_effective_interval")
-        return BrokerOrderRequest.model_validate(
+        request = BrokerOrderRequest.model_validate(
             self.model_dump(
                 exclude={
                     "effective_at",
@@ -45,3 +54,12 @@ class OrderIntent(BrokerOrderRequest):
                 }
             )
         )
+        if request.condition and request.condition.expires_at > self.expires_at:
+            request = request.model_copy(
+                update={
+                    "condition": request.condition.model_copy(
+                        update={"expires_at": self.expires_at}
+                    )
+                }
+            )
+        return request

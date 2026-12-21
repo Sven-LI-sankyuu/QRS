@@ -83,6 +83,7 @@ class HealthProbe:
         observers = None
         checked = None
         readable = False
+        market = {}
         report = {}
         try:
             status = self.query.status(deployment_id, include_probe=False)
@@ -97,6 +98,7 @@ class HealthProbe:
                 observers = None
             health = status["health"]
             issues = list(health["active_issues"])
+            market = health.get("market", {})
             report = status.get("readiness") or {}
             if report.get("alerts"):
                 for check in report["checks"]:
@@ -203,6 +205,19 @@ class HealthProbe:
                 or source
                 in {"ops", "notification_producer", "observer", "verification"}
             )
+            if source == "market":
+                coverage = "covered" if code == "market_minutes" else "valid"
+                known = bool(
+                    readable
+                    and market.get("active")
+                    and market.get("ok")
+                    and old.get("connection") == market["connection"]
+                    and old.get("release") == market["release"]
+                    and all(
+                        set(i.get("affected", ())) <= set(market[coverage])
+                        for i in old.get("issues", ())
+                    )
+                )
             if source == "readiness":
                 known = bool(
                     report.get("alerts")
@@ -239,6 +254,8 @@ class HealthProbe:
 
             failing = True if affected else False if known else None
             value, edge = advance_incident(old, failing, now, immediate=tier == "L0")
+            if source == "market" and affected:
+                value.update(connection=market["connection"], release=market["release"])
             if duty and observation:
                 value.update(
                     started=observation.get("started_at"),

@@ -220,3 +220,14 @@ class QuoteRotation:
         self.attempts = {k: v for k, v in self.attempts.items() if k in universe}
         self.attempts.update(dict.fromkeys(selected, now))
         self.marks = {k: v for k, v in self.marks.items() if k in universe}
+
+    def reconcile(self, sent: Mapping[str, float], universe: Set[str]) -> None:
+        """按真实请求开始时刻登记局部差额，同代留席不推进尝试时钟。"""
+        if len(sent) > self.config.slots or not sent.keys() <= universe:
+            raise ValueError("实际报价请求越出范围或容量")
+        for key, stamp in sent.items():
+            if not isfinite(stamp):
+                raise ValueError("订阅时间无效")
+            if self.active_since.get(key) != stamp:
+                self.attempts[key] = stamp
+        self.active_since = dict(sent)

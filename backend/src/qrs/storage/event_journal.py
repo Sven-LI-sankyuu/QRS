@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter_ns
 from typing import Any
 from uuid import uuid4
 
@@ -94,6 +95,7 @@ class EventJournal:
         if self.events_directory.exists():
             raise ValueError("逐事件 JSON 日志需离线转换")
         self.readonly = readonly
+        self.timings = None
         if not readonly:
             self.run_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             self.run_directory.chmod(0o700)
@@ -400,18 +402,32 @@ class EventJournal:
             return []
         if self.readonly or any(not kind for kind, _, _ in entries):
             raise ValueError("批量事件须写入到可写日志，且类型不能为空")
+        started = perf_counter_ns()
         with self.lock_path.open("a", encoding="utf-8") as lock:
             os.chmod(lock.name, 0o600)
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                return self._append_database(entries)
+                locked = perf_counter_ns()
+                elapsed = {}
+                result = self._append_database(entries, elapsed)
+                if self.timings is not None:
+                    self.timings.append(
+                        dict(
+                            kinds=[k for k, _, _ in entries],
+                            lock_ns=locked - started,
+                            total_ns=perf_counter_ns() - started,
+                            **elapsed,
+                        )
+                    )
+                return result
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
     def _append_database(
-        self, entries: list[tuple[str, dict[str, Any], str | None]]
+        self, entries: list[tuple[str, dict[str, Any], str | None]], elapsed
     ) -> list[StoredTradingEvent]:
         """在磁盘事务前编码，提交后一次更新已核验日志头。"""
+        started = perf_counter_ns()
         self._refresh()
         prepared: dict[str, StoredTradingEvent] = {}
         results: list[StoredTradingEvent] = []
@@ -454,6 +470,8 @@ class EventJournal:
             previous_digest = digest
         if not rows:
             return results
+        encoded = perf_counter_ns()
+        elapsed["prepare_ns"] = encoded - started
         with closing(self._connect(readonly=False)) as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -468,6 +486,10 @@ class EventJournal:
                     "previous_digest, digest) VALUES(?, ?, ?, ?, ?, ?, ?)",
                     rows,
                 )
+                written = perf_counter_ns()
+            elapsed.update(
+                write_ns=written - encoded, sync_ns=perf_counter_ns() - written
+            )
         for event in prepared.values():
             self._index[event.event_id] = (event.sequence, event.digest)
             self._latest[event.kind] = event.event_id

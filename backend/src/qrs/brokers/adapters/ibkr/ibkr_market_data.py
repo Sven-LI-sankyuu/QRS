@@ -23,7 +23,7 @@ from qrs.data.instruments.subscription import InstrumentSubscription, QuoteInstr
 from qrs.data.quality.stream import StreamHealth
 
 from .ibkr_minute_bars import IbkrFiveSecondBar, IbkrMinuteBarAggregator
-from .ibkr_session import HistoricalRequestError
+from .ibkr_session import HistoricalRequestError, MarketLinesBusy, MarketQuotaWait
 
 
 class IbkrMarketData:
@@ -54,6 +54,11 @@ class IbkrMarketData:
         self.age_limits: dict[str, timedelta] = {}
         self._retry: dict[tuple[str, str], tuple[int, float]] = {}
         self._last_change = 0.0
+        self._sent = {}
+        self._reserved_bar = None
+        self._quota_due = {}
+        self._pending_retry = {}
+        self.next_change = None
         self._failed = False
         self._disconnected = False
         self.aggregator = IbkrMinuteBarAggregator(self._slice_revision)
@@ -81,7 +86,7 @@ class IbkrMarketData:
                     "received_at": datetime.now(UTC).isoformat(),
                 },
             ),
-            timeout=5,
+            block=False,
         )
 
     def history(
@@ -97,53 +102,103 @@ class IbkrMarketData:
             while cursor < end:
                 stop = min(end, cursor + timedelta(days=7))
                 evidence = self._history_window(instrument, cursor, stop)
-                self.output.put(("market_history_response", evidence), timeout=5)
-                received = datetime.fromisoformat(evidence["received_at"])
-                seen = set()
-                for raw in evidence["bars"]:
-                    begun = datetime.fromtimestamp(int(raw["date"]), UTC)
-                    ended = begun + timedelta(minutes=1)
-                    if begun < cursor or ended > stop:
-                        continue
-                    if begun in seen:
-                        raise ValueError("IBKR 历史响应存在重复分钟")
-                    seen.add(begun)
-                    ratio = 1.0
-                    for action in self.split_events:
-                        effective = datetime.fromisoformat(
-                            str(action["effective_at"]).replace("Z", "+00:00")
-                        )
-                        if (
-                            action["source_symbol"] == symbol
-                            and begun < effective <= received
-                        ):
-                            ratio *= float(action["new_shares"]) / float(
-                                action["old_shares"]
-                            )
-                    volume = float(raw["volume"]) / ratio
-                    wap = float(raw["wap"]) * ratio
-                    result.append(
-                        MarketMinute(
-                            instrument_id=instrument.instrument_id,
-                            started_at=begun,
-                            ended_at=ended,
-                            received_at=received,
-                            open=raw["open"] * ratio,
-                            high=raw["high"] * ratio,
-                            low=raw["low"] * ratio,
-                            close=raw["close"] * ratio,
-                            volume=volume,
-                            turnover=volume * wap * instrument.multiplier,
-                            transactions=raw["bar_count"],
-                            provider="ibkr",
-                            feed="realtime",
-                            coverage=self.config.coverage,
-                        )
-                    )
+                self.output.put(("market_history_response", evidence), block=False)
+                result.extend(self._history_minutes(instrument, cursor, stop, evidence))
                 cursor = stop
                 if self.history_progress is not None:
                     self.history_progress()
         return sorted(result, key=lambda row: (row.started_at, row.instrument_id))
+
+    def wake(self, *, account=False):
+        """只通知支持事件唤醒的部署输入。"""
+        notify = getattr(self.output, "wake", None)
+        if notify:
+            notify(account=account)
+
+    def begin_history(self, symbol, start, end):
+        """只允许已订阅的分钟合约提交已结束缺口。"""
+        row = self.instruments[symbol]
+        return self.api.begin_history(self.contracts[row.con_id], start, end)
+
+    def poll_history(self, request, symbol, start, end):
+        """核验回执身份与区间，撤订后的晚到结果仅留作证据。"""
+        try:
+            evidence = self.api.poll_history(request)
+        except (TimeoutError, HistoricalRequestError) as error:
+            self.output.put_nowait(
+                (
+                    "market_history_query_failed",
+                    dict(
+                        request=request,
+                        symbol=symbol,
+                        start=start.isoformat(),
+                        end=end.isoformat(),
+                        reason=type(error).__name__,
+                        codes=[row["code"] for row in getattr(error, "errors", ())],
+                    ),
+                )
+            )
+            return []
+        if evidence is None:
+            return None
+        self.output.put_nowait(("market_history_response", evidence))
+        instrument = self.instruments.get(symbol)
+        if instrument is None:
+            return []
+        if (
+            evidence["request"] != request
+            or evidence["con_id"] != instrument.con_id
+            or evidence["start"] != start.isoformat()
+            or evidence["end"] != end.isoformat()
+            or evidence["completion"] is None
+            or evidence["what_to_show"] != "TRADES"
+            or evidence["price_semantics"] != "ibkr_trades_split_adjusted"
+        ):
+            raise ValueError("同源历史回执身份、完成屏障或价格口径不符")
+        return self._history_minutes(instrument, start, end, evidence)
+
+    def _history_minutes(self, instrument, cursor, stop, evidence):
+        """按同一价格与交易量口径转换原始回执。"""
+        symbol = instrument.symbol
+        result = []
+        received = datetime.fromisoformat(evidence["received_at"])
+        seen = set()
+        for raw in evidence["bars"]:
+            begun = datetime.fromtimestamp(int(raw["date"]), UTC)
+            ended = begun + timedelta(minutes=1)
+            if begun < cursor or ended > stop:
+                continue
+            if begun in seen:
+                raise ValueError("IBKR 历史响应存在重复分钟")
+            seen.add(begun)
+            ratio = 1.0
+            for action in self.split_events:
+                effective = datetime.fromisoformat(
+                    str(action["effective_at"]).replace("Z", "+00:00")
+                )
+                if action["source_symbol"] == symbol and begun < effective <= received:
+                    ratio *= float(action["new_shares"]) / float(action["old_shares"])
+            volume = float(raw["volume"]) / ratio
+            wap = float(raw["wap"]) * ratio
+            result.append(
+                MarketMinute(
+                    instrument_id=instrument.instrument_id,
+                    started_at=begun,
+                    ended_at=ended,
+                    received_at=received,
+                    open=raw["open"] * ratio,
+                    high=raw["high"] * ratio,
+                    low=raw["low"] * ratio,
+                    close=raw["close"] * ratio,
+                    volume=volume,
+                    turnover=volume * wap * instrument.multiplier,
+                    transactions=raw["bar_count"],
+                    provider="ibkr",
+                    feed="realtime",
+                    coverage=self.config.coverage,
+                )
+            )
+        return sorted(result, key=lambda row: row.started_at)
 
     def _history_window(
         self, instrument: InstrumentSubscription, start: datetime, end: datetime
@@ -179,7 +234,7 @@ class IbkrMarketData:
                 "errors": exc.errors,
                 "received_at": datetime.now(UTC).isoformat(),
             }
-            self.output.put(("market_history_query_failed", failure), timeout=5)
+            self.output.put(("market_history_query_failed", failure), block=False)
             evidence = self.api.historical_bars(
                 contract, end - timedelta(days=1), end, progress=self.history_progress
             )
@@ -201,38 +256,7 @@ class IbkrMarketData:
         quotes: list[QuoteInstrument] | None = None,
     ) -> None:
         """分别同步成交线和报价线。省略报价名单时沿用每只两条线的配对模式。"""
-        if self._failed:
-            raise RuntimeError("行情变更中断，须关闭连接后重建订阅")
-        quote_rows = instruments if quotes is None else quotes
-        bars = {row.symbol: row for row in instruments}
-        if len(bars) != len(instruments) or len(bars) > self.config.max_symbols:
-            raise ValueError("连续分钟集合重复或超过配置容量")
-        wanted = {
-            (row.instrument_id, kind): row
-            for kind, rows in (("quote", quote_rows), ("five_second_bar", instruments))
-            for row in rows
-        }
-        if len(wanted) != len(instruments) + len(quote_rows):
-            raise ValueError("同类行情请求有重复标的")
-        identities = {}
-        for row in (*self.requests.values(), *wanted.values()):
-            identities.setdefault(row.instrument_id, (row.con_id, row.symbol))
-            if identities[row.instrument_id] != (row.con_id, row.symbol):
-                raise ValueError("同一标的的合约身份不一致")
-            if row.con_id not in self.contracts:
-                raise ValueError(f"合约未经解析 {row.instrument_id}")
-        if len({v[0] for v in identities.values()}) != len(identities) or len(
-            {v[1] for v in identities.values()}
-        ) != len(identities):
-            raise ValueError("合约和订阅别名必须唯一对应")
-        existing = {
-            (row.instrument_id, self.request_kinds[req]): req
-            for req, row in self.requests.items()
-        }
-        for row in instruments:
-            previous = self.instruments.get(row.symbol)
-            if previous is not None and previous != row:
-                raise ValueError("连续分钟标的的合约定义发生变化")
+        bars, wanted, existing = self._validated(instruments, quotes)
         with self._lock:
             now = time.monotonic()
             # 撤订后也保留短期退避，避免同一拒权标的反复进入名单打满网关。
@@ -277,34 +301,11 @@ class IbkrMarketData:
         try:
             for key in sorted(removed):
                 self._pace(quotes is not None)
-                with self._lock:
-                    self._remove(existing[key])
+                self._remove(existing[key])
             for identity, kind in sorted(added, key=lambda k: (k[0], k[1] != "quote")):
                 self._pace(quotes is not None)
-                with self._lock:
-                    row = wanted[identity, kind]
-                    contract = self.contracts[row.con_id]
-                    self.api.request_sequence += 1
-                    request = self.api.request_sequence
-                    prior = retry_health.get((identity, kind))
-                    self.health[request] = StreamHealth(
-                        datetime.now(UTC),
-                        incidents=prior.incidents if prior else 0,
-                        outage_since=prior.outage_since if prior else None,
-                        last_valid_at=prior.last_valid_at if prior else None,
-                    )
-                    self.requests[request] = row
-                    self.request_kinds[request] = kind
-                    if kind == "quote":
-                        self.api.subscribe(request, contract, 1)
-                    else:
-                        self.bar_progress[request] = {
-                            "callbacks": 0,
-                            "complete_minutes": 0,
-                        }
-                        self.api.client.reqRealTimeBars(
-                            request, contract, 5, "TRADES", False, []
-                        )
+                key = identity, kind
+                self._add(key, wanted[key], retry_health.get(key))
             if not self.api.client.isConnected():
                 raise ConnectionError("IBKR 行情变更中连接中断")
             if total < peak:
@@ -320,7 +321,195 @@ class IbkrMarketData:
                         "requests": self.subscription_diagnostics(),
                     },
                 ),
-                timeout=5,
+                block=False,
+            )
+        except BaseException:
+            self._failed = True
+            raise
+
+    def _validated(self, instruments, quotes):
+        """按合约、流和标的核对完整目标，验证通过后才能拆旧请求。"""
+        if self._failed:
+            raise RuntimeError("行情变更中断，须关闭连接后重建订阅")
+        quote_rows = instruments if quotes is None else quotes
+        bars = {row.symbol: row for row in instruments}
+        if len(bars) != len(instruments) or len(bars) > self.config.max_symbols:
+            raise ValueError("连续分钟集合重复或超过配置容量")
+        wanted = {
+            (row.instrument_id, kind): row
+            for kind, rows in (("quote", quote_rows), ("five_second_bar", instruments))
+            for row in rows
+        }
+        if len(wanted) != len(instruments) + len(quote_rows):
+            raise ValueError("同类行情请求有重复标的")
+        identities = {}
+        for row in (*self.requests.values(), *wanted.values()):
+            identities.setdefault(row.instrument_id, (row.con_id, row.symbol))
+            if identities[row.instrument_id] != (row.con_id, row.symbol):
+                raise ValueError("同一标的的合约身份不一致")
+            if row.con_id not in self.contracts:
+                raise ValueError(f"合约未经解析 {row.instrument_id}")
+        if len({v[0] for v in identities.values()}) != len(identities) or len(
+            {v[1] for v in identities.values()}
+        ) != len(identities):
+            raise ValueError("合约和订阅别名必须唯一对应")
+        existing = {
+            (row.instrument_id, self.request_kinds[req]): req
+            for req, row in self.requests.items()
+        }
+        for row in instruments:
+            previous = self.instruments.get(row.symbol)
+            if previous is not None and previous != row:
+                raise ValueError("连续分钟标的的合约定义发生变化")
+        if (
+            self.config.quote_rotation
+            and len(quote_rows) > self.config.quote_rotation.slots
+        ):
+            raise ValueError("双边报价超过冻结容量")
+        return bars, wanted, existing
+
+    def _add(self, key, row, prior):
+        """在锁内登记新代次，网络调用不持有回调锁。"""
+        kind = key[1]
+        contract = self.contracts[row.con_id]
+        with self._lock:
+            self.api.request_sequence += 1
+            request = self.api.request_sequence
+            stamp = datetime.now(UTC)
+            self._sent[request] = stamp
+            self.health[request] = StreamHealth(
+                stamp,
+                incidents=prior.incidents if prior else 0,
+                outage_since=prior.outage_since if prior else None,
+            )
+            self.requests[request] = row
+            self.request_kinds[request] = kind
+            if kind == "five_second_bar":
+                self.bar_progress[request] = {"callbacks": 0, "complete_minutes": 0}
+        if kind == "quote":
+            self.api.subscribe(request, contract, 1)
+        else:
+            self.api.client.reqRealTimeBars(request, contract, 5, "TRADES", False, [])
+        return request
+
+    def advance_subscriptions(self, instruments, *, quotes, priority=(), version=0):
+        """按最新目标推进一个网络动作。先为换入预留配额，下一拍重新核对。"""
+        bars, wanted, existing = self._validated(instruments, quotes)
+        if self._disconnected or not self.api.client.isConnected():
+            raise ConnectionError("IBKR 行情连接已断开")
+        now = time.monotonic()
+        self.next_change = None
+        urgent = set(priority)
+        if self._reserved_bar not in wanted:
+            self._reserved_bar = None
+        with self._lock:
+            retry = {
+                key
+                for key, req in existing.items()
+                if key in wanted
+                and (
+                    self.health[req].state == "unavailable"
+                    or (
+                        key[1] == "quote"
+                        and key[0] in urgent
+                        and self.health[req].state in {"stale", "invalid"}
+                    )
+                )
+            }
+            pending = [k for k in wanted if k not in existing or k in retry]
+            due = {
+                k: max(self._retry.get(k, (0, 0))[1], self._quota_due.get(k, 0))
+                for k in pending
+            }
+        extra = [k for k in existing if k not in wanted]
+        if not pending and not extra:
+            return
+        if now < self._last_change + 0.1:
+            self.next_change = self._last_change + 0.1
+            return
+        available = [k for k in pending if due[k] <= now]
+        self.next_change = min((d for d in due.values() if d > now), default=None)
+        if not available and pending:
+            return
+        key = (
+            min(
+                available,
+                key=lambda k: (k[0] not in urgent, k in retry, k[1] != "quote"),
+            )
+            if available
+            else None
+        )
+        victim = None
+        if key in retry:
+            victim = key
+        elif key is None:
+            victim = extra[0]
+        elif sum(k[1] == key[1] for k in existing) >= sum(
+            k[1] == key[1] for k in wanted
+        ):
+            victim = next(k for k in extra if k[1] == key[1])
+        count = int(
+            key is not None
+            and key[1] == "five_second_bar"
+            and key != self._reserved_bar
+        )
+        try:
+            self.api.reserve_market_subscriptions(
+                count, total=len(existing) + int(victim is None)
+            )
+        except (MarketLinesBusy, MarketQuotaWait) as error:
+            if key is None:
+                raise
+            self._quota_due[key] = now + (getattr(error, "wait_seconds", None) or 1)
+            self.next_change = now + 0.1
+            self.output.put_nowait(
+                (
+                    "market_subscription",
+                    dict(
+                        version=version,
+                        key=key,
+                        state=type(error).__name__,
+                        retry_in=self._quota_due[key] - now,
+                    ),
+                )
+            )
+            return
+        try:
+            if victim is not None:
+                request = existing[victim]
+                if count:
+                    self._reserved_bar = key
+                if victim in retry:
+                    self._pending_retry[victim] = self.health[request]
+                self._remove(request)
+                if key is None:
+                    self.api.reserve_market_subscriptions(0, total=len(existing) - 1)
+            else:
+                request = self._add(
+                    key, wanted[key], self._pending_retry.pop(key, None)
+                )
+                if key == self._reserved_bar:
+                    self._reserved_bar = None
+            self._last_change = time.monotonic()
+            self.next_change = self._last_change + 0.1
+            if not self.api.client.isConnected():
+                raise ConnectionError("IBKR 行情变更中连接中断")
+            self.instruments = {
+                row.symbol: row
+                for req, row in self.requests.items()
+                if self.request_kinds[req] == "five_second_bar"
+            }
+            self.output.put_nowait(
+                (
+                    "market_subscription",
+                    dict(
+                        version=version,
+                        request=request,
+                        key=victim or key,
+                        state="canceled" if victim else "sent",
+                        at=datetime.now(UTC).isoformat(),
+                    ),
+                )
             )
         except BaseException:
             self._failed = True
@@ -337,8 +526,15 @@ class IbkrMarketData:
     def _remove(self, request: int) -> None:
         """取消已知请求，清除报价缓存或该合约的未完成分钟。"""
         row = self.requests[request]
+        kind = self.request_kinds[request]
+        with self._lock:
+            self._forget(request, row)
         if self.api.client.isConnected():
-            self._cancel(request)
+            self._cancel(request, kind)
+
+    def _forget(self, request, row):
+        """先撤销本地请求身份，使取消期间的旧回调不再有效。"""
+        self._sent.pop(request, None)
         self.cancelled_requests.append(request)
         if self.request_kinds[request] == "quote":
             self.api.quotes.pop(request, None)
@@ -353,7 +549,7 @@ class IbkrMarketData:
                         "reason": "subscription_cancelled",
                     },
                 ),
-                timeout=5,
+                block=False,
             )
         else:
             self.bar_progress.pop(request)
@@ -377,7 +573,7 @@ class IbkrMarketData:
                         **event,
                     },
                 ),
-                timeout=5,
+                block=False,
             )
 
     def request_failed(
@@ -425,7 +621,7 @@ class IbkrMarketData:
                         "at": datetime.now(UTC).isoformat(),
                     },
                 ),
-                timeout=5,
+                block=False,
             )
             for request in self.requests:
                 self.request_failed(request, reason, disconnected=True)
@@ -514,7 +710,7 @@ class IbkrMarketData:
                 None,
             )
             if quote is not None and state.last_valid_at == market_at:
-                self.output.put(("quote", quote), timeout=5)
+                self.output.put(("quote", quote), block=False)
         self._publish_health(request, event)
 
     def quote(self, request: int) -> None:
@@ -567,7 +763,7 @@ class IbkrMarketData:
                         "ask": ask,
                     },
                 ),
-                timeout=5,
+                block=False,
             )
             return
         received = min(datetime.fromisoformat(row["received_at"]) for row in (bid, ask))
@@ -603,7 +799,7 @@ class IbkrMarketData:
         ):
             self.output.put(
                 ("market_unmatched_bar", {"request": request, "timestamp": timestamp}),
-                timeout=5,
+                block=False,
             )
             return
         if request in self.health and self.health[request].state == "disconnected":
@@ -630,7 +826,7 @@ class IbkrMarketData:
                             "received_at": event["at"],
                         },
                     ),
-                    timeout=5,
+                    block=False,
                 )
 
     def _bar(
@@ -663,7 +859,7 @@ class IbkrMarketData:
                         "count": count,
                     },
                 ),
-                timeout=5,
+                block=False,
             )
             return
         instrument = self.requests[request]
@@ -698,7 +894,7 @@ class IbkrMarketData:
                         "received_at": progress["last_received_at"],
                     },
                 ),
-                timeout=5,
+                block=False,
             )
         try:
             completed = self.aggregator.add(raw)
@@ -714,7 +910,7 @@ class IbkrMarketData:
                         "received_at": datetime.now(UTC).isoformat(),
                     },
                 ),
-                timeout=5,
+                block=False,
             )
             self._publish_health(
                 request,
@@ -738,13 +934,15 @@ class IbkrMarketData:
                         "instrument_id": completed.instrument_id,
                         "started_at": completed.started_at.isoformat(),
                         "received_at": datetime.now(UTC).isoformat(),
+                        "request": request,
+                        "callback_at": progress["last_received_at"],
                         "slices": [
                             row.model_dump(mode="json")
                             for row in self.aggregator.components(completed)
                         ],
                     },
                 ),
-                timeout=5,
+                block=False,
             )
             assert isinstance(instrument, InstrumentSubscription)
             value = MarketMinute(
@@ -760,7 +958,7 @@ class IbkrMarketData:
                 revision=revision,
             )
             self.emitted_minute[completed.con_id] = completed.started_at
-            self.output.put(("bar", value), timeout=5)
+            self.output.put(("bar", value), block=False)
             self._valid(request, value.ended_at, value.received_at)
 
     def subscription_diagnostics(self) -> list[dict[str, Any]]:
@@ -773,15 +971,16 @@ class IbkrMarketData:
                     "instrument_id": instrument.instrument_id,
                     "symbol": instrument.symbol,
                     "kind": self.request_kinds[request],
+                    "sent_at": self._sent[request].isoformat(),
                     "health": self.health[request].snapshot(now),
                     **self.bar_progress.get(request, {}),
                 }
                 for request, instrument in sorted(self.requests.items())
             ]
 
-    def _cancel(self, request: int) -> None:
+    def _cancel(self, request: int, kind: str) -> None:
         """只撤销编号实际绑定的订阅类型。"""
-        if self.request_kinds[request] == "quote":
+        if kind == "quote":
             self.api.client.cancelMktData(request)
         else:
             self.api.client.cancelRealTimeBars(request)
@@ -790,8 +989,7 @@ class IbkrMarketData:
         """撤销自己建立的所有行情订阅。"""
         allocated = bool(self.requests) or self._failed
         for request in list(self.requests):
-            with self._lock:
-                self._remove(request)
+            self._remove(request)
         self.instruments.clear()
         if allocated and self.api.client.isConnected():
             self.api.reserve_market_subscriptions(0, total=0)

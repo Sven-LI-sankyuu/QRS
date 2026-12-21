@@ -98,7 +98,9 @@ class WorkingInstructions:
             if any(p not in self.intents for p in deps):
                 raise ValueError("缺少金融动作的先决身份")
             if now >= intent.expires_at:
-                if intent.reduce_only or intent.action != "submit":
+                if (
+                    intent.reduce_only and not intent.condition
+                ) or intent.action != "submit":
                     raise ValueError("保护或维护动作过期，须核对账户")
                 result = BrokerOrderStatus(
                     order_id="expired:" + key,

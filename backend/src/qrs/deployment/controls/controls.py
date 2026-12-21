@@ -153,7 +153,7 @@ def _verified_result(db, code, identity, result):
     )
 
 
-def account_evidence(settings, deployment, registry, previous):
+def account_evidence(settings, deployment, registry, previous, *, market=None):
     """独立读取各表与活动日志。仅成功读取的事实可以解除对应事故。"""
     path = account_database(settings, deployment)
     issues, checked, errors = [], set(), {}
@@ -255,7 +255,12 @@ def account_evidence(settings, deployment, registry, previous):
         return control, issues, checked, errors
     if sender and sender[0]:
         try:
-            event = _shutdown_event(registry, deployment, sender[0])
+            journal = _active_journal(registry, deployment, sender[0])
+            event = journal.latest_event("vnpy_shutdown") if journal else None
+            if market is not None and journal:
+                fact = journal.latest_payload("market_health")
+                if fact:
+                    market.update(fact, release=sender[0])
             if event:
                 shutdown = event.payload
                 if shutdown.get("state") == "verified":
@@ -283,7 +288,7 @@ def account_evidence(settings, deployment, registry, previous):
     return control, issues, checked, errors
 
 
-def _shutdown_event(registry, deployment, journal):
+def _active_journal(registry, deployment, journal):
     """核对已绑定的原生日志身份及末次停机事件摘要。"""
     from qrs.deployment.definition.deployments import JournalIdentity
     from qrs.storage.event_journal import EventJournal
@@ -302,6 +307,4 @@ def _shutdown_event(registry, deployment, journal):
         deployment.strategy_id,
     ):
         raise ValueError("活动日志与部署身份不一致")
-    return EventJournal(identity, directory, readonly=True).latest_event(
-        "vnpy_shutdown"
-    )
+    return EventJournal(identity, directory, readonly=True)

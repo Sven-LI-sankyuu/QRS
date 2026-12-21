@@ -140,6 +140,7 @@ class BrokerSession(MarketApi):
         self.statuses: dict[int, str] = {}
         self.history_requests: dict[int, dict[str, Any]] = {}
         self.last_history_request_at = 0.0
+        self.history_deadlines = {}
         self.history_send_lock = threading.Lock()
         self.verified_orders: dict[int, int] = {}
         self.pending_statuses: dict[tuple[int, int], dict[str, Any]] = {}
@@ -151,7 +152,7 @@ class BrokerSession(MarketApi):
 
     def emit(self, kind: str, payload: dict[str, Any]) -> None:
         """回调入队超时交由接收线程故障处理。"""
-        self.output.put((kind, payload), timeout=5)
+        self.output.put_nowait((kind, payload))
 
     def updatePortfolio(self, *args: Any) -> None:
         """保存并排队已有订阅估值，不触发查询或策略计算。"""
@@ -222,6 +223,12 @@ class BrokerSession(MarketApi):
         progress: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """限速发送最多七天的分钟请求，独立等待各自正式完成屏障。"""
+        while (request := self.begin_history(contract, start, end)) is None:
+            time.sleep(max(0, self.last_history_request_at + 1 - time.monotonic()))
+        return self._finish_history(request, progress)
+
+    def begin_history(self, contract, start, end):
+        """本连接申请一次同源分钟查询，限速未到则交回控制权。"""
         if (
             start.tzinfo is None
             or end.tzinfo is None
@@ -239,7 +246,7 @@ class BrokerSession(MarketApi):
         with self.history_send_lock:
             delay = self.last_history_request_at + 1.0 - time.monotonic()
             if delay > 0:
-                time.sleep(delay)
+                return None
             self.request_sequence += 1
             request = self.request_sequence
             evidence = {
@@ -257,6 +264,9 @@ class BrokerSession(MarketApi):
                 "requested_at": datetime.now(UTC).isoformat(),
                 "completion": None,
             }
+            self.history_deadlines[request] = (
+                time.monotonic() + HISTORICAL_REQUEST_TIMEOUT_SECONDS
+            )
             self.history_requests[request] = evidence
             self.last_history_request_at = time.monotonic()
             self.client.reqHistoricalData(
@@ -271,8 +281,24 @@ class BrokerSession(MarketApi):
                 False,
                 [],
             )
+        return request
+
+    def poll_history(self, request):
+        """只收割已完成或已到期的请求，空返回表示仍在等待。"""
+        with self.condition:
+            if (
+                f"history:{request}" not in self.ready
+                and self.failure is None
+                and time.monotonic() < self.history_deadlines[request]
+            ):
+                return None
+        return self._finish_history(request, None)
+
+    def _finish_history(self, request, progress):
+        """同步查询和部署分步查询共用完成屏障、错误处理与清理。"""
+        evidence = self.history_requests[request]
         try:
-            deadline = time.monotonic() + HISTORICAL_REQUEST_TIMEOUT_SECONDS
+            deadline = self.history_deadlines[request]
             while True:
                 try:
                     self.wait_for(
@@ -314,7 +340,10 @@ class BrokerSession(MarketApi):
                 )
             raise
         finally:
-            self.history_requests.pop(request, None)
+            with self.condition:
+                self.history_requests.pop(request, None)
+                self.history_deadlines.pop(request, None)
+                self.ready.discard(f"history:{request}")
 
     def historicalData(self, reqId: int, bar: Any) -> None:
         """保存由本会话登记的历史原始切片，迟到取消回调保留诊断。"""
@@ -328,16 +357,28 @@ class BrokerSession(MarketApi):
             "wap": str(bar.wap),
             "bar_count": bar.barCount,
         }
-        if reqId in self.history_requests:
-            self.history_requests[reqId]["bars"].append(row)
-        else:
-            self.emit("history_callback_after_cancel", {"request": reqId, "bar": row})
+        with self.condition:
+            if reqId in self.history_requests and f"history:{reqId}" not in self.ready:
+                self.history_requests[reqId]["bars"].append(row)
+                return
+        self.emit("history_callback_after_cancel", {"request": reqId, "bar": row})
 
     def historicalDataEnd(self, reqId: int, start: str, end: str) -> None:
         """只以对应请求的正式结束回调标记历史完整。"""
-        if reqId in self.history_requests:
-            self.history_requests[reqId]["completion"] = {"start": start, "end": end}
-            self.mark(f"history:{reqId}")
+        with self.condition:
+            if reqId in self.history_requests:
+                self.history_requests[reqId]["completion"] = {
+                    "start": start,
+                    "end": end,
+                }
+                self.mark(f"history:{reqId}")
+                self._wake_market()
+
+    def _wake_market(self, *, account=False):
+        """提示部署循环重新核对，回调不访问组合或主动查询。"""
+        wake = getattr(self.market_provider, "wake", None)
+        if wake:
+            wake(account=account)
 
     def register_submission(self, order_id: int, intent_id: str) -> None:
         """发送前登记原始订单归属；改单保持原 orderRef。"""
@@ -693,6 +734,7 @@ class BrokerSession(MarketApi):
                 payload["status"],
             ):
                 self.observation_generation += 1
+                self._wake_market(account=True)
             self.filled[order_id] = payload["filled_quantity"]
             self.statuses[order_id] = payload["status"]
         self.emit("broker_order", {"intent_id": self.owned[order_id], **payload})
@@ -706,6 +748,7 @@ class BrokerSession(MarketApi):
         with self.condition:
             if "orders" in self.ready:
                 self.observation_generation += 1
+                self._wake_market(account=True)
         super().openOrder(orderId, contract, order, orderState)
         if order.clientId != self.clientid or orderId not in self.owned:
             return
@@ -737,6 +780,7 @@ class BrokerSession(MarketApi):
         ):
             with self.condition:
                 self.observation_generation += 1
+                self._wake_market(account=True)
         self.terms[orderId] = payload
         self.emit("broker_order", payload)
 
@@ -814,6 +858,7 @@ class BrokerSession(MarketApi):
         with self.condition:
             if identity not in self.executions:
                 self.observation_generation += 1
+                self._wake_market(account=True)
         super().execDetails(self.execution_request, contract, execution)
         if self.failure is not None:
             raise RuntimeError(self.failure)
@@ -953,6 +998,7 @@ class BrokerSession(MarketApi):
                 }
             )
             self.mark(f"history:{reqId}")
+            self._wake_market()
             return
         with self.condition:
             if (

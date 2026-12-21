@@ -8,7 +8,9 @@ import signal
 import sys
 import threading
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
+from time import perf_counter_ns
 from typing import Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -59,16 +61,45 @@ def continuous_events(core, session, stop=None):
     interval = session.manifest.observation.poll_seconds
     expiry = session.manifest.execution_policy.authorization_expires_at
     stop = stop or threading.Event()
+    inbox = getattr(core, "inbox", None)
+    next_poll = session.clock.now()
+    account = 0
     while not stop.is_set() and session.registry.permits_submission(
         session.manifest.deployment_id, session.clock.now()
     ):
         now = session.clock.now()
         if session.kill_switch.status().state == "halted" or expiry and now >= expiry:
             return
+        if inbox is None:
+            yield from (
+                DeploymentEvent.model_validate(item) for item in core.poll_inputs(now)
+            )
+            yield DeploymentEvent(event_id="poll-" + now.isoformat())
+            stop.wait(interval)
+            continue
+        sequence, changed, _ = inbox.snapshot()
+        if changed != account:
+            account = changed
+            yield DeploymentEvent(event_id="account-" + now.isoformat())
+            continue
         events = core.poll_inputs(now)
-        yield from (DeploymentEvent.model_validate(item) for item in events)
-        yield DeploymentEvent(event_id="poll-" + now.isoformat())
-        stop.wait(interval)
+        if len(events) > 1:
+            raise ValueError("唤醒式输入每轮只能冻结一项")
+        if events or now >= next_poll:
+            if now >= next_poll:
+                next_poll += timedelta(
+                    seconds=interval
+                    * (1 + int((now - next_poll).total_seconds() // interval))
+                )
+            yield (
+                DeploymentEvent.model_validate(events[0])
+                if events
+                else DeploymentEvent(event_id="poll-" + now.isoformat())
+            )
+            continue
+        now = session.clock.now()
+        deadline = min(next_poll, core.next_deadline(now), expiry or next_poll)
+        inbox.wait(sequence, max(0, min(0.25, (deadline - now).total_seconds())))
 
 
 def runtime_identity(manifest):
@@ -334,7 +365,12 @@ def run_events(
             if continuous
             else (DeploymentEvent.model_validate_json(line) for line in events)
         )
+        adaptive = continuous and getattr(inputs, "inbox", None) is not None
+        next_observe = session.clock.now()
+        period = manifest.observation.poll_seconds
         for event in stream:
+            started = perf_counter_ns()
+            store.timings = []
             if (
                 (stop and stop.is_set())
                 or (expires and session.clock.now() >= expires)
@@ -367,15 +403,54 @@ def run_events(
                 session.broker.process_quote(quote)
             if event.decision and event.decision.signal_at > session.clock.now():
                 raise ValueError("外部策略输入时间边界无效")
+            persisted = perf_counter_ns()
             runtime.process(event)
+            processed = perf_counter_ns()
+            if adaptive:
+                inputs.after_decision(session.clock.now())
+            tail = []
             if (
                 inputs is not None
                 and not manifest.native_model_sha256
                 and hasattr(inputs, "dump_state")
             ):
-                store.append("market_input_state", {"state": inputs.dump_state()})
-            session.observe(publish=True)
-            store.append("deployment_complete", {"event_id": key}, "complete:" + key)
+                tail.append(
+                    ("market_input_state", {"state": inputs.dump_state()}, None)
+                )
+            now = session.clock.now()
+            if (
+                not adaptive
+                or now >= next_observe
+                or key.startswith("account-")
+                or runtime.observation_due
+            ):
+                session.observe(publish=True)
+                if adaptive:
+                    runtime.observation_due = False
+                    if now >= next_observe:
+                        next_observe += timedelta(
+                            seconds=period
+                            * (1 + int((now - next_observe).total_seconds() // period))
+                        )
+            if adaptive and event.decision:
+                tail.append(
+                    ("market_health", inputs.market_health(session.clock.now()), None)
+                )
+            elapsed = dict(
+                input_ns=persisted - started,
+                process_ns=processed - persisted,
+                after_ns=perf_counter_ns() - processed,
+                commits=store.timings,
+            )
+            tail.append(
+                (
+                    "deployment_complete",
+                    {"event_id": key, "timing": elapsed},
+                    "complete:" + key,
+                )
+            )
+            store.timings = None
+            store.append_many(tail)
             cursor += 1
     except BaseException as error:
         failed = True

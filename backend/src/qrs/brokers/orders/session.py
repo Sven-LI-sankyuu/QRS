@@ -183,7 +183,31 @@ class AccountOrderSession:
                     (request.client_order_id, request_json),
                 )
             try:
-                result = self.broker.submit_order(request)
+
+                def ready():
+                    """只在实际发出前复核授权和条件，未知写入仍保留原身份。"""
+                    instant = self.clock.now()
+                    self.authorize(request, instant)
+                    if self.kill_switch.status().state == "halted" and not (
+                        allow_halted_reduction and request.reduce_only
+                    ):
+                        raise PermissionError("kill_switch_halted")
+                    return not request.condition or request.condition.satisfied(
+                        self.broker, self.clock.now()
+                    )
+
+                guarded = getattr(self.broker, "submit_checked", None)
+                if request.condition and callable(guarded):
+                    result = guarded(request, ready)
+                elif request.condition and not ready():
+                    result = BrokerOrderStatus(
+                        order_id="retired:" + request.client_order_id,
+                        request=request,
+                        state="canceled",
+                        broker_status="condition_unavailable",
+                    )
+                else:
+                    result = self.broker.submit_order(request)
             except Exception:
                 self.armed = False
                 self.kill_switch.halt(

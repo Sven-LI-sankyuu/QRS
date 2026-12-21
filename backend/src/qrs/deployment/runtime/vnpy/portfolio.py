@@ -5,6 +5,7 @@ from collections import defaultdict
 from concurrent.futures import Future
 from decimal import Decimal
 from pathlib import Path
+from threading import current_thread
 
 from vnpy.event import Event, EventEngine
 from vnpy.trader.constant import Exchange, Interval
@@ -50,6 +51,8 @@ class PortfolioEvents(EventEngine):
 
     def call(self, function, *args):
         """按引擎队列顺序执行，在回调未结束时不推进下一笔输入。"""
+        if current_thread() is self._thread:
+            raise RuntimeError("禁止在原生事件回调内同步等待自身")
         future = Future()
         self.put(Event("qrs.callback", (future, function, args)))
         return future.result()
@@ -197,6 +200,9 @@ class NativePortfolio:
         self.events = PortfolioEvents()
         self.main = MainEngine(self.events)
         try:
+            self.observation_due = False
+            self.input_reference = None
+            self.frozen_input = None
             self.gateway = self.main.add_gateway(AccountGateway)
             self.gateway.connect({"session": session, "store": store})
             self.engine = self.main.add_engine(FrozenPortfolioEngine)
@@ -206,6 +212,19 @@ class NativePortfolio:
             # 先恢复订单管理器缓存，随后才注册策略回调，避免再次投递旧终态。
             checkpoint = store.latest_event("vnpy_checkpoint")
             old = checkpoint.payload if checkpoint else {}
+            if ref := old.get("input_reference"):
+                original = store.event(ref["event_id"])
+                if (
+                    not original
+                    or original.kind != "strategy_input"
+                    or original.digest != ref["digest"]
+                    or original.sequence >= checkpoint.sequence
+                    or original.payload["input_version"] != ref["version"]
+                ):
+                    raise ValueError("检查点引用的冻结输入不一致")
+                self.input_reference = ref
+                self.frozen_input = original.payload["features"]["inputs"]
+                old["variables"]["rule_state"]["inputs"] = self.frozen_input
             self.gateway.restore(old.get("tickets", {}))
             self.engine.working = WorkingInstructions(old.get("instructions", {}))
             known = self.engine.working.done.keys() | {
@@ -282,8 +301,7 @@ class NativePortfolio:
 
     def refresh(self):
         """等待券商实际状态进入原生缓存后再接受下一根行情。"""
-        self.gateway.query_account()
-        self.gateway.query_position()
+        self.gateway.refresh_portfolio()
         self.gateway.refresh(
             self.session.manifest.observation.statement_start
             or self.store.config.created_at,
@@ -319,6 +337,7 @@ class NativePortfolio:
             results.close()
             if result is None:
                 break
+            self.observation_due = True
             for key in self.engine.working.done.keys() - completed:
                 self.gateway.record_order_result(result, client_id=key)
             vt_id = self.gateway.order_data(result).vt_orderid
@@ -365,6 +384,7 @@ class NativePortfolio:
             symbols = rule.quote_symbols(decision.features)
             if not set(symbols) <= self.gateway.symbols:
                 raise ValueError("规则选取了发布范围外的标的")
+            portfolio = account_portfolio(self.session)
             quotes, waiting = {}, []
             for symbol in symbols:
                 try:
@@ -376,20 +396,33 @@ class NativePortfolio:
                     "strategy_quote_unavailable",
                     {"event_id": event.event_id, "quotes": waiting},
                 )
+            verify = getattr(self.session.broker, "require_portfolio_current", None)
+            if callable(verify):
+                verify()
             context = StrategyContext(
                 decision_at=self.session.clock.now(),
                 available_at=decision.available_at,
-                portfolio=account_portfolio(self.session),
+                portfolio=portfolio,
                 quotes=quotes,
                 features=decision.features,
                 input_version=decision.input_version,
                 model_digests=decision.model_digests,
             )
-            self.store.append(
+            original = self.store.append(
                 "strategy_input",
                 context.model_dump(mode="json"),
                 "context:" + event.event_id,
             )
+            if (
+                getattr(rule, "immutable_session_inputs", False)
+                and "inputs" in context.features
+            ):
+                self.input_reference = dict(
+                    event_id=original.event_id,
+                    digest=original.digest,
+                    version=context.input_version,
+                )
+                self.frozen_input = context.features["inputs"]
             self.events.call(self.strategy.on_market_input, context)
             self.advance()
         elif decision:
@@ -465,16 +498,22 @@ class NativePortfolio:
                 timezone=self.instance.timezone,
             )
             if hasattr(self.strategy, "set_input_context"):
+                portfolio = account_portfolio(self.session)
+                quotes = {
+                    symbol: self.session.broker.latest_quote(symbol)
+                    for symbol in values
+                }
+                verify = getattr(self.session.broker, "require_portfolio_current", None)
+                if callable(verify):
+                    verify()
+                self.strategy.decision_context["decision_at"] = self.session.clock.now()
                 self.strategy.set_input_context(
                     StrategyContext(
-                        decision_at=self.session.clock.now(),
+                        decision_at=self.strategy.decision_context["decision_at"],
                         available_at=decision.available_at,
                         input_version=decision.input_version,
-                        portfolio=account_portfolio(self.session),
-                        quotes={
-                            symbol: self.session.broker.latest_quote(symbol)
-                            for symbol in values
-                        },
+                        portfolio=portfolio,
+                        quotes=quotes,
                         features=decision.features,
                     )
                 )
@@ -506,6 +545,11 @@ class NativePortfolio:
         variables = self.strategy.get_variables()
         for key in ("inited", "trading"):
             variables.pop(key)
+        if self.input_reference:
+            state = variables["rule_state"].copy()
+            if state.pop("inputs") is not self.frozen_input:
+                raise ValueError("冻结日包已被替换，禁止沿用旧引用")
+            variables["rule_state"] = state
         self.store.append(
             "vnpy_checkpoint",
             {
@@ -513,6 +557,7 @@ class NativePortfolio:
                 "runtime_identity": self.runtime_identity,
                 "symbols": self.symbols,
                 "variables": variables,
+                "input_reference": self.input_reference,
                 "last_bar": self.last_bar,
                 "tickets": {
                     k: v.model_dump(mode="json")

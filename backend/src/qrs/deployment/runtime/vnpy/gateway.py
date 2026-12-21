@@ -270,9 +270,20 @@ class AccountGateway(BaseGateway):
 
         self.reported = self.tickets.copy()
 
-    def query_account(self):
+    def refresh_portfolio(self):
+        """支持整户核验的券商用同一次请求更新资金和持仓。"""
+        batch = getattr(self.session.broker, "portfolio_snapshot", None)
+        if callable(batch):
+            snapshot, positions, _ = batch()
+            self.query_account(snapshot)
+            self.query_position(positions)
+        else:
+            self.query_account()
+            self.query_position()
+
+    def query_account(self, snapshot=None):
         """把整账户净值送入订单管理引擎。"""
-        snapshot = self.session.broker.account_snapshot()
+        snapshot = snapshot or self.session.broker.account_snapshot()
         self.on_account(
             AccountData(
                 accountid=snapshot.account_id,
@@ -282,11 +293,11 @@ class AccountGateway(BaseGateway):
             )
         )
 
-    def query_position(self):
+    def query_position(self, rows=None):
         """推送券商实际持仓，策略自己的仓位只由所属成交更新。"""
         positions = {
             p.symbol: p.quantity
-            for p in self.session.broker.positions()
+            for p in (self.session.broker.positions() if rows is None else rows)
             if p.symbol in self.symbols
         }
         for symbol in self.position_symbols | positions.keys():

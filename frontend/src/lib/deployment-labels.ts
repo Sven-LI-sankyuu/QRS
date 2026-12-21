@@ -61,6 +61,12 @@ export function issueText(issue: {
 }) {
   const count = issue.pending_count
   switch (issue.code) {
+    case 'market_quotes':
+      return msg('deployment.market.market_quotes')
+    case 'market_minutes':
+      return msg('deployment.market.market_minutes')
+    case 'market_stale':
+      return msg('deployment.market.market_stale')
     case 'submission_unknown':
       return count == null
         ? msg('terms.orderSubmissionOutcomeUnknown')

@@ -226,15 +226,21 @@ function ReleaseAudit({ view }: { view: BrokerView }) {
       {view.extensions.map((extension) => (
         <CollapsibleSection
           title={
-            extension.key === 'account_statement_sync' ? msg('deployment.accountStatements') : extension.title
+            extension.key === 'market_health'
+              ? msg('deployment.market.title')
+              : extension.key === 'account_statement_sync'
+                ? msg('deployment.accountStatements')
+                : extension.title
           }
           key={extension.key}
         >
           <DescriptionTable
             rows={extension.fields.map((field) => [
-              extension.key === 'account_statement_sync'
-                ? statementField(field.key, field.label)
-                : field.label,
+              extension.key === 'market_health'
+                ? marketField(field.key, field.label)
+                : extension.key === 'account_statement_sync'
+                  ? statementField(field.key, field.label)
+                  : field.label,
               extension.key === 'account_statement_sync' && field.status
                 ? statementStatus(field.status)
                 : formatScalar(field.value),
@@ -567,6 +573,32 @@ function statementField(key: string | null | undefined, original: string) {
       return msg('deployment.lastPublish')
     case 'next_attempt_at':
       return msg('deployment.nextUpdate')
+    default:
+      return original
+  }
+}
+
+
+function marketField(key: string | null | undefined, original: string) {
+  switch (key) {
+    case 'required':
+      return msg('deployment.market.required')
+    case 'sent':
+      return msg('deployment.market.sent')
+    case 'minute':
+      return msg('deployment.market.minute')
+    case 'history':
+      return msg('deployment.market.history')
+    case 'coverage':
+      return msg('deployment.market.coverage')
+    case 'displaced':
+      return msg('deployment.market.displaced')
+    case 'conditions':
+      return msg('deployment.market.conditions')
+    case 'errors':
+      return msg('deployment.market.errors')
+    case 'updated':
+      return msg('deployment.market.updated')
     default:
       return original
   }

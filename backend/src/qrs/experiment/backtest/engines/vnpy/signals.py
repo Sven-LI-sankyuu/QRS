@@ -4,7 +4,11 @@ from decimal import Decimal
 
 import pandas as pd
 
-from qrs.brokers.contracts import BrokerOrderStatus, BrokerStatementEntry
+from qrs.brokers.contracts import (
+    BrokerOrderStatus,
+    BrokerStatementEntry,
+    QuoteUnavailable,
+)
 from qrs.brokers.orders.working import WorkingInstructions
 from qrs.strategy.definition.core import PortfolioView, StrategyContext
 from vnpy.trader.constant import Direction, Exchange, Offset, Status
@@ -34,10 +38,23 @@ class HistoricalOrders:
             raise ValueError("历史委托条款冲突")
         return receipt
 
+    def latest_quote(self, symbol):
+        """历史发送只能使用当时已揭示的双边行情。"""
+        if symbol not in self.quotes:
+            raise QuoteUnavailable(symbol, "当前时点没有已知报价")
+        return self.quotes[symbol]
+
     def submit_order(self, request, *, allow_halted_reduction=False):
         """只使用原生历史撮合；补充保护单由稀疏引擎在真实行情上触发。"""
         if allow_halted_reduction:
             raise ValueError("历史引擎没有持续部署的停机发送授权")
+        if request.condition and not request.condition.satisfied(self, self.now()):
+            return BrokerOrderStatus(
+                order_id="expired:" + request.client_order_id,
+                request=request,
+                state="canceled",
+                broker_status="condition_unavailable",
+            )
         engine = self.engine
         symbol = request.symbol + ".SMART"
         volume = int(request.quantity)
@@ -160,6 +177,7 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         if self.datetime is not None and at <= self.datetime:
             raise ValueError("历史输入时钟必须严格递增")
         self.datetime = at
+        self.port.quotes = quotes
         symbols = {s.rsplit(".", 1)[0] for s in self.vt_symbols}
         self.working.expire(self.port, self.port.tickets)
         while True:

@@ -279,8 +279,9 @@ def account_status(
     except READ_ERRORS as exc:
         previous = {}
         probe_error = "巡检记录不可读（" + type(exc).__name__ + "）"
+    market = {}
     control, issues, checked, errors = account_evidence(
-        settings, instance, registry, previous
+        settings, instance, registry, previous, market=market
     )
     if probe_error:
         errors["probe"] = probe_error
@@ -349,6 +350,13 @@ def account_status(
                 *({"code": i["code"], "message": i["message"]} for i in issues),
             ],
         }
+    if market and state["lifecycle"] == "active":
+        from qrs.deployment.observation.market_health import market_status
+
+        result = market_status(market, datetime.fromisoformat(now))
+        state["extensions"] = [*state["extensions"], result["extension"]]
+        health["market"] = dict(result, release=market["release"])
+        issues.extend(result["issues"])
     for item in health["active_issues"]:
         if state["lifecycle"] != "active" and item["code"] in {
             "broker_or_observer_unavailable",

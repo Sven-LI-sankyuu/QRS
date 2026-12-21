@@ -239,8 +239,35 @@ class IBKRBrokerAdapter:
         """资金来自原账户完整快照，缺少基币现金时失败。"""
         return self._account_from(self.session.snapshot())
 
+    def portfolio_snapshot(self):
+        """原生刷新和策略视图各取独立整户，返回所属连接和变化序号。"""
+        batch, self._portfolio_version = self._read_snapshot()
+        self.require_portfolio_current()
+        return batch
+
+    def require_portfolio_current(self):
+        """建立组合期间发生重连、成交或订单变化即拒绝旧截面。"""
+        with self.session.condition:
+            if (
+                self._portfolio_version
+                != (
+                    self.session,
+                    self.session.observation_generation,
+                    self.session.execution_request,
+                )
+                or self.session.failure
+                or self.session.transport_lost
+                or not self.session.client.isConnected()
+            ):
+                raise RuntimeError("IBKR 组合截面已发生变化")
+
     def observation_snapshot(self):
         """一次观察共享一次完整读取。原币现金另查，期间有变动只重读一次。"""
+        batch, _ = self._read_snapshot()
+        return batch
+
+    def _read_snapshot(self):
+        """观察和组合共用核验过程，独立读取不得替换先前决策的变化序号。"""
         session = self.session
         for _ in range(2):
             with session.condition:
@@ -272,7 +299,12 @@ class IBKRBrokerAdapter:
                 ):
                     raise RuntimeError("IBKR 账户观察期间连接或请求变化")
                 if generation == session.observation_generation:
-                    return account, positions, self._orders_from(batch)
+                    version = (
+                        session,
+                        generation,
+                        session.execution_request,
+                    )
+                    return (account, positions, self._orders_from(batch)), version
         raise RuntimeError("IBKR 观察期间连续出现成交或委托变化，须重新核对")
 
     def _account_from(self, snapshot):
@@ -371,7 +403,13 @@ class IBKRBrokerAdapter:
 
     def submit_order(self, request):
         """通用订单转换为原稳定意图，再交给既有订单执行器。"""
-        if not self.allow_orders:
+        if request.condition:
+            raise PermissionError("依赖报价的订单必须经账户会话核验")
+        return self.submit_checked(request, None)
+
+    def submit_checked(self, request, ready):
+        """耗时的持仓及订单检查结束后，发包前复核时限。"""
+        if not self.allow_orders or (request.condition and not callable(ready)):
             raise PermissionError("IBKR 只读连接禁止下单")
         validate_order(request, self.symbol_spec(request.symbol))
         effective_quantity = request.quantity
@@ -495,6 +533,13 @@ class IBKRBrokerAdapter:
         reference = original_reference or request.client_order_id
         prepared.order.orderRef = reference
         prepared.identity["order_ref"] = reference
+        if ready is not None and not ready():
+            return BrokerOrderStatus(
+                order_id="retired:" + request.client_order_id,
+                request=request,
+                state="canceled",
+                broker_status="condition_unavailable",
+            )
         row = self.executor.send_prepared(prepared)
         return BrokerOrderStatus(
             order_id=f"{row['client_id']}:{row['order_id']}",

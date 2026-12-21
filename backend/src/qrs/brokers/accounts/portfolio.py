@@ -7,8 +7,13 @@ from qrs.strategy.definition.core import PortfolioView
 
 def account_portfolio(session):
     """每次从券商事实重建真实组合，禁止按提交单估算现金。"""
-    snapshot = session.broker.account_snapshot()
-    positions = session.broker.positions()
+    batch = getattr(session.broker, "portfolio_snapshot", None)
+    if callable(batch):
+        snapshot, positions, orders = batch()
+    else:
+        snapshot = session.broker.account_snapshot()
+        positions = session.broker.positions()
+        orders = session.broker.open_orders()
     quantities, values = {}, {}
     for position in positions:
         symbol = position.symbol
@@ -50,5 +55,5 @@ def account_portfolio(session):
         quantities=quantities,
         position_values=values,
         cash_by_currency=snapshot.cash_by_currency,
-        open_orders=tuple(session.broker.open_orders()),
+        open_orders=tuple(orders),
     )
