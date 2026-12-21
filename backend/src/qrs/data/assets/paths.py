@@ -13,6 +13,10 @@ from qrs.config import Settings
 from qrs.io import sha256_file
 
 
+class DatasetIntegrityError(ValueError):
+    """共享分区身份或内容异常，所有依赖该分区的结果均须拒绝。"""
+
+
 def resolve_dataset(
     settings: Settings, source_id: str, dataset_id: str, revision: str
 ) -> Path:
@@ -62,11 +66,11 @@ def verified_dataset_file(root: Path, name: str, digest: str) -> Path:
     """按版本清单核对文件内容，以便在读取或清理前拒绝已损坏的输入。"""
     path = dataset_file(root, name)
     if sha256_file(path) != digest:
-        raise ValueError(f"Dataset 工件 SHA-256 不匹配: {path}")
+        raise DatasetIntegrityError(f"Dataset 工件 SHA-256 不匹配: {path}")
     return path
 
 
-# 仅在只读行情查询中复用已核对的不可变文件。相同文件的并发请求只校验一次。
+# 只读行情查询与批量登记复用已核对的不可变文件。相同文件的并发请求只校验一次。
 _verified: OrderedDict[tuple, None] = OrderedDict()
 _locks = tuple(Lock() for _ in range(32))
 _cache_lock = Lock()
@@ -86,9 +90,11 @@ def _verify_partition(handle, identity, digest):
                 _verified.move_to_end(key)
                 return
         if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
-            raise ValueError(f"Dataset 工件 SHA-256 不匹配: {Path(handle.name).name}")
+            raise DatasetIntegrityError(
+                f"Dataset 工件 SHA-256 不匹配: {Path(handle.name).name}"
+            )
         if _identity(os.fstat(handle.fileno())) != identity:
-            raise ValueError("Dataset 工件在校验时变化")
+            raise DatasetIntegrityError("Dataset 工件在校验时变化")
         with _cache_lock:
             _verified[key] = None
             if len(_verified) > 512:
@@ -103,16 +109,16 @@ def open_verified_dataset_file(
     try:
         handle = dataset_file(root, name).open("rb")
     except FileNotFoundError as exc:
-        raise ValueError(f"Dataset 工件缺失: {name}") from exc
+        raise DatasetIntegrityError(f"Dataset 工件缺失: {name}") from exc
     with handle:
         before = _identity(os.fstat(handle.fileno()))
         if reuse_digest:
             _verify_partition(handle, before, digest)
         elif hashlib.file_digest(handle, "sha256").hexdigest() != digest:
-            raise ValueError(f"Dataset 工件 SHA-256 不匹配: {name}")
+            raise DatasetIntegrityError(f"Dataset 工件 SHA-256 不匹配: {name}")
         handle.seek(0)
         yield handle
         if before != _identity(os.fstat(handle.fileno())) or before != _identity(
             os.stat(handle.name)
         ):
-            raise ValueError(f"Dataset 工件在读取时变化: {name}")
+            raise DatasetIntegrityError(f"Dataset 工件在读取时变化: {name}")

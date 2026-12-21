@@ -1318,6 +1318,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return JSONResponse(observe_read(read))
 
+    @application.get("/api/experiments/{experiment_id}/review-price-batch")
+    def experiment_review_price_batch(
+        experiment_id: str,
+        instruments: str,
+        interval: str,
+        variant: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        trades: bool = False,
+        base: str | None = None,
+    ):
+        """按同一窗口分批读取收盘价及成交，保留各标的独立起点。"""
+        import json
+
+        from qrs.experiment.query.market_review import run_review_source
+        from qrs.strategy.query.market_review import review_price_batch
+
+        def read():
+            """解析一次变体，行情与成交共用同一运行。"""
+            run_id = experiment_run(experiment_id, variant)
+            _, source = run_review_source(query_service, run_id, check_equity=False)
+            activity = partial(query_service.run_activity, run_id) if trades else None
+            return review_price_batch(
+                active_settings,
+                source,
+                json.loads(instruments),
+                interval,
+                start,
+                end,
+                read_activity=activity,
+                base=base,
+            )
+
+        return JSONResponse(observe_read(read))
+
     @application.get("/api/experiments/{experiment_id}/review-positions")
     def experiment_review_positions(
         experiment_id: str,

@@ -80,3 +80,44 @@ def test_queries_ignore_archived_maintenance(tmp_path, configured):
             "SELECT name FROM sqlite_master WHERE name='data_job_index_metadata'"
         ).fetchall()
     assert [path.read_bytes() for path in (status, old_session)] == original
+
+
+def test_experiment_admission_and_release(tmp_path, monkeypatch):
+    """同一目录跨进程互斥。资源不足、业务异常都释放锁且不影响部署。"""
+    import os
+    import subprocess
+    import sys
+
+    import pytest
+
+    from qrs.config import Settings
+    from qrs.experiment.runs import service
+
+    settings = Settings(tmp_path, tmp_path / "sample")
+    monkeypatch.setattr(service, "_memory_headroom", lambda: 1024 << 20)
+    monkeypatch.setenv("QRS_RESEARCH_MIN_FREE_MIB", "2048")
+    with pytest.raises(MemoryError, match="2048"):
+        with service._research_slot(settings):
+            pytest.fail("内存不足时不得进入计算")
+    monkeypatch.setenv("QRS_RESEARCH_MIN_FREE_MIB", "256")
+    child = """
+from pathlib import Path
+import sys
+from qrs.config import Settings
+from qrs.experiment.runs.service import _research_slot
+with _research_slot(Settings(Path(sys.argv[1]), Path(sys.argv[2]))):
+    pass
+"""
+    with pytest.raises(ValueError, match="中断"):
+        with service._research_slot(settings):
+            outcome = subprocess.run(
+                [sys.executable, "-c", child, tmp_path, settings.storage_root],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+            )
+            assert outcome.returncode != 0
+            assert "已有研究运行" in outcome.stderr
+            raise ValueError("中断")
+    with service._research_slot(settings):
+        assert settings.registry_path.parent.is_dir()

@@ -150,3 +150,27 @@ def test_all_time_operators_preserve_prefix(panels, name):
         expr, {key: frame.iloc[:4] for key, frame in panels.items()}
     )
     pd.testing.assert_frame_equal(full.iloc[:4], prefix)
+
+
+def test_batch_final_consumer_and_aliases(panels):
+    """重复输入、输出别名和相同语法不同来源各自保留正确用途和离散摘要。"""
+    from qrs.factor.engine import compile_formula
+    from qrs.factor.engine.execution import evaluate_batch
+
+    sign = compile_formula("Sign(close-1)", "qlib_alpha158")
+    formulas = {
+        "root": sign,
+        "alias": sign,
+        "double": compile_formula(
+            "Abs(Sign(close-1))+Abs(Sign(close-1))", "qlib_alpha158"
+        ),
+        "other": compile_formula("Abs(Sign(close-1))+1", "factorminer"),
+    }
+    result = evaluate_batch(formulas, panels)
+    for name, formula in formulas.items():
+        one = evaluate_batch({name: formula}, panels)
+        pd.testing.assert_frame_equal(one.values[name], result.values[name])
+        pd.testing.assert_frame_equal(one.states[name], result.states[name])
+    facts = result.diagnostics
+    assert len(facts["discrete_node_hashes"]) == 2
+    assert facts["peak_cached_nodes"] < facts["computed_nodes"] == 8

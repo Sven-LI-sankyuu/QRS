@@ -996,6 +996,7 @@ def experiment_register_batch(
     tag: list[str] = typer.Option([], help="可重复指定标签"),
 ) -> None:
     """把显式配置逐项注册成独立实验，失败时列出已成功身份。"""
+    from qrs.data.research.mixed import mixed_input_batch
     from qrs.experiment.definition.contracts import ExperimentInput
     from qrs.experiment.definition.service import register_experiment
     from qrs.io import read_yaml
@@ -1009,22 +1010,24 @@ def experiment_register_batch(
     ):
         raise typer.BadParameter("分组需非空、所有配置需属于同一策略且只含固定参数")
     created = []
-    for config in configs:
-        try:
-            created.append(
-                register_experiment(
-                    settings, registry, config, group=group, tags=tag
-                ).experiment_id
-            )
-        except (ValueError, FileNotFoundError) as exc:
-            _print(
-                {
-                    "created_experiment_ids": created,
-                    "failed_config": str(config),
-                    "error": str(exc),
-                }
-            )
-            raise typer.Exit(2) from exc
+    # 登记只核验版本。相同分区按文件身份共用摘要，不保留行情表。
+    with mixed_input_batch(max_bytes=0):
+        for config in configs:
+            try:
+                created.append(
+                    register_experiment(
+                        settings, registry, config, group=group, tags=tag
+                    ).experiment_id
+                )
+            except (ValueError, FileNotFoundError) as exc:
+                _print(
+                    {
+                        "created_experiment_ids": created,
+                        "failed_config": str(config),
+                        "error": str(exc),
+                    }
+                )
+                raise typer.Exit(2) from exc
     _print({"group": group, "tags": tag, "experiment_ids": created})
 
 

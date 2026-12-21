@@ -151,6 +151,8 @@ class LayerInput(BaseModel):
     )
     layers: list[Layer] = Field(min_length=1, max_length=8)
     offset: int = Field(ge=0)
+    prefix_gaps: int = Field(default=0, ge=0, le=20000)
+    prefix_missing_volume: bool = False
 
 
 class WatchLine(BaseModel):
@@ -171,7 +173,13 @@ class WatchLayer(Layer):
 def indicators(batch: LayerInput) -> list[WatchLayer]:
     """无副作用批量计算，不查行情、不读取或执行工作区代码。"""
     try:
-        return compute_layers(batch.rows, batch.layers, batch.offset)
+        return compute_layers(
+            batch.rows,
+            batch.layers,
+            batch.offset,
+            prefix_gaps=batch.prefix_gaps,
+            prefix_missing_volume=batch.prefix_missing_volume,
+        )
     except ValueError:
         raise HTTPException(422, "invalid") from None
 

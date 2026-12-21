@@ -2,7 +2,7 @@
   "schema_version": "2.0",
   "format": "QRS dependency and license evidence inventory",
   "locks": {
-    "backend/uv.lock": "135bd47eb5f21dba6a11a57aeba37b686fa68eeb0500637ac51388c74645d97c",
+    "backend/uv.lock": "e39148577bd18a4a142acdeac34489205747411abfd8cc5026091188c04b59ec",
     "frontend/pnpm-lock.yaml": "ebddd21f05b2beedd0d688df63a0bf9f8483f8e16a1b465c3c700ab4a3e09d78"
   },
   "packages": [
@@ -12228,7 +12228,7 @@
       "ecosystem": "pypi",
       "name": "threadpoolctl",
       "version": "3.7.0",
-      "relationship": "transitive_or_optional",
+      "relationship": "direct",
       "source": {
         "registry": "https://pypi.org/simple"
       },

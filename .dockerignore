@@ -555,6 +555,7 @@
 !frontend/scripts/finalize-pages-dist.mjs
 !frontend/scripts/pages-base.d.mts
 !frontend/scripts/pages-base.mjs
+!frontend/scripts/terminal-bars.test.mjs
 !frontend/server/auth-path.mjs
 !frontend/server/check-build-inputs.mjs
 !frontend/server/serve.mjs
@@ -767,6 +768,7 @@
 !frontend/src/lib/review-comparison.ts
 !frontend/src/lib/runtime-config.ts
 !frontend/src/lib/schemas.ts
+!frontend/src/lib/terminal-bars.ts
 !frontend/src/lib/terminal.ts
 !frontend/src/lib/theme-transition.ts
 !frontend/src/lib/trading-schemas.ts

@@ -4,6 +4,7 @@ import { businessFetch, confirmSession, sessionEnd } from './public-return'
 import { z } from 'zod'
 import type { components } from './api-types.generated'
 import { msg } from './i18n'
+import { mergeBars, layerInput } from './terminal-bars'
 
 type Schema = components['schemas']
 export type Item = Schema['WatchSymbol']
@@ -114,31 +115,6 @@ const streamMessage: z.ZodType<Tick> = z.object({
     .nullable(),
 })
 
-/** 同一柱按来源事件时间修订，已关闭不可重开，累计成交量不相加。 */
-export function mergeBars(bars: Bar[], page: Bar[]) {
-  if (!page.length) return bars
-  if (!bars.length) return page
-  const tail = bars.at(-1)!
-  if (page.at(-1)!.time < bars[0].time) return [...page, ...bars].slice(-20000)
-  const next = bars.slice()
-  const first = page[0].time
-  let i = first >= tail.time ? bars.length - 1 : next.findIndex((b) => b.time >= first)
-  for (const bar of page) {
-    while (i < next.length && next[i].time < bar.time) i++
-    const old = next[i]
-    if (!old || old.time > bar.time) next.splice(i, 0, bar)
-    else if (
-      !(old.closed && !bar.closed) &&
-      ((bar.closed && !old.closed) ||
-        (bar.event ?? -1) > (old.event ?? -1) ||
-        (bar.event === null && old.event === null && bar.received > old.received))
-    )
-      next[i] = old.gap ? { ...bar, gap: true } : bar
-    i++
-  }
-  return next.slice(-20000)
-}
-
 type Data = {
   bars: Bar[]
   page?: Page
@@ -226,7 +202,7 @@ export function useHistory(key: string, interval: string, days: number, enabled:
           push({ error: msg('terminal.gaps') })
           throw Error(msg('terminal.gaps'))
         }
-        const patched = mergeBars(current.bars, page.bars)
+        const patched = mergeBars(current.bars, page.bars, true)
         if (tail && patched.some((b, i) => i && b.time >= tail.time && b.time !== patched[i - 1].end))
           throw Error(msg('terminal.gaps'))
         if (patched.some((b) => tail && b.time >= tail.time && b !== patched.at(-1) && !b.closed))
@@ -394,28 +370,24 @@ export function useLayers(bars: Bar[], layers: Layer[], ready: boolean) {
     let pending: Bar[] | undefined
     const compute = async (bars: Bar[]) => {
       running = true
-      const offset =
-        last &&
-        last.bars.length > 1 &&
-        last.bars.length <= bars.length &&
-        last.bars[last.bars.length - 2] === bars[last.bars.length - 2]
-          ? last.bars.length - 1
-          : 0
+      const usable = last?.lines.every((l) => l.state !== 'error')
+      const { from, body } = layerInput(bars, layers, usable ? last?.bars : undefined)
       if (!last) setResult({ lines: [], busy: true, failed: false })
-      const rows = bars.map((b) => [b.time, b.close, b.volume, b.gap])
       try {
-        const lines = await read<Result[]>('indicators', {}, signal, { layers, rows, offset })
+        const lines = await read<Result[]>('indicators', {}, signal, body)
         if (signal.aborted) return
-        if (offset && last)
+        if (from && last)
           for (const [i, l] of lines.entries())
             for (const [j, line] of l.lines.entries()) {
-              const prefix = last.lines[i].lines[j]?.values.slice(0, offset) ?? Array(offset).fill(null)
+              const previous = last.lines[i].lines[j]
+              if (previous?.key !== line.key || previous.values.length < from) throw new Error()
+              const prefix = previous.values.slice(0, from)
               line.values = prefix.concat(line.values)
             }
         last = { bars, lines }
-        setResult({ lines, busy: false, failed: false })
+        if (!pending) setResult({ lines, busy: false, failed: false })
       } catch {
-        if (!signal.aborted) setResult({ lines: [], busy: false, failed: true })
+        if (!signal.aborted && !pending) setResult({ lines: [], busy: false, failed: true })
       } finally {
         running = false
         if (pending && !signal.aborted) {

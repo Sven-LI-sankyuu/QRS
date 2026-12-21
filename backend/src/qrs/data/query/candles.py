@@ -392,17 +392,18 @@ def minute_observations(source, symbols, interval, start, end):
         yield symbol, keep.closed.to_numpy() // 1_000_000_000, size, None
 
 
-def _scope_minutes(scope, symbol, scan_first, scan_last):
-    """动态范围只读取正式分钟表中该标的已进入回放的常规时段，不合成稀疏分钟。"""
-    start = max(scan_first, scope["starts"][symbol])
+def _scope_frames(scope, symbols, scan_first, scan_last):
+    """动态范围只读取正式分钟表中所选标的已进入回放的常规时段，不合成稀疏分钟。"""
+    start = max(scan_first, min(scope["starts"][s] for s in symbols))
     if start >= scan_last:
-        return pd.DataFrame()
+        return {s: pd.DataFrame() for s in symbols}
     with open_verified_dataset_file(
         scope["root"], "one_minute_bars.parquet", scope["sha256"], reuse_digest=True
     ) as handle:
         frame = pq.read_table(
             handle,
             columns=[
+                "source_symbol",
                 "bar_start",
                 "session_open",
                 "session_close",
@@ -413,7 +414,7 @@ def _scope_minutes(scope, symbol, scan_first, scan_last):
                 "volume",
             ],
             filters=[
-                ("source_symbol", "=", symbol),
+                ("source_symbol", "in", symbols),
                 ("bar_start", ">=", start),
                 ("bar_start", "<", scan_last),
             ],
@@ -423,9 +424,55 @@ def _scope_minutes(scope, symbol, scan_first, scan_last):
         (frame.bar_start >= frame.session_open)
         & (frame.bar_start < frame.session_close)
     ]
-    if len(frame) > 1_000_000:
-        raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
-    return frame.rename(columns={"bar_start": "timestamp"})
+    groups = frame.groupby("source_symbol", observed=True)
+    frames = {}
+    for symbol in symbols:
+        if symbol not in groups.indices:
+            frames[symbol] = pd.DataFrame()
+            continue
+        part = groups.get_group(symbol)
+        frames[symbol] = (
+            part.loc[part.bar_start >= scope["starts"][symbol]]
+            .drop(columns="source_symbol")
+            .rename(columns={"bar_start": "timestamp"})
+        )
+    return frames
+
+
+def _scope_minutes(scope, symbol, scan_first, scan_last):
+    """单标的分页与批量读取共用回放起点与常规交易时段。"""
+    return _scope_frames(scope, [symbol], scan_first, scan_last)[symbol]
+
+
+def _scan_window(left, right, timezone):
+    """补足两端会话，保留跨午夜及夏令时边界。"""
+    local_first = (left.tz_convert(timezone) - pd.Timedelta(days=2)).date()
+    local_last = (right.tz_convert(timezone) + pd.Timedelta(days=2)).date()
+    return (
+        pd.Timestamp(local_first, tz=timezone).tz_convert("UTC"),
+        pd.Timestamp(local_last + timedelta(days=1), tz=timezone).tz_convert("UTC"),
+    )
+
+
+def minute_price_caches(source, symbols, start, end):
+    """只合并同一窗口，跨度过大时沿用逐只分页，限制同时驻留的原生分钟数。"""
+    if len(symbols) < 2 or not source.get("minute_scope"):
+        return {}
+    if any(t and pd.Timestamp(t).tzinfo is None for t in (start, end)):
+        raise ValueError("比较区间须带时区")
+    left, right = pd.Timestamp(source["start"]), pd.Timestamp(source["end"])
+    first, last = _scan_window(
+        max(left, pd.Timestamp(start)) if start else left,
+        min(right, pd.Timestamp(end)) if end else right,
+        source["timezone"],
+    )
+    if first >= last or (last - first) * len(symbols) > pd.Timedelta(days=600):
+        return {}
+    frames = _scope_frames(source["minute_scope"], symbols, first, last)
+    return {
+        symbol: dict(start=first, end=last, frame=frame)
+        for symbol, frame in frames.items()
+    }
 
 
 def feed_candles(
@@ -508,12 +555,9 @@ def feed_candles(
         right = min(bound_right, left + pd.Timedelta(days=days))
     if left.tzinfo is None or left >= right:
         raise ValueError("K 线窗口须为有效带时区半开区间")
-    local_first = (left.tz_convert(contract.timezone) - pd.Timedelta(days=2)).date()
-    local_last = (right.tz_convert(contract.timezone) + pd.Timedelta(days=2)).date()
-    scan_first = pd.Timestamp(local_first, tz=contract.timezone).tz_convert("UTC")
-    scan_last = pd.Timestamp(
-        local_last + timedelta(days=1), tz=contract.timezone
-    ).tz_convert("UTC")
+    scan_first, scan_last = _scan_window(left, right, contract.timezone)
+    local_first = scan_first.tz_convert(contract.timezone).date()
+    local_last = scan_last.tz_convert(contract.timezone).date() - timedelta(days=1)
     bars = []
     incomplete = count = 0
     active = {v[1] for t, v in (evidence or {}).items() if scan_first <= t < scan_last}
@@ -563,6 +607,8 @@ def feed_candles(
                 )
                 if _minute_cache is not None:
                     _minute_cache.update(start=scan_first, end=scan_last, frame=frame)
+            if len(frame) > 1_000_000:
+                raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
         else:
             tables = []
             for entry in manifest["partitions"]:

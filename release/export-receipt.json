@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "0e3462e20b861b28e3040740cb3b4673063aff1d6d6de797eff36513e2c69271",
+  "manifest_sha256": "39c52161d975314549a104793606c335e65450604bc5ba7adda64433fa5264f5",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -238,7 +238,7 @@
     },
     {
       "path": ".dockerignore",
-      "sha256": "0bb9f24e8eb643c7c6b76d0ea49178915c8a32c10d58dd2d021e080feca5430b"
+      "sha256": "a852ea8e484c43a0463387bb6f0f7fbf800f55bc8076fbf29299ea0bf7eeec90"
     },
     {
       "path": ".gitattributes",
@@ -322,7 +322,7 @@
     },
     {
       "path": "backend/pyproject.toml",
-      "sha256": "064a9eb8c3b63f70005a8f1e02281866d8dfb9a4069a079ded8a932c46e7b45e"
+      "sha256": "15b0b77c651b59acde73acf17a752b0f174b5d6f3e117e53a58b4dc8b62580e4"
     },
     {
       "path": "backend/src/qrs/__init__.py",
@@ -354,7 +354,7 @@
     },
     {
       "path": "backend/src/qrs/api/app.py",
-      "sha256": "0fe901fd45be965c22c59f76f1dcd357e00d4b2284dd2e6ebf1c2cc318e45a98"
+      "sha256": "177c6e9f0f5d710fd6f194a4816f57b286fa1262ff25658206fa3ffeb36212f3"
     },
     {
       "path": "backend/src/qrs/api/deployment_schemas.py",
@@ -366,7 +366,7 @@
     },
     {
       "path": "backend/src/qrs/api/public_view.py",
-      "sha256": "ea4873061ef45ef830551012b8ce409fd412e5266143823de51048cb335428c4"
+      "sha256": "6b4e5c04119eeeddbf75542cb951ff3fffaec035fea1c8152e190c83715c809f"
     },
     {
       "path": "backend/src/qrs/api/queries/__init__.py",
@@ -394,7 +394,7 @@
     },
     {
       "path": "backend/src/qrs/api/terminal.py",
-      "sha256": "1b0fd3185d3b792d5299734137c7fd6438331129e1383d0fab7a0a31b38cc1df"
+      "sha256": "7ff08113ec8c4f9ce6fb86375670afb2292de050411184efd5a6101a138ec4b3"
     },
     {
       "path": "backend/src/qrs/api/watch_layouts.py",
@@ -634,7 +634,7 @@
     },
     {
       "path": "backend/src/qrs/cli/app.py",
-      "sha256": "1d9ed9af1cec88f98e76dff4b7f97477e7de2024efac6c855e3184e809d4b91f"
+      "sha256": "1a76bc030c10af54764e37bfc232260ef9b4e2ff29d92ebde2ed78e9a25bfbfb"
     },
     {
       "path": "backend/src/qrs/cli/brokers.py",
@@ -782,7 +782,7 @@
     },
     {
       "path": "backend/src/qrs/data/assets/paths.py",
-      "sha256": "16b93c4361de700a67f6b2059e1db6a85b7add61622ae0d0ab49a6c25f597544"
+      "sha256": "cb43dd76589dbd620ad02be473793e5b8a19aefedd64720b571e097b5601d204"
     },
     {
       "path": "backend/src/qrs/data/assets/store.py",
@@ -966,7 +966,7 @@
     },
     {
       "path": "backend/src/qrs/data/query/candles.py",
-      "sha256": "d9a4b64fdc001bdc58d64b14da2d7c139b5c20da4b5aec4b7313feddf7a62dcd"
+      "sha256": "6e7b11810bcb940d051cab85180334e04ae12f733ae48490131d2c9cf25b74a1"
     },
     {
       "path": "backend/src/qrs/data/query/data_catalog.py",
@@ -994,7 +994,7 @@
     },
     {
       "path": "backend/src/qrs/data/query/indicators.py",
-      "sha256": "44c99d76845ec8ebbf8e292c86c1951eda33cb0611506328feb605c04fc6b477"
+      "sha256": "fbcf09ab5db244a08fd9794264679d16301998b221eac03afd8fbf172bf18da8"
     },
     {
       "path": "backend/src/qrs/data/query/market_watch.py",
@@ -1030,7 +1030,7 @@
     },
     {
       "path": "backend/src/qrs/data/research/mixed.py",
-      "sha256": "a9ed550d248fb87ba43a08f374e386d3ceccad0450404bf8f70a7e7f42f553d9"
+      "sha256": "f514cc0c5b11d02a4784037ed6988f1fa02ca97d0d6bc556149342410c356965"
     },
     {
       "path": "backend/src/qrs/data/research/pit_panel.py",
@@ -1662,7 +1662,7 @@
     },
     {
       "path": "backend/src/qrs/experiment/research/forecasting.py",
-      "sha256": "1dfa251665af6bf7546c2089ed5e30a9cd9af1b7917f18c6055c18cf23d5a1ff"
+      "sha256": "6468b6685349338cc6c2f965da7e66824b85d376578df1dcada098dce135394a"
     },
     {
       "path": "backend/src/qrs/experiment/research/pit_research.py",
@@ -1678,11 +1678,11 @@
     },
     {
       "path": "backend/src/qrs/experiment/runs/diagnostics.py",
-      "sha256": "75b71546e6c538718a1efa108b6898c3310ab91da22f32daf879e68a16f015e0"
+      "sha256": "8ecb81479d67b6c8d3bd79161a105125d6fa49fb6dfe274de3e4ce7273a612e0"
     },
     {
       "path": "backend/src/qrs/experiment/runs/frozen_plugins.py",
-      "sha256": "3560aacf20f7d86357f60a0c2cbe1de83ae35a51c0f0f4989c4cdec355d8dac9"
+      "sha256": "94c8e34834d7fa0ec552427c07296eaa0288f915622382215346335df1eda717"
     },
     {
       "path": "backend/src/qrs/experiment/runs/frozen_replay.py",
@@ -1694,7 +1694,7 @@
     },
     {
       "path": "backend/src/qrs/experiment/runs/service.py",
-      "sha256": "2fbc895bb0478400844e4e0a9d9de291e64e87670e36172c54a63648d2a67ade"
+      "sha256": "9036c036dbd8bafd4e94032ea605f26b2f6c659d43b6fcdb2d2280bcc9db83a6"
     },
     {
       "path": "backend/src/qrs/factor/__init__.py",
@@ -1726,7 +1726,7 @@
     },
     {
       "path": "backend/src/qrs/factor/engine/execution.py",
-      "sha256": "b183218e5e270a82446808f65c4b876b0f7c36fd82ebcbb428905d1c0f642732"
+      "sha256": "54696205b666385fe2f3a56368cbd6471d8182443f9c4dadacfd53e6599a2f34"
     },
     {
       "path": "backend/src/qrs/factor/engine/expression.py",
@@ -2178,7 +2178,7 @@
     },
     {
       "path": "backend/src/qrs/strategy/query/market_review.py",
-      "sha256": "66fab419be1f760384d999890db6f7df191844ddeb51c2f026ae7275f3bfe7a5"
+      "sha256": "f4dc6769b9ed926e308e1b67849e1c88596409bda28c21165a26e94ca151174c"
     },
     {
       "path": "backend/src/qrs/strategy/query/models.py",
@@ -2313,6 +2313,10 @@
       "sha256": "e19d109f9448d051f8e104d36ce7fd6ad0ddad452c26d0a95703fab8ab4914c7"
     },
     {
+      "path": "backend/tests/integration/data/test_mixed_dataset.py",
+      "sha256": "d6de2dc3c201173f5d70a8806393639d1df5095bc390ed927317eb2374d9f3b2"
+    },
+    {
       "path": "backend/tests/integration/data/test_operation_resolution.py",
       "sha256": "e2b3491b466bda56120899eed91597822c7fc425585a102004ad3ec106f236b5"
     },
@@ -2338,7 +2342,7 @@
     },
     {
       "path": "backend/tests/integration/data/test_terminal.py",
-      "sha256": "d10d69c10536db47b13eaeabd21f02f611228a3ae78a6bb558b2f3626459b6f6"
+      "sha256": "008d2feb2cf80bfca55234dfeb28fb2146fa1d7c81fea1f51887e22e43cc4554"
     },
     {
       "path": "backend/tests/integration/data/test_transport_policy.py",
@@ -2362,7 +2366,7 @@
     },
     {
       "path": "backend/tests/integration/deployment/test_replay_review.py",
-      "sha256": "2ddc5f40385da88ef3ec6b35c9d46d5f49b782a34bf314326e8a8f3d30f3001c"
+      "sha256": "2daf7ad38afe0e7c3f99507445feafcc93eae7c5549fa4dbb5a6a5c64eba39d7"
     },
     {
       "path": "backend/tests/integration/deployment/test_session_readiness.py",
@@ -2386,7 +2390,7 @@
     },
     {
       "path": "backend/tests/integration/experiment/test_maintenance_queries.py",
-      "sha256": "a403088e65df0d2b9db3fabc4d7bbca9b6f083ca26564a5be9e94000623a44a9"
+      "sha256": "50210d923b73de7f4b1fabc753e3c0d8c252b3d78989d8158af1c3f09be94843"
     },
     {
       "path": "backend/tests/integration/experiment/test_storage_prune.py",
@@ -2402,7 +2406,7 @@
     },
     {
       "path": "backend/tests/integration/factor/test_model_schedule.py",
-      "sha256": "312df015155af5b36ba75231036074de128ab6372632f5192bf15ba7842333e1"
+      "sha256": "4890da0b69314492be699d1a969e5d155e96ebd4a7add7598479cab032aef877"
     },
     {
       "path": "backend/tests/integration/platform/test_experiment_navigation.py",
@@ -2550,7 +2554,7 @@
     },
     {
       "path": "backend/tests/unit/factor/test_factor_expression.py",
-      "sha256": "77960c283b8c5aaa2df4a6e307c52c17f8d9ddecd6933f65d34f80d5c78c0c61"
+      "sha256": "0f734812755ed73f53a80f8960720f1a2277e5886209141e2a02e03af953f93d"
     },
     {
       "path": "backend/tests/unit/factor/test_factor_neutralization.py",
@@ -2562,7 +2566,7 @@
     },
     {
       "path": "backend/uv.lock",
-      "sha256": "135bd47eb5f21dba6a11a57aeba37b686fa68eeb0500637ac51388c74645d97c"
+      "sha256": "e39148577bd18a4a142acdeac34489205747411abfd8cc5026091188c04b59ec"
     },
     {
       "path": "docker-compose.yml",
@@ -2622,11 +2626,11 @@
     },
     {
       "path": "docs/design/DataFeed.md",
-      "sha256": "fb12e0a34176d38adec204d07b3959c5336e1908d6e190059a12e0cc079a8b60"
+      "sha256": "5cedce6604ac16daa70ff331c64117909c9843880473f99184a33cbd624ad5f6"
     },
     {
       "path": "docs/design/FactorResearch.md",
-      "sha256": "d0c359a01cef33e45217f910ef7871036060f3fcf8319b524936d35595164147"
+      "sha256": "13f30912eb3d6cc9cce64fdd446d3dafa3114146b6ad291574ba8e3ee2fa633a"
     },
     {
       "path": "docs/design/Internationalization.md",
@@ -2839,6 +2843,10 @@
     {
       "path": "frontend/scripts/pages-base.mjs",
       "sha256": "b6b547d208d93f50be0b1ad9096a9ae23d199d58d39b369051bf733653351ab9"
+    },
+    {
+      "path": "frontend/scripts/terminal-bars.test.mjs",
+      "sha256": "1fefcccd345d27812115519cb9fdf2e27e031757803665af567ece0609f59e78"
     },
     {
       "path": "frontend/server/auth-path.mjs",
@@ -3130,7 +3138,7 @@
     },
     {
       "path": "frontend/src/components/strategy-review.tsx",
-      "sha256": "1add409e72a266c5301a2886092cfe818950e5d3b6a432ae34f0d45faff78c13"
+      "sha256": "3dbd8d8257d2641935f55d051c684cec1c3cd6f0742a2e5ebb258b0e3ae2a9d3"
     },
     {
       "path": "frontend/src/components/terminal/chart.tsx",
@@ -3346,11 +3354,11 @@
     },
     {
       "path": "frontend/src/lib/api-types.generated.ts",
-      "sha256": "f69c21c8fa27feaeb0b34bd78c3ccdee7879349a2261b9ae13490174f932d375"
+      "sha256": "f885a811df19feab2683f17ffd8495ece426c6f518c0770528d0d3821537a71c"
     },
     {
       "path": "frontend/src/lib/api.ts",
-      "sha256": "dbc8a0df8c68d62e6d862acd66e8fbad89fe32dbb534f80bea9f7f00254a2380"
+      "sha256": "88a4a1ced86ccd9d39f4b6a54575638d54760d3d81135e3ce0e6268be387fd0a"
     },
     {
       "path": "frontend/src/lib/breadcrumbs.ts",
@@ -3654,7 +3662,7 @@
     },
     {
       "path": "frontend/src/lib/market-review.ts",
-      "sha256": "d1431dc3eb607132b380d39858d8074cf7a62491eafaabc477c8504439a1b246"
+      "sha256": "7ba0250f50798ec363c9f20c65901eafa04414b6fc9070a2e12f3ed0d31e7721"
     },
     {
       "path": "frontend/src/lib/market-watch-schemas.ts",
@@ -3666,7 +3674,7 @@
     },
     {
       "path": "frontend/src/lib/openapi.json",
-      "sha256": "4f5d4bca39a52e8eb40a0918a86f888f619f9382b0108914e40c194a85b6f5e4"
+      "sha256": "dff3b85554bae5da475bdfea9e360bdf440c797ab5d9902e36dc0bfdd6b601ec"
     },
     {
       "path": "frontend/src/lib/public-return.ts",
@@ -3689,8 +3697,12 @@
       "sha256": "b0cf1f1504c6ce96bba7eca5bdc20c4da3c817f8ba2668cbf985b028d272a221"
     },
     {
+      "path": "frontend/src/lib/terminal-bars.ts",
+      "sha256": "a285a706e8c4dd799697ba6d225ac8333e223bf9cc002b4a8a443fefc4ec7c64"
+    },
+    {
       "path": "frontend/src/lib/terminal.ts",
-      "sha256": "523fa1275b2bc5f132b9b05908fe1012d92e83a2a1b993b2331bf90cc3c5098d"
+      "sha256": "905d5ab1378267a5d11d4a44db20c5f76d3bec777b12cdef26beb2eeaad0a619"
     },
     {
       "path": "frontend/src/lib/theme-transition.ts",
@@ -4218,7 +4230,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "0e3462e20b861b28e3040740cb3b4673063aff1d6d6de797eff36513e2c69271"
+      "sha256": "39c52161d975314549a104793606c335e65450604bc5ba7adda64433fa5264f5"
     },
     {
       "path": "release/rights-review.json",
@@ -4226,7 +4238,7 @@
     },
     {
       "path": "release/sbom.json",
-      "sha256": "7f8b9aaa9781acb09ab7b0b0083d9c6c6c2140c6d9d1663644d08c35dd4b4043"
+      "sha256": "a37010f053e9432a7ac655fe8c467f003a11cfc94d7f6a1b2ddf9fd700c208ea"
     },
     {
       "path": "scripts/audit-public-release.py",
@@ -4238,7 +4250,7 @@
     },
     {
       "path": "scripts/check-ci.sh",
-      "sha256": "97891b93909bf11980af799295b43a899a05834fb3d4a2d88a9fba244ea0b60e"
+      "sha256": "70726b45ba70a67865e3d2b577f2b320b51268e163831ac35a74cb6a1ffe369c"
     },
     {
       "path": "scripts/ci/core-tests.sh",

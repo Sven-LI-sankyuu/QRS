@@ -1004,6 +1004,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/experiments/{experiment_id}/review-price-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Experiment Review Price Batch
+         * @description 按同一窗口分批读取收盘价及成交，保留各标的独立起点。
+         */
+        get: operations["experiment_review_price_batch_api_experiments__experiment_id__review_price_batch_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/experiments/{experiment_id}/review-prices": {
         parameters: {
             query?: never;
@@ -3573,6 +3593,16 @@ export interface components {
             layers: components["schemas"]["Layer"][];
             /** Offset */
             offset: number;
+            /**
+             * Prefix Gaps
+             * @default 0
+             */
+            prefix_gaps: number;
+            /**
+             * Prefix Missing Volume
+             * @default false
+             */
+            prefix_missing_volume: boolean;
             /** Rows */
             rows: [
                 number,
@@ -6775,6 +6805,45 @@ export interface operations {
                 at?: string | null;
                 search?: string;
                 focus?: string | null;
+            };
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    experiment_review_price_batch_api_experiments__experiment_id__review_price_batch_get: {
+        parameters: {
+            query: {
+                instruments: string;
+                interval: string;
+                variant?: string | null;
+                start?: string | null;
+                end?: string | null;
+                trades?: boolean;
+                base?: string | null;
             };
             header?: never;
             path: {

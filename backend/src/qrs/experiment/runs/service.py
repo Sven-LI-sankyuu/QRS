@@ -7,21 +7,25 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 import traceback
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+from threadpoolctl import threadpool_limits
 
 from qrs.analytics import analyze_performance
 from qrs.config import Settings
 from qrs.contracts import RunMode
 from qrs.data.assets.contracts import DatasetRef
 from qrs.data.assets.store import benchmark_reference, load_dataset_frames
+from qrs.data.research.mixed import mixed_input_batch
 from qrs.experiment.artifacts.lifecycle import CORE_FILES
 from qrs.experiment.backtest.contracts import BudgetError
 from qrs.experiment.definition.contracts import ResolvedRunConfig, RunRecord, RunStatus
@@ -623,6 +627,62 @@ def _calculate_research_artifacts(
     return factor
 
 
+def _memory_headroom():
+    """读取当前宿主与可见控制组中较小的可用字节数，不把文件缓存计作独占内存。"""
+    info = Path("/proc/meminfo")
+    if info.exists():
+        available = next(
+            int(line.split()[1]) * 1024
+            for line in info.read_text().splitlines()
+            if line.startswith("MemAvailable:")
+        )
+    else:
+        available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    for root, limit, usage, inactive in (
+        (Path("/sys/fs/cgroup"), "memory.max", "memory.current", "inactive_file"),
+        (
+            Path("/sys/fs/cgroup/memory"),
+            "memory.limit_in_bytes",
+            "memory.usage_in_bytes",
+            "total_inactive_file",
+        ),
+    ):
+        if not (root / limit).exists():
+            continue
+        ceiling = (root / limit).read_text().strip()
+        if ceiling != "max":
+            used = int((root / usage).read_text())
+            stats = dict(
+                line.split() for line in (root / "memory.stat").read_text().splitlines()
+            )
+            available = min(
+                available, int(ceiling) - used + int(stats.get(inactive, 0))
+            )
+    return max(0, available)
+
+
+@contextmanager
+def _research_slot(settings):
+    """同一存储根只允许一个实验计算进程。拒绝时尚未登记 Run。"""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(
+                file_lock(settings.registry_path.parent / "research.lock")
+            )
+        except BlockingIOError as exc:
+            raise RuntimeError("同一存储根已有研究运行，请待其完成后重试") from exc
+        required = int(os.environ.get("QRS_RESEARCH_MIN_FREE_MIB", "256"))
+        if required < 1:
+            raise ValueError("QRS_RESEARCH_MIN_FREE_MIB 必须为正整数")
+        free = _memory_headroom() >> 20
+        if free < required:
+            raise MemoryError(
+                f"研究启动要求至少 {required} MiB 可用内存，当前仅 {free} MiB"
+            )
+        with threadpool_limits(limits=1):
+            yield
+
+
 def execute_experiment(
     settings: Settings,
     registry: Registry,
@@ -643,7 +703,7 @@ def execute_experiment(
             )
             for identity in frozen
         ]
-    with file_lock(registry.run_lock_path, shared=True):
+    with _research_slot(settings), file_lock(registry.run_lock_path, shared=True):
         return _execute_experiment(settings, registry, experiment_id, artifact_profile)
 
 
@@ -668,8 +728,6 @@ def _execute_experiment(
 
     plugin_environment = frozen_plugin_environment(settings, experiment_path)
     if plugin_environment:
-        import os
-
         if (
             os.environ.get("QRS_FROZEN_PLUGIN_SNAPSHOT")
             != plugin_environment["QRS_FROZEN_PLUGIN_SNAPSHOT"]
@@ -679,9 +737,18 @@ def _execute_experiment(
                 "使用 qrs experiment run 的隔离入口"
             )
 
+    configs = expand_run_configs(contract)
+    with mixed_input_batch() if len(configs) > 1 else nullcontext():
+        return _run_configs(
+            settings, registry, experiment_path, artifact_profile, configs
+        )
+
+
+def _run_configs(settings, registry, experiment_path, artifact_profile, configs):
+    """每组参数独立登记与发布。已完成的运行不因同批后续失败而回滚。"""
     completed: list[RunRecord] = []
     failures: list[RunRecord] = []
-    for config in expand_run_configs(contract):
+    for config in configs:
         run_id = _run_id()
         runs_root = experiment_path / "runs"
         temporary = runs_root / f".{run_id}.tmp"

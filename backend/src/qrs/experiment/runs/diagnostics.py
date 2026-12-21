@@ -193,7 +193,7 @@ def _benchmark_summary(
 
 
 def _load_price_context(
-    settings: Settings, record: dict[str, Any]
+    settings: Settings, record: dict[str, Any], *, needs_prices: bool
 ) -> tuple[pd.DataFrame, dict[str, Any] | None]:
     """读取当前已支持跨频合同中的冻结日线，供代表交易图使用。"""
     config = record["resolved_config"]
@@ -201,18 +201,20 @@ def _load_price_context(
     if data.get("frequency") != "mixed":
         return pd.DataFrame(), None
     reference = CrossFrequencyDatasetRef.model_validate(data)
-    bundle = load_mixed_dataset(settings, reference)
-    daily = bundle.tables["daily_history"].copy()
-    required = {"source_symbol", "session_date", "close"}
-    missing = sorted(required - set(daily.columns))
-    if missing:
-        raise ValueError(f"冻结日线上下文缺少字段: {missing}")
-    daily["date"] = pd.to_datetime(daily["session_date"], errors="raise")
+    columns = (
+        {"daily_history": ["source_symbol", "session_date", "close"]}
+        if needs_prices
+        else {}
+    )
+    bundle = load_mixed_dataset(settings, reference, columns=columns)
+    daily = bundle.tables.get("daily_history", pd.DataFrame())
+    if needs_prices:
+        daily["date"] = pd.to_datetime(daily["session_date"], errors="raise")
     return daily, {
         "source_id": reference.source_id,
         "dataset_id": reference.dataset_id,
         "revision": reference.revision,
-        "manifest_sha256": sha256_file(bundle.path / "manifest.json"),
+        "manifest_sha256": bundle.quality_report["manifest_sha256"],
     }
 
 
@@ -365,9 +367,10 @@ def _plot_account(
         label="Strategy before costs",
     )
     benchmark_colors = ["#344054", "#7f56d9", "#f79009", "#039855"]
-    for color, (_, group) in zip(
-        benchmark_colors, benchmarks.groupby("benchmark_id", sort=False), strict=False
-    ):
+    groups = (
+        benchmarks.groupby("benchmark_id", sort=False) if not benchmarks.empty else ()
+    )
+    for color, (_, group) in zip(benchmark_colors, groups, strict=False):
         axes[0].plot(
             group["date"],
             100.0 + group["cumulative_return_percent"],
@@ -1036,8 +1039,10 @@ def export_run_diagnostics(
         str(result.summary["account"]["start"]),
         str(result.summary["account"]["end"]),
     )
-    daily_prices, price_reference = _load_price_context(settings, record)
     selected = _representative_trades(result.trade_outcomes)
+    daily_prices, price_reference = _load_price_context(
+        settings, record, needs_prices=not selected.empty
+    )
     if not selected.empty and not daily_prices.empty:
         selected["actual_fills"] = [
             _example_fills(trade, trades)[

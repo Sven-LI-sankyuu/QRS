@@ -456,38 +456,58 @@ def rolling_forecast(
         model.metadata["validation_observations"] = len(split.val_sub)
         digest = model.freeze(run_directory)
         digests.append(digest)
-        for position in split.test:
-            if position in assigned:
-                raise ValueError("滚动测试窗口重复覆盖同一样本")
-            assigned.add(position)
-            moment = observed.iloc[position]
-            valid = moment >= ready
-            value = (
-                float(model.predict(features.iloc[[position]], decision_at=moment)[0])
-                if valid
-                else np.nan
-            )
-            records.append(
+        indexes = np.asarray(split.test, dtype=int)
+        if not assigned.isdisjoint(indexes) or len(set(indexes)) != len(indexes):
+            raise ValueError("滚动测试窗口重复覆盖同一样本")
+        assigned.update(indexes)
+        moments = observed.iloc[indexes]
+        valid = moments >= ready
+        estimates = np.full(len(indexes), np.nan)
+        independent = type(model) in {
+            RidgeForecaster,
+            LassoForecaster,
+            LightGBMForecaster,
+        }
+        if independent:
+            for moment, group in moments.groupby(moments, sort=False).indices.items():
+                if moment < ready:
+                    continue
+                predicted = np.asarray(
+                    model.predict(features.iloc[indexes[group]], decision_at=moment)
+                )
+                if predicted.shape != (len(group),):
+                    raise ValueError("预测数量与可用样本不符")
+                estimates[group] = predicted
+        else:
+            for i in np.flatnonzero(valid):
+                estimates[i] = model.predict(
+                    features.iloc[[indexes[i]]], decision_at=moments.iloc[i]
+                )[0]
+        records.append(
+            pd.DataFrame(
                 dict(
                     schema_version=FACTOR_SCHEMA_VERSION,
-                    date=moment.date().isoformat(),
-                    observed_at=moment,
-                    available_at=max(moment, feature_at.iloc[position], ready),
-                    decision_at=moment,
-                    instrument_id=samples.iloc[position].instrument_id,
+                    date=moments.dt.strftime("%Y-%m-%d"),
+                    observed_at=moments,
+                    available_at=moments.clip(lower=ready),
+                    decision_at=moments,
+                    instrument_id=samples.iloc[indexes].instrument_id,
                     factor_id="model_prediction",
                     factor_key="model_prediction",
                     output_key="model_prediction",
                     stage="raw",
-                    value=value,
-                    status="valid" if valid else "not_yet_available",
+                    value=estimates,
+                    status=np.where(valid, "valid", "not_yet_available"),
                     model_artifact_sha256=digest,
                     model_available_at=ready,
                 )
             )
+        )
     if not records:
         raise ValueError("输入不足以形成完整三段滚动窗口")
-    frame = pd.DataFrame(records).sort_values(["decision_at", "instrument_id"])
+    frame = pd.concat(records, ignore_index=True).sort_values(
+        ["decision_at", "instrument_id"]
+    )
     validate_factor_frame(frame)
     root = Path(run_directory)
     target = root / "factor_predictions.parquet"

@@ -383,3 +383,68 @@ def test_score_identity_survives_factor_names_and_translation():
         ("target", None): -0.125,
         ("gross_target", None): 0.375,
     }
+
+
+def test_minute_price_batch(tmp_path, monkeypatch):
+    """跨行组读取一次，逐只复核起点和缺口。坏标的隔离，共享原件损坏整批失败。"""
+    import pandas as pd
+
+    from qrs.data.query import candles
+    from qrs.io import sha256_file
+    from qrs.strategy.query.market_review import review_price_batch, review_prices
+
+    times = pd.date_range("2024-01-10T14:30Z", periods=12, freq="min")
+    table = pd.DataFrame(
+        dict(
+            source_symbol="A",
+            bar_start=times,
+            session_open=times[0],
+            session_close=times[0] + pd.Timedelta(hours=6.5),
+            open=3,
+            high=5,
+            low=2,
+            close=4,
+            volume=10,
+        )
+    )
+    file = tmp_path / "one_minute_bars.parquet"
+    pd.concat([table, table.assign(source_symbol="B", close=3).drop(8)]).to_parquet(
+        file, index=False, row_group_size=5
+    )
+    source = dict(
+        symbols=["A", "B"],
+        source_id="fixture",
+        revision="v1",
+        minute_scope=dict(
+            root=tmp_path,
+            sha256=sha256_file(file),
+            starts={"A": times[0], "B": times[3]},
+        ),
+        start=times[0],
+        end=times[-1] + pd.Timedelta(minutes=1),
+        timezone="America/New_York",
+        calendar="XNYS",
+        price_currency="USD",
+        price_adjustment="none",
+    )
+    expected = {s: review_prices(None, source, s, "1m") for s in source["symbols"]}
+    assert expected["A"]["prices"][0]["close"] == 4
+    assert expected["B"]["prices"][0]["at"] > expected["A"]["prices"][0]["at"]
+    read = candles.pq.read_table
+    calls = []
+
+    def count(*args, **kwargs):
+        """统计实际解码的原生分区。"""
+        calls.append(kwargs["filters"])
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(candles.pq, "read_table", count)
+    batch = review_price_batch(None, source, ["A", "missing", "B"], "1m")
+    assert batch["paths"] == expected and list(batch["errors"]) == ["missing"]
+    assert len(calls) == 1
+    for invalid in ([], ["A", "A"], list("ABCDE")):
+        with pytest.raises(ValueError, match="每批"):
+            review_price_batch(None, source, invalid, "1m")
+    file.write_bytes(b"broken")
+    with pytest.raises(ValueError, match="SHA-256"):
+        review_price_batch(None, source, ["A", "B"], "1m")

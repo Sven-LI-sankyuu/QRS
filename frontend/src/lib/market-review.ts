@@ -19,7 +19,15 @@ export type EquityRequest = {
   end?: string
   limit?: number
 }
+export type PriceBatch = {
+  paths: Record<string, import('./review-comparison').PricePath>
+  errors: Record<string, string>
+}
 export type MarketReviewSource = {
+  priceBatch?: (
+    filters: CandleRequest & { instruments: string; trades: boolean; base?: string },
+    signal: AbortSignal,
+  ) => Promise<PriceBatch>
   key: string
   indicators: (filters: IndicatorRequest, signal: AbortSignal) => Promise<IndicatorResult>
   prices: (

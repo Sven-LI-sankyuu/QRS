@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import time
 import warnings
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -133,12 +134,31 @@ def evaluate_batch(
     if executor.torch:
         executor.torch.cuda.synchronize()
     compute_started = time.perf_counter()
+    # 同一子节点可在一个父节点中出现多次。输出由 outputs 单独持有。
+    remaining = Counter(
+        (source, child)
+        for source, parent in nodes
+        for child in parent.args
+        if child.op not in {"Field", "Constant"}
+    )
+    roots = {(item.source, item.root) for item in formulas.values()}
     cache = {}
+    peak_nodes = 0
+    discrete = {}
+
+    def record_discrete(source, node, value):
+        """释放数组前固定所有离散分支摘要，便于核对不同设备上的实际选择。"""
+        actual = executor.numpy(value).astype("<f8")
+        finite = np.isfinite(actual)
+        payload = finite.tobytes() + np.where(finite, actual, 0).tobytes()
+        identity = hashlib.sha256((source + repr(node)).encode()).hexdigest()
+        discrete[identity] = hashlib.sha256(payload).hexdigest()
+
     computed_nodes = 0
 
     def visit(node: Node, source: str):
         """以来源语义和不可变节点作为共享计算键。"""
-        nonlocal computed_nodes
+        nonlocal computed_nodes, peak_nodes
         if node.op == "Constant":
             return node.value
         if node.op == "Field":
@@ -152,16 +172,30 @@ def evaluate_batch(
             ):
                 raise RuntimeError(f"GPU节点未保持CUDA float64合同: {node.op}")
             computed_nodes += 1
+            peak_nodes = max(peak_nodes, len(cache))
+            if node.kind == "boolean" or node.op in {"TsArgMax", "TsArgMin", "Sign"}:
+                record_discrete(source, node, cache[key])
+            for child in node.args:
+                if child.op in {"Field", "Constant"}:
+                    continue
+                used = (source, child)
+                remaining[used] -= 1
+                if not remaining[used] and used not in roots:
+                    del cache[used]
         return cache[key]
 
     outputs, counts = {}, {}
-    with warnings.catch_warnings(), np.errstate(all="ignore"):
-        warnings.simplefilter("ignore", RuntimeWarning)
-        for key, formula in formulas.items():
-            result = visit(formula.root, formula.source)
-            if not hasattr(result, "shape") or result.shape != template.shape:
-                raise ValueError(f"公式 {key} 输出须为完整二维网格")
-            outputs[key] = result
+    try:
+        with warnings.catch_warnings(), np.errstate(all="ignore"):
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for key, formula in formulas.items():
+                result = visit(formula.root, formula.source)
+                if not hasattr(result, "shape") or result.shape != template.shape:
+                    raise ValueError(f"公式 {key} 输出须为完整二维网格")
+                outputs[key] = result
+    finally:
+        # 递归函数会自引用。即时拆掉闭包，失败路径也不等待垃圾回收释放设备数组。
+        visit = None
     if executor.torch:
         executor.torch.cuda.synchronize()
     computed = time.perf_counter()
@@ -208,15 +242,6 @@ def evaluate_batch(
             "canonical_hash": formulas[key].canonical_hash,
         }
     peak = executor.torch.cuda.max_memory_allocated() if executor.torch else None
-    discrete = {}
-    for (source, node), value in cache.items():
-        if node.kind != "boolean" and node.op not in {"TsArgMax", "TsArgMin", "Sign"}:
-            continue
-        actual = executor.numpy(value).astype("<f8")
-        finite = np.isfinite(actual)
-        payload = finite.tobytes() + np.where(finite, actual, 0).tobytes()
-        identity = hashlib.sha256((source + repr(node)).encode()).hexdigest()
-        discrete[identity] = hashlib.sha256(payload).hexdigest()
     if executor.torch:
         executor.torch.cuda.synchronize()
     finished = time.perf_counter()
@@ -229,6 +254,7 @@ def evaluate_batch(
         "cuda_version": executor.torch.version.cuda if executor.torch else None,
         "cuda_computed_nodes": computed_nodes if executor.torch else 0,
         "computed_nodes": computed_nodes,
+        "peak_cached_nodes": peak_nodes,
         "discrete_node_hashes": discrete,
         "candidate_count": len(formulas),
         "chunk_rows": chunk_rows,

@@ -45,12 +45,12 @@ function useChartInputs(timeKey: string, markerKey: string) {
   return { timeline, markers }
 }
 
-/** 同一复盘最多两条走势并行，保留选择顺序，切换时丢弃已取消的排队请求。 */
-function priceQueue() {
+/** 同一复盘最多两批走势并行，保留选择顺序，切换时丢弃已取消的排队请求。 */
+function priceQueue(limit: number) {
   const waiting: Array<() => void> = []
   let running = 0
   return async function load<T>(signal: AbortSignal, read: () => Promise<T>) {
-    if (running >= 2) await new Promise<void>((resolve) => waiting.push(resolve))
+    if (running >= limit) await new Promise<void>((resolve) => waiting.push(resolve))
     running++
     try {
       signal.throwIfAborted()
@@ -346,7 +346,8 @@ export function StrategyReview({
   }, [])
   // 部署的权益与实仓按观测时刻对齐，即使没有行情也不能合并同日多次快照。
   const daily =
-    !deployment && (capabilities.native_interval ? capabilities.native_interval === '1d' : sync.resolution === 'day')
+    !deployment &&
+    (capabilities.native_interval ? capabilities.native_interval === '1d' : sync.resolution === 'day')
   const accountOnly =
     capabilities.account_only || (deployment && !capabilities.available && !!capabilities.reason)
   const resolution: TimeResolution = daily ? 'day' : 'second'
@@ -410,35 +411,61 @@ export function StrategyReview({
   })
   const basisInfo = basisQuery.data
   const base = fixed === undefined ? (basisInfo?.common_observation ?? null) : fixed
-  const queue = useMemo(() => priceQueue(), [])
+  const concurrency = source?.priceBatch ? 1 : 2
+  const queue = useMemo(() => priceQueue(concurrency), [concurrency])
+  // 首条返回后才读后续批次，避免大批量扫描拖慢首图。
+  const groups: string[][] = []
+  if (canCompare && basisInfo) {
+    for (const symbol of selected) {
+      if (basisInfo.comparison_errors?.[symbol]) continue
+      if (!source?.priceBatch || groups.length < 2 || groups.at(-1)!.length === 4) groups.push([])
+      groups.at(-1)!.push(symbol)
+    }
+  }
   const { paths, errors, pending } = useQueries({
-    queries: (canCompare ? selected : []).map((symbol) => ({
-      // 原价和成交与归零方式无关，重新对齐只在本机计算。
-      queryKey: ['review-prices', basisScope, symbol],
+    queries: groups.map((group) => ({
+      // 基点只在首次加载时校验。切换归零位置沿用已取回的原价与交易。
+      queryKey: ['review-prices', basisScope, group],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         queue(signal, async () => {
-          const data = await source!.prices(
-            { instrument_id: symbol, interval, start, end, trades: true, base: base ?? undefined },
-            signal,
-          )
-          if (data.symbol !== symbol) throw new Error(msg('review.unexpectedInstrumentInQuoteResponse'))
-          if (base) {
-            const at = toEpochSec(base)
-            const price = data.prices.find((q) => toEpochSec(daily ? q.date : q.at) === at)?.close ?? null
-            if (price !== data.base_close)
-              throw new Error(msg('review.sharedBaselineIsInconsistentWithQuotes'))
-          }
-          return data
+          const params = { interval, start, end, trades: true, base: base ?? undefined }
+          const batch: import('@/lib/market-review').PriceBatch =
+            group.length === 1
+              ? {
+                  paths: { [group[0]]: await source!.prices({ ...params, instrument_id: group[0] }, signal) },
+                  errors: {},
+                }
+              : await source!.priceBatch!({ ...params, instruments: JSON.stringify(group) }, signal)
+          signal.throwIfAborted()
+          return group.map((symbol) => {
+            if (Object.hasOwn(batch.errors, symbol)) return { symbol, error: new Error(batch.errors[symbol]) }
+            const data = batch.paths[symbol]
+            if (data?.symbol !== symbol)
+              return { symbol, error: new Error(msg('review.unexpectedInstrumentInQuoteResponse')) }
+            if (base) {
+              const at = toEpochSec(base)
+              const price = data.prices.find((q) => toEpochSec(daily ? q.date : q.at) === at)?.close ?? null
+              if (price !== data.base_close)
+                return { symbol, error: new Error(msg('review.sharedBaselineIsInconsistentWithQuotes')) }
+            }
+            return { symbol, data }
+          })
         }),
-      enabled: !!basisInfo && !basisInfo.comparison_errors?.[symbol],
       retry: false,
       staleTime: Infinity,
     })),
-    combine: (results) => ({
-      paths: results.flatMap((q) => (q.data ? [q.data] : [])),
-      pending: results.some((q) => q.isFetching),
-      errors: results.map((q) => q.error),
-    }),
+    combine: (results) => {
+      const failures = new Map<string, Error>()
+      results.forEach((q, i) => {
+        if (q.error) for (const symbol of groups[i]) failures.set(symbol, q.error)
+        for (const item of q.data ?? []) if (item.error) failures.set(item.symbol, item.error)
+      })
+      return {
+        paths: results.flatMap((q) => q.data?.flatMap((item) => (item.data ? [item.data] : [])) ?? []),
+        pending: results.some((q) => q.isFetching),
+        errors: selected.map((symbol) => failures.get(symbol)),
+      }
+    },
   })
   const drawablePaths = useMemo(
     () => paths.filter((p) => !basisInfo?.comparison_errors?.[p.symbol]),
@@ -1628,7 +1655,8 @@ export function StrategyReview({
               msg('review.fullPeriodTransactionCosts'),
               formatNumber(metrics?.total_transaction_cost),
             )}
-            {!equityOnly && intraday.data?.max_drawdown_pct != null &&
+            {!equityOnly &&
+              intraday.data?.max_drawdown_pct != null &&
               displayLine(msg('terms.intradayMaxDrawdown'), formatPercent(intraday.data.max_drawdown_pct))}
             {intraday.error && <QueryError error={intraday.error} />}
             <details>

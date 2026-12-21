@@ -40,8 +40,8 @@ def reference_values(frame, kind, period):
     return {"DIF": diff, "DEA": signal, "MACD": 2 * (diff - signal)}
 
 
-def compute_layers(rows, layers, offset):
-    """一次输入计算全部选中指标。尾部修订重用同一起点，只返回变化区间。"""
+def compute_layers(rows, layers, offset, *, prefix_gaps=0, prefix_missing_volume=False):
+    """只返回变化区间。缺量和分段数仍计入调用方省略的已核实历史。"""
     import numpy as np
     import pandas as pd
 
@@ -52,13 +52,17 @@ def compute_layers(rows, layers, offset):
         or offset >= len(frame)
     ):
         raise ValueError
-    parts = list(frame.groupby(frame.gap.cumsum())) if frame.gap.sum() <= 255 else []
+    parts = (
+        list(frame.groupby(frame.gap.cumsum()))
+        if prefix_gaps + frame.gap.sum() <= 255
+        else []
+    )
     output = []
     for layer in layers:
         kind, period = layer.kind, layer.period
         state = "ready"
         lines = {}
-        if kind == "VOL" and frame.volume.isna().any():
+        if kind == "VOL" and (prefix_missing_volume or frame.volume.isna().any()):
             state = "missing"
         elif not parts:
             state = "gaps"

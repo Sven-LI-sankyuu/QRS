@@ -4799,6 +4799,18 @@
             "title": "Offset",
             "type": "integer"
           },
+          "prefix_gaps": {
+            "default": 0,
+            "maximum": 20000.0,
+            "minimum": 0.0,
+            "title": "Prefix Gaps",
+            "type": "integer"
+          },
+          "prefix_missing_volume": {
+            "default": false,
+            "title": "Prefix Missing Volume",
+            "type": "boolean"
+          },
           "rows": {
             "items": {
               "maxItems": 4,
@@ -13309,6 +13321,136 @@
           }
         },
         "summary": "Experiment Review Positions"
+      }
+    },
+    "/api/experiments/{experiment_id}/review-price-batch": {
+      "get": {
+        "description": "按同一窗口分批读取收盘价及成交，保留各标的独立起点。",
+        "operationId": "experiment_review_price_batch_api_experiments__experiment_id__review_price_batch_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "experiment_id",
+            "required": true,
+            "schema": {
+              "title": "Experiment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "instruments",
+            "required": true,
+            "schema": {
+              "title": "Instruments",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": true,
+            "schema": {
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "variant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Variant"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trades",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Trades",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Experiment Review Price Batch"
       }
     },
     "/api/experiments/{experiment_id}/review-prices": {

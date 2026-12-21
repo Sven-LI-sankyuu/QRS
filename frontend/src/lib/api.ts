@@ -808,6 +808,14 @@ export function marketReviewResults(base: string, identity: Record<string, strin
         z.custom<import('./market-review').IndicatorResult>(),
         signal,
       ),
+    priceBatch: base.startsWith('/api/experiments/')
+      ? (filters: CandleRequest, signal: AbortSignal) =>
+          request(
+            path('review-price-batch', filters),
+            z.custom<import('./market-review').PriceBatch>(),
+            signal,
+          )
+      : undefined,
     prices: (filters: CandleRequest, signal: AbortSignal) =>
       request(path('review-prices', filters), z.custom<import('./review-comparison').PricePath>(), signal),
     positions: (filters: PositionRequest, signal: AbortSignal) =>

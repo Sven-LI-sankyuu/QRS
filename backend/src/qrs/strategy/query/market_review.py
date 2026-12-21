@@ -342,6 +342,7 @@ def review_prices(
     *,
     read_activity=None,
     base=None,
+    minute_cache=None,
 ):
     """只对明确选择的标的读取同一版本价格，按原生会话分页，空桶保留断点。"""
     from qrs.data.query.candles import feed_candles, interval_seconds
@@ -358,7 +359,8 @@ def review_prices(
         return _price_trades(_check_base(path, base), source, read_activity)
     values = {}
     bars, quotes = [], []
-    minute_cache = {}
+    if minute_cache is None:
+        minute_cache = {}
     while True:
         page = feed_candles(
             settings,
@@ -411,6 +413,52 @@ def review_prices(
         prices=sorted(values.values(), key=lambda p: p["at"]),
     )
     return _price_trades(_check_base(path, base), source, read_activity, bars, quotes)
+
+
+def review_price_batch(
+    settings,
+    source,
+    symbols,
+    interval,
+    start=None,
+    end=None,
+    *,
+    read_activity=None,
+    base=None,
+):
+    """共用冻结原件，业务错误按标的返回。文件核验失败中止整批。"""
+    from qrs.data.assets.paths import DatasetIntegrityError
+    from qrs.data.query.candles import minute_price_caches
+
+    if (
+        not source
+        or not isinstance(symbols, list)
+        or not 1 <= len(symbols) <= 4
+        or not all(isinstance(s, str) and s for s in symbols)
+        or len(set(symbols)) != len(symbols)
+    ):
+        raise ValueError("每批须选择一至四个不同标的")
+    valid = [s for s in symbols if s in source["symbols"]]
+    caches = minute_price_caches(source, valid, start, end)
+    paths, errors = {}, {}
+    for symbol in symbols:
+        try:
+            paths[symbol] = review_prices(
+                settings,
+                source,
+                symbol,
+                interval,
+                start,
+                end,
+                read_activity=read_activity,
+                base=base,
+                minute_cache=caches.pop(symbol, None),
+            )
+        except DatasetIntegrityError:
+            raise
+        except ValueError as error:
+            errors[symbol] = str(error)
+    return dict(paths=paths, errors=errors)
 
 
 def _check_base(path, base):

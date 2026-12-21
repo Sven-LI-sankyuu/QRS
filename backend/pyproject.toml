@@ -24,6 +24,7 @@ dependencies = [
     "pyyaml>=6,<7",
     "requests[socks]>=2.32,<3",
     "skfolio>=0.15,<1",
+    "threadpoolctl>=3.5,<4",
     "typer>=0.16,<1",
     "uvicorn>=0.35,<1",
     "websockets>=15,<17",

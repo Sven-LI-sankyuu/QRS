@@ -516,3 +516,23 @@ def test_cancelled_reader_keeps_slot_until_completion(tmp_path):
         assert not service.pending and len(sends) == 1
 
     asyncio.run(scenario())
+
+
+def test_fixed_window_suffix_and_omitted_history():
+    """预热段与完整历史对齐。全局缺量优先于缺口上限，尾部新缺口重置预热。"""
+    rows = [(i, 100 + i % 29, i % 31, i == 102) for i in range(128)]
+    layers = [Layer(kind=k, period=20) for k in ("MA", "VOL", "BOLL")]
+    for first in (101, 109, 127):
+        full = compute_layers(rows, layers, 0)
+        tail = compute_layers(rows[first - 19 :], layers, 19)
+        for expected, actual in zip(full, tail, strict=True):
+            assert expected["state"] == actual["state"]
+            for left, right in zip(expected["lines"], actual["lines"], strict=True):
+                assert left["key"] == right["key"]
+                assert left["values"][first:] == pytest.approx(
+                    right["values"], abs=1e-8
+                )
+    result = compute_layers(
+        rows[-20:], layers, 19, prefix_gaps=256, prefix_missing_volume=True
+    )
+    assert [r["state"] for r in result] == ["gaps", "missing", "gaps"]

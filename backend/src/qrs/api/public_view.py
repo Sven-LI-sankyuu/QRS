@@ -272,6 +272,7 @@ def public_response(request):
             "/review-positions",
             "/review-indicators",
             "/review-prices",
+            "/review-price-batch",
         )
     ):
         return JSONResponse({"detail": "公开视图未发布决策与逐笔交易"}, status_code=403)
