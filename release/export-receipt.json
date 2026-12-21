@@ -3138,7 +3138,7 @@
     },
     {
       "path": "frontend/src/components/strategy-review.tsx",
-      "sha256": "3dbd8d8257d2641935f55d051c684cec1c3cd6f0742a2e5ebb258b0e3ae2a9d3"
+      "sha256": "b21650b3d456fdf79294dbaee7b38817f4e3010783f85efc85d968dafd9b257b"
     },
     {
       "path": "frontend/src/components/terminal/chart.tsx",

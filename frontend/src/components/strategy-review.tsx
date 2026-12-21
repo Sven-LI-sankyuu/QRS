@@ -455,13 +455,22 @@ export function StrategyReview({
       staleTime: Infinity,
     })),
     combine: (results) => {
-      const failures = new Map<string, Error>()
+      const failures = new Map<string, { error: Error; recheck?: () => unknown; busy?: boolean }>()
       results.forEach((q, i) => {
-        if (q.error) for (const symbol of groups[i]) failures.set(symbol, q.error)
-        for (const item of q.data ?? []) if (item.error) failures.set(item.symbol, item.error)
+        if (q.error) {
+          for (const symbol of groups[i]) failures.set(symbol, { error: q.error })
+          return
+        }
+        // 单只错误随成功响应返回。重新核对同一批时继续显示已验证的其他走势。
+        for (const item of q.data ?? []) {
+          if (!item.error) continue
+          failures.set(item.symbol, { error: item.error, recheck: q.refetch, busy: q.isFetching })
+        }
       })
       return {
-        paths: results.flatMap((q) => q.data?.flatMap((item) => (item.data ? [item.data] : [])) ?? []),
+        paths: results.flatMap((q) =>
+          q.error ? [] : (q.data?.flatMap((item) => (item.data ? [item.data] : [])) ?? []),
+        ),
         pending: results.some((q) => q.isFetching),
         errors: selected.map((symbol) => failures.get(symbol)),
       }
@@ -1270,8 +1279,15 @@ export function StrategyReview({
         <QueryError error={basisQuery.error} label={msg('review.baselineVerificationFailed')} />
       )}
       {selected.map((symbol, i) =>
-        errors[i] ? (
-          <QueryError key={symbol} error={errors[i]} label={symbol + ' · ' + errors[i]?.message} />
+        errors[i]?.recheck ? (
+          <div key={symbol} role="alert">
+            {symbol} · {errors[i].error.message}
+            <ChartChoice disabled={errors[i].busy} onClick={() => void errors[i]?.recheck?.()}>
+              {msg('review.recheck')}
+            </ChartChoice>
+          </div>
+        ) : errors[i] ? (
+          <QueryError key={symbol} error={errors[i].error} label={symbol + ' · ' + errors[i].error.message} />
         ) : basisInfo?.comparison_errors?.[symbol] ? (
           <div key={symbol}>
             {symbol} · {basisInfo.comparison_errors[symbol]}
