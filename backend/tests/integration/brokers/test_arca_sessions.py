@@ -194,11 +194,10 @@ def test_protection_survives_activation_deadline(tmp_path):
     broker.disconnect()
 
 
-@pytest.mark.parametrize("volume", [None, (2, 3)])
-def test_arca_history_uses_exchange_day(volume):
-    """同一日历日的晚间成交和次日盘前退出分别归入两个交易日，时间原件不变。"""
-    from vnpy.trader.constant import Exchange, Interval
-    from vnpy.trader.object import BarData
+@pytest.fixture
+def history_engine():
+    """用原生历史引擎处理跨交易日的限价委托。"""
+    from vnpy.trader.constant import Interval
 
     from qrs.experiment.backtest.engines.vnpy.signals import SignalBacktestingEngine
     from qrs.strategy.adapters.vnpy.signals import SignalPortfolio
@@ -245,6 +244,56 @@ def test_arca_history_uses_exchange_day(volume):
     )
     engine.add_strategy(Template, {})
     engine.strategy.inited = engine.strategy.trading = True
+    return engine, symbol, late, night
+
+
+def test_history_expiry_checks_order_identity(history_engine):
+    """旧客户身份不能撤单，到期时由共同委托逻辑撤销当前票。"""
+    engine, _, late, _ = history_engine
+    at = late.bounds[0].astimezone(UTC)
+    expiry = at + timedelta(minutes=1)
+    engine.working.add(
+        [
+            OrderIntent(
+                client_order_id="current",
+                symbol="TEST",
+                side="buy",
+                quantity=1,
+                order_type="limit",
+                limit_price=9,
+                arca_session=late,
+                effective_at=at,
+                expires_at=expiry,
+            )
+        ]
+    )
+    quote = BrokerQuote(
+        symbol="TEST",
+        bid=10,
+        ask=10,
+        observed_at=at,
+        arca_session=late,
+        trading_enabled=True,
+    )
+    engine.consume(at, {}, None, {"TEST": quote})
+    (ticket,) = engine.active_limit_orders
+    request = engine.port.tickets[ticket].request
+    stale = request.model_copy(update={"client_order_id": "old"})
+    with pytest.raises(ValueError, match="历史委托条款冲突"):
+        engine.port.cancel_order(ticket, request=stale)
+    assert ticket in engine.active_limit_orders
+    engine.consume(expiry, {}, None, {})
+    assert not engine.active_limit_orders and not engine.trades
+    assert engine.port.order_status(ticket, request).state == "canceled"
+
+
+@pytest.mark.parametrize("volume", [None, (2, 3)])
+def test_arca_history_uses_exchange_day(history_engine, volume):
+    """同一日历日的晚间成交和次日盘前退出分别归入两个交易日，时间原件不变。"""
+    from vnpy.trader.constant import Exchange
+    from vnpy.trader.object import BarData
+
+    engine, symbol, late, night = history_engine
     times = []
     for w, price, side, local in [
         (late, 10, "buy", datetime(2026, 12, 22, 19, 45, tzinfo=NY)),

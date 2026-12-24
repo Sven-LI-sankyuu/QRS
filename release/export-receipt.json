@@ -1702,7 +1702,7 @@
     },
     {
       "path": "backend/src/qrs/experiment/backtest/engines/vnpy/signals.py",
-      "sha256": "522f9fec7b418077324079f3deda15767a402d2ba5374d24f7e33b3400cbc045"
+      "sha256": "7119ddf57f7e477b2503ba2bf1a3d1723446242c4109cf536c864c8c36f4d5a3"
     },
     {
       "path": "backend/src/qrs/experiment/backtest/engines/vnpy/strategies/allocated_momentum.py",
@@ -2370,7 +2370,7 @@
     },
     {
       "path": "backend/tests/integration/brokers/test_arca_sessions.py",
-      "sha256": "5d38cd18d27f296073b74b3e0055b8116e2c2579ddec2c1892dfcedb4c598957"
+      "sha256": "52f731a046a690d60716aa6447103f4f9fb44235b4dd88f7358a0fdba8d45100"
     },
     {
       "path": "backend/tests/integration/brokers/test_broker_protocol.py",

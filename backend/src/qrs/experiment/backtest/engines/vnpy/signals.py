@@ -115,8 +115,9 @@ class HistoricalOrders:
             order_id=ticket, request=request, state="open", submitted_at=self.now()
         )
 
-    def cancel_order(self, ticket):
-        """撤销真实活动委托，状态回调写入本次引擎的回执。"""
+    def cancel_order(self, ticket, *, request):
+        """核对同票改量后的当前请求，再由历史引擎撤单并回报终态。"""
+        self.order_status(ticket, request)
         if ticket in self.engine.active_limit_orders:
             self.engine.cancel_order(self.engine.strategy, ticket)
         else:
