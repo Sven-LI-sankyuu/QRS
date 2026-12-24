@@ -13,6 +13,7 @@ import {
 } from '@/lib/market-watch-schemas'
 import { z } from 'zod'
 import type { components } from '@/lib/api-types.generated'
+
 import type { ActivityRequest, ActivityResponse } from '@/lib/activity'
 import type {
   CandleRequest,
@@ -224,6 +225,11 @@ const accessItem = z.strictObject({
     'files',
     'yahoo_finance',
     'eastmoney',
+    'csi',
+    'tencent',
+    'sse',
+    'szse',
+    'tdx',
     'stooq',
     'openbb_yfinance',
     'binance',
@@ -287,6 +293,15 @@ const localStatus = z.strictObject({
 })
 const publicStatus = z.strictObject({ access: publicGuide })
 
+/** 显式看盘目录随查询传递，默认页面继续使用已有工作区配置。 */
+type MarketSelection = { dataset?: string; source?: string }
+
+function marketSelection(selection?: MarketSelection) {
+  const params = new URLSearchParams()
+  if (selection?.dataset) params.set('dataset', selection.dataset)
+  if (selection?.source) params.set('source', selection.source)
+  return params.size ? `&${params}` : ''
+}
 export const api = {
   distribution: (signal?: AbortSignal) =>
     request(
@@ -488,10 +503,10 @@ export const api = {
     ),
   deploymentReports: (id: string, signal?: AbortSignal) =>
     request(`/api/deployments/${encodeURIComponent(id)}/reports`, z.array(deploymentReportSchema), signal),
-  marketSessions: (market: WatchMarket, signal?: AbortSignal) =>
-    request(`/api/market-watch/sessions?market=${market}`, marketSessionsSchema, signal),
-  marketWatch: (market: WatchMarket, day: string, signal?: AbortSignal) =>
-    request(`/api/market-watch/${market}?session=${encodeURIComponent(day)}`, marketWatchSchema, signal),
+  marketSessions: (market: WatchMarket, signal?: AbortSignal, selection?: MarketSelection) =>
+    request(`/api/market-watch/sessions?market=${market}${marketSelection(selection)}`, marketSessionsSchema, signal),
+  marketWatch: (market: WatchMarket, day: string, signal?: AbortSignal, selection?: MarketSelection) =>
+    request(`/api/market-watch/${market}?session=${encodeURIComponent(day)}${marketSelection(selection)}`, marketWatchSchema, signal),
   notifications: (
     signal?: AbortSignal,
     cursor = 0,

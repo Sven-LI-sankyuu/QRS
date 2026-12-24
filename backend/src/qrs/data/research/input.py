@@ -1,11 +1,9 @@
 """校验精确数据版本并准备单一研究输入，市场语义由冻结清单确定。"""
 
-from pathlib import Path
-
+from qrs.data.assets.feed_evidence import feed_manifest, read_operation
 from qrs.data.assets.feed_index import feed_version
 from qrs.data.assets.feeds import DataFeedDefinition
-from qrs.data.assets.index import DataIndex
-from qrs.io import read_json, sha256_file
+from qrs.data.assets.index import ReadonlyDataIndex
 
 
 def research_calendar(name, start, end):
@@ -20,18 +18,63 @@ def research_calendar(name, start, end):
     )
 
 
-def frozen_feed_contract(settings, reference, *, require_research=True):
+@read_operation
+def frozen_feed_contract(
+    settings,
+    reference,
+    *,
+    require_research=True,
+    symbols=None,
+    start=None,
+    end_exclusive=None,
+):
     """核对不可变清单摘要，读取当时发布的合同，拒绝用当前目录补历史。"""
     identity, revision = reference.split("@")
-    row = feed_version(DataIndex(settings), identity, revision)
-    path = Path(row["path"]) / "manifest.json"
-    manifest = read_json(path)
-    if row["manifest_sha256"] != sha256_file(path):
-        raise ValueError("冻结数据清单摘要与索引不一致")
-    if row["audit_state"] != "passed" or (
-        require_research and row["eligibility"] != "research"
-    ):
+    row = feed_version(ReadonlyDataIndex(settings), identity, revision)
+    manifest = feed_manifest(row)
+    if row["audit_state"] != "passed":
         raise ValueError("研究输入要求审计通过且具有 research 资格")
+    from qrs.data.assets.access import check_feed_access
+
+    check_feed_access(
+        settings,
+        identity,
+        "read",
+        manifest=manifest,
+        symbols=manifest["symbols"]
+        if require_research and symbols is None
+        else symbols,
+        dependencies=require_research,
+    )
+    if require_research:
+        check_feed_access(
+            settings,
+            identity,
+            "derive",
+            manifest=manifest,
+            symbols=manifest["symbols"] if symbols is None else symbols,
+        )
+        if (
+            row["eligibility"] != "research"
+            or manifest.get("parent_revision")
+            or symbols is not None
+        ):
+            if row["eligibility"] != "research" and (
+                symbols is None or start is None or end_exclusive is None
+            ):
+                raise ValueError("研究输入要求 research 资格，混合版本须指定精确范围")
+            from qrs.data.assets.feed_read import read_feed_frame
+
+            read_feed_frame(
+                ReadonlyDataIndex(settings),
+                identity,
+                revision,
+                symbols=symbols or manifest["symbols"],
+                start=start or manifest["start"],
+                end_exclusive=end_exclusive or manifest["end_exclusive"],
+                require_research=True,
+                fixed_membership=False,
+            )
     if "contract" not in manifest:
         raise ValueError("历史数据版本缺少冻结 contract，请显式迁移后研究")
     contract = DataFeedDefinition.model_validate(
@@ -58,12 +101,15 @@ def research_request(data, request=None):
     )
 
 
+@read_operation
 def prepare_research_input(settings, data, request=None):
     """注册与执行共用校验，返回持有完整来源和决策网格的时点输入。"""
     from qrs.data.research.pit_panel import PITDataPanel
 
     request = research_request(data, request)
-    _, manifest = frozen_feed_contract(settings, request.price_feed)
+    _, manifest = frozen_feed_contract(
+        settings, request.price_feed, require_research=False
+    )
     if (
         str(data.start) < manifest["start"]
         or str(data.end_exclusive) > manifest["end_exclusive"]
@@ -100,6 +146,7 @@ def prepare_research_input(settings, data, request=None):
         "current_constituents",
     }:
         raise ValueError("固定范围须区分固定研究选择与当前成分回看")
+    _ = panel.prices
     return panel
 
 

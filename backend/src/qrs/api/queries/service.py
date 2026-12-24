@@ -72,14 +72,7 @@ class QueryService(
         """从精确登记身份选择样本，禁止客户端指定服务器文件路径。"""
         from qrs.data.query.data_catalog import dataset_sample
 
-        for row in self.registry.list_datasets():
-            if (row["source_id"], row["dataset_id"], row["revision"]) == (
-                source,
-                dataset,
-                revision,
-            ):
-                return dataset_sample(row)
-        raise KeyError("数据版本未登记")
+        return dataset_sample(self.registry.dataset_record(source, dataset, revision))
 
     def universes(self) -> list[dict[str, Any]]:
         """列出不含服务器路径的 Universe 工件。"""

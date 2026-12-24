@@ -138,6 +138,12 @@ class ReadinessCheck(BaseModel):
     evidence: str | None = None
     version: str | None = None
     start: str | None = None
+    advisory: bool = False
+    first_at: str | None = None
+    recovered_at: str | None = None
+    valid_until: str | None = None
+    deadline: str | None = None
+    next_check: str | None = None
 
 
 class SessionReadiness(BaseModel):

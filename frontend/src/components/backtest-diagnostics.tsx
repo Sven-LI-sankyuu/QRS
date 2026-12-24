@@ -115,7 +115,6 @@ export function BacktestDiagnostics({
           ? experimentResults(experimentId, variant).tradePerformance(signal)
           : api.tradePerformanceDiagnostics(runId, signal),
     showTradePerformance,
-    !!deploymentId,
   )
   const risk = useDeploymentQuery(
     [...scope, 'risk'],
@@ -127,7 +126,6 @@ export function BacktestDiagnostics({
           ? experimentResults(experimentId, variant).risk(signal)
           : api.riskDiagnostics(runId, signal),
     showRisk,
-    !!deploymentId,
   )
   const trades = useDeploymentQuery(
     [...scope, 'trades', tradeOffset],
@@ -139,7 +137,6 @@ export function BacktestDiagnostics({
           ? experimentResults(experimentId, variant).trades(signal, tradeOffset)
           : api.tradeReviewDiagnostics(runId, signal, tradeOffset),
     showTrades,
-    !!deploymentId,
   )
   const periods = Object.entries(account.evaluation_periods)
   const summary = tradePerformance.data?.summary

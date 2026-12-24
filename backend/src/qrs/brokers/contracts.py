@@ -1,6 +1,6 @@
 """定义券商同步边界与严格事实模型；数量按券商单位，金额按账户币种。"""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol, runtime_checkable
 
@@ -54,6 +54,22 @@ class BrokerCapabilities(BrokerModel):
     positions_scoped: bool = False
     order_modification: bool = False
 
+    def require_portfolio(self, template):
+        """按所选原生模板核对全生命周期，包含成交后的保护和撤改。"""
+        required = set(getattr(template, "required_order_types", ("limit",)))
+        missing = required.difference(self.order_types)
+        if missing:
+            raise ValueError(
+                "所选券商与原生模板的订单能力不匹配：" + ", ".join(sorted(missing))
+            )
+        if not self.statements:
+            raise ValueError("原生部署要求权威委托终态和逐笔成交查询")
+        if (
+            getattr(template, "requires_order_modification", False)
+            and not self.order_modification
+        ):
+            raise ValueError("券商尚未实现策略必需的同票修改")
+
 
 class BrokerCurrencyQuote(BrokerModel):
     """将标的计价币种折算为账户币种的可核验双边价格。"""
@@ -73,6 +89,40 @@ class BrokerCurrencyQuote(BrokerModel):
         return self
 
 
+ArcaSegment = Literal["overnight", "early", "core", "late"]
+
+
+class ArcaSession(BrokerModel):
+    """一次仅对 NYSE Arca 指定交易日、时段和来源有效，限本地模拟与历史。"""
+
+    trading_day: date
+    segment: ArcaSegment
+    venue: Literal["ARCX"]
+    source: str = Field(min_length=1)
+
+    @property
+    def bounds(self):
+        """交易所日历决定起止，调用方不能自定。"""
+        from qrs.data.instruments.calendar import arca_bounds
+
+        return arca_bounds(self.trading_day, self.segment)
+
+    def contains(self, instant):
+        """收盘一刻及之后不得新增成交。"""
+        start, end = self.bounds
+        return start <= instant < end
+
+    def executable(self, quote, instant):
+        """同时要求同场所首报、同源和仍可成交，不接续上一段陈价。"""
+        return (
+            quote.arca_session == self
+            and self.contains(instant)
+            and self.contains(quote.observed_at)
+            and quote.observed_at <= instant
+            and quote.trading_enabled is True
+        )
+
+
 class BrokerSymbolSpec(BrokerModel):
     """保存实时核验的交易单位、价格步长和账户模式。"""
 
@@ -83,6 +133,27 @@ class BrokerSymbolSpec(BrokerModel):
     price_tick: Decimal = Field(gt=0)
     currency: str = Field(pattern=r"^(?:[A-Z]{3}|USDT)$")
     binance: BinanceInstrument | None = None
+    arca_segments: tuple[ArcaSegment, ...] = Field(
+        default=(), exclude_if=lambda v: not v
+    )
+    arca_source: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def check_arca(self):
+        """市场能力、行情授权与专用交易资料必须一起冻结。"""
+        if bool(self.arca_segments) != bool(self.arca_source) or (
+            self.arca_segments
+            and (
+                self.binance
+                or self.currency != "USD"
+                or self.contract_size != 1
+                or len(set(self.arca_segments)) != len(self.arca_segments)
+            )
+        ):
+            raise ValueError("invalid_arca_spec")
+        return self
 
     @model_validator(mode="after")
     def check_binance(self):
@@ -136,6 +207,12 @@ class BrokerQuote(BrokerModel):
     ask: Decimal = Field(gt=0)
     observed_at: AwareDatetime
     available_volume: Decimal | None = Field(default=None, ge=0)
+    arca_session: ArcaSession | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    trading_enabled: bool | None = Field(
+        default=None, strict=True, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def valid_spread(self):
@@ -152,6 +229,7 @@ class BrokerAccountSnapshot(BrokerModel):
     currency: str
     cash: Decimal
     cash_by_currency: dict[str, Decimal] | None = None
+    settled_by_currency: dict[str, Decimal] | None = None
     equity: Decimal
     available_funds: Decimal
     observed_at: AwareDatetime
@@ -195,6 +273,9 @@ class EntryCondition(BrokerModel):
     eligible_at: AwareDatetime
     expires_at: AwareDatetime
     minimum_ask: Decimal = Field(gt=0)
+    protective_stop: Decimal | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid_window(self):
@@ -203,19 +284,37 @@ class EntryCondition(BrokerModel):
             raise ValueError("条件观察截止必须晚于生效时间")
         return self
 
+    @staticmethod
+    def matches(*, eligible, expires, observed, now, ask, trigger, bid=None, stop=None):
+        """决策、筹资与发送共用半开窗口。报价不能早于条件或晚于决策。"""
+        return (
+            eligible <= observed <= now < expires
+            and (now - observed).total_seconds() <= 10
+            and ask >= trigger
+            and (stop is None or (bid is not None and bid > stop))
+        )
+
     def satisfied(self, broker, now):
-        """在发送端再次确认同一条件，失价时禁止本次动作。"""
+        """发出前重新向当前报价来源核实条件。"""
         if not self.eligible_at <= now < self.expires_at:
             return False
         try:
             quote = broker.latest_quote(self.symbol)
         except QuoteUnavailable:
             return False
-        return (
-            quote.symbol == self.symbol
-            and self.eligible_at <= quote.observed_at <= now
-            and (now - quote.observed_at).total_seconds() <= 10
-            and quote.ask >= self.minimum_ask
+        return self.accepts(quote, now)
+
+    def accepts(self, quote, now):
+        """用已经取得并绑定同一时钟的行情检查，避免复取不同版本。"""
+        return quote.symbol == self.symbol and self.matches(
+            eligible=self.eligible_at,
+            expires=self.expires_at,
+            observed=quote.observed_at,
+            now=now,
+            ask=quote.ask,
+            trigger=self.minimum_ask,
+            bid=quote.bid,
+            stop=self.protective_stop,
         )
 
 
@@ -233,13 +332,37 @@ class BrokerOrderRequest(BrokerModel):
     reduce_only: bool = False
     position_id: str | None = None
     replaces_order_id: str | None = None
+    original_client_id: str | None = Field(
+        default=None, min_length=1, max_length=48, exclude_if=lambda v: v is None
+    )
+    arca_session: ArcaSession | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    submit_before: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     condition: EntryCondition | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
 
+    @property
+    def persistent_protection(self):
+        """持续有效的减仓止损只受首次发送期限约束，撤换必须另有明确指令。"""
+        return (
+            self.reduce_only
+            and self.order_type == "stop"
+            and self.time_in_force == "gtc"
+        )
+
     @model_validator(mode="after")
     def valid_price(self):
         """只接受与订单类型一致的价格参数。"""
+        if self.original_client_id and not self.replaces_order_id:
+            raise ValueError("原单引用仅用于修改")
+        if self.arca_session and (
+            self.order_type != "limit" or self.time_in_force != "day"
+        ):
+            raise ValueError("arca_segment_limit_day_only")
         if (self.order_type == "limit") != (self.limit_price is not None):
             raise ValueError("仅限价单必须提供 limit_price")
         if (self.order_type == "stop") != (self.stop_price is not None):
@@ -277,7 +400,9 @@ class BrokerStatementEntry(BrokerModel):
 
     entry_id: str
     occurred_at: AwareDatetime
-    kind: Literal["fill", "cash", "interest", "dividend", "fee", "adjustment"]
+    kind: Literal[
+        "fill", "conversion", "cash", "interest", "dividend", "fee", "adjustment"
+    ]
     currency: str
     cash_amount: Decimal
     symbol: str | None = None
@@ -308,6 +433,18 @@ def validate_order(
     """所有适配器共用的精确十进制交易单位检查。"""
     if request.symbol != spec.symbol:
         raise ValueError("订单标的与合约规格不符")
+    window = request.arca_session
+    if window or spec.arca_segments:
+        if (
+            not window
+            or window.segment not in spec.arca_segments
+            or window.source != spec.arca_source
+            or at is None
+            or not window.contains(at)
+            or not request.submit_before
+            or not at < request.submit_before <= window.bounds[1]
+        ):
+            raise ValueError("arca_session_not_authorized")
     if spec.binance:
         if request.limit_price is None or at is None:
             raise ValueError("Binance 委托需要限价及核验时刻")

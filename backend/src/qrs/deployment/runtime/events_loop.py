@@ -15,6 +15,7 @@ from typing import Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from qrs.brokers.accounts.read_timing import measure_read, read_scope
 from qrs.brokers.adapters.simulated.broker import PaperSimBroker
 from qrs.brokers.contracts import BrokerQuote
 from qrs.config import get_settings
@@ -56,7 +57,7 @@ class NativeStrategyInput:
     account_digest: str
 
 
-def continuous_events(core, session, stop=None):
+def continuous_events(core, session, stop=None, *, observations=None):
     """按发布节奏轮询输入；即使策略无信号，也继续核对在途委托和停单状态。"""
     interval = session.manifest.observation.poll_seconds
     expiry = session.manifest.execution_policy.authorization_expires_at
@@ -64,6 +65,7 @@ def continuous_events(core, session, stop=None):
     inbox = getattr(core, "inbox", None)
     next_poll = session.clock.now()
     account = 0
+    served_account = False
     while not stop.is_set() and session.registry.permits_submission(
         session.manifest.deployment_id, session.clock.now()
     ):
@@ -78,11 +80,47 @@ def continuous_events(core, session, stop=None):
             stop.wait(interval)
             continue
         sequence, changed, _ = inbox.snapshot()
-        if changed != account:
+        if observations:
+            # 整户采集期间只接收和封存行情。订单和决策不能看见采集中间态。
+            if observations[0]():
+                observations.pop()
+            else:
+                core.receive_pending(now)
+                inbox.wait(sequence, 0.01)
+            continue
+        facts = inbox.account_state()
+        changed = facts["sequence"]
+        # 只有带同代证明的整户观察才能消费普通通知。委托、成交和未知变更独立核验。
+        outstanding = {k for k, v in facts["changes"].items() if v > account}
+        if changed == facts["covered"] and outstanding <= {
+            "valuation",
+            "balance",
+            "position",
+        }:
             account = changed
-            yield DeploymentEvent(event_id="account-" + now.isoformat())
+        urgent = facts["urgent"] > account
+        if urgent or (
+            changed != account
+            and not served_account
+            and outstanding - {"valuation", "balance", "position"}
+        ):
+            account = changed
+            served_account = True
+            yield DeploymentEvent(event_id=f"account-{now.isoformat()}-{changed}")
             continue
         events = core.poll_inputs(now)
+        if not events:
+            facts = inbox.account_state()
+            changed = facts["sequence"]
+        if not events and changed != account:
+            kinds = {k for k, v in facts["changes"].items() if v > account}
+            ordinary = bool(kinds) and kinds <= {"balance", "valuation", "position"}
+            prefix = "account-ordinary" if ordinary else "account"
+            account = changed
+            served_account = True
+            yield DeploymentEvent(event_id=f"{prefix}-{now.isoformat()}-{changed}")
+            continue
+        served_account = False
         if len(events) > 1:
             raise ValueError("唤醒式输入每轮只能冻结一项")
         if events or now >= next_poll:
@@ -100,6 +138,53 @@ def continuous_events(core, session, stop=None):
         now = session.clock.now()
         deadline = min(next_poll, core.next_deadline(now), expiry or next_poll)
         inbox.wait(sequence, max(0, min(0.25, (deadline - now).total_seconds())))
+
+
+def _start_observation(session, inputs, store, key, scheduled, reasons):
+    """同一时刻仅允许一次查询，开始和完成分开留证。"""
+    start = session.clock.now()
+    before = inputs.inbox.account_state()
+    reads = {}
+    started = perf_counter_ns()
+    proof = dict(
+        event_id=key,
+        connection=inputs.connection,
+        scheduled=scheduled.isoformat(),
+        started=start.isoformat(),
+        before=before,
+        reasons=reasons,
+    )
+    store.append("observation_started", proof, "observe-start:" + key)
+    generator = session.poll_observation()
+
+    def advance():
+        """只核销起止间没有失效的普通唤醒，强制责任后续仍单独执行。"""
+        with read_scope(reads, inputs.receive_pending):
+            coverage = next(generator)
+        if coverage is None:
+            return False
+        if inputs.connection != proof["connection"]:
+            raise ConnectionError("账户观察中行情连接发生变化")
+        valid = inputs.inbox.confirm_observation(before)
+        at = session.clock.now()
+        store.append(
+            "observation_complete",
+            dict(
+                **proof,
+                coverage=coverage,
+                after=inputs.inbox.account_state(),
+                acknowledged=valid,
+                invalidation=None if valid else "account_changed",
+                completed=at.isoformat(),
+                elapsed_ns=perf_counter_ns() - started,
+                late_seconds=max(0, (at - scheduled).total_seconds()),
+                reads=reads,
+            ),
+            "observe-end:" + key,
+        )
+        return True
+
+    return advance
 
 
 def runtime_identity(manifest):
@@ -141,6 +226,7 @@ def run_events(
     switch_from=None,
     stop=None,
     repair_shutdown=False,
+    account_release=None,
 ):
     """从账户原状态恢复；未完成的外部动作需先核对，禁止重发。"""
     if manifest.observation_only or manifest.strategy_id is None:
@@ -205,7 +291,20 @@ def run_events(
     expires = manifest.execution_policy.authorization_expires_at
     if continuous and hook is None:
         raise ValueError("连续运行需要已冻结的 poll_inputs 输入适配器")
-    session = BrokerDeploymentSession(settings, manifest)
+    if account_release:
+        from .attached import AttachedSession
+
+        if (
+            continuous
+            or switch_from
+            or repair_shutdown
+            or not confirm
+            or manifest.broker.kind != "paper_sim"
+        ):
+            raise PermissionError("独立账户接入只支持本机模拟的同版显式输入")
+        session = AttachedSession(settings, manifest, *account_release)
+    else:
+        session = BrokerDeploymentSession(settings, manifest)
     registry = session.registry
 
     def open_journal(journal, *, readonly=False):
@@ -252,6 +351,13 @@ def run_events(
             e.event_id.removeprefix("complete:")
             for e in store.iter_kind_events({"deployment_complete"})
         }
+        started_observation = store.latest_payload("observation_started")
+        finished_observation = store.latest_payload("observation_complete")
+        if started_observation and (
+            not finished_observation
+            or started_observation["event_id"] != finished_observation["event_id"]
+        ):
+            pending.add("observation:" + started_observation["event_id"])
         shutdown = store.latest_payload("vnpy_shutdown") or {}
         if repair_shutdown:
             if (
@@ -328,6 +434,7 @@ def run_events(
         )
 
     store = runtime = None
+    observations = []
     failed = False
     acquired = False
     recovering_owner = False
@@ -360,16 +467,26 @@ def run_events(
                 MarketInputResources(session.broker, manifest.symbols),
                 session.clock.now(),
             )
+            from .market_inputs import ScheduledMarketInputs
+
+            if isinstance(inputs, ScheduledMarketInputs):
+                from qrs.deployment.runtime.vnpy.portfolio import NativePortfolio
+
+                if not isinstance(runtime, NativePortfolio):
+                    raise ValueError("调度行情需要原生组合输入")
+                runtime.market_inputs = inputs
         stream = (
-            continuous_events(inputs, session, stop)
+            continuous_events(inputs, session, stop, observations=observations)
             if continuous
             else (DeploymentEvent.model_validate_json(line) for line in events)
         )
         adaptive = continuous and getattr(inputs, "inbox", None) is not None
         next_observe = session.clock.now()
         period = manifest.observation.poll_seconds
+        previous_commit = None
         for event in stream:
             started = perf_counter_ns()
+            event_started = session.clock.now()
             store.timings = []
             if (
                 (stop and stop.is_set())
@@ -392,8 +509,13 @@ def run_events(
             if proof is not None:
                 check_input(proof, cursor, payload)
             store.append("deployment_input", payload, "input:" + key)
+            paused = account_release and session.status().paused
+            if account_release and not paused:
+                session.begin_input()
             for quote in event.quotes:
-                if not isinstance(session.broker, PaperSimBroker):
+                if not account_release and not isinstance(
+                    session.broker, PaperSimBroker
+                ):
                     raise ValueError("外部券商会话只使用已授权的实时报价")
                 if (
                     quote.symbol not in manifest.symbols
@@ -401,11 +523,28 @@ def run_events(
                 ):
                     raise ValueError("报价标的或可知时间无效")
                 session.broker.process_quote(quote)
+            if paused:
+                session.observe()
+                store.append(
+                    "deployment_complete",
+                    dict(event_id=key, paused=True, reason="manual_pause"),
+                    "complete:" + key,
+                )
+                continue
             if event.decision and event.decision.signal_at > session.clock.now():
                 raise ValueError("外部策略输入时间边界无效")
             persisted = perf_counter_ns()
-            runtime.process(event)
+            reads = {}
+            progress = getattr(inputs, "receive_pending", None) if adaptive else None
+            ordinary = (
+                inputs.inbox.account_state()
+                if adaptive and key.startswith("account-ordinary-")
+                else None
+            )
+            with read_scope(reads, progress):
+                batch = runtime.process(event)
             processed = perf_counter_ns()
+            runtime_returned = session.clock.now()
             if adaptive:
                 inputs.after_decision(session.clock.now())
             tail = []
@@ -418,13 +557,78 @@ def run_events(
                     ("market_input_state", {"state": inputs.dump_state()}, None)
                 )
             now = session.clock.now()
-            if (
-                not adaptive
-                or now >= next_observe
-                or key.startswith("account-")
-                or runtime.observation_due
-            ):
-                session.observe(publish=True)
+            observation_late = (
+                max(0, (now - next_observe).total_seconds()) if adaptive else None
+            )
+            reasons = []
+            if not adaptive or now >= next_observe:
+                reasons.append("periodic" if adaptive else "fixed")
+            if key.startswith("account-"):
+                reasons.append("account")
+            if adaptive and runtime.observation_due:
+                reasons.append("order")
+            observation = None
+            if reasons:
+                schedule = min(now, next_observe)
+                can_poll = (
+                    adaptive
+                    and "order" not in reasons
+                    and callable(
+                        getattr(type(session.broker), "poll_observation", None)
+                    )
+                    and callable(getattr(inputs, "receive_pending", None))
+                )
+                coverage = None
+                if (
+                    can_poll
+                    and reasons == ["account"]
+                    and batch is not None
+                    and ordinary
+                    and key.endswith(f"-{ordinary['sequence']}")
+                    and ordinary == inputs.inbox.account_state()
+                ):
+                    with (
+                        read_scope(reads, progress),
+                        measure_read("record_idle_observation"),
+                    ):
+                        coverage = session.record_ordinary(batch)
+                if coverage is not None:
+                    acknowledged = inputs.inbox.confirm_observation(ordinary)
+                    observation = dict(
+                        reasons=reasons,
+                        pending=False,
+                        shared=True,
+                        started=coverage["started_at"],
+                        completed=session.clock.now().isoformat(),
+                        connection=inputs.connection,
+                        before=ordinary,
+                        after=inputs.inbox.account_state(),
+                        coverage=coverage,
+                        acknowledged=acknowledged,
+                        invalidation=None if acknowledged else "account_changed",
+                    )
+                elif can_poll:
+                    if observations:
+                        raise RuntimeError("已有未完成观察")
+                    observations.append(
+                        _start_observation(
+                            session, inputs, store, key, schedule, reasons
+                        )
+                    )
+                    observation = dict(reasons=reasons, pending=True)
+                else:
+                    before = session.clock.now()
+                    with (
+                        read_scope(reads, progress),
+                        measure_read("independent_observation"),
+                    ):
+                        session.observe()
+                    observation = dict(
+                        reasons=reasons,
+                        started=before.isoformat(),
+                        completed=session.clock.now().isoformat(),
+                        pending=False,
+                    )
                 if adaptive:
                     runtime.observation_due = False
                     if now >= next_observe:
@@ -441,17 +645,43 @@ def run_events(
                 process_ns=processed - persisted,
                 after_ns=perf_counter_ns() - processed,
                 commits=store.timings,
+                reads=reads,
+                previous_tail_commit=previous_commit,
+                observation_late_seconds=observation_late,
+                observation=observation,
+                account_wake=inputs.inbox.account_state() if adaptive else None,
+                started_at=event_started.isoformat(),
+                runtime_returned_at=runtime_returned.isoformat(),
             )
+            receipt = {"event_id": key, "timing": elapsed}
+            if not manifest.native_model_sha256:
+                receipt["protection"] = runtime.protection_coverage()
             tail.append(
                 (
                     "deployment_complete",
-                    {"event_id": key, "timing": elapsed},
+                    receipt,
                     "complete:" + key,
                 )
             )
             store.timings = None
+            commit_start = perf_counter_ns()
             store.append_many(tail)
+            previous_commit = dict(
+                event_id=key,
+                elapsed_ns=perf_counter_ns() - commit_start,
+                returned_at=session.clock.now().isoformat(),
+            )
             cursor += 1
+        # 停单后先收完已发出的只读请求，避免残留采集污染原生收尾。
+        if observations:
+            import time
+
+            deadline = time.monotonic() + 2.0
+            while not observations[0]():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("停机时账户巡查仍未完成，保留待核对")
+                time.sleep(0.01)
+            observations.pop()
     except BaseException as error:
         failed = True
         if session.armed or runtime is not None or recovering_owner:
@@ -506,6 +736,7 @@ def main():
     parser.add_argument("--switch-from")
     parser.add_argument("--continuous", action="store_true")
     parser.add_argument("--repair-shutdown", action="store_true")
+    parser.add_argument("--via-account", action="store_true")
     args = parser.parse_args()
     release = args.directory.resolve()
     if not args.repair_shutdown and not Path(__file__).resolve().is_relative_to(
@@ -559,6 +790,7 @@ def main():
             switch_from=args.switch_from,
             stop=stop,
             repair_shutdown=args.repair_shutdown,
+            account_release=(release, args.sha256) if args.via_account else None,
         )
         if args.repair_shutdown:
             print(json.dumps(result, ensure_ascii=False))

@@ -325,17 +325,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return observe_read(lambda: data_health(active_settings))
 
     @application.get("/api/market-watch/sessions")
-    def market_watch_sessions(market: WatchMarket = WatchMarket.CN) -> dict[str, Any]:
+    def market_watch_sessions(
+        market: WatchMarket = WatchMarket.CN,
+        dataset: str | None = None,
+        source: str | None = None,
+    ) -> dict[str, Any]:
         """返回上一交易日及已有收盘日期，不触发供应商请求。"""
-        return observe_read(MarketWatchQuery(active_settings, market).sessions)
+        return observe_read(
+            lambda: MarketWatchQuery(
+                active_settings, market, dataset_id=dataset, source_id=source
+            ).sessions()
+        )
 
     @application.get("/api/market-watch/{market}", response_model=MarketWatchSnapshot)
     def market_watch_snapshot(
-        market: WatchMarket, session: str | None = None
+        market: WatchMarket,
+        session: str | None = None,
+        dataset: str | None = None,
+        source: str | None = None,
     ) -> MarketWatchSnapshot:
         """读取指定市场的收盘观察，缺少目标日数据时显式返回不可用。"""
         return observe_read(
-            lambda: MarketWatchQuery(active_settings, market).snapshot(session)
+            lambda: MarketWatchQuery(
+                active_settings, market, dataset_id=dataset, source_id=source
+            ).snapshot(session)
         )
 
     @application.get("/api/deployments", response_model=list[DeploymentDirectoryEntry])

@@ -332,6 +332,17 @@ def _price_trades(path, source, read_activity, bars=None, quotes=None):
     return path
 
 
+def _full_price_window(source, start, end):
+    """用户窗口覆盖全部已消费区间时，与原生完整走势采用相同边界。"""
+    if any(value and pd.Timestamp(value).tzinfo is None for value in (start, end)):
+        raise ValueError("行情窗口须带时区")
+    if start and end and pd.Timestamp(start) >= pd.Timestamp(end):
+        raise ValueError("行情窗口须为有效半开区间")
+    return (start is None or pd.Timestamp(start) <= pd.Timestamp(source["start"])) and (
+        end is None or pd.Timestamp(end) >= pd.Timestamp(source["end"])
+    )
+
+
 def review_prices(
     settings,
     source,
@@ -357,21 +368,35 @@ def review_prices(
             raise ValueError("本次运行只有日终收盘价")
         path = source["read_closes"](instrument_id, start, end)
         return _price_trades(_check_base(path, base), source, read_activity)
+    if (
+        "read_price_path" in source
+        and interval == source["native_interval"]
+        and _full_price_window(source, start, end)
+    ):
+        path, bars, quotes = source["read_price_path"](
+            instrument_id, trades=bool(read_activity)
+        )
+        return _price_trades(
+            _check_base(path, base), source, read_activity, bars, quotes
+        )
     values = {}
     bars, quotes = [], []
     if minute_cache is None:
         minute_cache = {}
     while True:
-        page = feed_candles(
-            settings,
-            source,
-            interval=interval,
-            start=start,
-            end=end,
-            direction="forward",
-            limit=2000,
-            _minute_cache=minute_cache,
-        )
+        if "read_price_page" in source:
+            page = source["read_price_page"](instrument_id, interval, start, end)
+        else:
+            page = feed_candles(
+                settings,
+                source,
+                interval=interval,
+                start=start,
+                end=end,
+                direction="forward",
+                limit=2000,
+                _minute_cache=minute_cache,
+            )
         for b in page["bars"]:
             at = b["close_at"]
             if b["available_at"] and pd.Timestamp(b["available_at"]) > pd.Timestamp(at):
@@ -520,7 +545,19 @@ def comparison_capabilities(settings, caps, source, instruments, interval, start
         shared = times if shared is None else shared & times
         timeline.update(times)
 
-    if "minute_scope" in source:
+    if (
+        "read_observation_times" in source
+        and interval == source["native_interval"]
+        and _full_price_window(source, start, end)
+    ):
+        for symbol in symbols:
+            try:
+                times, size = source["read_observation_times"](symbol)
+            except (ValueError, OSError) as error:
+                errors[symbol] = str(error)
+                continue
+            register(symbol, set(times), size)
+    elif "minute_scope" in source:
         for symbol, times, size, error in minute_observations(
             source, symbols, interval, start, end
         ):

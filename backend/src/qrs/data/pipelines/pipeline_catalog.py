@@ -53,7 +53,7 @@ def default_pipelines(settings: Settings) -> list[dict[str, Any]]:
     for item in result:
         item["schedule_rule"] = get_feed(PIPELINE_FEEDS[item["pipeline_id"]]).schedule
     for feed_id, config in feed_pipeline_config(settings).items():
-        definition = get_feed(feed_id)
+        definition = get_feed(feed_id, settings)
         result.append(
             {
                 "pipeline_id": feed_id,
@@ -90,10 +90,12 @@ def ensure_pipelines(store: DataOpsStore) -> None:
             )
 
 
-def validate_source(pipeline_id: str, source_id: str) -> None:
+def validate_source(
+    pipeline_id: str, source_id: str, settings: Settings | None = None
+) -> None:
     """只允许当前适配实际实现的来源，缺少资产覆盖的组合明确拒绝。"""
     capabilities = {
-        "cn": {"yahoo_finance", "eastmoney"},
+        "cn": {"yahoo_finance", "eastmoney", "csi"},
         "us": {"yahoo_finance"},
         "commodities": {"yahoo_finance"},
         "benchmark": {"yahoo_finance"},
@@ -101,12 +103,37 @@ def validate_source(pipeline_id: str, source_id: str) -> None:
     if pipeline_id not in capabilities:
         from qrs.data.assets.feeds import get_feed
 
-        definition = get_feed(pipeline_id)
+        definition = get_feed(pipeline_id, settings)
         if source_id != definition.provider:
             raise ValueError("标准源任务供应商与登记口径不同")
         return
     if source_id not in capabilities[pipeline_id]:
         raise ValueError(f"流水线 {pipeline_id} 尚未实现并验收来源 {source_id}")
+    if source_id == "csi" and settings is not None:
+        validate_csi_catalog(settings, "cn-market-watch-1d")
+
+
+def validate_csi_catalog(settings, dataset):
+    """中证看盘只采用已核验的价格指数，目录明确使用收盘点位。"""
+    catalog = load_benchmark_catalog(settings, dataset)
+    from qrs.data.sources.cn.csi.definition import SYMBOLS
+
+    if (
+        catalog.price_field != "close"
+        or not catalog.benchmarks
+        or not {item.benchmark_id for item in catalog.benchmarks} <= set(SYMBOLS)
+        or any(
+            item.relationship != "index"
+            or item.upstream_symbol != item.benchmark_id
+            or item.market != "cn_equity"
+            or item.currency != "CNY"
+            or item.calendar != "XSHG"
+            or item.timezone != "Asia/Shanghai"
+            for item in catalog.benchmarks
+        )
+    ):
+        raise ValueError("中证看盘目录须声明已核验代码、真实价格指数和 close 口径")
+    return catalog
 
 
 def feed_pipeline_config(settings: Settings) -> dict[str, dict[str, Any]]:

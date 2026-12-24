@@ -63,6 +63,8 @@ export function issueText(issue: {
   switch (issue.code) {
     case 'market_quotes':
       return msg('deployment.market.market_quotes')
+    case 'market_funding':
+      return msg('deployment.market.market_funding')
     case 'market_minutes':
       return msg('deployment.market.market_minutes')
     case 'market_stale':

@@ -39,7 +39,7 @@ def classify_data_error(error: Exception | str) -> DataFailure:
     if "下载授权" in text:
         return DataFailure("DOWNLOAD_AUTHORIZATION_INVALID", text, False)
     from qrs.data.sources.benchmark import BenchmarkUpstreamUnavailable
-    from qrs.data.sources.yahoo.daily import YahooPartialDailyError
+    from qrs.data.sources.multi.yahoo.daily import YahooPartialDailyError
 
     if isinstance(error, YahooPartialDailyError):
         return DataFailure(

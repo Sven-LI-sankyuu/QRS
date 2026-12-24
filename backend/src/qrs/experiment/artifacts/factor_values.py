@@ -17,6 +17,7 @@ from pydantic import Field
 
 from qrs.config import Settings
 from qrs.contracts import StrictModel
+from qrs.data.assets.access import authorization_scope
 from qrs.data.assets.contracts import DatasetRef
 from qrs.io import read_json, read_yaml, sha256_file, write_json
 
@@ -85,6 +86,9 @@ def publish_factor_values(
     if output_key not in definitions:
         raise ValueError("只能发布有冻结公式身份的原始因子输出")
     resolved = record["resolved_config"]
+    from qrs.data.assets.reference_access import check_run_access
+
+    check_run_access(settings, run_path)
     factor_source = _factor_source(
         settings,
         definitions[output_key]["definition"]["factor_id"],
@@ -116,6 +120,9 @@ def publish_factor_values(
         values.to_parquet(temporary / "values.parquet", index=False, compression="zstd")
         path = temporary / "values.parquet"
         published = {
+            "authorization_scope": authorization_scope(
+                settings, f"native:factor_values/{dataset_id}"
+            ),
             "schema_version": "2.0",
             "source_id": "factor_values",
             "dataset_id": dataset_id,

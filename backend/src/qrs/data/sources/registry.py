@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from qrs.data.assets.contracts import DataSourceDefinition
-from qrs.data.sources.openbb.definition import OpenBBEquityAdapter
+from qrs.data.sources.multi.openbb.definition import OpenBBEquityAdapter
+from qrs.data.sources.multi.yahoo.definition import YahooFinanceAdapter
 from qrs.data.sources.provider_contracts import PROVIDER_CAPABILITIES
-from qrs.data.sources.yahoo.definition import YahooFinanceAdapter
 
 from .base import DataSourceAdapter
 from .benchmark import BenchmarkLibraryAdapter
@@ -22,6 +22,12 @@ _SOURCES: dict[str, DataSourceAdapter] = {
 def get_data_source(source_id: str) -> DataSourceAdapter:
     """按稳定 source_id 获取适配器，未知来源明确失败。"""
     if source_id in PROVIDER_CAPABILITIES and source_id not in _SOURCES:
+        info = PROVIDER_CAPABILITIES[source_id]
+        if not info.get("supports_ingestion", True):
+            raise ValueError(
+                f"{source_id} 使用显式按需准备：{info['update_description']}；"
+                "研究读取尚未开放"
+            )
         if source_id == "fred":
             raise ValueError(
                 "FRED 使用 fred-as-of 研究读取和 data update --source fred 更新；"
@@ -53,7 +59,7 @@ def list_data_sources() -> list[DataSourceDefinition]:
             supports_incremental_update=info.get("supports_incremental_update", False),
             update_description=info.get("update_description"),
             data_kinds=info.get("data_kinds", [info["data_kind"]]),
-            supports_ingestion=True,
+            supports_ingestion=info.get("supports_ingestion", True),
             research_ready=info.get("research_ready", False),
         )
         for source, info in PROVIDER_CAPABILITIES.items()

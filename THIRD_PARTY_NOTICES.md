@@ -84,11 +84,17 @@ TradingView 的版本告知为：**TradingView Lightweight Charts™ — Copyrig
 | [Polars](https://www.pola.rs/)，Ritchie Vink 与贡献者 | 1.44.2 | 可选表格计算 | MIT，保留附带声明 |
 | [Alphalens Reloaded](https://github.com/stefan-jansen/alphalens-reloaded)，Stefan Jansen、原 Alphalens 作者及贡献者 | 0.4.6 | 可选因子研究工具 | Apache-2.0 |
 | [PyMySQL](https://github.com/PyMySQL/PyMySQL)，项目贡献者 | 1.2.3 | 可选数据库数据源 | MIT |
+| [openpyxl](https://openpyxl.readthedocs.io/)，openpyxl 贡献者 | 3.1.5 | 读取深交所证券目录工作簿 | MIT |
+| [et-xmlfile](https://foss.heptapod.net/openpyxl/et_xmlfile)，openpyxl 贡献者 | 2.0.0 | openpyxl 使用的 XML 处理库 | MIT，随包保留所用 Python 标准库代码的许可说明 |
 | [OpenBB](https://github.com/OpenBB-finance/OpenBB)，OpenBB 团队与贡献者 | core 2.0.1；fred / sec 2.0.0 | 可选数据获取与供应商格式转换 | 这三个安装包声明 Apache-2.0，逐包保留证据 |
 | [openbb-yfinance](https://github.com/deeleeramone/openbb-danglewood)，包所指向的维护者及上游贡献者 | 2.0.0 | 现有 Yahoo 数据接入，继续保留 | 当前安装包声明 AGPL-3.0-only，独立核验分发来源及完整条款 |
 | [yfinance](https://github.com/ranaroussi/yfinance)，Ran Aroussi 与贡献者 | 1.7.0 | 经现有 OpenBB 路径获取 Yahoo 行情 | Apache-2.0；数据使用权按供应商条件另行核对 |
 
 当前 IB API 10.50.2 的安装元数据声明 `GPL-3.0-or-later`，其官方分发来源、随附条款及与安装包的一致性仍需核实；该结论不能从 `vnpy_ib` 的 MIT 许可推导。MT5 终端、Wine、CUDA 运行时、代理程序及其实际分发内容分别盘点。客户端代码许可也不能代替 Yahoo、交易所、券商或其他数据提供方的数据使用和再分发条件。
+
+## 数据接口调研参考
+
+感谢 [simonlin1212 与 a-stock-data 的贡献者](https://github.com/simonlin1212/a-stock-data) 整理 A 股公开数据接口、字段单位和历史覆盖限制。QRS 在接入调研中参考了该项目的 [v3.11.2 资料](https://github.com/simonlin1212/a-stock-data/tree/e48df42f8ca9fdd1096016f12d1e2db3e1caf2c1)。QRS 不随附该项目的 Skill。各项数据的来源与使用条件按实际提供方分别核对。
 
 ## 因子定义与论文来源
 

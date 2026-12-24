@@ -11,6 +11,7 @@ import sqlite3
 from contextlib import closing
 from zoneinfo import ZoneInfo
 
+from qrs.brokers.accounts.read_timing import measure_read
 from qrs.brokers.orders.session import AccountOrderSession
 from qrs.data.instruments.clock import SystemClock
 from qrs.deployment.controls.kill_switch import deployment_kill_switch
@@ -23,6 +24,7 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def __init__(self, settings, manifest, broker=None, *, clock=None):
         """核对正式部署身份后装配券商及账户状态存储。"""
+        self.shared_owner = None
         self._writer = None
         self.clock = clock or SystemClock()
         self.settings, self.manifest = settings, manifest
@@ -36,6 +38,8 @@ class BrokerDeploymentSession(AccountOrderSession):
             deployment.account_digest,
         ) != (manifest.strategy_id, manifest.environment, manifest.account_digest):
             raise ValueError("部署清单与登记身份不符")
+        if broker is None and clock is not None and manifest.broker.kind == "paper_sim":
+            broker = manifest.create_broker(settings, clock=self.clock)
         super().__init__(
             broker or manifest.create_broker(settings),
             clock=self.clock,
@@ -103,6 +107,16 @@ class BrokerDeploymentSession(AccountOrderSession):
         bind = getattr(self.broker, "bind_account_history", None)
         if bind is not None:
             bind(self.database, self.clock)
+
+    def idle_decision_batch(self, since):
+        """只在已核实组合空闲且适配器能提供一致截面时复用同轮事实。"""
+        from qrs.brokers.accounts.read_timing import measure_read
+
+        read = getattr(self.broker, "decision_batch", None)
+        if not callable(read):
+            return None
+        with measure_read("idle_decision_batch"):
+            return read(since, self.clock)
 
     def connect(self, *, receiving=False):
         """连接后验证账户摘要，新会话保持禁止下单。"""
@@ -242,7 +256,6 @@ class BrokerDeploymentSession(AccountOrderSession):
                     result = self.observe(
                         statement_start=statement_start,
                         statement_end=statement_end,
-                        publish=True,
                     )
                 except (TimeoutError, ConnectionError, RuntimeError) as error:
                     if once or getattr(error, "outcome_unknown", False):
@@ -315,8 +328,17 @@ class BrokerDeploymentSession(AccountOrderSession):
             or not self.broker.health().healthy
         ):
             raise PermissionError("deployment_not_executable")
-        if self._writer is None:
-            from qrs.deployment.controls.account_owner import writer_lock
+        from qrs.deployment.releases.maturity import require_admitted
+
+        require_admitted(self.settings, self.manifest)
+        if self.shared_owner is not None:
+            if (
+                not self.shared_owner.writer_held
+                or self.shared_owner.broker is not self.broker
+            ):
+                raise PermissionError("账户发送者已退出")
+        elif self._writer is None:
+            from qrs.brokers.accounts.ownership import writer_lock
 
             writer = writer_lock(self)
             writer.__enter__()
@@ -386,7 +408,7 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def cancel_working_orders(self):
         """手工停机只撤当前发送者已登记的普通票，保护条款取自本地原始请求。"""
-        from qrs.deployment.controls.account_owner import writer_lock
+        from qrs.brokers.accounts.ownership import writer_lock
 
         with writer_lock(self):
             try:
@@ -397,7 +419,7 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def _cancel_recorded_orders(self):
         """持锁连接后按账户提交回执核实归属与保护条款。"""
-        from qrs.brokers.contracts import BrokerOrderStatus
+        from qrs.brokers.orders.identity import OrderBook
 
         with closing(sqlite3.connect(self.database)) as db:
             sender = db.execute(
@@ -405,16 +427,13 @@ class BrokerDeploymentSession(AccountOrderSession):
             ).fetchone()
             if sender != (self.manifest.deployment_id, self.manifest.release_id):
                 raise PermissionError("手工撤单需要当前账户发送者的发布清单")
-            receipts = {}
-            for (body,) in db.execute(
-                "SELECT result FROM broker_submissions "
-                "WHERE result IS NOT NULL ORDER BY rowid"
-            ):
-                row = BrokerOrderStatus.model_validate_json(body)
-                receipts[row.order_id] = row
+            book = OrderBook(db)
             results = []
             for order in self.broker.open_orders():
-                owned = receipts.get(order.order_id)
+                client = book.roots.get(order.request.client_order_id)
+                if client is None or client not in book.tickets[order.order_id]:
+                    continue
+                owned = book.current[client]
                 if owned is None or (
                     owned.request.reduce_only and owned.request.order_type == "stop"
                 ):
@@ -439,21 +458,13 @@ class BrokerDeploymentSession(AccountOrderSession):
         """退出即撤销当前进程授权。"""
         try:
             self.armed = False
-            self.broker.disconnect()
+            if self.shared_owner is None:
+                self.broker.disconnect()
             self._runtime_status()
         finally:
             self._disarm()
-        directory = (
-            self.settings.storage_root
-            / "deployment_views"
-            / self.manifest.deployment_id
-        )
-        if (directory / "latest.json").is_file():
-            self.publish()
 
-    def observe(
-        self, *, statement_start=None, statement_end=None, snapshot=None, publish=False
-    ):
+    def observe(self, *, statement_start=None, statement_end=None, snapshot=None):
         """保存真实账户观察，全部流水先核验冲突再原子提交。"""
         if (statement_start is None) != (statement_end is None):
             raise ValueError("流水观察必须同时指定起止边界")
@@ -473,61 +484,72 @@ class BrokerDeploymentSession(AccountOrderSession):
             else:
                 positions = self.broker.positions()
                 orders = self.broker.open_orders()
-        position_view = []
-        for position in positions:
-            spec = self.broker.symbol_spec(position.symbol)
-            if position.market_price is not None:
-                if position.valuation_currency != spec.currency:
-                    raise ValueError("持仓账户估值与合约币种不符")
-                price = position.market_price
-                price_at = position.valuation_at
-                value = (
-                    position.market_value
-                    if spec.currency == snapshot.currency
-                    else None
-                )
-                valuation_source = "broker_account"
-            else:
-                quote = self.broker.latest_quote(position.symbol)
-                price = quote.bid if position.quantity >= 0 else quote.ask
-                price_at = quote.observed_at
-                value = (
-                    position.quantity * price * spec.contract_size
-                    if spec.currency == snapshot.currency
-                    else None
-                )
-                valuation_source = "broker_quote"
-            exposure = (
-                position.quantity * price * spec.contract_size
-                if spec.currency == snapshot.currency
-                else None
+        return self._record_observation(
+            snapshot,
+            positions,
+            orders,
+            scoped=scoped,
+            full_inventory=full_inventory,
+            statement_start=statement_start,
+            statement_end=statement_end,
+        )
+
+    def record_ordinary(self, batch):
+        """本轮已核验的完整整户可落账一次，强制独立观察不走该入口。"""
+        if (
+            not callable(getattr(type(self.broker), "take_observation_proof", None))
+            or self.broker.capabilities().positions_scoped
+        ):
+            return None
+        proof = self.broker.take_observation_proof(batch)
+        if proof is None:
+            return None
+        self._record_observation(
+            *batch,
+            scoped=False,
+            full_inventory=False,
+            statement_start=None,
+            statement_end=None,
+        )
+        return proof
+
+    def poll_observation(self):
+        """仅用于可核验全账户的普通巡查，不改变决策或发送所需的账户读取。"""
+        if self.broker.capabilities().positions_scoped:
+            raise ValueError("局部持仓不可发布为整户")
+        for item in self.broker.poll_observation():
+            if item is None:
+                yield None
+                continue
+            batch, coverage = item
+            self._record_observation(
+                *batch,
+                scoped=False,
+                full_inventory=False,
+                statement_start=None,
+                statement_end=None,
             )
-            position_view.append(
-                dict(
-                    instrument_id=position.symbol,
-                    position_id=position.position_id,
-                    ownership="strategy" if scoped else "unknown",
-                    quantity_unit="手" if spec.volume_unit == "lot" else "单位",
-                    unrealized_pnl=float(position.unrealized_pnl)
-                    if position.unrealized_pnl is not None
-                    else None,
-                    symbol=position.symbol,
-                    quantity=float(position.quantity),
-                    average_cost=float(position.average_price)
-                    if position.average_price is not None
-                    else None,
-                    price=float(price),
-                    price_at=price_at.isoformat(),
-                    valuation_source=valuation_source,
-                    currency=spec.currency,
-                    multiplier=float(spec.contract_size),
-                    market_value=float(value) if value is not None else None,
-                    notional_exposure=float(exposure) if exposure is not None else None,
-                    weight_percent=float(exposure / snapshot.equity * 100)
-                    if exposure is not None and snapshot.equity
-                    else None,
-                )
-            )
+            yield coverage
+            return
+        raise ValueError("整户观察未产生完整回执")
+
+    def _record_observation(
+        self,
+        snapshot,
+        positions,
+        orders,
+        *,
+        scoped,
+        full_inventory,
+        statement_start,
+        statement_end,
+    ):
+        """仅在所有屏障完成后保存整户事实和风险检查。"""
+        from qrs.brokers.accounts.valuation import valued_positions
+
+        position_view = valued_positions(
+            self.broker, snapshot, positions, scoped=scoped
+        )
         entries = (
             self.broker.fetch_statement_entries(statement_start, statement_end)
             if statement_start is not None and statement_end is not None
@@ -546,16 +568,31 @@ class BrokerDeploymentSession(AccountOrderSession):
             ),
             sort_keys=True,
         )
-        self.record_statements(entries)
+        with measure_read("observation_statements"):
+            self.record_statements(entries)
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute(
-                "INSERT OR REPLACE INTO broker_observations VALUES (?,?)",
-                (snapshot.observed_at.isoformat(), body),
-            )
-        self.check_account_risk(snapshot)
-        self._runtime_status()
-        if publish:
-            self.publish()
+            with measure_read("observation_writer_wait"):
+                db.execute("BEGIN IMMEDIATE")
+            with measure_read("observation_commit"):
+                prior = db.execute(
+                    "SELECT body FROM broker_observations WHERE at=?",
+                    (snapshot.observed_at.isoformat(),),
+                ).fetchone()
+                if (
+                    prior
+                    and prior[0] != body
+                    and self.manifest.broker.kind != "paper_sim"
+                ):
+                    raise ValueError("同一账户时刻存在冲突快照")
+                db.execute(
+                    "INSERT OR REPLACE INTO broker_observations VALUES (?,?)",
+                    (snapshot.observed_at.isoformat(), body),
+                )
+                db.commit()
+        with measure_read("observation_risk"):
+            self.check_account_risk(snapshot)
+        with measure_read("observation_runtime"):
+            self._runtime_status()
         return json.loads(body)
 
     def record_statements(self, entries):
@@ -577,7 +614,11 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def _runtime_status(self):
         """发布当前进程的真实启用和连接状态，不延长账户事实时间。"""
-        if self._writer is not None:
+        if (
+            self._writer is not None
+            or self.shared_owner is not None
+            and self.shared_owner.writer_held
+        ):
             self._write_runtime_status()
             return
         try:
@@ -603,14 +644,6 @@ class BrokerDeploymentSession(AccountOrderSession):
                 "INSERT OR REPLACE INTO broker_runtime_status VALUES (1,?)", (body,)
             )
 
-    def publish(self):
-        """复用既有部署历史与网页投影，缺少正式期初事实时明确失败。"""
-        from qrs.deployment.observation.broker_observation import (
-            publish_broker_observation,
-        )
-
-        return publish_broker_observation(self.settings, self.manifest.deployment_id)
-
     def _authorize_order(self, request, now):
         """每次发送前重新检查运行授权与维护窗口。"""
         protecting = request.reduce_only and request.order_type == "stop"
@@ -620,12 +653,16 @@ class BrokerDeploymentSession(AccountOrderSession):
         ):
             raise PermissionError("deployment_not_armed")
         expires = self.manifest.execution_policy.authorization_expires_at
-        if expires is not None and now >= expires and not request.reduce_only:
+        if (
+            expires is not None
+            and now >= expires
+            and (not request.reduce_only or request.condition is not None)
+        ):
             raise PermissionError("execution_authorization_expired")
         if (
             self.manifest.daily_restart_window
             and self.manifest.daily_restart_window.contains(now)
-            and not request.reduce_only
+            and (not request.reduce_only or request.condition is not None)
         ):
             raise PermissionError("daily_restart_window")
 

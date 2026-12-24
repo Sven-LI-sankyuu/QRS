@@ -283,8 +283,16 @@ def test_overview_cache_includes_factor_definition_version(
 
 def test_feed_freshness_cache_tracks_exact_manifest(tmp_path):
     """同一版本复用小汇总，原路径被原子替换后立即反映新事实。"""
+    from qrs.data.assets.feed_evidence import evidence_json, read_operation
     from qrs.data.query.data_feeds import _freshness_summary
-    from qrs.io import file_identity, write_json
+    from qrs.io import write_json
+
+    @read_operation
+    def summary():
+        """缓存身份属于证据，不缓存授权过滤之后的结果。"""
+        manifest = evidence_json(path)
+        assert evidence_json(path) is manifest
+        return _freshness_summary(manifest["symbol_freshness"])
 
     path = tmp_path / "manifest.json"
     write_json(
@@ -295,11 +303,10 @@ def test_feed_freshness_cache_tracks_exact_manifest(tmp_path):
             }
         },
     )
-    first = _freshness_summary(path, file_identity(path))
+    first = summary()
     assert first == dict(
         current=1, deferred=0, max_lag_sessions=0, providers=["synthetic"]
     )
-    assert _freshness_summary(path, file_identity(path)) is first
     write_json(
         path,
         {
@@ -308,6 +315,6 @@ def test_feed_freshness_cache_tracks_exact_manifest(tmp_path):
             }
         },
     )
-    assert _freshness_summary(path, file_identity(path)) == dict(
+    assert summary() == dict(
         current=0, deferred=1, max_lag_sessions=2, providers=["synthetic"]
     )

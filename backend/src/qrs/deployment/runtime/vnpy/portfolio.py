@@ -15,9 +15,11 @@ from vnpy.trader.utility import TRADER_DIR
 from vnpy_portfoliostrategy.engine import StrategyEngine
 
 from qrs.brokers.accounts.portfolio import account_portfolio
+from qrs.brokers.accounts.read_timing import measure_read
 from qrs.brokers.contracts import BrokerOrderStatus, QuoteUnavailable
 from qrs.brokers.orders.working import WorkingInstructions
 from qrs.deployment.runtime.vnpy.gateway import AccountGateway
+from qrs.strategy.adapters.vnpy.signals import SignalPortfolio
 from qrs.strategy.adapters.vnpy.targets import portfolio_template
 from qrs.strategy.definition.core import StrategyContext
 
@@ -177,18 +179,10 @@ class NativePortfolio:
         if TRADER_DIR != Path.cwd() or not (Path.cwd() / ".vntrader").is_dir():
             raise ValueError("VN.py 必须在部署专属进程和状态目录中初始化")
         caps = session.broker.capabilities()
-        required = set(getattr(cls, "required_order_types", ("limit",)))
-        if not required <= set(caps.order_types):
-            raise ValueError("所选券商与原生模板的订单能力不匹配")
-        if not caps.statements or not callable(
-            getattr(session.broker, "order_status", None)
-        ):
+        caps.require_portfolio(cls)
+        if not callable(getattr(session.broker, "order_status", None)):
             raise ValueError("原生部署要求权威委托终态和逐笔成交查询")
-        if (
-            getattr(cls, "requires_order_modification", False)
-            and not caps.order_modification
-        ):
-            raise ValueError("券商尚未实现策略必需的同票修改")
+        self.market_inputs = None
         self.session, self.store = session, store
         self.instance = session.registry.get(session.manifest.deployment_id)
         self.runtime_identity = runtime_identity
@@ -299,15 +293,36 @@ class NativePortfolio:
             self.main.close()
             raise
 
-    def refresh(self):
+    def refresh(self, *, decision_batch=None):
         """等待券商实际状态进入原生缓存后再接受下一根行情。"""
-        self.gateway.refresh_portfolio()
-        self.gateway.refresh(
-            self.session.manifest.observation.statement_start
-            or self.store.config.created_at,
-            self.seen,
-        )
+        with measure_read("native_portfolio"):
+            self.gateway.refresh_portfolio(decision_batch=decision_batch)
+        with measure_read("execution_reconcile"):
+            self.gateway.refresh(
+                self.session.manifest.observation.statement_start
+                or self.store.config.created_at,
+                self.seen,
+                decision_batch=decision_batch,
+            )
         self.events.call(lambda: None)
+
+    def _idle_batch(self):
+        """只有没有活动委托、待发送动作及策略仓位的自适应决策，才共享本轮全量证据。"""
+        if any(
+            v.state in {"open", "partially_filled"}
+            for v in self.gateway.tickets.values()
+        ):
+            return None
+        work = self.engine.working
+        if any(
+            k not in work.done and k not in work.retired for k in work.intents
+        ) or any(self.strategy.pos_data.values()):
+            return None
+        since = (
+            self.session.manifest.observation.statement_start
+            or self.store.config.created_at
+        )
+        return self.session.idle_decision_batch(since)
 
     def advance(self, *, stopping=False):
         """给已生效动作绑定原生回报路由，并以权威流水驱动后继保护。"""
@@ -375,22 +390,54 @@ class NativePortfolio:
         """将同一时点的已知完整行情交给模板，关闭单根行情的发送身份后核对成交。"""
         if self.stopping or self.closed:
             raise PermissionError("原生会话已停止接收策略输入")
-        self.refresh()
+        shared = (
+            self._idle_batch()
+            if (
+                event.decision
+                or event.event_id.startswith("account-")
+                or (
+                    self.market_inputs is not None
+                    and event.event_id.startswith("poll-")
+                )
+            )
+            and isinstance(self.strategy, SignalPortfolio)
+            else None
+        )
+        self.refresh(decision_batch=shared)
         self.advance()
         self.strategy.current_decision_id = None
         decision = event.decision
         if decision and hasattr(self.strategy, "on_market_input"):
             rule = self.strategy.rule
-            symbols = rule.quote_symbols(decision.features)
-            if not set(symbols) <= self.gateway.symbols:
-                raise ValueError("规则选取了发布范围外的标的")
-            portfolio = account_portfolio(self.session)
-            quotes, waiting = {}, []
-            for symbol in symbols:
-                try:
-                    quotes[symbol] = self.session.broker.latest_quote(symbol)
-                except QuoteUnavailable as error:
-                    waiting.append(dict(symbol=symbol, reason=error.reason))
+            features = decision.features
+            with measure_read("decision_portfolio"):
+                portfolio = account_portfolio(
+                    self.session, decision_batch=shared[0] if shared else None
+                )
+            waiting = []
+            if self.market_inputs is not None:
+                at, quotes, features = self.market_inputs.decision_snapshot(
+                    features, self.session.clock
+                )
+                if set(rule.quote_symbols(features)) != set(quotes):
+                    raise ValueError("决策报价身份与规则不符")
+            else:
+                symbols = rule.quote_symbols(features)
+                if not set(symbols) <= self.gateway.symbols:
+                    raise ValueError("规则选取了发布范围外的标的")
+                quotes = {}
+                for symbol in symbols:
+                    try:
+                        quotes[symbol] = self.session.broker.latest_quote(symbol)
+                    except QuoteUnavailable as error:
+                        waiting.append(dict(symbol=symbol, reason=error.reason))
+                at = self.session.clock.now()
+            if (
+                not set(quotes) <= self.gateway.symbols
+                or decision.available_at > at
+                or decision.signal_at > at
+            ):
+                raise ValueError("决策行情越过发布范围或可知时间")
             if waiting:
                 self.store.append(
                     "strategy_quote_unavailable",
@@ -400,11 +447,11 @@ class NativePortfolio:
             if callable(verify):
                 verify()
             context = StrategyContext(
-                decision_at=self.session.clock.now(),
+                decision_at=at,
                 available_at=decision.available_at,
                 portfolio=portfolio,
                 quotes=quotes,
-                features=decision.features,
+                features=features,
                 input_version=decision.input_version,
                 model_digests=decision.model_digests,
             )
@@ -423,7 +470,8 @@ class NativePortfolio:
                     version=context.input_version,
                 )
                 self.frozen_input = context.features["inputs"]
-            self.events.call(self.strategy.on_market_input, context)
+            with measure_read("strategy_callback"):
+                self.events.call(self.strategy.on_market_input, context)
             self.advance()
         elif decision:
             if (
@@ -498,7 +546,9 @@ class NativePortfolio:
                 timezone=self.instance.timezone,
             )
             if hasattr(self.strategy, "set_input_context"):
-                portfolio = account_portfolio(self.session)
+                portfolio = account_portfolio(
+                    self.session, decision_batch=shared[0] if shared else None
+                )
                 quotes = {
                     symbol: self.session.broker.latest_quote(symbol)
                     for symbol in values
@@ -539,6 +589,9 @@ class NativePortfolio:
             self.last_bar = at.timestamp()
             self.refresh()
         self.checkpoint()
+        if shared is not None and event.event_id.startswith("account-ordinary-"):
+            return shared[0]
+        return None
 
     def checkpoint(self):
         """一起保存已消费成交、原票、待执行动作与回调产生的策略状态。"""
@@ -603,36 +656,77 @@ class NativePortfolio:
         if failures:
             raise ExceptionGroup("普通挂单撤单未全部核实", failures)
 
-    def _protection_gap(self):
-        """核对已归属逐笔数量、每张普通票终态与策略已声明保护的标的。"""
-        covered = defaultdict(Decimal)
-        symbols = {
+    def protection_coverage(self):
+        """按归属持仓、真实累计成交和已确认的剩余保护计算缺口，未发送意图不计入覆盖。"""
+        required = set()
+        if "stop" in getattr(self.strategy, "required_order_types", ()):
+            exempt = set(getattr(self.strategy, "unprotected_symbols", ()))
+            required.update(
+                k.removesuffix(self.suffix)
+                for k, v in self.strategy.pos_data.items()
+                if v and k.removesuffix(self.suffix) not in exempt
+            )
+        required.update(
             i.symbol
             for i in self.engine.working.intents.values()
             if i.reduce_only and i.order_type == "stop" and i.action != "cancel"
+        )
+        covered = defaultdict(Decimal)
+        positions = {
+            symbol: Decimal(str(self.strategy.get_pos(symbol + self.suffix)))
+            for symbol in required
         }
+        unresolved = set()
         for ticket, receipt in self.gateway.tickets.items():
-            if receipt.filled_quantity != self.gateway.filled[ticket]:
-                return "成交回报数量尚未对平"
-            if receipt.state in {"open", "partially_filled"}:
-                request = receipt.request
-                if not (request.reduce_only and request.order_type == "stop"):
-                    return "普通挂单尚未取得终态"
-                symbols.add(request.symbol)
-                left = request.quantity - receipt.filled_quantity
-                if left <= 0 or (request.side == "sell") != (
-                    self.strategy.get_pos(request.symbol + self.suffix) > 0
-                ):
-                    return "减仓保护方向或剩余数量与持仓不符"
-                covered[request.symbol] += left if request.side == "sell" else -left
+            request = receipt.request
+            symbol = request.symbol
+            if receipt.filled_quantity != self.gateway.filled.get(ticket, Decimal(0)):
+                unresolved.add(symbol)
+            if receipt.state not in {"open", "partially_filled"} or not (
+                request.reduce_only and request.order_type == "stop"
+            ):
+                continue
+            owned = positions.setdefault(
+                symbol, Decimal(str(self.strategy.get_pos(symbol + self.suffix)))
+            )
+            left = request.quantity - receipt.filled_quantity
+            if (
+                left <= 0
+                or (request.side == "sell") != (owned > 0)
+                or receipt.broker_status == "submitted"
+                or self.gateway.reported.get(ticket) != receipt
+            ):
+                unresolved.add(symbol)
+                continue
+            covered[symbol] += left if request.side == "sell" else -left
+        return [
+            dict(
+                symbol=symbol,
+                owned=str(positions.get(symbol, 0)),
+                covered=str(covered[symbol]),
+                confirmed=symbol not in unresolved
+                and positions.get(symbol, 0) == covered[symbol],
+            )
+            for symbol in sorted(positions.keys() | unresolved)
+            if positions.get(symbol) or covered[symbol] or symbol in unresolved
+        ]
+
+    def _protection_gap(self):
+        """正式停机还须独立核实账户持仓，并确认所有普通订单终结。"""
+        for receipt in self.gateway.tickets.values():
+            request = receipt.request
+            if receipt.state in {"open", "partially_filled"} and not (
+                request.reduce_only and request.order_type == "stop"
+            ):
+                return "普通挂单尚未取得终态"
         positions = {p.symbol: p.quantity for p in self.session.broker.positions()}
-        for symbol in symbols:
-            owned = Decimal(str(self.strategy.get_pos(symbol + self.suffix)))
-            account = positions.get(symbol, Decimal(0))
-            if covered[symbol] != owned or (
+        for row in self.protection_coverage():
+            owned = Decimal(row["owned"])
+            account = positions.get(row["symbol"], Decimal(0))
+            if not row["confirmed"] or (
                 owned and (account * owned <= 0 or abs(account) < abs(owned))
             ):
-                return "减仓保护数量与归属仓位或账户仓位不符"
+                return "成交、减仓保护数量与归属仓位或账户仓位不符"
         return None
 
     def close(self, *, timeout=10, wait=time.sleep):

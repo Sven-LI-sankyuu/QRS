@@ -1,28 +1,45 @@
-import { msg, useLocale } from '@/lib/i18n'
-/** 将异常放入顶栏下方的零高度宿主，抽屉和收起动作均不改变正文尺寸。 */
-import { useContext } from 'react'
+/** 放在 PageHeader 的操作区。展开时将横幅送到顶栏下方，收起后原位保留入口。 */
+import { useContext, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, ArrowUpRight, X } from 'lucide-react'
+import { AlertCircle, X } from 'lucide-react'
 import { AlertRibbonPortalContext } from '@/components/page-header-context'
 import { Button } from '@/components/ui/button'
-import { AlertItem, AlertSheet } from '@/components/alert-sheet'
-import type { Overview } from '@/lib/schemas'
-import { issueText } from '@/lib/deployment-labels'
+import { AlertSheet, type AlertEntry } from '@/components/alert-sheet'
+import { useMessages } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 export function AlertRibbon({
   alerts,
-  collapsed,
-  onCollapse,
+  complete = true,
+  action,
 }: {
-  alerts: Overview['alerts']
-  collapsed: boolean
-  onCollapse: () => void
+  alerts: AlertEntry[]
+  complete?: boolean
+  action?: ReactNode
 }) {
-  useLocale()
+  const msg = useMessages()
   const target = useContext(AlertRibbonPortalContext)
-  if (!target || !alerts.length || collapsed) return null
+  const [dismissed, setDismissed] = useState<string[]>([])
+  const keys = alerts.map((item) => item.id + '/' + item.severity)
+  // 只有完整快照才能确认问题解除。新一轮异常、级别变化均重新展开。
+  if (complete && dismissed.some((key) => !keys.includes(key))) {
+    setDismissed(dismissed.filter((key) => keys.includes(key)))
+  }
+  if (!target || !alerts.length) return null
   const errors = alerts.filter((item) => item.severity === 'error').length
+  if (keys.every((key) => dismissed.includes(key))) {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setDismissed([])}
+        className={errors ? 'text-destructive' : 'text-amber-700 dark:text-amber-400'}
+      >
+        <AlertCircle />
+        {msg('common.issues', { v0: alerts.length })}
+      </Button>
+    )
+  }
   return createPortal(
     <div
       role="status"
@@ -42,33 +59,18 @@ export function AlertRibbon({
       </span>
       <span className="min-w-0 flex-1 truncate">
         <span className="hidden sm:inline">{alerts[0].title} · </span>
-        {issueText(alerts[0])}
+        {alerts[0].detail}
       </span>
       <AlertSheet
-        count={alerts.length}
+        alerts={alerts}
+        action={action}
         trigger={
           <Button variant="ghost" size="sm" className="h-7 shrink-0">
             {msg('common.viewAll', { v0: alerts.length })}
           </Button>
         }
-      >
-        {alerts.map((item) => (
-          <AlertItem key={item.issue_id} title={item.title} severity={item.severity} detail={issueText(item)}>
-            <div className="flex flex-wrap gap-4">
-              <a href={item.target_path} className="inline-flex items-center gap-1 text-xs hover:underline">
-                {item.related_path ? msg('common.viewJob') : msg('common.viewDetails')}
-                <ArrowUpRight className="size-3" />
-              </a>
-              {item.related_path && (
-                <a href={item.related_path} className="inline-flex items-center gap-1 text-xs hover:underline">
-                  {msg('common.viewQuotes')} <ArrowUpRight className="size-3" />
-                </a>
-              )}
-            </div>
-          </AlertItem>
-        ))}
-      </AlertSheet>
-      <Button variant="ghost" size="icon-sm" aria-label={msg('common.dismissAlerts')} onClick={onCollapse}>
+      />
+      <Button variant="ghost" size="icon-sm" aria-label={msg('common.dismissAlerts')} onClick={() => setDismissed(keys)}>
         <X />
       </Button>
     </div>,

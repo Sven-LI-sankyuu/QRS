@@ -879,7 +879,10 @@ export function StrategyReview({
   const dates = [
     ...marketTimeline,
     ...bars.map(keyForBar),
-    ...comparison.lines.flatMap((l) => l.data.map((p) => p.date)),
+    // 比较请求已返回全部有效报价时刻。逐条到达时只需补上没有收盘价的断点。
+    ...comparison.lines.flatMap((line) =>
+      line.data.filter((point) => !marketTimeline.length || point.close == null).map((point) => point.date),
+    ),
     ...curve.flatMap((l) => l.data.map((p) => p.date)),
     ...(single ? quantityLine : positionRows).map((p) => p.date),
     ...(candles.data?.pages ?? [])
@@ -1619,6 +1622,7 @@ export function StrategyReview({
               <TradingChart
                 {...shared}
                 key={equityOnly ? 'equity' : 'returns'}
+                minHeight={0}
                 hideTimeScale={drawdownVisible}
                 series={curve}
                 markers={markers}
@@ -1627,7 +1631,14 @@ export function StrategyReview({
               />
             )}
             {drawdownVisible && (
-              <TradingChart {...shared} series={risk} underwaterFill percentage showVisibleEndLabel />
+              <TradingChart
+                {...shared}
+                minHeight={0}
+                series={risk}
+                underwaterFill
+                percentage
+                showVisibleEndLabel
+              />
             )}
           </div>,
           <>

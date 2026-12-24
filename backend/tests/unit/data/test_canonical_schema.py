@@ -8,7 +8,7 @@ from qrs.data.assets.canonical_schema import (
     coerce_ohlcv_frame,
     coerce_utc_timestamp,
 )
-from qrs.data.sources.yahoo.daily import normalize_yahoo_futures_daily
+from qrs.data.sources.multi.yahoo.daily import normalize_yahoo_futures_daily
 
 
 def test_mixed_dates_and_numeric_types_are_canonical():
@@ -52,7 +52,7 @@ def test_settlement_overlap_keeps_final_and_reports_removed_record():
 
 def test_real_chart_parser_retains_normalization_evidence():
     """真实解析入口在检查重复日期前执行结算归一化，审计证据不丢失。"""
-    from qrs.data.sources.yahoo.daily import parse_chart_payload
+    from qrs.data.sources.multi.yahoo.daily import parse_chart_payload
 
     timestamps = [
         int(pd.Timestamp(value).timestamp())

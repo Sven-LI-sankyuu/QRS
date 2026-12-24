@@ -151,7 +151,7 @@ def refresh_feed(settings: Settings, feed_id: str, target: str) -> dict[str, Any
     register_feed_definitions(registry)
     config = feed_pipeline_config(settings)[feed_id]
     if get_feed(feed_id).provider == "binance":
-        from qrs.data.sources.binance.history import collect_history
+        from qrs.data.sources.crypto.binance.history import collect_history
 
         request = config["request"]
         end = date.fromisoformat(target) + timedelta(days=1)

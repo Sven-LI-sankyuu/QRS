@@ -164,7 +164,7 @@ def test_declared_backup_replaces_whole_series_and_records_boundary(
     display_setup, monkeypatch
 ):
     """备用源须覆盖旧序列全部主键；元数据与每条记录均保留来源。"""
-    from qrs.data.sources.stooq import stooq
+    from qrs.data.sources.multi.stooq import stooq
 
     settings, pipeline, items = display_setup
     for index, item in enumerate(items):

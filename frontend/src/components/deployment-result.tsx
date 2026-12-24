@@ -3,7 +3,7 @@ import { formatBeijingTime } from '@/lib/format'
 /** 通过回测共用的策略表现工作台、并行加载仓位和诊断分区展示完整部署结果。 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { memo, useContext, useMemo, useState } from 'react'
 import { statementStatus, diagnosticLabels, type DiagnosticId } from '@/lib/deployment-labels'
 import { BacktestDiagnostics } from '@/components/backtest-diagnostics'
 import {
@@ -23,7 +23,7 @@ import { marketReviewResults } from '@/lib/api'
 import { runtimeConfig } from '@/lib/runtime-config'
 import { formatNumber, formatPercent, humanLabel } from '@/lib/format'
 import type { BenchmarkOverlay } from '@/lib/schemas'
-import { useDeploymentQuery } from '@/lib/deployment-query'
+import { DeploymentQueryScope, useDeploymentQuery } from '@/lib/deployment-query'
 import {
   benchmarkColors,
   positionAmount,
@@ -39,24 +39,29 @@ function formatRefreshAt(value: string, includeDate = false) {
   return includeDate ? time.slice(0, 16) : time.slice(11)
 }
 
-export function DeploymentResult({ view }: { view: BrokerView }) {
+/** 状态和告警轮询不重绘固定观察下的图表。 */
+export const DeploymentResult = memo(function DeploymentResult({ view }: { view: BrokerView }) {
   const msg = useMessages()
   const id = view.deployment_id!
   const revision = view.source_sequence
   const historyVersion = view.history_version ?? revision
-  const activity = useMemo<ActivitySource>(
-    () => ({
-      key: `deployment:${id}:${revision}:${historyVersion}`,
-      read: (filters, signal) => deploymentActivity(id, revision, filters, signal),
+  const marketRevision = view.market_revision
+  const canReview = runtimeConfig().allow_review && marketRevision != null
+  const generation = useContext(DeploymentQueryScope)
+  const reviewKey = `deployment:${generation}:${marketRevision}`
+  const activity = useMemo<ActivitySource | undefined>(
+    () => marketRevision == null ? undefined : ({
+      key: reviewKey,
+      read: (filters, signal) => deploymentActivity(id, marketRevision, filters, signal),
     }),
-    [id, revision, historyVersion],
+    [id, marketRevision, reviewKey],
   )
-  const marketReview = useMemo<MarketReviewSource>(
-    () => ({
-      key: `market:deployment:${id}:${revision}:${historyVersion}`,
-      ...marketReviewResults(`/api/deployments/${encodeURIComponent(id)}`, { revision: String(revision) }),
+  const marketReview = useMemo<MarketReviewSource | undefined>(
+    () => marketRevision == null ? undefined : ({
+      key: `market:${id}:${generation}:${marketRevision}`,
+      ...marketReviewResults(`/api/deployments/${encodeURIComponent(id)}`, { revision: String(marketRevision) }),
     }),
-    [id, revision, historyVersion],
+    [id, generation, marketRevision],
   )
   const [showHoldings, setShowHoldings] = useState(false)
   const [loadBenchmarks, setLoadBenchmarks] = useState(false)
@@ -397,6 +402,13 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
         </div>
       </div>
 
+      {runtimeConfig().allow_review && marketRevision !== revision && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {marketRevision == null
+            ? msg('deployment.reviewPending')
+            : msg('deployment.reviewThrough', { v0: marketRevision, v1: revision })}
+        </p>
+      )}
       <StrategyPerformance
         identity={[
           view.instance?.name ?? id,
@@ -406,8 +418,8 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
           ...(view.health.blocked_reasons ?? []),
         ].join(' · ')}
         key={id}
-        activity={runtimeConfig().allow_review && !query.isPlaceholderData ? activity : undefined}
-        marketReview={runtimeConfig().allow_review && !query.isPlaceholderData ? marketReview : undefined}
+        activity={canReview ? activity : undefined}
+        marketReview={canReview ? marketReview : undefined}
         rangeContext="deployment"
         rangeMode="live_anchored"
         availableOnlyMetrics
@@ -537,7 +549,7 @@ export function DeploymentResult({ view }: { view: BrokerView }) {
       <QueryError error={benchmarks.error} />
     </div>
   )
-}
+})
 
 /** 展开账户合同后复用主图已经读取的账户事实。 */
 export function DeploymentContract({ view }: { view: BrokerView }) {

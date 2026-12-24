@@ -1,5 +1,7 @@
 """保存原生引擎无法表达的有效期、动作依赖和同票修改历史。"""
 
+from graphlib import CycleError, TopologicalSorter
+
 from qrs.brokers.contracts import BrokerOrderStatus
 from qrs.brokers.orders.intent import OrderIntent
 
@@ -17,6 +19,39 @@ class WorkingInstructions:
         self.retired = set(saved.get("retired", ()))
         self.current = dict(saved.get("current", {}))
 
+        if saved and set(saved) != {"intents", "done", "retired", "current"}:
+            raise ValueError("订单动作检查点结构不完整")
+        if not (self.done.keys() | self.retired) <= self.intents.keys() or any(
+            self.done.get(key) != ticket or self.intents[key].action == "cancel"
+            for ticket, key in self.current.items()
+        ):
+            raise ValueError("订单动作检查点身份不符")
+        self._validate_dependencies(self.intents)
+
+    @staticmethod
+    def _validate_dependencies(intents):
+        """核对客户身份、先决动作及撤改目标，完整通过以后才允许后续执行。"""
+        graph = TopologicalSorter()
+        for key, item in intents.items():
+            parents = set(item.after_client_order_ids)
+            if item.target_client_order_id:
+                target = intents.get(item.target_client_order_id)
+                if (
+                    not target
+                    or target.symbol != item.symbol
+                    or target.side != item.side
+                    or target.action == "cancel"
+                ):
+                    raise ValueError("撤改动作目标不一致")
+                parents.add(item.target_client_order_id)
+            if item.client_order_id != key or not parents <= intents.keys():
+                raise ValueError("金融动作身份与先决关系不一致")
+            graph.add(key, *parents)
+        try:
+            graph.prepare()
+        except CycleError as exc:
+            raise ValueError("金融动作依赖成环") from exc
+
     def snapshot(self):
         """返回可纳入单次事件检查点的状态。"""
         return {
@@ -28,26 +63,31 @@ class WorkingInstructions:
 
     def add(self, actions):
         """同一客户身份只允许同一金融动作。"""
-        added = []
+        added = {}
         for item in actions or ():
             intent = OrderIntent.model_validate(item)
-            prior = self.intents.get(intent.client_order_id)
+            key = intent.client_order_id
+            prior = self.intents.get(key) or added.get(key)
             if prior is None:
-                self.intents[intent.client_order_id] = intent
-                added.append(intent)
+                added[key] = intent
             elif prior != intent:
                 raise ValueError("order_action_identity_conflict")
-        return added
+        if added:
+            self._validate_dependencies(self.intents | added)
+            self.intents.update(added)
+        return list(added.values())
 
     def expire(self, session, tickets):
         """每个票号仅按当前有效期撤销，历史动作不再产生撤单。"""
         changed = False
         for ticket, key in self.current.items():
             receipt = tickets[ticket]
+            if receipt.request.persistent_protection:
+                continue
             if session.clock.now() >= self.intents[
                 key
             ].expires_at and receipt.state in {"open", "partially_filled"}:
-                session.cancel_order(ticket)
+                session.cancel_order(ticket, request=receipt.request)
                 result = session.order_status(ticket, receipt.request)
                 if result.state not in {"filled", "canceled"}:
                     raise ValueError("到期委托终态尚未核实")
@@ -70,6 +110,40 @@ class WorkingInstructions:
             else:
                 self.retired.add(key)
         return protection
+
+    def _dependency_ready(self, parent, session, tickets):
+        """普通动作等成交，撤单等撤销，缩减保护等同票新条款获确认。"""
+        if parent in self.retired:
+            raise ValueError("先决动作已失效")
+        if parent not in self.done:
+            return False
+        ticket = self.done[parent]
+        receipt = tickets[ticket]
+        predecessor = self.intents[parent]
+        if (
+            predecessor.action == "replace"
+            and predecessor.reduce_only
+            and predecessor.order_type == "stop"
+        ):
+            if (
+                self.current.get(ticket) != parent
+                or receipt.request.client_order_id != parent
+            ):
+                raise ValueError("保护修改已被其他条款取代")
+            confirmed = session.order_status(ticket, receipt.request)
+            if (
+                confirmed.state not in {"open", "partially_filled"}
+                or confirmed.filled_quantity != receipt.filled_quantity
+                or confirmed.filled_quantity >= confirmed.request.quantity
+            ):
+                raise ValueError("保护修改后发生成交或失效，须重新核对净持仓")
+            return True
+        if receipt.state in {"open", "partially_filled"}:
+            return False
+        expected = "canceled" if predecessor.action == "cancel" else "filled"
+        if receipt.state != expected:
+            raise ValueError("先决委托未实现预期终态，后继动作停止")
+        return True
 
     def advance(
         self,
@@ -108,23 +182,8 @@ class WorkingInstructions:
                     state="canceled",
                 )
             else:
-                if any(p not in self.done for p in deps):
+                if not all(self._dependency_ready(p, session, tickets) for p in deps):
                     continue
-                if any(
-                    tickets[self.done[p]].state
-                    not in {"filled", "canceled", "rejected"}
-                    for p in deps
-                ):
-                    continue
-                for parent in deps:
-                    state = tickets[self.done[parent]].state
-                    expected = (
-                        {"filled", "canceled"}
-                        if self.intents[parent].action == "cancel"
-                        else {"filled"}
-                    )
-                    if state not in expected:
-                        raise ValueError("先决委托未实现预期终态，后继动作停止")
                 target = self.done.get(intent.target_client_order_id)
                 if intent.action != "submit" and target is None:
                     pending = self.intents.get(intent.target_client_order_id)
@@ -140,7 +199,7 @@ class WorkingInstructions:
                 if intent.action == "cancel":
                     result = tickets[target]
                     if result.state in {"open", "partially_filled"}:
-                        session.cancel_order(target)
+                        session.cancel_order(target, request=result.request)
                         result = session.order_status(target, result.request)
                     if result.state not in {"filled", "canceled", "rejected"}:
                         raise ValueError("撤单终态尚未核实")
@@ -150,7 +209,13 @@ class WorkingInstructions:
                         if tickets[target].state not in {"open", "partially_filled"}:
                             raise ValueError("改单的原票已终结")
                         request = request.model_copy(
-                            update={"replaces_order_id": target}
+                            update={
+                                "replaces_order_id": target,
+                                "original_client_id": tickets[
+                                    target
+                                ].request.original_client_id
+                                or tickets[target].request.client_order_id,
+                            }
                         )
                     if before_submit is not None:
                         before_submit(request)

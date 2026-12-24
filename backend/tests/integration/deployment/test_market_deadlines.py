@@ -127,3 +127,80 @@ def test_slow_submission_cannot_outlive_shorter_instruction():
     assert request.condition.expires_at == action.expires_at
     assert condition.expires_at > request.condition.expires_at
     assert not request.condition.satisfied(None, action.expires_at)
+
+
+def test_market_recovery_checks_requested_symbols_and_actual_receipts():
+    """相同数量的错误标的、抢先旧报价、重复请求和空分钟均不能补齐原标的。"""
+    now = datetime(2026, 1, 1, 15, tzinfo=UTC)
+    request = dict(
+        kind="quote",
+        instrument_id="A",
+        sent_at=now.isoformat(),
+        health=dict(
+            state="live", last_valid_at=(now - timedelta(seconds=1)).isoformat()
+        ),
+    )
+    row = dict(
+        session_open=(now - timedelta(hours=1)).isoformat(),
+        session_close=(now + timedelta(hours=1)).isoformat(),
+        connection="new",
+        at=now.isoformat(),
+        required=["A"],
+        valid=["A"],
+        unserved=[],
+        requests=[request],
+        minute=dict(
+            ended_at=now.isoformat(), expected=["B"], received=["B"], missing=[]
+        ),
+        continuous=["A"],
+        history={},
+        overload=False,
+        allocated=[],
+        sent=[],
+        observed=0,
+        attempted=0,
+        conditions=[],
+        displaced=[],
+    )
+    result = market_status(row, now)
+    assert not result["valid"] and not result["ok"]
+    assert {i["code"] for i in result["issues"]} == {"market_minutes", "market_quotes"}
+    request["health"]["last_valid_at"] = now.isoformat()
+    row["requests"] = [request, request]
+    assert not market_status(row, now)["valid"]
+    row["requests"] = [request]
+    row["minute"]["expected"] = ["A"]
+    assert not market_status(row, now)["covered"]
+    row["minute"]["received"] = ["A"]
+    assert market_status(row, now)["ok"]
+    row["minute"]["ended_at"] = (now + timedelta(seconds=1)).isoformat()
+    assert not market_status(row, now)["ok"]
+
+
+def test_market_check_projection_does_not_duplicate_live_alarm_or_reopen_history():
+    """概览与部署使用同一待核记录，切换连接后重新取证，休市不沿用历史告警。"""
+    from qrs.deployment.observation.market_health import pending_market_checks
+
+    market = dict(
+        active=True,
+        ok=True,
+        connection="new",
+        release="r2",
+        session_open="s2",
+        issues=[],
+    )
+    incident = dict(
+        connection="old", release="r1", session_open="s1", state="recovering"
+    )
+    families = {"market:market_quotes:L2": incident}
+    assert not pending_market_checks(families, dict(market, active=False))
+    (check,) = pending_market_checks(families, market)
+    assert check["recovery_phase"] == "unverified"
+    assert not pending_market_checks(
+        families, dict(market, ok=False, issues=[dict(code="market_quotes")])
+    )
+    incident.update(connection="new", release="r2", session_open="s2")
+    (check,) = pending_market_checks(families, market)
+    assert check["recovery_phase"] == "recovering"
+    incident["state"] = "healthy"
+    assert not pending_market_checks(families, market)

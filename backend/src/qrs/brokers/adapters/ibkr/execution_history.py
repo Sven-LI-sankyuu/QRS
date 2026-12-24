@@ -10,7 +10,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from qrs.brokers.contracts import BrokerOrderStatus, BrokerStatementEntry
+from qrs.brokers.orders.identity import OrderBook
 
+from .currency_execution import currency_execution, equivalent_fee, settlement_terms
 from .market_closure import verified_spans
 from .statements.envelope import report_statements
 from .statements.records import fills
@@ -51,16 +53,57 @@ def save_entry(db, row, now):
         compare = {"source"}
         if prior.client_order_id is None or row.client_order_id is None:
             compare.add("client_order_id")
-        if prior.model_dump(exclude=compare) != row.model_dump(
-            exclude=compare
-        ) and not _same_usd_fee(prior, row, compare):
+        if (
+            prior.model_dump(exclude=compare) != row.model_dump(exclude=compare)
+            and not _same_usd_fee(prior, row, compare)
+            and not equivalent_fee(db, prior, row, compare)
+        ):
             raise ValueError("IBKR 同一流水身份的权威事实冲突")
+        if row.kind == "fill" and row.client_order_id and not prior.client_order_id:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS ibkr_execution_links(entry_id TEXT "
+                "PRIMARY KEY,client_id TEXT NOT NULL,source TEXT NOT "
+                "NULL,recorded_at TEXT NOT NULL)"
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO ibkr_execution_links VALUES (?,?,?,?)",
+                (row.entry_id, row.client_order_id, row.source, now.isoformat()),
+            )
+            if (
+                db.execute(
+                    "SELECT client_id FROM ibkr_execution_links WHERE entry_id=?",
+                    (row.entry_id,),
+                ).fetchone()[0]
+                != row.client_order_id
+            ):
+                raise ValueError("IBKR 补充引用与原关联冲突")
         return prior
     db.execute(
         "INSERT INTO broker_statement_entries(id,body,recorded_at) VALUES (?,?,?)",
         (row.entry_id, row.model_dump_json(), now.isoformat()),
     )
     return row
+
+
+def linked_fills(db):
+    """原件不改写，只有同一逐笔的完整条款和客户引用经权威来源核验才补充关联。"""
+    present = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='ibkr_execution_links'"
+    ).fetchone()
+    links = (
+        dict(db.execute("SELECT entry_id,client_id FROM ibkr_execution_links"))
+        if present
+        else {}
+    )
+    for (body,) in db.execute(
+        "SELECT body FROM broker_statement_entries WHERE id GLOB 'ibkr-execution:*'"
+    ):
+        row = BrokerStatementEntry.model_validate_json(body)
+        if row.entry_id in links:
+            if row.client_order_id not in {None, links[row.entry_id]}:
+                raise ValueError("IBKR 逐笔补证冲突")
+            row = row.model_copy(update={"client_order_id": links[row.entry_id]})
+        yield row
 
 
 def _same_usd_fee(prior, row, compare):
@@ -163,7 +206,7 @@ class ExecutionHistory:
             ):
                 at = local_time(row.raw_time, "%Y%m%d;%H%M%S", self.zone)
                 if (
-                    row.asset_category != "STK"
+                    row.asset_category not in {"STK", "CASH"}
                     or not row.execution_id
                     or row.con_id <= 0
                     or not start <= at < end
@@ -173,7 +216,7 @@ class ExecutionHistory:
                     or (row.quantity > 0) != (row.side == "BUY")
                     or row.proceeds != -row.quantity * row.price
                 ):
-                    raise ValueError("Flex 成交身份、时间或股票现金金额不能核实")
+                    raise ValueError("Flex 成交身份、时间或现金金额不能核实")
                 key = "ibkr-execution:" + row.execution_id
                 if key in ids:
                     raise ValueError("Flex 报表重复成交")
@@ -187,8 +230,12 @@ class ExecutionHistory:
                     (reference,),
                 ).fetchone()
                 ticket = None
-                symbol = self.adapter.source_symbol(
-                    {"conId": row.con_id, "symbol": row.symbol}
+                symbol = (
+                    row.symbol
+                    if row.asset_category == "CASH"
+                    else self.adapter.source_symbol(
+                        {"conId": row.con_id, "symbol": row.symbol}
+                    )
                 )
                 if submission and submission[0]:
                     order = BrokerOrderStatus.model_validate_json(submission[0])
@@ -207,9 +254,29 @@ class ExecutionHistory:
                     raise ValueError(
                         "Flex 离线成交缺少可核对的原票或已登记客户订单引用"
                     )
-                fill = save_entry(
-                    db,
-                    BrokerStatementEntry(
+                if row.asset_category == "CASH":
+                    entry = currency_execution(
+                        pair=row.symbol,
+                        counter=row.currency,
+                        quantity=row.quantity,
+                        rate=row.price,
+                        proceeds=row.proceeds,
+                        entry_id=key,
+                        occurred_at=at.astimezone(UTC),
+                        source="ibkr_flex_execution",
+                        client_order_id=reference,
+                        order_id=ticket,
+                    )
+                    info = statement.find("AccountInformation")
+                    settlement_terms(
+                        db,
+                        entry,
+                        row,
+                        node,
+                        info.get("currency") if info is not None else None,
+                    )
+                else:
+                    entry = BrokerStatementEntry(
                         entry_id=key,
                         occurred_at=at.astimezone(UTC),
                         kind="fill",
@@ -222,9 +289,8 @@ class ExecutionHistory:
                         source="ibkr_flex_execution",
                         client_order_id=reference,
                         order_id=ticket,
-                    ),
-                    now,
-                )
+                    )
+                fill = save_entry(db, entry, now)
                 save_entry(
                     db,
                     commission(
@@ -236,7 +302,9 @@ class ExecutionHistory:
                     now,
                 )
             if ids != {
-                r.entry_id for r in self.entries(db, start, end) if r.kind == "fill"
+                r.entry_id
+                for r in self.entries(db, start, end)
+                if r.kind in {"fill", "conversion"}
             }:
                 raise ValueError("Flex 逐笔分区与已保存成交不一致")
             db.execute(
@@ -249,28 +317,23 @@ class ExecutionHistory:
                 ),
             )
 
+    def original_reference(self, ticket, request):
+        """仅离线归属唯一的修改允许按原引用查询。"""
+        with closing(sqlite3.connect(self.database)) as db:
+            return OrderBook(db).resolve(ticket, request)
+
     def completed_fill(self, ticket, request):
         """逐笔合计等于同一张已登记原票的全部数量时，返回可核实的全成回执。"""
         with closing(sqlite3.connect(self.database)) as db:
-            identity = db.execute(
-                "SELECT result FROM broker_submissions WHERE client_id=?",
-                (request.client_order_id,),
-            ).fetchone()
-            if not identity or not identity[0]:
+            book = OrderBook(db)
+            if request.client_order_id not in book.actions:
                 return None
-            submission = BrokerOrderStatus.model_validate_json(identity[0])
-            if submission.order_id != ticket or submission.request != request:
-                return None
-            rows = db.execute(
-                "SELECT body FROM broker_statement_entries "
-                "WHERE id GLOB 'ibkr-execution:*' "
-                "AND json_extract(body,'$.order_id')=?",
-                (ticket,),
-            )
+            root = book.resolve(ticket, request)
+            submission = book.current[root]
+            rows = linked_fills(db)
             qty = Decimal(0)
             value = Decimal(0)
-            for (body,) in rows:
-                fill = BrokerStatementEntry.model_validate_json(body)
+            for fill in book.fills(rows, root):
                 if (
                     not fill.client_order_id
                     or fill.symbol != request.symbol
@@ -279,17 +342,6 @@ class ExecutionHistory:
                     or (fill.quantity > 0) != (request.side == "buy")
                 ):
                     raise ValueError("IBKR 历史逐笔与原票不符")
-                origin = db.execute(
-                    "SELECT result FROM broker_submissions WHERE client_id=?",
-                    (fill.client_order_id,),
-                ).fetchone()
-                if (
-                    not origin
-                    or not origin[0]
-                    or BrokerOrderStatus.model_validate_json(origin[0]).order_id
-                    != ticket
-                ):
-                    raise ValueError("IBKR 历史逐笔缺少原始订单归属")
                 qty += abs(fill.quantity)
                 value += abs(fill.quantity) * fill.price
         if qty > request.quantity:
@@ -308,22 +360,12 @@ class ExecutionHistory:
     def completed_cancellation(self, ticket, request):
         """恢复账户已保存的明确撤单终态；空查询和未知回执不能作为证据。"""
         with closing(sqlite3.connect(self.database)) as db:
-            row = db.execute(
-                "SELECT result FROM broker_cancellations WHERE order_id=?", (ticket,)
-            ).fetchone()
-            if row is None or row[0] is None:
+            book = OrderBook(db)
+            root = book.resolve(ticket, request)
+            _, body = book.cancellation(db, root)
+            if body is None:
                 return None
-            receipts = [
-                BrokerOrderStatus.model_validate_json(body)
-                for (body,) in db.execute(
-                    "SELECT result FROM broker_submissions WHERE result IS NOT NULL "
-                    "ORDER BY rowid"
-                )
-            ]
-            receipts = [value for value in receipts if value.order_id == ticket]
-            if not receipts or receipts[-1].request != request:
-                raise ValueError("IBKR 已确认撤单与当前原票条款不符")
-            raw = json.loads(row[0])
+            raw = json.loads(body)
             if "request" in raw:
                 result = BrokerOrderStatus.model_validate(raw)
                 if (
@@ -337,8 +379,7 @@ class ExecutionHistory:
                 if (
                     raw.get("terms_confirmed") is not True
                     or raw.get("status") not in {"Cancelled", "ApiCancelled"}
-                    or raw.get("intent_id")
-                    not in {value.request.client_order_id for value in receipts}
+                    or raw.get("intent_id") != root
                     or Decimal(str(raw.get("quantity"))) != request.quantity
                     or raw.get("order_type")
                     != {"market": "MKT", "limit": "LMT", "stop": "STP"}[
@@ -356,7 +397,7 @@ class ExecutionHistory:
                 if observed.tzinfo is None:
                     raise ValueError("IBKR 归档撤单缺少带时区的确认时刻")
                 filled = Decimal(str(raw["filled_quantity"]))
-                result = receipts[-1].model_copy(
+                result = book.current[root].model_copy(
                     update={
                         "state": "canceled",
                         "filled_quantity": filled,
@@ -365,15 +406,8 @@ class ExecutionHistory:
                 )
             if not filled.is_finite() or not 0 <= filled <= request.quantity:
                 raise ValueError("IBKR 归档撤单累计成交无效")
-            facts = [
-                BrokerStatementEntry.model_validate_json(body)
-                for (body,) in db.execute("SELECT body FROM broker_statement_entries")
-            ]
-            fills = [
-                value
-                for value in facts
-                if value.kind == "fill" and value.order_id == ticket
-            ]
+            facts = linked_fills(db)
+            fills = list(book.fills(facts, root))
             if any(
                 value.symbol != request.symbol
                 or not value.quantity

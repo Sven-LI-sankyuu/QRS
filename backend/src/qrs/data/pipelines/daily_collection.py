@@ -9,14 +9,20 @@ from datetime import date, timedelta
 from itertools import groupby
 from uuid import uuid4
 
-import exchange_calendars as xcals
 import pandas as pd
 
 from qrs.config import Settings
-from qrs.data.assets.feed_index import feed_version
+from qrs.data.assets.access import (
+    acquisition_scope,
+    authorization_scope,
+    check_feed_access,
+)
+from qrs.data.assets.feed_index import feed_version, publication_versions
 from qrs.data.assets.feed_merge import feed_root, merge_feed, read_partition
 from qrs.data.assets.feeds import get_feed
 from qrs.data.assets.index import DataIndex
+from qrs.data.instruments.calendar import calendar_for_range
+from qrs.data.pipelines.ops_store import DataOpsStore
 from qrs.io import read_json, sha256_file, write_json
 from qrs.storage.locking import exclusive_lock
 
@@ -44,10 +50,8 @@ def collect_daily(
         raise ValueError("采集必须声明用途资格")
     if revision_reason is not None and not revision_reason.strip():
         raise ValueError("修订必须记录具体原因")
-    calendar = xcals.get_calendar(
-        definition.calendar,
-        start=start - timedelta(days=10),
-        end=end_exclusive + timedelta(days=10),
+    calendar = calendar_for_range(
+        definition.calendar, start, end_exclusive - timedelta(days=1)
     )
     days = list(
         calendar.sessions_in_range(start, end_exclusive - timedelta(days=1)).date
@@ -73,25 +77,65 @@ def collect_daily(
     )
     with exclusive_lock(root / "collect.lock", wait=True):
         write_json(receipt_path, receipt)
+        from qrs.data.sources.provider_contracts import ingestion_request_hash
+
+        store = DataOpsStore(settings)
+        run_id = "collect-" + request_id
+        store.record_run_start(
+            run_id,
+            "feed:" + feed_id,
+            pipeline_id=None,
+            source_id=definition.provider,
+            trigger="manual",
+            target_date=str(days[-1]),
+            metadata={
+                "feed_id": feed_id,
+                "authorization_scope": authorization_scope(settings, feed_id),
+                "scope": {
+                    "symbols": sorted(symbols),
+                    "start": str(start),
+                    "end_exclusive": str(end_exclusive),
+                },
+                "request_hash": ingestion_request_hash(
+                    {
+                        "feed_id": feed_id,
+                        "symbols": sorted(symbols),
+                        "start": str(start),
+                        "end_exclusive": str(end_exclusive),
+                        "eligibility": eligibility,
+                        "revision_reason": revision_reason,
+                        "authorization_scope": authorization_scope(settings, feed_id),
+                    }
+                ),
+            },
+        )
         try:
+            from qrs.data.assets.feed_index import recover_publication
+
+            with exclusive_lock(root / "merge.lock", wait=True):
+                recover_publication(registry, feed_id)
             present = {symbol: set() for symbol in symbols}
-            if registry._rows(
-                "SELECT 1 FROM feed_revisions WHERE feed_id=? "
-                "AND storage_kind='partitioned' LIMIT 1",
-                (feed_id,),
-            ):
-                row = feed_version(registry, feed_id)
-                if row["audit_state"] != "passed" or row["eligibility"] not in (
-                    {"research"}
-                    if eligibility == "research"
-                    else {"research", "exploration"}
-                ):
+            check_feed_access(settings, feed_id, "read", symbols=list(symbols))
+            versions = publication_versions(registry, feed_id)
+            if versions:
+                row = feed_version(registry, feed_id, versions[0]["revision"])
+                if row["audit_state"] != "passed":
                     raise ValueError("已有数据的审计或用途资格不足")
                 receipt["revision"] = row["revision"]
                 manifest = read_json(
                     root / "revisions" / row["revision"] / "manifest.json"
                 )
-                for source in manifest.get("source_refs", []):
+                from qrs.data.assets.feed_batches import source_references
+
+                for source in source_references(
+                    settings,
+                    manifest,
+                    symbols=list(symbols),
+                    start=pd.Timestamp(start, tz=definition.timezone).tz_convert("UTC"),
+                    end=pd.Timestamp(end_exclusive, tz=definition.timezone).tz_convert(
+                        "UTC"
+                    ),
+                ):
                     if "raw_path" in source:
                         raw = (settings.storage_root / source["raw_path"]).resolve()
                         if (
@@ -113,7 +157,32 @@ def collect_daily(
                         >= end_exclusive
                     ):
                         continue
-                    frame = read_partition(root, entry)
+                    frame = read_partition(
+                        root,
+                        entry,
+                        lineage=bool(manifest.get("fact_batches")),
+                        symbols=list(symbols),
+                        start=pd.Timestamp(start, tz=definition.timezone).tz_convert(
+                            "UTC"
+                        ),
+                        end=pd.Timestamp(
+                            end_exclusive, tz=definition.timezone
+                        ).tz_convert("UTC"),
+                    )
+                    if eligibility == "research":
+                        from qrs.data.assets.feed_read import _validate_research_scope
+
+                        local_days = frame.timestamp.dt.tz_convert(
+                            definition.timezone
+                        ).dt.date
+                        selected = frame.loc[
+                            frame.symbol.isin(symbols)
+                            & local_days.ge(start)
+                            & local_days.lt(end_exclusive)
+                        ]
+                        _validate_research_scope(
+                            registry, manifest, selected, list(definition.key_columns)
+                        )
                     for sym, group in frame.loc[frame.symbol.isin(symbols)].groupby(
                         "symbol"
                     ):
@@ -140,7 +209,14 @@ def collect_daily(
                     }
                     receipt["requests"].append(evidence)
                     write_json(receipt_path, receipt)
-                    frame, source_ref = fetch(symbol, left, right)
+                    from qrs.data.assets.feed_merge import publication_preflight
+
+                    with exclusive_lock(root / "merge.lock", wait=True):
+                        publication_preflight(registry, feed_id, [symbol])
+                    check_feed_access(settings, feed_id, "acquire", symbols=[symbol])
+                    with acquisition_scope(settings, feed_id, [symbol]):
+                        frame, source_ref = fetch(symbol, left, right)
+                    check_feed_access(settings, feed_id, "acquire", symbols=[symbol])
                     if (
                         not source_ref
                         or set(frame.symbol) != {symbol}
@@ -163,7 +239,15 @@ def collect_daily(
                         registry=registry,
                         source_refs=[source_ref],
                         eligibility=eligibility,
+                        missing_only=revision_reason is None,
                         accept_historical_revision=revision_reason is not None,
+                        coverage_windows=[
+                            {
+                                "symbol": symbol,
+                                "start": str(left),
+                                "end_exclusive": str(right),
+                            }
+                        ],
                     )
                     receipt["revision"] = result["revision"]
                     evidence.update(
@@ -173,8 +257,21 @@ def collect_daily(
                     )
                     write_json(receipt_path, receipt)
             receipt["state"] = "completed"
+            store.record_run_success(
+                run_id, receipt["revision"], covered_dates={str(day) for day in days}
+            )
         except Exception as error:
+            from qrs.data.quality.error_classifier import classify_data_error
+
             receipt.update(state="failed", error_type=type(error).__name__)
+            failure = classify_data_error(error)
+            store.record_run_failure(
+                run_id,
+                getattr(error, "code", failure.code),
+                failure.summary,
+                evidence_path=str(receipt_path.relative_to(settings.storage_root)),
+                next_retry_at=None,
+            )
             raise
         finally:
             write_json(receipt_path, receipt)

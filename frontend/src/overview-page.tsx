@@ -3,7 +3,8 @@ import { msg, useLocale } from '@/lib/i18n'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { AlertCircle, ArrowRight, RefreshCw } from 'lucide-react'
+import { issueText } from '@/lib/deployment-labels'
+import { ArrowUpRight, ArrowRight, RefreshCw } from 'lucide-react'
 import { AlertRibbon } from '@/components/alert-ribbon'
 import { DescriptionTable, PageHeader, QueryError, Section } from '@/components/domain'
 import { OverviewDeployments, OverviewResearch } from '@/components/overview-tables'
@@ -44,7 +45,6 @@ function OverviewSkeleton() {
 
 export function OverviewPage() {
   useLocale()
-  const [dismissed, setDismissed] = useState<string[]>([])
   const local = runtimeConfig().allow_writes
   const [researchMode, setResearchMode] = useState('strategies')
   const query = useQuery({
@@ -57,12 +57,6 @@ export function OverviewPage() {
   const [lastGood, remember] = useState<string>()
   if (overview && !Object.keys(overview.errors).length && overview.generated_at !== lastGood)
     remember(overview.generated_at)
-  const keys = overview?.alerts.map((item) => item.occurrence + '/' + item.severity) ?? []
-  const collapsed = keys.length > 0 && keys.every((key) => dismissed.includes(key))
-  // 成功刷新后剔除已解除的对象，同一问题再次出现时重新展开。
-  if (overview && !query.isError && !Object.keys(overview.errors).length && dismissed.some((key) => !keys.includes(key))) {
-    setDismissed(dismissed.filter((key) => keys.includes(key)))
-  }
   const counts = overview?.counts
   const jobs = overview?.infrastructure.data_jobs
   const markets = overview?.infrastructure.markets ?? []
@@ -92,17 +86,28 @@ export function OverviewPage() {
         title={msg('terms.overview')}
         actions={
           <div className="flex items-center gap-2">
-            {collapsed && !!overview?.alerts.length && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDismissed([])}
-                className="text-destructive"
-              >
-                <AlertCircle />
-                {msg('common.issues', { v0: overview.alerts.length })}
-              </Button>
-            )}
+            <AlertRibbon
+              complete={!!overview && !query.isError && !Object.keys(overview.errors).length}
+              alerts={(overview?.alerts ?? []).map((item) => ({
+                id: item.occurrence,
+                severity: item.severity,
+                title: item.title,
+                detail: issueText(item),
+                children: (
+                  <div className="flex flex-wrap gap-4">
+                    <a href={item.target_path} className="inline-flex items-center gap-1 text-xs hover:underline">
+                      {item.related_path ? msg('common.viewJob') : msg('common.viewDetails')}
+                      <ArrowUpRight className="size-3" />
+                    </a>
+                    {item.related_path && (
+                      <a href={item.related_path} className="inline-flex items-center gap-1 text-xs hover:underline">
+                        {msg('common.viewQuotes')} <ArrowUpRight className="size-3" />
+                      </a>
+                    )}
+                  </div>
+                ),
+              }))}
+            />
             <Button
               variant="ghost"
               size="icon-sm"
@@ -115,10 +120,7 @@ export function OverviewPage() {
           </div>
         }
       />
-      {overview && (
-        <AlertRibbon alerts={overview.alerts} collapsed={collapsed} onCollapse={() => setDismissed(keys)} />
-      )}
-      <div className={overview?.alerts.length && !collapsed ? 'pt-6' : 'empty:hidden'}>
+      <div className="empty:hidden">
         {query.isError && overview && (
           <p role="alert" className="text-sm text-destructive">
             {msg('common.refreshFailedLastSuccess', { v0: formatBeijingTime(overview.generated_at) })}

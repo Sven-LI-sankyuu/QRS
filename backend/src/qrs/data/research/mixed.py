@@ -146,6 +146,15 @@ class DerivedMixedAdapter(MixedDataSourceAdapter):
             raise ValueError(
                 f"derived 不支持跨频合同: {reference.data_contract}"
             ) from exc
+        from qrs.data.assets.reference_access import check_dataset_access
+
+        check_dataset_access(
+            settings,
+            reference.source_id,
+            reference.dataset_id,
+            reference.revision,
+            "derive",
+        )
         path = resolve_dataset(
             settings, reference.source_id, reference.dataset_id, reference.revision
         )

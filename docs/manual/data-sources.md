@@ -10,12 +10,18 @@
 | --- | --- | --- |
 | 无需密钥 | 离线合成股票、基准、延迟披露样本和自有 CSV / Parquet | 先做离线自检。Excel 先转换，按标准源合同核对字段和可知时间 |
 | 无需密钥 | [Yahoo Finance](https://finance.yahoo.com/) 美股复权日线与全球看盘基准、[东方财富](https://quote.eastmoney.com/) A 股核心看盘日线 | [Stooq](https://stooq.com/) 仅作显式美股和交易所交易基金展示备用。通过 [OpenBB](https://docs.openbb.co/) 获取双口径日线需安装 data 扩展并核对交易日历 |
+| 无需密钥 | [上交所](https://www.sse.com.cn/assortment/stock/list/share/)与[深交所](https://www.szse.cn/market/product/stock/list/index.html)现行目录、[通达信](https://www.tdx.com.cn/products/data/data/g4day/)日期整包、[上交所两融明细](https://www.sse.com.cn/market/othersdata/margin/detail/) | 默认手动，均保持探索用途。目录无历史成员证据；整包含非股票且单位待核；两融历史公开时刻未知，数量单位依证券类型变化，明细不能代替汇总 |
+| 无需密钥 | [中证指数](https://www.csindex.com.cn/) 沪深300、中证500价格指数；[腾讯财经](https://stockapp.finance.qq.com/) 盘后涨跌家数观察 | 均由明确需求手动准备。中证历史发布时间和估值定义未核验，保持探索用途。腾讯仅在完整分页、统计必需字段与范围校验通过后发布；上游无业务日期证据，不提供未保存的历史快照 |
 | 无需密钥 | [Binance 归档](https://github.com/binance/binance-public-data) 提供现货、USDT 永续成交与标记价，平台登记 1 小时、4 小时、日线和实际资金结算事件 | 逐批核对归档覆盖。[Deribit 当前链](https://docs.deribit.com/api-reference/market-data/public-get_book_summary_by_currency) 只供比特币反向期权单点核验，无法回放历史 K 线 |
 | 联系标识 | 美国证券交易委员会（SEC）的申报、财务与行业数据 | 声明应用和联系邮箱，核对具体请求的必填项 |
 | 免费或分级注册 | FRED 宏观序列、Alpaca 行情和资产目录、Massive 行情与证券主档 | 本人申请密钥，按所需历史、延迟与市场覆盖选套餐 |
 | 客户端与券商 | 盈透证券（IBKR）历史成交与对账、MetaTrader 5（MT5）回测包或桥接 | 先区分文件导入、模拟客户端和账户服务，再决定是否安装和登录 |
 
 ## 二、哪些交给 Agent，哪些需要你来操作
+
+先运行 `qrs data status --json` 查本地版本，`qrs data feeds --contract FEED_ID` 核对合同，`qrs source list` 查适配能力。按需指数准备示例：`qrs data collect-csi --symbol 000300.SSE --symbol 000905.SSE --start 2026-12-01 --end-exclusive 2026-12-23`。盘后观察使用 `qrs data collect-breadth YYYY-MM-DD`。现行目录使用 `qrs data collect-listing sse YYYY-MM-DD` 或 `szse`，只允许当日新取；深交所需要安装 data 扩展。日期整包使用 `qrs data collect-tdx YYYY-MM-DD`，上交所报告使用 `qrs data collect-margin YYYY-MM-DD`，响应或包内日期须与目标相符。同日已发报告有修订时，用 `--refresh-reason` 明确记录复查原因，原版与失败证据保留。相同已覆盖范围复用原版，打开网页不会触发这些命令；本机下载按本机网络管理规则执行。
+
+准备前用 `qrs data source-status FEED_ID` 核对暂停、退场和本地许可。若旧版位于工作区之外的共享存储且缺少归属，系统报告 `LEGACY_SCOPE_REQUIRED`；Agent 按[旧数据的使用范围迁移](../design/DataFeed.md#旧数据的使用范围迁移)核实精确版本的原使用权，再用 `qrs data grant-legacy FEED@REVISION --evidence '归属与使用依据'` 接续读取，证据也允许计算新结果时加 `--derive`。原版本保持只读，其他工作区不会自动获得许可。
 
 Agent 可以核对已发布版本、检查本机缺项、准备导入文件，在明确采集范围后执行补数、核对历史修订并构建时点标的池。免密钥来源仍需遵守供应商条款、限速和地区限制。
 

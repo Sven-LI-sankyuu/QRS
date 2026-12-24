@@ -14,21 +14,21 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-import numpy as np
 import pandas as pd
 
 from qrs.config import Settings
 from qrs.data.assets.index import DataIndex
 from qrs.data.pipelines.ops_store import DataOpsStore
 from qrs.data.quality.feed_validation import (
-    daily_calendar_gaps,
     partition_ranges,
     validate_batch,
     validate_partition_boundaries,
 )
 from qrs.io import read_json, sha256_file, write_json
+from qrs.storage.atomic import atomic_json
 from qrs.storage.locking import exclusive_lock
 
+from .access import authorization_scope, check_feed_access
 from .feeds import get_feed, register_feed_definitions
 
 
@@ -49,15 +49,16 @@ def feed_root(settings: Settings, feed_id: str) -> Path:
     return settings.storage_root / "data_feeds" / feed_id
 
 
-def read_partition(root: Path, entry: dict) -> pd.DataFrame:
-    """仅打开清单内的内容寻址文件，同一文件句柄核验后读取。"""
-    from .paths import open_verified_dataset_file
+def read_partition(root: Path, entry: dict, **selection) -> pd.DataFrame:
+    """按内容核验后读取所需事实，默认只返回当前有效值。"""
+    from .feed_batches import partition_frame
 
-    with open_verified_dataset_file(root, entry["file"], entry["sha256"]) as handle:
-        return pd.read_parquet(handle)
+    return partition_frame(root, entry, **selection)
 
 
-def _merge_rows(old: pd.DataFrame, new: pd.DataFrame, keys: list[str]):
+def _merge_rows(
+    old: pd.DataFrame, new: pd.DataFrame, keys: list[str], *, correct_available_at=False
+):
     """比较业务字段；重新获取的时间不改写同键事实的首次可用时刻。"""
     if old.empty:
         return new, 0, []
@@ -68,21 +69,11 @@ def _merge_rows(old: pd.DataFrame, new: pd.DataFrame, keys: list[str]):
     columns = [
         column
         for column in new.columns
-        if column not in {*keys, "retrieved_at", "available_at"}
+        if column not in {*keys, "retrieved_at"}
+        and (column != "available_at" or correct_available_at)
     ]
     left, right = before.loc[common, columns], after.loc[common, columns]
     equal = left.eq(right) | (left.isna() & right.isna())
-    for column in columns:
-        if pd.api.types.is_float_dtype(left[column]) and pd.api.types.is_float_dtype(
-            right[column]
-        ):
-            equal[column] = np.isclose(
-                left[column].to_numpy(dtype=float, na_value=np.nan),
-                right[column].to_numpy(dtype=float, na_value=np.nan),
-                rtol=1e-10,
-                atol=1e-12,
-                equal_nan=True,
-            )
     # 只取一次冲突子集，避免对百万行复合索引逐笔重复定位。
     mask = ~equal.all(axis=1)
     bad_keys = equal.index[mask]
@@ -123,6 +114,10 @@ def merge_feed(
     preserve_daily_gaps: bool = False,
     expected_parent_revision: str | None = None,
     display_metadata: dict | None = None,
+    coverage_windows: list[dict] | None = None,
+    availability_correction: str | None = None,
+    availability_correction_revision: str | None = None,
+    missing_only: bool = False,
 ) -> dict:
     """记录一次真实合并尝试，完整校验通过才发布；失败证据和退出语义保留。"""
     if display_metadata is not None and not (
@@ -130,6 +125,10 @@ def merge_feed(
         or feed_id in {"benchmark.global_core.1d", "eastmoney.cn_core.1d"}
     ):
         raise ValueError("逐标的水位只适用于展示数据源")
+    if missing_only and (
+        accept_historical_revision or availability_correction is not None
+    ):
+        raise ValueError("按缺口发布不能同时请求历史修订")
     registry = registry or DataIndex(settings)
     register_feed_definitions(registry)
     definition = get_feed(feed_id, settings)
@@ -159,6 +158,17 @@ def merge_feed(
         },
     )
     try:
+        check_feed_access(
+            settings, feed_id, "acquire", symbols=sorted(set(batch.symbol))
+        )
+        if availability_correction is not None and (
+            not availability_correction.strip() or not accept_historical_revision
+        ):
+            raise ValueError("时间纠错须提供证据说明并显式接受历史修订")
+        if (availability_correction is None) != (
+            availability_correction_revision is None
+        ):
+            raise ValueError("时间纠错须同时指定证据说明和被纠正的发布版本")
         if eligibility not in {"none", "exploration", "research"}:
             raise ValueError("数据用途资格无法识别")
         if preserve_daily_gaps and (
@@ -172,6 +182,9 @@ def merge_feed(
         )
         root = feed_root(settings, feed_id)
         with exclusive_lock(root / "merge.lock", wait=True):
+            check_feed_access(
+                settings, feed_id, "acquire", symbols=sorted(set(batch.symbol))
+            )
             result = _publish(
                 registry,
                 definition,
@@ -183,6 +196,10 @@ def merge_feed(
                 preserve_daily_gaps,
                 expected_parent_revision,
                 display_metadata,
+                coverage_windows,
+                availability_correction,
+                availability_correction_revision,
+                missing_only,
             )
         store.record_run_success(run_id, result["revision"])
         return {**result, "run_id": run_id}
@@ -217,14 +234,20 @@ def _publish(
     preserve_daily_gaps=False,
     expected_parent_revision=None,
     display_metadata=None,
+    coverage_windows=None,
+    availability_correction=None,
+    availability_correction_revision=None,
+    missing_only=False,
 ):
     """在同源独占锁内检查父版、逐分区合并并提交事实与可重建索引。"""
     root = feed_root(registry.settings, definition.feed_id)
-    versions = registry._rows(
-        "SELECT * FROM feed_revisions WHERE feed_id=? AND storage_kind='partitioned' "
-        "ORDER BY created_at DESC LIMIT 1",
-        (definition.feed_id,),
-    )
+    from .feed_index import publication_versions, recover_publication
+
+    recover_publication(registry, definition.feed_id)
+    versions = publication_versions(registry, definition.feed_id)[:1]
+    scope = authorization_scope(registry.settings, definition.feed_id)
+    if any(ref.get("authorization_scope") not in {None, scope} for ref in source_refs):
+        raise PermissionError("采集原件属于其他授权范围，禁止跨范围发布")
     if expected_parent_revision is not None and (
         not versions or versions[0]["revision"] != expected_parent_revision
     ):
@@ -238,96 +261,71 @@ def _publish(
     parent = (
         read_json(Path(versions[0]["path"]) / "manifest.json") if versions else None
     )
+    if parent and versions[0]["audit_state"] != "passed":
+        raise ValueError("父版本审计未通过，禁止继承其数据")
     if parent and parent["contract"] != definition.contract():
         raise ValueError("FEED_CONTRACT_MISMATCH：父版本口径与当前定义不一致")
+    publication_preflight(registry, definition.feed_id, sorted(set(frame.symbol)))
+    proof = dict(authorization_scope=scope, source_refs=source_refs)
+    check_feed_access(
+        registry.settings,
+        definition.feed_id,
+        "derive",
+        manifest=proof,
+        symbols=sorted(set(frame.symbol)),
+    )
     if parent and parent.get("calendar_gaps") and not preserve_daily_gaps:
         raise ValueError(
             "FEED_MISSING_SESSIONS：父版本含明确缺口，须声明保留并由消费方核验"
         )
-    partitions = (
-        {entry["partition"]: entry for entry in parent["partitions"]} if parent else {}
-    )
-    pattern = "%Y-%m" if definition.partition_granularity == "month" else "%Y"
-    groups = frame.groupby(
-        frame.timestamp.dt.tz_convert(definition.timezone).dt.strftime(pattern),
-        sort=True,
-    )
-    original_partitions = partitions.copy()
-    added_rows = overlap = changed_rows = reused = 0
     old_symbols = set(parent["symbols"]) if parent else set()
-    differences = []
-    for name, new in groups:
-        entry = partitions.get(name)
-        old = read_partition(root, entry) if entry else pd.DataFrame()
-        if display_metadata is not None and not old.empty:
-            from .canonical_schema import coerce_ohlcv_frame
+    windows = None
+    if coverage_windows is None and parent and "coverage_windows" in parent:
+        coverage_windows = [
+            {
+                "symbol": symbol,
+                "start": bounds["first"],
+                "end_exclusive": str(
+                    pd.Timestamp(bounds["last"]).date() + timedelta(days=1)
+                ),
+            }
+            for symbol, bounds in partition_ranges(definition, frame).items()
+        ]
+    if coverage_windows is not None:
+        from qrs.data.quality.feed_validation import merge_coverage_windows
 
-            old = coerce_ohlcv_frame(old, definition)
-            if "provider_used" in new and "provider_used" not in old:
-                old["provider_used"] = definition.provider
-        merged, common, changes = _merge_rows(old, new, list(definition.key_columns))
-        overlap += common
-        added_rows += len(new) - common
-        changed_rows += len(changes)
-        differences.extend(changes)
-        if changes:
-            write_json(
-                evidence / "historical-conflicts.json",
-                {
-                    "code": HistoricalRevisionConflict.code,
-                    "changes": json.loads(
-                        pd.Series(differences).to_json(
-                            orient="values", date_format="iso"
-                        )
-                    ),
-                },
-            )
-            if not accept_revision:
-                raise HistoricalRevisionConflict(
-                    evidence / "historical-conflicts.json", len(differences)
-                )
-        if entry and len(merged) == len(old) and not changes:
-            reused += 1
-            continue
-        merged = validate_batch(
+        windows = merge_coverage_windows(definition, parent, coverage_windows, frame)
+    from .feed_batches import merge_batches
+
+    entries, stats, differences, publication = merge_batches(
+        registry,
+        definition,
+        parent,
+        frame,
+        evidence,
+        source_refs,
+        eligibility,
+        accept_revision,
+        correction=availability_correction,
+        correction_revision=availability_correction_revision,
+        display=display_metadata is not None,
+        missing_only=missing_only,
+    )
+    partitions = {entry["partition"]: entry for entry in entries}
+    added_rows, overlap, changed_rows = (
+        stats[key] for key in ("added_rows", "overlap_rows", "changed_rows")
+    )
+    original_partitions = {
+        entry["partition"]: entry for entry in (parent or {}).get("partitions", [])
+    }
+    gaps = (
+        []
+        if windows is not None
+        else validate_partition_boundaries(
             definition,
-            merged,
-            definition.contract(),
+            [entry for entry in partitions.values() if entry["rows"]],
             preserve_daily_gaps=preserve_daily_gaps,
         )
-        objects = root / "objects"
-        objects.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=objects, suffix=".parquet", delete=False
-        ) as temporary:
-            temporary_path = Path(temporary.name)
-        try:
-            merged.to_parquet(temporary_path, index=False, compression="zstd")
-            digest = sha256_file(temporary_path)
-            destination = objects / (digest + ".parquet")
-            if destination.exists():
-                if sha256_file(destination) != digest:
-                    raise ValueError("标准源既有分区摘要损坏")
-            else:
-                os.link(temporary_path, destination)
-            partitions[name] = {
-                "partition": name,
-                "file": str(destination.relative_to(root)),
-                "sha256": digest,
-                "rows": len(merged),
-                "start": merged.timestamp.min().isoformat(),
-                "last": merged.timestamp.max().isoformat(),
-                "symbols": sorted(merged.symbol.unique()),
-                "symbol_ranges": partition_ranges(definition, merged),
-            }
-            if preserve_daily_gaps:
-                partitions[name]["calendar_gaps"] = daily_calendar_gaps(
-                    definition, merged
-                )
-        finally:
-            temporary_path.unlink(missing_ok=True)
-    gaps = validate_partition_boundaries(
-        definition, list(partitions.values()), preserve_daily_gaps=preserve_daily_gaps
     )
     gaps.extend(
         gap for entry in partitions.values() for gap in entry.get("calendar_gaps", [])
@@ -337,7 +335,10 @@ def _publish(
         "added_subjects": len(set(frame.symbol) - old_symbols),
         "overlap_rows": overlap,
         "changed_rows": changed_rows,
-        "reused_partitions": (len(partitions) - len(groups)) + reused,
+        "reused_partitions": sum(
+            entry["sha256"] in {item["sha256"] for item in partitions.values()}
+            for entry in original_partitions.values()
+        ),
         "reused_bytes": sum(
             (root / entry["file"]).stat().st_size
             for name, entry in original_partitions.items()
@@ -368,9 +369,26 @@ def _publish(
         "feed_id": definition.feed_id,
         "contract": definition.contract(),
         "parent_revision": parent["revision"] if parent else None,
-        "partitions": sorted(partitions.values(), key=lambda item: item["partition"]),
+        "partitions": sorted(
+            partitions.values(),
+            key=lambda item: (item.get("publication_order", 0), item["partition"]),
+        ),
         "source_refs": source_refs,
+        "fact_batches": True,
+        "publication_id": publication,
+        "batch_eligibility": eligibility,
+        "authorization_scope": scope,
     }
+    if windows is not None:
+        identity["coverage_windows"] = windows
+    if availability_correction is not None:
+        identity["availability_correction"] = availability_correction
+    rank = {"none": 0, "exploration": 1, "research": 2}
+    eligibility = min(
+        (entry["eligibility"] for entry in entries if entry["rows"]), key=rank.get
+    )
+    if availability_correction_revision is not None:
+        identity["availability_correction_revision"] = availability_correction_revision
     if display_metadata is not None:
         if set(display_metadata) - {"symbol_freshness", "provider_boundaries"}:
             raise ValueError("展示元数据含未声明字段")
@@ -411,8 +429,8 @@ def _publish(
     with tempfile.TemporaryDirectory(dir=versions_root) as temporary:
         staged = Path(temporary) / revision
         staged.mkdir()
-        write_json(staged / "manifest.json", manifest)
-        write_json(
+        atomic_json(staged / "manifest.json", manifest)
+        atomic_json(
             staged / "quality_report.json",
             {
                 "source_id": "data_feed",
@@ -431,13 +449,79 @@ def _publish(
                 ),
             },
         )
-        staged.rename(versions_root / revision)
-    from .feed_index import register_revision
+        from .feed_index import register_revision
 
-    register_revision(registry, manifest, versions_root / revision)
+        with exclusive_lock(root / "lifecycle.lock", wait=True):
+            check_feed_access(
+                registry.settings,
+                definition.feed_id,
+                "acquire",
+                symbols=sorted(set(frame.symbol)),
+            )
+            if authorization_scope(registry.settings, definition.feed_id) != scope:
+                raise PermissionError("发布期间授权范围已变化，须重新准备")
+            check_feed_access(
+                registry.settings,
+                definition.feed_id,
+                "derive",
+                manifest=proof,
+                symbols=sorted(set(frame.symbol)),
+            )
+            journal = root / "publication.json"
+            atomic_json(
+                journal,
+                {
+                    "revision": revision,
+                    "manifest_sha256": sha256_file(staged / "manifest.json"),
+                    "run_id": evidence.name,
+                    "authorization_scope": scope,
+                },
+            )
+            staged.rename(versions_root / revision)
+            directory = os.open(versions_root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+            register_revision(registry, manifest, versions_root / revision)
+            journal.unlink()
     return {
         "feed_id": definition.feed_id,
         "revision": revision,
         "idempotent": False,
         **summary,
     }
+
+
+def publication_preflight(registry, feed_id, symbols):
+    """获取前核对本范围发布头与可写资格，旧混合分区无法隔离时零请求停止。"""
+    from .access import access_rule
+    from .feed_evidence import feed_manifest
+    from .feed_index import publication_versions
+
+    check_feed_access(registry.settings, feed_id, "acquire", symbols=symbols)
+    check_feed_access(registry.settings, feed_id, "derive", symbols=symbols)
+    candidates = publication_versions(registry, feed_id)
+    if not candidates:
+        return None
+    manifest = feed_manifest(candidates[0])
+    definition = get_feed(feed_id, registry.settings)
+    if (
+        manifest["contract"] != definition.contract()
+        or manifest["audit_state"] != "passed"
+    ):
+        raise ValueError("已有发布头的合同或审计不支持本次写入")
+    if not manifest.get("fact_batches"):
+        rule = access_rule(registry.settings, feed_id)
+        if rule.symbols is not None and not set(manifest["symbols"]) <= set(
+            rule.symbols
+        ):
+            raise PermissionError("旧混合分区尚未按批次隔离，须先由完整授权维护者迁移")
+        check_feed_access(
+            registry.settings,
+            feed_id,
+            "derive",
+            manifest=manifest,
+            symbols=manifest["symbols"],
+        )
+    return manifest

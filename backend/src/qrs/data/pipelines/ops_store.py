@@ -77,7 +77,62 @@ class DataOpsStore:
                         started_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL,
                         status TEXT NOT NULL CHECK(status IN ('running','stopped'))
                     );
+                    CREATE TABLE IF NOT EXISTS source_decisions (
+                        decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        feed_id TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN
+                            ('active','deprecated','suspended','retired')),
+                        reason TEXT NOT NULL, evidence TEXT NOT NULL,
+                        decided_by TEXT NOT NULL, effective_at TEXT NOT NULL,
+                        recorded_at TEXT NOT NULL
+                    );
                 """)
+
+    def source_decision(self, feed_id: str) -> dict | None:
+        """读取当前已生效的维护决定；旧库无此表时保留原配置行为。"""
+        if not self.path.exists():
+            return None
+        with self.connect(readonly=True) as connection:
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='source_decisions'"
+            ).fetchone():
+                return None
+            row = connection.execute(
+                "SELECT * FROM source_decisions WHERE feed_id=? AND effective_at<=? "
+                "ORDER BY effective_at DESC,decision_id DESC LIMIT 1",
+                (feed_id, timestamp()),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def record_source_decision(
+        self, feed_id, state, *, reason, evidence, decided_by, effective_at
+    ):
+        """追加维护者的具体能力决定；历史决定及采集失败保持原样。"""
+        from qrs.data.assets.feeds import get_feed
+        from qrs.storage.locking import exclusive_lock
+
+        get_feed(feed_id, self.settings)
+        if state not in {"active", "deprecated", "suspended", "retired"}:
+            raise ValueError("来源维护状态无效")
+        if not all(value.strip() for value in (reason, evidence, decided_by)):
+            raise ValueError("维护决定须记录原因、证据和决定人")
+        at = datetime.fromisoformat(effective_at)
+        if at.tzinfo is None:
+            raise ValueError("维护决定生效时间须含时区")
+        lock = self.settings.storage_root / "data_feeds" / feed_id / "lifecycle.lock"
+        with exclusive_lock(lock, wait=True), self.connect() as connection:
+            connection.execute(
+                "INSERT INTO source_decisions(feed_id,state,reason,evidence,"
+                "decided_by,effective_at,recorded_at) VALUES(?,?,?,?,?,?,?)",
+                (
+                    feed_id,
+                    state,
+                    reason,
+                    evidence,
+                    decided_by,
+                    at.astimezone(UTC).isoformat(),
+                    timestamp(),
+                ),
+            )
 
     @contextmanager
     def connect(self, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
@@ -157,6 +212,11 @@ class DataOpsStore:
         """在执行前提交独立记录，重复身份只允许保持同一冻结请求。"""
         if trigger not in {"scheduled", "manual"}:
             raise ValueError("数据触发方式必须为 scheduled 或 manual")
+        from qrs.data.assets.access import authorization_scope, run_access_key
+
+        metadata = dict(metadata or {})
+        key = run_access_key(dataset_key, source_id, pipeline_id, metadata)
+        metadata["authorization_scope"] = authorization_scope(self.settings, key)
         process = Path(f"/proc/{os.getpid()}/stat")
         owner = {
             "owner_pid": os.getpid(),
@@ -211,10 +271,13 @@ class DataOpsStore:
         if not self.path.is_file():
             return []
         with self.connect(readonly=True) as db:
+            from qrs.data.assets.access import install_run_visibility
+
+            visible = install_run_visibility(db, self.settings)
             return [
                 dict(row)
                 for row in db.execute(
-                    """
+                    f"""
                 SELECT * FROM (
                     SELECT pipeline_id,source_id,dataset_key,target_date,
                         run_id,error_code,error_summary,
@@ -222,7 +285,8 @@ class DataOpsStore:
                         COUNT(*) OVER scope attempts,
                         MIN(started_at) OVER scope first_at,
                         ROW_NUMBER() OVER (scope ORDER BY started_at DESC,run_id DESC) n
-                    FROM data_runs WHERE pipeline_id IS NOT NULL AND state='failed'
+                    FROM data_runs WHERE pipeline_id IS NOT NULL
+                        AND state='failed' AND {visible}
                         AND (? IS NULL OR pipeline_id=?) AND (? IS NULL OR source_id=?)
                     WINDOW scope AS (PARTITION BY pipeline_id,source_id,
                         dataset_key,target_date,error_code)

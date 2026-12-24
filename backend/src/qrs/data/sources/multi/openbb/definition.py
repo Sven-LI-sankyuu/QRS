@@ -19,7 +19,7 @@ from qrs.data.assets.paths import resolve_dataset, verified_dataset_file
 from qrs.data.pipelines.ingestion import _validated_snapshot, audit_snapshot
 from qrs.data.quality.audit import expected_sessions
 from qrs.data.sources.base import DataSourceAdapter
-from qrs.data.sources.openbb.openbb_daily import research_frame
+from qrs.data.sources.multi.openbb.openbb_daily import research_frame
 from qrs.data.sources.provider_contracts import IngestRequest, OpenBBEquityQuery
 
 

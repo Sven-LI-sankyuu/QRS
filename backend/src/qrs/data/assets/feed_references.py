@@ -14,14 +14,11 @@ from .feeds import get_feed
 
 def latest_feed(registry: DataIndex, feed_id: str) -> dict[str, Any]:
     """选择最新已审计版本，缺失或审计失败直接阻断新输入准备。"""
-    rows = registry._rows(
-        "SELECT * FROM feed_revisions WHERE feed_id=? AND storage_kind='partitioned' "
-        "ORDER BY created_at DESC LIMIT 1",
-        (get_feed(feed_id, registry.settings).feed_id,),
-    )
-    if not rows or rows[0]["audit_state"] != "passed":
+    from .feed_index import feed_version
+
+    row = feed_version(registry, feed_id)
+    if row["audit_state"] != "passed":
         raise ValueError(f"标准源缺少已审计版本：{feed_id}")
-    row = rows[0]
     manifest = Path(row["path"]) / "manifest.json"
     if sha256_file(manifest) != row["manifest_sha256"]:
         raise ValueError("标准源版本清单摘要不符")
@@ -40,6 +37,15 @@ def read_feed_reference(registry: DataIndex, reference: dict[str, Any]) -> pd.Da
         or sha256_file(manifest) != reference["sha256"]
     ):
         raise ValueError("部署引用的标准源清单身份或摘要不符")
+    from .access import check_feed_access
+
+    check_feed_access(
+        registry.settings,
+        reference["feed_id"],
+        "derive",
+        manifest=read_json(manifest),
+        symbols=reference["symbols"],
+    )
     return read_feed_frame(
         registry,
         reference["feed_id"],
@@ -58,6 +64,15 @@ def reference_frame(
     definition = get_feed(feed_id, registry.settings)
     path = Path(row["path"])
     manifest = read_json(path / "manifest.json")
+    from .access import check_feed_access
+
+    check_feed_access(
+        registry.settings,
+        feed_id,
+        "derive",
+        manifest=manifest,
+        symbols=manifest["symbols"],
+    )
     if row["end_exclusive"] < end_exclusive:
         raise ValueError(
             f"标准源尚未覆盖目标日期：{feed_id}，截止 {row['end_exclusive']}"
@@ -114,3 +129,21 @@ def read_source_table(path: Path, symbols: list[str] | None = None) -> pd.DataFr
     ]
     frame = pd.concat(frames, ignore_index=True)
     return frame.loc[frame.source_symbol.isin(symbols)] if symbols else frame
+
+
+def target_feed(registry: DataIndex, feed_id: str, target: str, *, symbols=()) -> dict:
+    """选定最近一次发布，核对目标日真实分区和本次显式要求的证券。"""
+    from datetime import date, timedelta
+
+    day = date.fromisoformat(target)
+    row = latest_feed(registry, feed_id)
+    if not row["start"] <= target < row["end_exclusive"]:
+        raise ValueError(f"标准源未覆盖目标日：{feed_id} {target}")
+    reference, _ = reference_frame(
+        registry, feed_id, start=target, end_exclusive=str(day + timedelta(days=1))
+    )
+    if reference["revision"] != row["revision"]:
+        raise ValueError(f"核验期间标准源换版：{feed_id}")
+    if missing := sorted(set(symbols) - set(reference["symbols"])):
+        raise ValueError(f"标准源目标日缺少标的：{missing}")
+    return row

@@ -540,7 +540,7 @@ def test_expiry_and_late_execution(sample):
 def test_request_limit_and_error_classification(tmp_path, monkeypatch):
     """适配器可收紧请求上限，网址中的日期不能冒充状态码。"""
     from qrs.data.quality.error_classifier import classify_data_error
-    from qrs.data.sources.yahoo.daily import request_json
+    from qrs.data.sources.multi.yahoo.daily import request_json
 
     failure = requests.ConnectionError("20240429")
     send = Mock(side_effect=failure)
@@ -589,7 +589,19 @@ def test_concurrent_heartbeat(tmp_path, monkeypatch):
     sender = settings.runtime_root / "services/notification-worker.json"
     write_json(source, dict(state="healthy", updated_at=start.isoformat()))
     later = start + timedelta(seconds=1)
-    write_json(sender, dict(state="healthy", updated_at=later.isoformat()))
+    import os
+
+    from qrs.ops.query import process_identity
+
+    write_json(
+        sender,
+        dict(
+            state="healthy",
+            updated_at=later.isoformat(),
+            pid=os.getpid(),
+            process_instance=process_identity(os.getpid()),
+        ),
+    )
     read = status.read_json
 
     def concurrent_read(path):
@@ -619,7 +631,11 @@ def test_watch_requires_previous_session(tmp_path, monkeypatch):
     query = MarketWatchQuery(Settings(tmp_path, tmp_path / "storage"), WatchMarket.US)
     dates = ["2026-12-09", "2026-12-10", "2026-12-14", "2026-12-15"]
     frame = pd.DataFrame(dict(date=dates, open=2, high=2, low=1, close=1, volume=1))
-    manifest = dict(symbols=["demo"], upstream_source_id="demo")
+    manifest = dict(
+        symbols=["demo"],
+        upstream_source_id="demo",
+        partitions=[dict(symbols=["demo"], rows=len(frame))],
+    )
     write_json(tmp_path / "manifest.json", manifest)
     monkeypatch.setattr(
         display_feeds, "display_frames", Mock(return_value={"demo": frame})
@@ -645,7 +661,17 @@ def test_shutdown_grace_and_protection():
 
 
 @pytest.mark.parametrize(
-    "action", ["recover", "stop", "disable", "missing", "restart", "example"]
+    "action",
+    [
+        "recover",
+        "stop",
+        "disable",
+        "missing",
+        "restart",
+        "example",
+        "timeout",
+        "market",
+    ],
 )
 def test_observation_delivery(tmp_path, monkeypatch, action):
     """真实入箱和领取，核对暂停、连续恢复、未知中断、停止与发送前复查。"""
@@ -717,12 +743,62 @@ def test_observation_delivery(tmp_path, monkeypatch, action):
         worker.clock = lambda: start + timedelta(seconds=elapsed + 5)
         return probe.tick("demo", start + timedelta(seconds=elapsed))
 
+    if action == "market":
+        control["state"] = "active"
+        for second in (0, 61, 62, 90, 209, 210, 211):
+            now = start + timedelta(seconds=second)
+            write_json(
+                settings.storage_root / "health_probes/producer-demo.json",
+                dict(updated_at=now.isoformat(), state="healthy"),
+            )
+            bad = second < 90
+            faults = (
+                [
+                    dict(
+                        source="market",
+                        code="market_quotes",
+                        message="缺价",
+                        affected=["A"],
+                    )
+                ]
+                if bad
+                else []
+            )
+            market = dict(
+                release="r",
+                connection="old" if bad else "new",
+                active=True,
+                ok=not bad,
+                valid=[] if bad else ["A"],
+                covered=[],
+            )
+            probe.query.status.return_value = dict(
+                health=dict(active_issues=faults, market=market),
+                execution_gate=dict(state="blocked"),
+            )
+            probe.tick("demo", now)
+            worker.clock = lambda at=now: at + timedelta(seconds=1)
+            assert len(worker.tick()) == int(second in (61, 210))
+        assert [
+            call.args[0].payload.metadata["subtype"]
+            for call in channel.send.call_args_list
+        ] == ["open", "recovery"]
+        return
     tick(0)
     tick(61)
     tick(62)
     worker.store.cancel_deployment("demo")
     if action == "example":
         assert worker.tick() == []
+        return
+    if action == "timeout":
+        channel.send.side_effect = TimeoutError("network")
+        assert worker.tick()[0]["result"] == "unknown_timeout"
+        tick(600)
+        assert worker.tick() == []
+        channel.send.assert_called_once()
+        with worker.store.connect(readonly=True) as db:
+            assert db.execute("SELECT state FROM deliveries").fetchone()[0] == "unknown"
         return
     if action == "stop":
         row["desired_state"] = "stopped"
@@ -1092,3 +1168,400 @@ def test_observer_process_cannot_claim_another_snapshot(tmp_path, monkeypatch):
             assert item["state"] == expected
             assert (item["at"] or item["last_complete_at"]) == at
             assert bool(item["at"]) == (pid == 42)
+
+
+def test_future_heartbeat_and_service_identity(tmp_path):
+    """错误心跳、旧进程、父进程和启动配置改变都不能被投影为正在服务。"""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+    from datetime import UTC, datetime, timedelta
+
+    import pytest
+
+    from qrs.ops.contracts import ServiceSpec
+    from qrs.ops.query import launch_digest, process_identity, service_rows
+    from qrs.ops.supervisor import probe
+
+    db = tmp_path / "heartbeat.db"
+    base = dict(
+        service_id="probe",
+        tier="infra",
+        command=[sys.executable, "-c", "import time;time.sleep(20)"],
+        cwd=str(tmp_path),
+    )
+    with pytest.raises(ValueError, match="日志"):
+        ServiceSpec(**base, log_rotation={"bytes": 50})
+    spec = ServiceSpec(
+        **base,
+        healthcheck={
+            "type": "heartbeat",
+            "target": str(db),
+            "query": "SELECT at FROM health",
+        },
+    )
+    now = datetime.now(UTC)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE health(at TEXT)")
+        conn.execute(
+            "INSERT INTO health VALUES (?)",
+            ((now + timedelta(minutes=60)).isoformat(),),
+        )
+    with pytest.raises(RuntimeError, match="未来"):
+        probe(spec)
+    row = dict(service_id="probe", actual_state="running", pid=os.getpid())
+
+    def current(**values):
+        """复用正式查询逻辑，只改变被测证据。"""
+        return service_rows([dict(row, **values)], {"probe": spec}, now=now)[0][
+            "actual_state"
+        ]
+
+    assert current() == "unverified"
+    with subprocess.Popen(spec.command) as child:
+        try:
+            row.update(
+                pid=child.pid,
+                supervisor_pid=os.getpid(),
+                supervisor_instance=process_identity(os.getpid()),
+                process_instance=process_identity(child.pid),
+                launch_digest=launch_digest(spec),
+                last_health_ok_at=now.isoformat(),
+                probe_interval="5",
+            )
+            assert current() == "running"
+            for field in (
+                "supervisor_instance",
+                "process_instance",
+                "launch_digest",
+                "last_health_ok_at",
+            ):
+                assert current(**{field: "changed"}) == "unverified"
+        finally:
+            child.terminate()
+    assert current() == "unverified"
+
+
+def test_service_projection_needs_current_listener(tmp_path):
+    """模拟主进程仍活着，网页已经不再监听，旧的健康记录不能通过查询。"""
+    import os
+    import socket
+    import subprocess
+    import sys
+    from datetime import UTC, datetime
+
+    from qrs.ops.contracts import ServiceSpec
+    from qrs.ops.query import launch_digest, process_identity, service_rows
+
+    script = """
+import socket,sys
+with socket.socket() as server:
+    server.bind(("127.0.0.1",0))
+    print(server.getsockname()[1],flush=True)
+    input()
+    server.listen()
+    print("ready",flush=True)
+    input()
+print("closed",flush=True)
+input()
+"""
+    args = [sys.executable, "-c", script]
+    with (
+        socket.socket() as listener,
+        subprocess.Popen(
+            args, cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as child,
+    ):
+        try:
+            port = int(child.stdout.readline())
+            spec = ServiceSpec(
+                service_id="web",
+                tier="infra",
+                cwd=str(tmp_path),
+                command=args,
+                healthcheck=dict(type="http", target=f"http://127.0.0.1:{port}"),
+            )
+            row = dict(
+                service_id="web",
+                actual_state="running",
+                pid=child.pid,
+                supervisor_pid=os.getpid(),
+                supervisor_instance=process_identity(os.getpid()),
+                process_instance=process_identity(child.pid),
+                launch_digest=launch_digest(spec),
+                probe_interval="5",
+                last_health_ok_at=datetime.now(UTC).isoformat(),
+            )
+            assert service_rows([row], {}) == []
+            assert service_rows([row], {"web": None})[0]["actual_state"] == "unverified"
+            assert service_rows([row], {"web": spec})[0]["actual_state"] == "unverified"
+            print("open", file=child.stdin, flush=True)
+            assert child.stdout.readline().strip() == "ready"
+            assert service_rows([row], {"web": spec})[0]["actual_state"] == "running"
+            print("close", file=child.stdin, flush=True)
+            assert child.stdout.readline().strip() == "closed"
+            assert service_rows([row], {"web": spec})[0]["actual_state"] == "unverified"
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+            assert service_rows([row], {"web": spec})[0]["actual_state"] == "unverified"
+        finally:
+            child.terminate()
+
+
+@pytest.fixture
+def market_probe(tmp_path, monkeypatch):
+    """用真实事故文件核对行情代次，只替换外部来源与投递。"""
+    config = SimpleNamespace(
+        enabled=True,
+        display_timezone="Asia/Shanghai",
+        subscription=lambda *a, **k: SimpleNamespace(enabled=True),
+        link=lambda path: "https://example.org/" + path,
+    )
+    send = Mock()
+    monkeypatch.setattr(hp, "emit_notification", send)
+    monkeypatch.setattr(hp, "load_settings", lambda _: config)
+    probe = hp.HealthProbe(
+        SimpleNamespace(storage_root=tmp_path, config_root=tmp_path), query=Mock()
+    )
+    instance = SimpleNamespace(
+        deployment_id="demo", environment="paper", name="demo", metadata={}
+    )
+    probe.registry = SimpleNamespace(
+        get=lambda _: instance, control=lambda _: dict(state="active")
+    )
+    probe._service_issues = lambda _: []
+    start = datetime(2026, 1, 2, 15, tzinfo=UTC)
+
+    def check(
+        second,
+        connection="one",
+        release="r1",
+        *,
+        fault=False,
+        code="market_quotes",
+        active=True,
+        covered=True,
+        readable=True,
+        recent=True,
+        session="day",
+        lifecycle="active",
+        account="paper_a",
+    ):
+        """每轮明确给出当前交易时段、实际覆盖及检查结果。"""
+        instance.account_digest = account
+        probe.registry.control = lambda _: dict(state=lifecycle)
+        now = start + timedelta(seconds=second)
+        hp.atomic_json(
+            probe.root / "producer-demo.json",
+            dict(updated_at=now.isoformat(), state="healthy"),
+        )
+        market = dict(
+            active=active,
+            ok=not fault,
+            recent=recent,
+            connection=connection,
+            release=release,
+            session_open=session,
+            valid=["A"] if covered else ["B"],
+            covered=["A"] if covered else [],
+        )
+        issues = (
+            [
+                dict(
+                    source="market",
+                    code=code,
+                    message="报价不足",
+                    affected=["A"],
+                    observed_at=now.isoformat(),
+                    severity="warning",
+                )
+            ]
+            if fault
+            else []
+        )
+        probe.query.status.return_value = dict(
+            health=dict(
+                market=market, active_issues=issues, observation_readable=readable
+            ),
+            execution_gate=dict(state="blocked"),
+        )
+        result = probe.tick("demo", now)
+        return result["families"][f"market:{code}:L2"]
+
+    return check, send, probe.root / "market_history" / "demo"
+
+
+@pytest.mark.parametrize(
+    ("connection", "release"),
+    [("one", "r1"), ("two", "r1"), ("two", "r2"), ("one", "r2")],
+)
+def test_market_recovery_uses_one_continuous_scope(market_probe, connection, release):
+    """新会话能独立恢复，旧警报原件留存且不能代表缺口已经回补。"""
+    tick, send, archive = market_probe
+    tick(0, fault=True)
+    assert tick(60, fault=True)["state"] == "open"
+    assert tick(90, active=False)["verification_interrupted"]
+    assert tick(120, connection, release)["state"] == "recovering"
+    assert tick(239, connection, release)["state"] == "recovering"
+    value = tick(240, connection, release)
+    assert value["state"] == "healthy"
+    assert tick(360, connection, release)["state"] == "healthy"
+    assert [
+        call.args[0].payload.metadata["subtype"] for call in send.call_args_list
+    ] == ["open", "recovery"]
+    if (connection, release) == ("one", "r1"):
+        assert not archive.exists()
+    else:
+        record = hp.read_json(archive / (value["previous_market_record"] + ".json"))
+        assert record["previous"]["connection"] == "one"
+        assert record["previous"]["issues"][0]["affected"] == ["A"]
+        assert not record["historical_gap_resolved"]
+        assert "历史" in send.call_args.args[0].payload.summary
+
+
+@pytest.mark.parametrize(
+    "gap",
+    [dict(active=False), dict(covered=False), dict(readable=False), dict(recent=False)],
+)
+@pytest.mark.parametrize("code", ["market_minutes", "market_quotes"])
+def test_market_recovery_cannot_bridge_a_gap_or_rotation(market_probe, gap, code):
+    """中断、再次换代、退订与休市都打断本轮计时。"""
+    tick, send, _ = market_probe
+    tick(0, code=code, fault=True)
+    tick(60, code=code, fault=True)
+    tick(90, "two", code=code)
+    assert tick(210, "two", code=code, **gap)["state"] == "open"
+    assert tick(211, "two", code=code)["state"] == "recovering"
+    assert tick(331, "three", code=code)["state"] == "recovering"
+    assert tick(390, "three", code=code, session="next")["state"] == "recovering"
+    assert tick(509, "three", code=code, session="next")["state"] == "recovering"
+    assert send.call_count == 1
+    assert tick(510, "three", code=code, session="next")["state"] == "healthy"
+    assert send.call_count == 2
+
+
+def test_new_market_fault_has_own_confirmation(market_probe):
+    """新会话再次缺价时独立确认，旧故障不计为震荡。"""
+    tick, send, _ = market_probe
+    tick(0, fault=True)
+    tick(60, fault=True)
+    tick(90, "two")
+    assert tick(100, "two", fault=True)["state"] == "suspecting"
+    assert tick(159, "two", fault=True)["state"] == "suspecting"
+    assert tick(160, "two", fault=True)["incident_seq"] == 2
+    assert [
+        call.args[0].payload.metadata["subtype"] for call in send.call_args_list
+    ] == ["open", "open"]
+
+
+def test_market_suspect_cannot_emit_unpaired_recovery(market_probe):
+    """未确认的旧异常同样等待新会话稳定，不能孤立发出恢复通知。"""
+    tick, send, _ = market_probe
+    tick(0, fault=True)
+    assert tick(12, "two")["state"] == "recovering"
+    assert tick(132, "two")["state"] == "healthy"
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("switch", [dict(lifecycle="ended"), dict(account="paper_b")])
+def test_market_responsibility_ends_without_false_recovery(market_probe, switch):
+    """责任结束或换户只归档，普通停盘和暂停不能作为恢复证据。"""
+    check, send, archive = market_probe
+    check(0, fault=True)
+    check(60, fault=True)
+    assert check(120, active=False, lifecycle="paused")["state"] == "open"
+    current = check(240, **switch)
+    assert current["state"] == "healthy"
+    assert (archive / (current["previous_market_record"] + ".json")).exists()
+    assert send.call_count == 1
+
+
+def test_sender_exit_rebuild_and_overdue_are_one_platform_alert(tmp_path, monkeypatch):
+    """重建时缺登记、旧进程残影和积压不重复生成告警，查询不领取旧通知。"""
+    import os
+    import sqlite3
+
+    from qrs.config import Settings
+    from qrs.io import write_json
+    from qrs.notifications.query import status
+    from qrs.notifications.store import NotificationStore
+    from qrs.ops import query
+
+    s = Settings(tmp_path, tmp_path / "storage")
+    config = SimpleNamespace(
+        enabled=True, subscription=lambda *a, **k: SimpleNamespace(enabled=True)
+    )
+    monkeypatch.setattr(status, "load_settings", lambda _: config)
+    specs = {"notification_sender": None}
+    missing = query.service_rows([], specs)
+    assert missing[0]["actual_state"] == "unverified"
+    monkeypatch.setattr(query, "ops_status", lambda _: missing)
+    now = datetime.now(UTC)
+    path = s.runtime_root / "services/notification-worker.json"
+    write_json(
+        path,
+        dict(
+            state="healthy",
+            pid=os.getpid(),
+            process_instance="obsolete",
+            updated_at=now.isoformat(),
+        ),
+    )
+    assert status.pipeline_status(s)["sender"]["state"] == "unverified"
+    assert len(query.ops_alerts(s)) == 1
+    monkeypatch.setattr(query, "ops_status", lambda _: [])
+    write_json(
+        path,
+        dict(
+            state="healthy",
+            pid=os.getpid(),
+            process_instance=query.process_identity(os.getpid()),
+            updated_at=now.isoformat(),
+        ),
+    )
+    assert query.ops_alerts(s) == []
+    db_path = s.storage_root / "notifications.db"
+    NotificationStore(db_path)
+    with sqlite3.connect(db_path) as db:
+        for state in ("sending", "pending", "unknown"):
+            db.execute(
+                "INSERT INTO events VALUES(?,NULL,"
+                "'paper','order','info','t',?,'{}',?,?)",
+                (
+                    state,
+                    state,
+                    now.isoformat(),
+                    (now - timedelta(seconds=1)).isoformat(),
+                ),
+            )
+            db.execute(
+                "INSERT INTO deliveries(delivery_id,event_id,channel_id,"
+                "dedupe_key,state,updated_at) VALUES(?,?,'demo',?,?,?)",
+                (state, state, state, state, now.isoformat()),
+            )
+        db.commit()
+        (alert,) = query.ops_alerts(s)
+        assert alert["code"] == "sender_unhealthy" and "2 条" in alert["detail"]
+        assert sorted(x[0] for x in db.execute("SELECT state FROM deliveries")) == [
+            "pending",
+            "sending",
+            "unknown",
+        ]
+
+
+def test_duplicate_sender_cannot_claim(tmp_path, monkeypatch):
+    """同一个工作区只容许一个真实发送入口，第二次启动不能打开渠道。"""
+    from typer.testing import CliRunner
+
+    from qrs.cli.app import app
+    from qrs.storage.locking import ResourceBusy, exclusive_lock
+
+    monkeypatch.setenv("QRS_RUNTIME_ROOT", str(tmp_path))
+    monkeypatch.setenv("QRS_STORAGE_ROOT", str(tmp_path / "store"))
+    start = Mock(side_effect=AssertionError("duplicate worker started"))
+    monkeypatch.setattr("qrs.cli.notification_events.build_worker", start)
+    with exclusive_lock(tmp_path / "services/notification-worker.lock"):
+        result = CliRunner().invoke(app, ["notifications", "serve", "--once"])
+    assert isinstance(result.exception, ResourceBusy)
+    start.assert_not_called()

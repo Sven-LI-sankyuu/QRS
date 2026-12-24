@@ -10,6 +10,7 @@ import pytest
 
 from qrs.api.queries import QueryService
 from qrs.config import Settings
+from qrs.data.assets.access import authorization_scope
 from qrs.data.assets.contracts import CrossFrequencyDatasetRef
 from qrs.data.research.mixed import (
     MixedDataContract,
@@ -114,6 +115,9 @@ def _dataset(settings: Settings) -> Path:
         "schema_version": "fixture-1",
         "source_id": "derived",
         "dataset_id": "mixed-fixture",
+        "authorization_scope": authorization_scope(
+            settings, "native:derived/mixed-fixture"
+        ),
         "revision": "v1",
         "data_kind": "cross_frequency_bars",
         "exploration_ready": True,
@@ -192,6 +196,9 @@ def _one_minute_dataset(settings: Settings) -> Path:
         "schema_version": "fixture-1",
         "source_id": "derived",
         "dataset_id": "one-minute-fixture",
+        "authorization_scope": authorization_scope(
+            settings, "native:derived/one-minute-fixture"
+        ),
         "revision": "v1",
         "data_kind": "cross_frequency_bars",
         "exploration_ready": True,

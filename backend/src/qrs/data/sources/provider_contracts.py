@@ -681,6 +681,79 @@ def plan_chunks(request: IngestRequest) -> list[RequestChunk]:
 
 
 PROVIDER_CAPABILITIES: dict[str, dict[str, Any]] = {
+    "tdx": {
+        "name": "通达信原始日期整包",
+        "description": "沪深京完整整包；混合产品的单位、币种和股票资格待核。",
+        "data_kind": "market_snapshot",
+        "markets": ["cn_market"],
+        "frequencies": ["snapshot"],
+        "credential": None,
+        "transport": "official_archive",
+        "research_ready": False,
+        "supports_ingestion": False,
+        "update_description": "qrs data collect-tdx --help",
+    },
+    "sse": {
+        "name": "上交所证券目录与两融明细",
+        "description": (
+            "现行主板A股与科创板目录、按业务日完整分页的两融明细；"
+            "历史成员和披露时刻尚未核实。"
+        ),
+        "data_kind": "security_master",
+        "data_kinds": ["security_master", "market_snapshot"],
+        "markets": ["cn_market"],
+        "frequencies": ["snapshot", "1d"],
+        "credential": None,
+        "transport": "official_rest",
+        "research_ready": False,
+        "supports_ingestion": False,
+        "update_description": (
+            "qrs data collect-listing sse --help；qrs data collect-margin --help"
+        ),
+    },
+    "szse": {
+        "name": "深交所现行A股目录",
+        "description": (
+            "完整官方工作簿和目录元数据交叉核对；历史身份与状态仍需独立证据。"
+        ),
+        "data_kind": "security_master",
+        "markets": ["cn_equity"],
+        "frequencies": ["snapshot"],
+        "credential": None,
+        "transport": "official_report",
+        "research_ready": False,
+        "supports_ingestion": False,
+        "update_description": "qrs data collect-listing szse --help",
+    },
+    "csi": {
+        "name": "中证中国价格指数日线",
+        "description": (
+            "沪深300、中证500价格指数与未解释的原始估值字段；"
+            "历史发布时间未知，仅供探索。"
+        ),
+        "data_kind": "index_bars",
+        "markets": ["cn_index"],
+        "frequencies": ["1d"],
+        "credential": None,
+        "transport": "official_rest",
+        "research_ready": False,
+        "supports_ingestion": False,
+        "update_description": "qrs data collect-csi --help",
+    },
+    "tencent": {
+        "name": "腾讯沪深京盘后宽度观察",
+        "description": (
+            "一次完整分页观察；拒绝移动页和统计字段冲突，不提供历史业务日期证据。"
+        ),
+        "data_kind": "market_snapshot",
+        "markets": ["cn_equity"],
+        "frequencies": ["snapshot"],
+        "credential": None,
+        "transport": "public_rest",
+        "research_ready": False,
+        "supports_ingestion": False,
+        "update_description": "qrs data collect-breadth --help",
+    },
     "deribit": {
         "name": "Deribit BTC 反向期权当前链",
         "description": "官方公共API完整当前合约、报价和反向永续；仅供单点决策核验。",

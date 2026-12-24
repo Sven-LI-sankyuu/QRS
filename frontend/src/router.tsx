@@ -148,6 +148,8 @@ const marketWatchRoute = createRoute({
     z
       .object({
         market: watchMarketSchema.optional(),
+        dataset: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/).optional(),
+        source: z.enum(['csi', 'eastmoney', 'yahoo_finance']).optional(),
         layout: z.string().optional(),
         symbol: z.string().optional(),
       })

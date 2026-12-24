@@ -526,6 +526,7 @@ def feed_candles(
             settings,
             versions[0],
             require_research=False,
+            symbols=[source["instrument_id"]],
         )
     if interval not in allowed_intervals(contract.frequency):
         raise ValueError("展示周期必须为原生周期的整数倍，禁止细分或不对齐聚合")
@@ -569,7 +570,10 @@ def feed_candles(
                 contract = journal[version]
             else:
                 contract, manifest = frozen_feed_contract(
-                    settings, version, require_research=False
+                    settings,
+                    version,
+                    require_research=False,
+                    symbols=[source["instrument_id"]],
                 )
         if version in journal:
             frame = pd.DataFrame.from_records(

@@ -8,56 +8,41 @@ VN.py 提供连接与事件基础设施，订单字段在本模块显式构造�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC
 from decimal import Decimal
 from typing import Any, Protocol
 
 from ibapi.contract import Contract
 from ibapi.order import Order
-from ibapi.order_cancel import OrderCancel
 
-from qrs.brokers.orders.instructions import (
-    TradingIntent,
-    TradingIntentAction,
-    TradingIntentSide,
-    TradingOrderType,
-)
+from qrs.brokers.contracts import BrokerOrderRequest
 
 
 def build_ibkr_order(
-    intent: TradingIntent,
-    account: str,
-    order_id: int,
-    client_id: int,
+    request: BrokerOrderRequest, account: str, order_id: int, client_id: int
 ) -> Order:
-    """把已经通过风险检查的意图完整转换为 IBKR Order。"""
-    if intent.action is TradingIntentAction.CANCEL:
-        raise ValueError("撤单意图不能转换为新 IBKR Order")
+    """仅做报文映射，期限、理由和策略身份留在原始意图。"""
+    if request.arca_session:
+        raise ValueError("IBKR 未授权交易所延长时段路由")
     if not account or order_id <= 0 or client_id <= 0:
         raise ValueError("IBKR 账户或订单身份无效")
-    quantity = Decimal(str(intent.quantity))
-    if quantity != quantity.to_integral_value():
+    if request.quantity != request.quantity.to_integral_value():
         raise ValueError("IBKR TWS API 不支持碎股订单，数量必须为整数")
     order = Order()
     order.orderId = order_id
     order.clientId = client_id
     order.account = account
-    order.action = "BUY" if intent.side is TradingIntentSide.BUY else "SELL"
-    order.totalQuantity = quantity
-    order.orderType = {
-        TradingOrderType.MARKET: "MKT",
-        TradingOrderType.LIMIT: "LMT",
-        TradingOrderType.STOP: "STP LMT" if intent.limit_price is not None else "STP",
-    }[intent.order_type]
-    if intent.limit_price is not None:
-        order.lmtPrice = intent.limit_price
-    if intent.stop_price is not None:
-        order.auxPrice = intent.stop_price
-    order.tif = intent.time_in_force or (
-        "GTC" if intent.purpose == "protective_stop" else "DAY"
-    )
-    order.outsideRth = intent.outside_regular_hours
-    order.orderRef = intent.intent_id
+    order.action = request.side.upper()
+    order.totalQuantity = request.quantity
+    order.orderType = {"market": "MKT", "limit": "LMT", "stop": "STP"}[
+        request.order_type
+    ]
+    if request.limit_price is not None:
+        order.lmtPrice = float(request.limit_price)
+    if request.stop_price is not None:
+        order.auxPrice = float(request.stop_price)
+    order.tif = request.time_in_force.upper()
+    order.outsideRth = False
+    order.orderRef = request.client_order_id
     order.transmit = True
     return order
 
@@ -81,8 +66,8 @@ class PreparedOrder:
 
     intent_id: str
     identity: dict[str, Any]
-    contract: Contract | None = None
-    order: Order | None = None
+    contract: Contract
+    order: Order
 
 
 class VnpyIbkrOrderExecutor:
@@ -99,18 +84,6 @@ class VnpyIbkrOrderExecutor:
         self.bindings: dict[str, dict[str, Any]] = {}
         self.price_rules: dict[int, list[tuple[float, float]]] = {}
 
-    def restore(self, bindings: dict[str, dict[str, Any]]) -> None:
-        """恢复经券商对账的订单绑定，禁止继承其他 API 客户号。"""
-        for row in bindings.values():
-            if row["client_id"] != self.api.clientid:
-                raise ValueError("恢复订单的客户号与当前执行会话不一致")
-        for row in bindings.values():
-            self.api.register_submission(int(row["order_id"]), str(row["order_ref"]))
-        self.bindings = {key: dict(value) for key, value in bindings.items()}
-        self.api.orderid = max(
-            [self.api.orderid, *(int(row["order_id"]) for row in bindings.values())]
-        )
-
     def validate_price(self, con_id: int, price: float) -> None:
         """有券商价格阶梯时按当前价格选取增量并拒绝非法价格。"""
         rules = self.price_rules.get(con_id)
@@ -123,88 +96,77 @@ class VnpyIbkrOrderExecutor:
         if step <= 0 or Decimal(str(price)) % step:
             raise ValueError("委托价格不符合 IBKR 当前价格增量")
 
-    def prepare(self, intent: TradingIntent) -> PreparedOrder:
-        """验证条款并分配可持久化身份，全程不调用券商交易接口。"""
-        original = None
-        if intent.action is not TradingIntentAction.SUBMIT:
-            original = self.bindings.get(str(intent.replaces_intent_id))
-            if original is None:
-                raise ValueError("修改或撤销引用尚未绑定的券商订单")
-            if original["con_id"] != intent.con_id:
-                raise ValueError("修改或撤销不能改变订单合约")
-            if original["client_id"] != self.api.clientid:
-                raise ValueError("禁止修改或撤销其他客户号的订单")
-        if intent.action is TradingIntentAction.CANCEL:
-            assert original is not None
-            return PreparedOrder(intent.intent_id, {**original, "action": "cancel"})
-        try:
-            contract = self.contracts[intent.con_id]
-        except KeyError as exc:
-            raise KeyError(
-                f"交易意图合约尚未完成 IBKR 资格查询: {intent.con_id}"
-            ) from exc
-        if original is not None:
-            if original["side"] != intent.side.value:
-                raise ValueError("修改不能改变订单方向")
-            intent = intent.model_copy(
-                update={"time_in_force": original["time_in_force"]}
-            )
-        for price in (intent.limit_price, intent.stop_price):
+    def prepare(
+        self, request: BrokerOrderRequest, con_id: int, *, original=None
+    ) -> PreparedOrder:
+        """为新单分配票号，改单只用已由当前客户号核实的原票与根引用。"""
+        contract = self.contracts[con_id]
+        if contract.conId != con_id or contract.symbol != request.symbol:
+            raise ValueError("委托与已核实合约不符")
+        if request.client_order_id in self.bindings:
+            raise ValueError("IBKR 客户订单已发送，需核对券商结果")
+        for price in (request.limit_price, request.stop_price):
             if price is not None:
-                self.validate_price(intent.con_id, price)
-        if original is None:
+                self.validate_price(con_id, price)
+                if Decimal(str(float(price))) != price:
+                    raise ValueError("IBKR 报文会损失价格精度")
+        reference = request.client_order_id
+        if request.replaces_order_id:
+            previous = original
+            if (
+                previous is None
+                or request.replaces_order_id
+                != f"{previous['client_id']}:{previous['order_id']}"
+            ):
+                raise ValueError("缺少当前原票")
+            if (
+                previous["con_id"] != con_id
+                or previous["client_id"] != self.api.clientid
+                or previous["side"] != request.side
+                or previous["time_in_force"] != request.time_in_force.upper()
+            ):
+                raise ValueError("修改不能改变原单合约、客户号、方向或期限")
+            ticket = int(previous["order_id"])
+            reference = previous["order_ref"]
+            if (
+                not reference
+                or request.original_client_id
+                and request.original_client_id != reference
+            ):
+                raise ValueError("原单缺少稳定订单引用")
+        else:
             self.api.orderid += 1
-        order_id = int(original["order_id"]) if original else self.api.orderid
-        order = build_ibkr_order(
-            intent,
-            self.api.account,
-            order_id,
-            self.api.clientid,
+            ticket = self.api.orderid
+        order = build_ibkr_order(request, self.api.account, ticket, self.api.clientid)
+        order.orderRef = reference
+        identity = dict(
+            client_id=order.clientId,
+            order_id=ticket,
+            order_ref=reference,
+            con_id=con_id,
+            side=request.side,
+            order_type=order.orderType,
+            total_quantity=str(request.quantity),
+            limit_price=request.limit_price,
+            stop_price=request.stop_price,
+            outside_regular_hours=order.outsideRth,
+            time_in_force=order.tif,
         )
-        if original and original["time_in_force"] == "GTD":
-            order.tif = "GTD"
-            order.goodTillDate = original["good_till_date"]
-        elif (
-            original is None
-            and intent.purpose in {"entry", "exit"}
-            and intent.time_in_force is None
-        ):
-            order.tif = "GTD"
-            order.goodTillDate = intent.expires_at.astimezone(UTC).strftime(
-                "%Y%m%d %H:%M:%S UTC"
-            )
-        root_ref = str(original["order_ref"]) if original else intent.intent_id
-        order.orderRef = root_ref
-        identity = {
-            "client_id": order.clientId,
-            "order_id": order.orderId,
-            "order_ref": order.orderRef,
-            "con_id": intent.con_id,
-            "side": intent.side.value,
-            "order_type": order.orderType,
-            "total_quantity": float(order.totalQuantity),
-            "limit_price": intent.limit_price,
-            "stop_price": intent.stop_price,
-            "outside_regular_hours": order.outsideRth,
-            "time_in_force": order.tif,
-            "good_till_date": order.goodTillDate,
-        }
-        return PreparedOrder(intent.intent_id, identity, contract, order)
+        return PreparedOrder(request.client_order_id, identity, contract, order)
 
     def send_prepared(self, command: PreparedOrder) -> dict[str, Any]:
-        """仅发送已经持久化的命令，回调身份先于网络调用登记。"""
+        """在调用网络之前保存完整客户身份，未知结果不能在同一会话重发。"""
         if not self.api.client.isConnected():
             raise RuntimeError("IBKR 执行会话已经断开")
-        identity = command.identity
-        order_id = int(identity["order_id"])
-        if command.order is None:
-            self.api.client.cancelOrder(order_id, OrderCancel())
-        else:
-            self.api.register_submission(order_id, identity["order_ref"])
-            self.api.client.placeOrder(order_id, command.contract, command.order)
-            self.bindings[command.intent_id] = dict(identity)
-        return dict(identity)
+        if command.intent_id in self.bindings:
+            raise ValueError("IBKR 客户订单已发送，需核对券商结果")
+        row = command.identity
+        self.api.register_submission(row["order_id"], row["order_ref"])
+        self.bindings[command.intent_id] = dict(row)
+        from qrs.brokers.accounts.read_timing import measure_read
+        from qrs.brokers.risk.stop import cross_boundary
 
-    def execute(self, intent: TradingIntent) -> dict[str, Any]:
-        """兼容现有执行器入口，账户运行时在两步间持久化命令。"""
-        return self.send_prepared(self.prepare(intent))
+        with measure_read("native_write"):
+            cross_boundary()
+            self.api.client.placeOrder(row["order_id"], command.contract, command.order)
+        return dict(row)

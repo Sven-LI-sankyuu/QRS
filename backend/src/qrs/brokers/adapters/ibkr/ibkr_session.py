@@ -25,6 +25,7 @@ from ibapi.execution import ExecutionFilter
 from vnpy.event import EventEngine
 from vnpy_ib.ib_gateway import IbGateway
 
+from qrs.brokers.accounts.read_timing import measure_read, read_progress
 from qrs.data.instruments.subscription import (
     FuturesContractRequest,
     InstrumentSubscription,
@@ -374,11 +375,16 @@ class BrokerSession(MarketApi):
                 self.mark(f"history:{reqId}")
                 self._wake_market()
 
-    def _wake_market(self, *, account=False):
+    def _wake_market(self, *, account=False, reason="unknown"):
         """提示部署循环重新核对，回调不访问组合或主动查询。"""
         wake = getattr(self.market_provider, "wake", None)
         if wake:
-            wake(account=account)
+            if account and callable(
+                getattr(type(self.market_provider), "wake_account", None)
+            ):
+                self.market_provider.wake_account(reason)
+            else:
+                wake(account=account)
 
     def register_submission(self, order_id: int, intent_id: str) -> None:
         """发送前登记原始订单归属；改单保持原 orderRef。"""
@@ -425,42 +431,90 @@ class BrokerSession(MarketApi):
         未请求的历史在账户证据中明确标记，不能用于恢复本地订单或成交归属。
         仅缺成交结束回报时用新编号重试一次；最终失败后须使用新连接核验账户。
         """
+        with measure_read("account_snapshot"):
+            return self._read_complete(include_completed_orders)
+
+    def _read_complete(self, include_completed_orders):
+        """保留成交结束屏障的单次换号重试，等待期间不发起下一次整户请求。"""
         request = self.begin_snapshot(include_completed_orders=include_completed_orders)
+        progress = read_progress()
         try:
             try:
+                if progress:
+                    return self._cooperate(request, progress)
                 self.wait_for(request.required, request.deadline)
             except TimeoutError:
-                with self.condition:
-                    if (
-                        self.read_only_observer
-                        or self.failure is not None
-                        or not self.client.isConnected()
-                        or request.required - self.ready != {"executions"}
-                    ):
-                        raise
-                    self.execution_request += 1
-                    retry_id = self.execution_request
-                request = replace(
-                    request, deadline=time.monotonic() + 30, request_id=retry_id
-                )
-                self.emit(
-                    "account_snapshot_retry",
-                    {
-                        "query": "executions",
-                        "request": retry_id,
-                        "attempt": 2,
-                        "started_at": request.started.isoformat(),
-                    },
-                )
-                filt = ExecutionFilter()
-                filt.acctCode = self.account
-                self.client.reqExecutions(retry_id, filt)
+                request = self._retry_executions(request)
+                if progress:
+                    return self._cooperate(request, progress)
                 self.wait_for(request.required, request.deadline)
             self.wait_for_portfolio(request.deadline)
             return self._snapshot_result(request)
         except BaseException as exc:
             self._fail_snapshot(exc)
             raise
+
+    def _retry_executions(self, request):
+        """只在成交结束回执是唯一缺项时换号一次。由超时处理路径调用。"""
+        with self.condition:
+            if (
+                self.read_only_observer
+                or self.failure is not None
+                or not self.client.isConnected()
+                or request.required - self.ready != {"executions"}
+            ):
+                raise
+            self.execution_request += 1
+            retry_id = self.execution_request
+        request = replace(request, deadline=time.monotonic() + 30, request_id=retry_id)
+        self.emit(
+            "account_snapshot_retry",
+            {
+                "query": "executions",
+                "request": retry_id,
+                "attempt": 2,
+                "started_at": request.started.isoformat(),
+            },
+        )
+        filt = ExecutionFilter()
+        filt.acctCode = self.account
+        self.client.reqExecutions(retry_id, filt)
+        return request
+
+    def collect_snapshot(self):
+        """普通观察分步采集。复用同步路径相同的请求屏障、超时和重试限制。"""
+        request = self.begin_snapshot()
+        try:
+            for attempt in range(2):
+                try:
+                    while (
+                        result := self.poll_snapshot(request, finalize_timeout=False)
+                    ) is None:
+                        yield None
+                    yield result
+                    return
+                except TimeoutError:
+                    if attempt:
+                        raise
+                    request = self._retry_executions(request)
+        except Exception as error:
+            self._fail_snapshot(error)
+            raise
+
+    def _cooperate(self, request, progress):
+        """使用相同截止和估值屏障。只在释放连接锁后推进有限条行情。"""
+        while True:
+            result = self.poll_snapshot(request, finalize_timeout=False)
+            if result is not None:
+                return result
+            try:
+                progress(datetime.now(UTC))
+            except TimeoutError as exc:
+                raise RuntimeError("推进输入时超时") from exc
+            with self.condition:
+                self.condition.wait(
+                    min(0.01, max(0, request.deadline - time.monotonic()))
+                )
 
     def _fail_snapshot(self, error: BaseException) -> None:
         """保留不完整读取的原始错误；无身份回调未收齐时只允许新连接恢复。"""
@@ -523,7 +577,9 @@ class BrokerSession(MarketApi):
             started, deadline, required, self.execution_request
         )
 
-    def poll_snapshot(self, request: AccountSnapshotRequest) -> dict[str, Any] | None:
+    def poll_snapshot(
+        self, request: AccountSnapshotRequest, *, finalize_timeout=True
+    ) -> dict[str, Any] | None:
         """未取得完整物证时立即返回，超过固定期限继续明确失败。"""
         with self.condition:
             self._check_snapshot_request(request)
@@ -533,7 +589,8 @@ class BrokerSession(MarketApi):
             self.wait_for_portfolio(deadline)
         except TimeoutError as exc:
             if time.monotonic() >= request.deadline:
-                self._fail_snapshot(exc)
+                if finalize_timeout:
+                    self._fail_snapshot(exc)
                 raise
             return None
         except BaseException as exc:
@@ -726,6 +783,42 @@ class BrokerSession(MarketApi):
         if pending is not None:
             self._emit_verified_status(order_id, pending)
 
+    def updateAccountValue(self, key, val, currency, accountName):
+        """下载完成后的资金变化作废本轮截面，重复推送不触发重读。"""
+        with self.condition:
+            if (
+                accountName == self.account
+                and "account" in self.ready
+                and key
+                in {
+                    "CashBalance",
+                    "SettledCash",
+                    "TotalCashValue",
+                    "AvailableFunds",
+                    "NetLiquidation",
+                }
+                and self.values.get(f"{key}:{currency}") != val
+            ):
+                self.observation_generation += 1
+                self._wake_market(
+                    account=True,
+                    reason="valuation" if key == "NetLiquidation" else "balance",
+                )
+            super().updateAccountValue(key, val, currency, accountName)
+
+    def position(self, account, contract, position, avgCost):
+        """整户持仓完成之后发生数量变化，立即通知运行入口重新核对。"""
+        with self.condition:
+            previous = self.positions.get(contract.conId)
+            super().position(account, contract, position, avgCost)
+            if (
+                account == self.account
+                and "positions" in self.ready
+                and previous != self.positions.get(contract.conId)
+            ):
+                self.observation_generation += 1
+                self._wake_market(account=True, reason="position")
+
     def _emit_verified_status(self, order_id: int, payload: dict[str, Any]) -> None:
         """只把已经核验账户与持久身份的状态写入本账户队列。"""
         with self.condition:
@@ -734,7 +827,7 @@ class BrokerSession(MarketApi):
                 payload["status"],
             ):
                 self.observation_generation += 1
-                self._wake_market(account=True)
+                self._wake_market(account=True, reason="order")
             self.filled[order_id] = payload["filled_quantity"]
             self.statuses[order_id] = payload["status"]
         self.emit("broker_order", {"intent_id": self.owned[order_id], **payload})
@@ -748,7 +841,7 @@ class BrokerSession(MarketApi):
         with self.condition:
             if "orders" in self.ready:
                 self.observation_generation += 1
-                self._wake_market(account=True)
+                self._wake_market(account=True, reason="order")
         super().openOrder(orderId, contract, order, orderState)
         if order.clientId != self.clientid or orderId not in self.owned:
             return
@@ -780,7 +873,7 @@ class BrokerSession(MarketApi):
         ):
             with self.condition:
                 self.observation_generation += 1
-                self._wake_market(account=True)
+                self._wake_market(account=True, reason="protection")
         self.terms[orderId] = payload
         self.emit("broker_order", payload)
 
@@ -819,7 +912,12 @@ class BrokerSession(MarketApi):
             return
         with self.condition:
             self.completed_orders.append(
-                order_record(int(order.orderId), contract, order, orderState.status)
+                dict(
+                    order_record(
+                        int(order.orderId), contract, order, orderState.status
+                    ),
+                    filled_quantity=finite(order.filledQuantity),
+                )
             )
         if order.clientId != self.clientid:
             return
@@ -833,6 +931,8 @@ class BrokerSession(MarketApi):
         if len(matches) != 1:
             raise ValueError("已结束订单引用不唯一")
         identity = matches[0]
+        if int(order.permId) <= 0 or finite(order.totalQuantity) == 0:
+            return
         self.filled[identity] = finite(order.filledQuantity)
         self.openOrder(identity, contract, order, orderState)
 
@@ -858,7 +958,7 @@ class BrokerSession(MarketApi):
         with self.condition:
             if identity not in self.executions:
                 self.observation_generation += 1
-                self._wake_market(account=True)
+                self._wake_market(account=True, reason="fill")
         super().execDetails(self.execution_request, contract, execution)
         if self.failure is not None:
             raise RuntimeError(self.failure)
@@ -868,8 +968,13 @@ class BrokerSession(MarketApi):
         if execution.clientId != self.clientid or execution.orderId not in self.owned:
             return
         reference = getattr(execution, "orderRef", "")
-        if reference and reference != self.owned[execution.orderId]:
-            raise ValueError("成交订单引用与登记意图不符")
+        if (
+            not reference
+            or reference != self.owned[execution.orderId]
+            or int(execution.permId) <= 0
+        ):
+            # 已保存真实成交，缺少稳定关联时不得写入当前策略的成交回调。
+            return
         self._verify_order(execution.orderId, int(execution.permId))
         payload = {
             "intent_id": self.owned[execution.orderId],
@@ -982,6 +1087,8 @@ class BrokerSession(MarketApi):
                     self.client_id_busy = True
                     self.fail("IBKR API 错误 code=326, request=-1")
                     return
+        if reqId == -1 and errorCode == 1102 and self.market_provider is not None:
+            self.market_provider.subscriptions_preserved()
         if errorCode in CONNECTION_LOST_CODES or (reqId == -1 and errorCode == 1101):
             self.transport_lost = True
             if self.failure is None:
@@ -1098,9 +1205,19 @@ class BrokerSession(MarketApi):
         wap: Any,
         count: int,
     ) -> None:
-        """把五秒 Bar 交给当前行情适配器。"""
+        """在等待会话锁前记录五秒片段到达本机回调的时间。"""
+        received_at = datetime.now(UTC)
         with self.condition:
             if self.market_provider is not None:
                 self.market_provider.bar(
-                    reqId, timestamp, open_, high, low, close, volume, wap, count
+                    reqId,
+                    timestamp,
+                    open_,
+                    high,
+                    low,
+                    close,
+                    volume,
+                    wap,
+                    count,
+                    received_at=received_at,
                 )

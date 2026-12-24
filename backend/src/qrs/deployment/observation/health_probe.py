@@ -44,6 +44,99 @@ def account_responsibility(issue, now):
     return False
 
 
+def _market_archive(root, deployment_id, family, old, successor, reason, now):
+    """按原始事故内容保留最后一次核验，不用连接更替推断历史数据已补齐。"""
+    import json
+
+    identity = hashlib.sha256(
+        json.dumps([family, old], sort_keys=True).encode()
+    ).hexdigest()
+    archive = root / "market_history" / deployment_id / (identity + ".json")
+    if not archive.exists():
+        atomic_json(
+            archive,
+            dict(
+                family=family,
+                previous=old,
+                successor=successor,
+                ended_at=now.isoformat(),
+                reason=reason,
+                historical_gap_resolved=False,
+            ),
+        )
+    return identity
+
+
+def _market_check(root, instance, family, old, market, readable, affected, now):
+    """按当前会话重算故障。换代仅归档旧证据，连续稳定依然要在同一会话内核验。"""
+    scope = {key: market.get(key) for key in ("release", "connection", "session_open")}
+    scope["account_digest"] = getattr(instance, "account_digest", None)
+    if not (
+        readable and market.get("active") and scope["connection"] and scope["release"]
+    ):
+        return old, False
+    changed = any(old.get(key) != value for key, value in scope.items())
+    if changed and old.get("state", "healthy") != "healthy":
+        if not market.get("recent", True):
+            return old, False
+        identity = _market_archive(
+            root,
+            instance.deployment_id,
+            family,
+            old,
+            scope,
+            "market_session_changed",
+            now,
+        )
+        if (
+            old.get("account_digest")
+            and old["account_digest"] != scope["account_digest"]
+        ):
+            return dict(
+                **scope,
+                previous_market_record=identity,
+                incident_seq=old.get("incident_seq", 0),
+            ), False
+        if affected:
+            old = dict(incident_seq=old.get("incident_seq", 0))
+        else:
+            old = dict(
+                old,
+                state="open",
+                recovered_at=None,
+                flapping=False,
+                failure_started_at=now.isoformat(),
+                recent_failures=[],
+                recovery_only=True,
+                confirmed_before_change=old.get(
+                    "confirmed_before_change", old["state"] != "suspecting"
+                ),
+            )
+        old["previous_market_record"] = identity
+    if affected and old.get("recovery_only"):
+        old = dict(
+            incident_seq=old.get("incident_seq", 0),
+            previous_market_record=old["previous_market_record"],
+        )
+    old = {**old, **scope}
+    minutes = family == "market:market_minutes:L2"
+    evidence = set(market["covered" if minutes else "valid"])
+    required = {
+        symbol
+        for issue in old.get("issues", [])
+        for symbol in issue.get("affected", ())
+    }
+    if family == "market:market_funding:L2":
+        evidence = set(market.get("funding_valid", ()))
+    known = bool(
+        market.get("ok")
+        and market.get("recent", True)
+        and required <= evidence
+        and (not minutes or evidence)
+    )
+    return old, known
+
+
 class HealthProbe:
     """发现全部部署的预期生产者和账户事故；通知故障不改变下单门禁。"""
 
@@ -102,6 +195,22 @@ class HealthProbe:
             report = status.get("readiness") or {}
             if report.get("alerts"):
                 for check in report["checks"]:
+                    if check.get("advisory"):
+                        if (
+                            check["name"] == "payment"
+                            and report["phase"] == "preparing"
+                            and check["state"] != "verified"
+                        ):
+                            issues.append(
+                                dict(
+                                    source="readiness",
+                                    code="payment",
+                                    severity="warning",
+                                    message="盘前资金依赖需复核，仅影响依赖该资金的买入",
+                                    evidence=check,
+                                )
+                            )
+                        continue
                     if check["state"] in {
                         "failed",
                         "unknown",
@@ -116,7 +225,6 @@ class HealthProbe:
                                 message="时段准备待核对 " + check["name"],
                             )
                         )
-                        break
             readable = health.get("observation_readable", True)
             checked = health.get("checked_codes")
             gate = status["execution_gate"]["state"]
@@ -206,23 +314,60 @@ class HealthProbe:
                 in {"ops", "notification_producer", "observer", "verification"}
             )
             if source == "market":
-                coverage = "covered" if code == "market_minutes" else "valid"
-                known = bool(
-                    readable
-                    and market.get("active")
-                    and market.get("ok")
-                    and old.get("connection") == market["connection"]
-                    and old.get("release") == market["release"]
-                    and all(
-                        set(i.get("affected", ())) <= set(market[coverage])
-                        for i in old.get("issues", ())
+                if control["state"] == "ended":
+                    if old.get("state", "healthy") != "healthy":
+                        archive = _market_archive(
+                            self.root,
+                            deployment_id,
+                            family,
+                            old,
+                            None,
+                            "deployment_ended",
+                            now,
+                        )
+                        families[family] = dict(
+                            state="healthy",
+                            closed_reason="deployment_ended",
+                            incident_seq=old.get("incident_seq", 0),
+                            previous_market_record=archive,
+                        )
+                    continue
+                # 陈旧的另一代样本可以提示本轮缺口，不能改写旧事故的原始归属。
+                if (
+                    old
+                    and not market.get("recent", True)
+                    and any(
+                        old.get(name) != market.get(name)
+                        for name in ("release", "connection", "session_open")
                     )
+                ):
+                    affected = []
+                old, known = _market_check(
+                    self.root,
+                    instance,
+                    family,
+                    old,
+                    market,
+                    readable,
+                    affected,
+                    now,
                 )
             if source == "readiness":
                 known = bool(
                     report.get("alerts")
                     and report.get("checks")
-                    and all(c["state"] == "verified" for c in report["checks"])
+                    and (
+                        any(
+                            c["name"] == "payment" and c["state"] == "verified"
+                            for c in report["checks"]
+                        )
+                        if code == "payment"
+                        else all(
+                            c["state"] == "verified"
+                            for c in report["checks"]
+                            if not c.get("advisory")
+                        )
+                    )
                 )
             if source == "ops":
                 known = ops_known
@@ -254,18 +399,46 @@ class HealthProbe:
 
             failing = True if affected else False if known else None
             value, edge = advance_incident(old, failing, now, immediate=tier == "L0")
-            if source == "market" and affected:
-                value.update(connection=market["connection"], release=market["release"])
+            current_market_recovered = False
+            if (
+                source == "market"
+                and edge == "recovered"
+                and value.pop("recovery_only", False)
+            ):
+                current_market_recovered = True
+                if not value.pop("confirmed_before_change"):
+                    edge = None
             if duty and observation:
                 value.update(
                     started=observation.get("started_at"),
                     release=observation["release"],
                 )
-            if failing is None and value["state"] != "healthy":
-                retained.extend(
-                    {**i, "verification_interrupted": True}
-                    for i in old.get("issues", [])
+            if source == "market" and value["state"] == "recovering":
+                retained.append(
+                    dict(
+                        source="market",
+                        code=code,
+                        severity="warning",
+                        recovery_phase="recovering",
+                        message="当前行情正在核验连续恢复",
+                    )
                 )
+            if failing is None and value["state"] != "healthy":
+                if source == "market" and old.get("recovery_only"):
+                    retained.append(
+                        dict(
+                            source="verification",
+                            code=code + "_coverage",
+                            severity="warning",
+                            message="新会话尚未证实原受影响标的覆盖",
+                            verification_interrupted=True,
+                        )
+                    )
+                else:
+                    retained.extend(
+                        {**i, "verification_interrupted": True}
+                        for i in old.get("issues", [])
+                    )
             if affected and tier == "L0" and not edge and old.get("issues"):
                 before = {r for i in old["issues"] for r in i.get("references", [])}
                 added = {r for i in affected for r in i.get("references", [])} - before
@@ -305,6 +478,8 @@ class HealthProbe:
                 payload=NotificationPayload(
                     summary="账户快照已稳定更新，历史核对和交易权限单独确认。"
                     if duty and edge == "recovered"
+                    else "当前行情会话已连续稳定，历史行情缺口单独核对。"
+                    if current_market_recovered
                     else "先前异常已稳定恢复。"
                     if edge == "recovered"
                     else value["root_cause"],
@@ -380,6 +555,16 @@ class HealthProbe:
             spec = specs.get(row["service_id"])
             if spec is None or row["desired_state"] == "stopped":
                 continue
+            if row["actual_state"] == "unverified":
+                issues.append(
+                    dict(
+                        source="ops",
+                        code="process_unverified",
+                        message=row["last_error_summary"],
+                        **row,
+                    )
+                )
+                continue
             if row["actual_state"] not in {
                 "crashed_locked",
                 "circuit_open",
@@ -413,7 +598,12 @@ class HealthProbe:
         from qrs.ops.configuration import load_config
 
         specs, database, runtime = load_config(config_path, settings=self.settings)
-        return specs, OpsStore.read(database), runtime
+        from qrs.ops.query import service_rows
+
+        rows = service_rows(
+            OpsStore.read(database), {spec.service_id: spec for spec in specs}
+        )
+        return specs, rows, runtime
 
     def tick_all(self) -> dict[str, Any]:
         """逐部署隔离巡检错误并公开失败，不让一处故障遮住其他部署。"""

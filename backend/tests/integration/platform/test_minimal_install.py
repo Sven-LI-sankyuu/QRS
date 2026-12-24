@@ -100,7 +100,10 @@ def test_distribution_and_extras_are_declared_once():
     backend = BACKEND_ROOT
     project = tomllib.loads((backend / "pyproject.toml").read_text())["project"]
     assert project["name"] == "qrs-sven"
-    assert project["scripts"] == {"qrs": "qrs.cli.app:main"}
+    assert project["scripts"] == {
+        "qrs": "qrs.cli.app:main",
+        "qrs-account": "qrs.brokers.accounts.control:main",
+    }
     assert not any(
         dep.startswith(("vnpy", "qlib", "torch", "lightgbm"))
         for dep in project["dependencies"]

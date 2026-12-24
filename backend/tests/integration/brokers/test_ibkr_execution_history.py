@@ -337,3 +337,125 @@ def test_explicit_reports_atomic_and_bound(tmp_path):
         path.write_bytes(b"modified")
         with pytest.raises(ValueError, match="摘要"):
             history.ingest_reports({path: sha}, now)
+
+
+@pytest.mark.parametrize(
+    "defect", ["none", "rate", "amount", "asset", "late", "conflict"]
+)
+def test_mixed_equity_and_currency_history(tmp_path, defect):
+    """八笔股票与一笔现汇跨日归并，费率缺失或金额冲突时整包拒绝。"""
+    pytest.importorskip("ibapi")
+    from types import SimpleNamespace
+
+    from qrs.brokers.adapters.ibkr.execution_history import ExecutionHistory
+    from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
+    from qrs.brokers.adapters.ibkr.native_facts import NativeIbkrFacts
+
+    database = tmp_path / "account.db"
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "CREATE TABLE broker_statement_entries("
+            "id TEXT PRIMARY KEY,body TEXT,recorded_at TEXT)"
+        )
+        db.execute(
+            "CREATE TABLE broker_submissions("
+            "client_id TEXT PRIMARY KEY,request TEXT,result TEXT)"
+        )
+    config = IbkrConnectionConfig(
+        environment="paper",
+        host="localhost",
+        port=7497,
+        client_id=2,
+        account="DUFIXTURE",
+    )
+    adapter = SimpleNamespace(
+        config=config, execution_timezone="UTC", source_symbol=lambda c: c["symbol"]
+    )
+    session = Mock(output=queue.Queue())
+    root = activity()
+    ET.SubElement(root.find(".//FlexStatement"), "AccountInformation", currency="USD")
+    executions = []
+    for n in range(9):
+        fx = n == 8
+        trade(root, str(n), "143000", "-2.002736862" if fx else "-0.25")
+        executions.append(
+            dict(
+                broker_time="20261209-14:30:00",
+                contract=dict(
+                    secType="CASH" if fx else "STK",
+                    symbol="USD" if fx else "A",
+                    currency="HKD" if fx else "USD",
+                ),
+                quantity=1000 if fx else 1,
+                price="7.83665" if fx else "10",
+                exec_id=str(n),
+                order_id=n + 10,
+                client_id=2,
+                side="BOT",
+                order_ref="original",
+            )
+        )
+    node = root.findall(".//Trade")[-1]
+    node.attrib.update(
+        assetCategory="CASH",
+        symbol="USD.HKD",
+        currency="HKD",
+        quantity="1000",
+        tradePrice="7.83665",
+        proceeds="-7836.65",
+        fxRateToBase="0.12761",
+        settleDateTarget="20261211",
+    )
+    if defect == "rate":
+        del node.attrib["fxRateToBase"]
+    elif defect == "amount":
+        node.set("ibCommission", "-2.00")
+    elif defect == "asset":
+        node.set("assetCategory", "FUT")
+    elif defect == "conflict":
+        node.set("proceeds", "-7836")
+    fee = dict(currency="HKD", commission="15.6942")
+    session.snapshot.return_value = dict(
+        executions=executions, execution_fees={} if defect == "late" else {"8": fee}
+    )
+    facts = NativeIbkrFacts(session, adapter)
+    facts.history = ExecutionHistory(database, adapter, None, "UTC")
+    facts.now = lambda: DAY + timedelta(minutes=20)
+    end = DAY + timedelta(minutes=10)
+    first = facts.statements(DAY, end)
+    assert len(first) == (9 if defect == "late" else 10)
+    (conversion,) = [x for x in first if x.kind == "conversion"]
+    assert (conversion.quantity, conversion.symbol, conversion.cash_amount) == (
+        1000,
+        "USD.HKD",
+        Decimal("-7836.65"),
+    )
+    path = tmp_path / "report.xml"
+    ET.ElementTree(root).write(path)
+    tomorrow = DAY + timedelta(days=1)
+
+    def reopen():
+        """以全新读取器签收已结日，再投递同一笔迟到费用。"""
+        history = ExecutionHistory(database, adapter, tmp_path, "UTC")
+        return history.read(DAY, end, tomorrow, [], tomorrow, {"8": fee})
+
+    if defect not in {"none", "late"}:
+        with pytest.raises(ValueError):
+            reopen()
+        with closing(sqlite3.connect(database)) as db:
+            assert (
+                db.execute("SELECT count(*) FROM ibkr_execution_reports").fetchone()[0]
+                == 0
+            )
+        return
+    rows = reopen()
+    assert rows == reopen() and len(rows) == 18
+    assert sum(x.kind == "fill" for x in rows) == 8
+    (fx_fee,) = [x for x in rows if x.linked_entry_id == conversion.entry_id]
+    assert fx_fee.commission == (
+        Decimal("2.002736862") if defect == "late" else Decimal("15.6942")
+    )
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT target FROM ibkr_currency_terms").fetchone() == (
+            "2026-12-11",
+        )

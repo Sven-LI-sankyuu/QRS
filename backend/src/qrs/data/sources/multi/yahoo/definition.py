@@ -19,7 +19,7 @@ from qrs.data.assets.paths import resolve_dataset, verified_dataset_file
 from qrs.data.instruments import standardize_us_equity_daily, us_equity_mapping
 from qrs.data.quality.audit import audit_dataset
 from qrs.data.sources.base import DataSourceAdapter
-from qrs.data.sources.yahoo.daily import (
+from qrs.data.sources.multi.yahoo.daily import (
     audited_yahoo_manifest,
     derive_yahoo_subset,
     download_yahoo_dataset,

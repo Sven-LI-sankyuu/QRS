@@ -768,7 +768,7 @@ def _run_configs(settings, registry, experiment_path, artifact_profile, configs)
                 auxiliary = None
                 auxiliary_states = None
                 if config.auxiliary_fred is not None:
-                    from qrs.data.sources.fred.fred import consume_reference
+                    from qrs.data.sources.us.fred.fred import consume_reference
 
                     auxiliary = consume_reference(settings, config.auxiliary_fred)
                     if config.auxiliary_fred.state_policy is not None:

@@ -32,6 +32,7 @@ dependencies = [
 
 [project.scripts]
 qrs = "qrs.cli.app:main"
+qrs-account = "qrs.brokers.accounts.control:main"
 
 [project.urls]
 Homepage = "https://github.com/Sven-LI-sankyuu/QRS"
@@ -56,6 +57,7 @@ ml = [
 ]
 full = ["qrs-sven[data,research,ibkr,ml]"]
 data = [
+    "openpyxl==3.1.5",
     "openbb-core==2.0.1",
     "openbb-fred==2.0.0",
     "openbb-sec==2.0.0",

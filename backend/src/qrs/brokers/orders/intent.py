@@ -29,6 +29,17 @@ class OrderIntent(BrokerOrderRequest):
             and self.order_type == "limit"
         ):
             raise ValueError("依赖观察条件的动作超出有效窗口")
+        if (
+            self.arca_session
+            and self.action != "cancel"
+            and not (
+                self.arca_session.contains(self.effective_at)
+                and self.expires_at <= self.arca_session.bounds[1]
+            )
+        ):
+            raise ValueError("order_outside_arca_session")
+        if self.submit_before is not None:
+            raise ValueError("意图只声明一次动作期限")
         if self.expires_at <= self.effective_at:
             raise ValueError("订单有效期必须晚于激活时间")
         if (self.action != "submit") != (self.target_client_order_id is not None):
@@ -62,4 +73,4 @@ class OrderIntent(BrokerOrderRequest):
                     )
                 }
             )
-        return request
+        return request.model_copy(update={"submit_before": self.expires_at})

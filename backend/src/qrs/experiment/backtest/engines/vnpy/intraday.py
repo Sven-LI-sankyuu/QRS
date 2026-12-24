@@ -235,8 +235,8 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             raise ValueError("买入触发价格必须为正")
         if earliest_at.tzinfo is None or expires_at.tzinfo is None:
             raise ValueError("买入触发单时刻必须包含时区")
-        if expires_at < earliest_at:
-            raise ValueError("买入触发单过期时刻不得早于生效时刻")
+        if expires_at <= earliest_at:
+            raise ValueError("买入触发单过期时刻必须晚于生效时刻")
         order = self._new_order(
             vt_symbol,
             Direction.LONG,
@@ -271,8 +271,8 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             raise ValueError("软件入场条件价格必须为有限正数")
         if earliest_at.tzinfo is None or expires_at.tzinfo is None:
             raise ValueError("软件入场条件时刻必须包含时区")
-        if earliest_at <= self.datetime or expires_at < earliest_at:
-            raise ValueError("软件入场条件必须在决策之后生效且窗口有效")
+        if earliest_at < self.datetime or expires_at <= earliest_at:
+            raise ValueError("软件入场条件不能早于决策且窗口须非空")
         self.entry_conditions[condition_id] = EntryCondition(
             vt_symbol, trigger_price, earliest_at, expires_at
         )
@@ -281,6 +281,25 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
         """结束观察并保存策略事件；未定仓条件不会伪装成撤单。"""
         if self.entry_conditions.pop(condition_id, None) is not None:
             self.strategy.on_entry_condition_end(condition_id, reason)
+
+    @staticmethod
+    def _entry_window(bar: BarData, start: datetime, end: datetime) -> bool:
+        """瞬时事件按左闭右开匹配。结束标记的价格范围必须完整落在条件窗口内。"""
+        extra = bar.extra or {}
+        if "bar_open_at" not in extra and "bar_close_at" not in extra:
+            return start <= bar.datetime < end
+        if not {"bar_open_at", "bar_close_at"} <= extra.keys():
+            raise ValueError("入场分钟缺少起止时刻")
+        opened = datetime.fromisoformat(extra["bar_open_at"])
+        closed = datetime.fromisoformat(extra["bar_close_at"])
+        if (
+            not opened.tzinfo
+            or not closed.tzinfo
+            or opened >= closed
+            or closed != bar.datetime
+        ):
+            raise ValueError("入场分钟起止与结束标签不一致")
+        return start <= opened and closed <= end
 
     def _cross_entry_conditions(self, bars: dict[str, BarData]) -> None:
         """首次真实触价后请求定仓，逐笔按标准VN.py订单和账本成交。"""
@@ -292,6 +311,9 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             if (
                 self.datetime < condition.earliest_at
                 or bar is None
+                or not self._entry_window(
+                    bar, condition.earliest_at, condition.expires_at
+                )
                 or bar.high_price < condition.trigger_price
             ):
                 continue
@@ -305,7 +327,9 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
                 funded is None
                 or funded.order.vt_symbol != condition.vt_symbol
                 or funded.trigger_price != condition.trigger_price
-                or not funded.earliest_at <= self.datetime <= funded.expires_at
+                or funded.earliest_at < condition.earliest_at
+                or funded.expires_at > condition.expires_at
+                or not self._entry_window(bar, funded.earliest_at, funded.expires_at)
             ):
                 raise RuntimeError("软件入场条件返回的已定仓订单不匹配")
             if not self._entry_fill_allowed(funded.order, price):
@@ -363,11 +387,19 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             order.status = Status.NOTTRADED
             self._strategy_callback("update_order", order)
 
-    def _fill(self, order: OrderData, price: float, reason: str) -> None:
-        """以标准 VN.py 订单和成交对象完成一次全量成交。"""
+    def _fill(
+        self, order: OrderData, price: float, reason: str, *, quantity=None
+    ) -> None:
+        """按本次增量生成原生成交。委托的已成交字段始终累计。"""
         self._notify_pending(order)
-        order.traded = order.volume
-        order.status = Status.ALLTRADED
+        remaining = order.volume - order.traded
+        amount = remaining if quantity is None else quantity
+        if not 0 < amount <= remaining:
+            raise ValueError("成交增量超过剩余委托")
+        order.traded += amount
+        order.status = (
+            Status.ALLTRADED if order.traded == order.volume else Status.PARTTRADED
+        )
         self._strategy_callback("update_order", order)
         self.trade_count += 1
         trade = TradeData(
@@ -378,7 +410,7 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             direction=order.direction,
             offset=order.offset,
             price=float(price),
-            volume=order.volume,
+            volume=amount,
             datetime=self.datetime,
             gateway_name=self.gateway_name,
         )
@@ -462,7 +494,11 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             if self.datetime < trigger.earliest_at:
                 continue
             bar = bars.get(order.vt_symbol)
-            if bar is None or bar.high_price < trigger.trigger_price:
+            if (
+                bar is None
+                or not self._entry_window(bar, trigger.earliest_at, trigger.expires_at)
+                or bar.high_price < trigger.trigger_price
+            ):
                 continue
             price = max(trigger.trigger_price, bar.open_price)
             if not self._entry_fill_allowed(order, price):

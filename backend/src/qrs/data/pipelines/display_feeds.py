@@ -15,11 +15,14 @@ import pandas as pd
 import requests
 
 from qrs.config import Settings
+from qrs.data.assets.access import check_feed_access
+from qrs.data.assets.feed_evidence import evidence_json, feed_manifest, read_operation
+from qrs.data.assets.feed_index import feed_version
 from qrs.data.assets.feed_merge import _merge_rows, merge_feed, read_partition
 from qrs.data.assets.feed_read import read_feed_frame
 from qrs.data.assets.feed_references import latest_feed
 from qrs.data.assets.feeds import get_feed, pipeline_feed_id
-from qrs.data.assets.index import DataIndex
+from qrs.data.assets.index import DataIndex, ReadonlyDataIndex
 from qrs.data.quality.feed_validation import validate_batch
 from qrs.data.sources.benchmark import BenchmarkDefinition, load_benchmark_catalog
 from qrs.data.sources.feed_sources import normalize_source_frame
@@ -34,21 +37,24 @@ from qrs.io import (
 from .ops_store import DataOpsStore
 
 
+@read_operation
 def display_source(
     settings: Settings,
     dataset: str,
     revision: str | None = None,
     *,
     registry: DataIndex | None = None,
+    source_id: str | None = None,
+    pipeline_id: str | None = None,
 ):
     """定位已审计的标准分区版本，尚未发布时返回空结果。"""
     from qrs.data.assets.market_watch import MARKETS
 
-    pipeline = next(
+    pipeline = pipeline_id or next(
         (key.value for key, value in MARKETS.items() if value.dataset == dataset),
         "benchmark",
     )
-    registry = registry if registry is not None else DataIndex(settings)
+    registry = registry if registry is not None else ReadonlyDataIndex(settings)
     if not registry._rows("SELECT feed_id FROM data_feeds LIMIT 1"):
         return None
     configured = next(
@@ -59,33 +65,43 @@ def display_source(
         ),
         None,
     )
-    feed_id = pipeline_feed_id(
-        pipeline, configured["source_id"] if configured else None
-    )
-    sql = "SELECT * FROM feed_revisions WHERE feed_id=? AND storage_kind='partitioned'"
-    parameters = [feed_id]
-    if revision is not None:
-        sql += " AND revision=?"
-        parameters.append(revision)
-    rows = registry._rows(
-        sql + " ORDER BY created_at DESC, revision DESC LIMIT 1", tuple(parameters)
+    selected_source = source_id or (configured["source_id"] if configured else None)
+    feed_id = pipeline_feed_id(pipeline, selected_source)
+    from qrs.data.query.data_feeds import DataFeedQuery
+
+    rows = (
+        [feed_version(registry, feed_id, revision)]
+        if revision
+        else DataFeedQuery(settings, registry).revisions(feed_id=feed_id)
     )
     if not rows:
         return None
     row = rows[0]
     root = Path(row["path"])
-    if (
-        row["audit_state"] != "passed"
-        or sha256_file(root / "manifest.json") != row["manifest_sha256"]
-    ):
+    if row["audit_state"] != "passed":
         raise ValueError("看盘标准源清单或审计身份不一致")
-    manifest = read_json(root / "manifest.json")
+    manifest = feed_manifest(row)
     catalog = load_benchmark_catalog(settings, dataset)
-    if set(manifest["symbols"]) != {item.benchmark_id for item in catalog.benchmarks}:
+    if selected_source == "csi":
+        from .pipeline_catalog import validate_csi_catalog
+
+        catalog = validate_csi_catalog(settings, dataset)
+    selected = {item.benchmark_id for item in catalog.benchmarks}
+    check_feed_access(
+        settings, feed_id, "read", manifest=manifest, symbols=sorted(selected)
+    )
+    if not selected <= set(manifest["symbols"]):
         raise ValueError("看盘标准源与完整目录成员不一致")
     return root, {
         **manifest,
+        "symbols": sorted(selected),
+        "partitions": [
+            entry
+            for entry in manifest["partitions"]
+            if entry["rows"] and selected.intersection(entry["symbols"])
+        ],
         "source_id": "data_feed",
+        "manifest_sha256": row["manifest_sha256"],
         "upstream_source_id": get_feed(feed_id).provider,
         "dataset_id": dataset,
         "files": [item.model_dump(mode="json") for item in catalog.benchmarks],
@@ -94,14 +110,23 @@ def display_source(
 
 @lru_cache(maxsize=24)
 def _frames(
-    root: Path, identities: tuple[FileIdentity, ...]
+    root: Path, identities: tuple[FileIdentity, ...], symbols: tuple[str, ...]
 ) -> dict[str, pd.DataFrame]:
     """每个不可变分区版本只核验并解码一次，文件身份变化后重新验证。"""
-    manifest = read_json(root / "manifest.json")
+    manifest = evidence_json(root / "manifest.json")
     frame = pd.concat(
-        [read_partition(root.parents[1], entry) for entry in manifest["partitions"]],
+        [
+            read_partition(root.parents[1], entry, symbols=symbols, lineage=True)
+            for entry in manifest["partitions"]
+            if entry["rows"] and set(symbols).intersection(entry["symbols"])
+        ],
         ignore_index=True,
     )
+    if "date" not in frame:
+        contract = manifest["contract"]
+        if contract["data_kind"] != "index_bars" or contract["frequency"] != "1d":
+            raise ValueError("看盘来源缺少已声明的交易日期")
+        frame["date"] = frame.timestamp.dt.tz_convert(contract["timezone"])
     frame["date"] = pd.to_datetime(frame["date"]).dt.strftime("%Y-%m-%d")
     return {
         str(symbol): group.reset_index(drop=True)
@@ -109,8 +134,18 @@ def _frames(
     }
 
 
-def display_frames(root: Path, manifest: dict) -> dict[str, pd.DataFrame]:
+@read_operation
+def display_frames(
+    root: Path, manifest: dict, settings: Settings
+) -> dict[str, pd.DataFrame]:
     """从标准分区提供逐标的视图，读取层不落第二份原始价格文件。"""
+    check_feed_access(
+        settings,
+        manifest["feed_id"],
+        "read",
+        manifest=manifest,
+        symbols=manifest["symbols"],
+    )
     identities = tuple(
         file_identity(path)
         for path in [
@@ -118,7 +153,7 @@ def display_frames(root: Path, manifest: dict) -> dict[str, pd.DataFrame]:
             *[root.parents[1] / row["file"] for row in manifest["partitions"]],
         ]
     )
-    return _frames(root, identities)
+    return _frames(root, identities, tuple(manifest["symbols"]))
 
 
 def _fetch_yahoo_display_frame(
@@ -132,7 +167,7 @@ def _fetch_yahoo_display_frame(
 ) -> pd.DataFrame:
     """先取完整目标范围，仅按目录已声明的尾部延迟重新取得完整日线。"""
     from qrs.data.sources.benchmark import _is_temporary_upstream_failure, _sessions
-    from qrs.data.sources.yahoo.daily import (
+    from qrs.data.sources.multi.yahoo.daily import (
         YahooPartialDailyError,
         _fetch_frame,
         safe_filename,
@@ -192,7 +227,7 @@ def refresh_display_feed(
     settings: Settings, pipeline: dict, target: str, run_id: str
 ) -> dict:
     """只读展示源完整审阅后发布；研究训练源继续执行原历史冲突拒绝规则。"""
-    from qrs.data.sources.yahoo.daily import USER_AGENT, safe_filename
+    from qrs.data.sources.multi.yahoo.daily import USER_AGENT, safe_filename
     from qrs.data.transport.transport_policy import build_http_session
 
     from .pipeline_sources import eastmoney_frame
@@ -203,6 +238,29 @@ def refresh_display_feed(
     feed_id = pipeline_feed_id(identifier, pipeline["source_id"])
     definition = get_feed(feed_id)
     registry = DataIndex(settings)
+    if pipeline["source_id"] == "csi":
+        from qrs.data.assets.market_watch import WatchMarket
+        from qrs.data.sources.cn.csi.history import collect_history
+
+        from .market_watch import WatchCalendar
+        from .pipeline_catalog import validate_csi_catalog
+
+        dataset = pipeline["dataset_key"].split(":", 1)[1]
+        catalog = validate_csi_catalog(settings, dataset)
+        calendar = WatchCalendar(WatchMarket.CN, settings, first=target)
+        previous = calendar.on_or_before(pd.Timestamp(target) - pd.Timedelta(days=1))
+        result = collect_history(
+            settings,
+            [item.benchmark_id for item in catalog.benchmarks],
+            previous,
+            str(date.fromisoformat(target) + timedelta(days=1)),
+        )
+        return dict(
+            feed_id=feed_id,
+            feed_revision=result["revision"],
+            historical_changes=0,
+            reused_bytes=0,
+        )
     parent = latest_feed(registry, feed_id)
     dataset = pipeline["dataset_key"].split(":", 1)[1]
     catalog = load_benchmark_catalog(settings, dataset)
@@ -265,7 +323,7 @@ def refresh_display_feed(
                 if not _is_temporary_upstream_failure(error):
                     raise
                 if item.fallback_providers:
-                    from qrs.data.sources.stooq.stooq import fetch_daily
+                    from qrs.data.sources.multi.stooq.stooq import fetch_daily
 
                     frame = fetch_daily(
                         settings, item.upstream_symbol, start, end, evidence

@@ -6,8 +6,15 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus, HistoryClockGap
+from qrs.brokers.contracts import (
+    BrokerOrderRequest,
+    BrokerOrderStatus,
+    HistoryClockGap,
+    QuoteUnavailable,
+)
+from qrs.brokers.orders.identity import OrderBook
 from qrs.brokers.risk.limits import check_broker_order
+from qrs.brokers.risk.stop import _boundary
 from qrs.storage.locking import exclusive_lock
 
 
@@ -51,7 +58,14 @@ class AccountOrderSession:
             and self.broker.margin_status()["breached"]
         ):
             self.kill_switch.halt("maintenance_margin_breach", "maintenance_margin")
-        day = snapshot.observed_at.astimezone(self.timezone).date().isoformat()
+        if callable(getattr(type(self.broker), "risk_day", None)):
+            day = self.broker.risk_day(snapshot.observed_at, self.timezone).isoformat()
+        elif getattr(self.broker, "arca_account", False):
+            from qrs.data.instruments.calendar import arca_trade_date
+
+            day = arca_trade_date(snapshot.observed_at).isoformat()
+        else:
+            day = snapshot.observed_at.astimezone(self.timezone).date().isoformat()
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -70,10 +84,11 @@ class AccountOrderSession:
             if baseline["day"] != day:
                 baseline.update(day=day, start=str(snapshot.equity))
             baseline["peak"] = str(max(Decimal(baseline["peak"]), snapshot.equity))
-            db.execute(
-                "INSERT OR REPLACE INTO broker_risk_baseline VALUES (1,?)",
-                (json.dumps(baseline),),
-            )
+            if not row or json.loads(row[0]) != baseline:
+                db.execute(
+                    "INSERT OR REPLACE INTO broker_risk_baseline VALUES (1,?)",
+                    (json.dumps(baseline),),
+                )
         start, peak = Decimal(baseline["start"]), Decimal(baseline["peak"])
         if min(start, peak) <= 0:
             raise ValueError("账户权益基数必须为正数")
@@ -90,6 +105,7 @@ class AccountOrderSession:
         self, request: BrokerOrderRequest, *, allow_halted_reduction=False
     ):
         """发送前再次读取账户、行情及锁；所有超限整单拒绝。"""
+        revision = (self.kill_switch.epoch, self.kill_switch.sequence())
         with exclusive_lock(self.database.with_suffix(".submission.lock"), wait=False):
             request_json = request.model_dump_json()
             with closing(sqlite3.connect(self.database)) as db:
@@ -119,6 +135,26 @@ class AccountOrderSession:
                 raise PermissionError(
                     "cancellation_outcome_unknown_requires_reconciliation"
                 )
+            if request.replaces_order_id:
+                with closing(sqlite3.connect(self.database)) as db:
+                    book = OrderBook(db)
+                    root = book.for_change(request)
+                    prior = book.current[root]
+                    if self.broker.adapter_id == "ibkr" and any(
+                        book.roots[client] == root
+                        and all(
+                            getattr(v.request, k) == getattr(request, k)
+                            for k in ("quantity", "limit_price", "stop_price")
+                        )
+                        for client, v in book.actions.items()
+                    ):
+                        raise PermissionError(
+                            "IBKR 旧条款回报无法区分，不得重用已发版本"
+                        )
+                if self._working_order(prior.order_id, root, prior.request) is None:
+                    raise ValueError("改单缺少活动原票")
+            guard = getattr(self.broker, "submission_guard", None)
+            verify_account = guard() if callable(guard) else None
             snapshot = self.broker.account_snapshot()
             self.check_account_risk(snapshot)
             halted = self.kill_switch.status().state == "halted"
@@ -134,9 +170,22 @@ class AccountOrderSession:
                 raise PermissionError("deployment_not_armed")
             self.authorize(request, now)
             daily_buy_notional = None
-            if self.limits.max_daily_buy_equity_fraction is not None:
+            if (
+                self.limits.max_daily_buy_equity_fraction is not None
+                and request.side == "buy"
+                and request.symbol not in self.limits.allocation_excluded_symbols
+            ):
                 local = now.astimezone(self.timezone)
                 start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+                if callable(getattr(type(self.broker), "daily_execution_start", None)):
+                    start = self.broker.daily_execution_start(now, self.timezone)
+                elif getattr(self.broker, "arca_account", False):
+                    from qrs.data.instruments.calendar import (
+                        arca_bounds,
+                        arca_trade_date,
+                    )
+
+                    start = arca_bounds(arca_trade_date(now), "overnight")[0]
                 entries = self.broker.fetch_statement_entries(
                     start, now + timedelta(microseconds=1)
                 )
@@ -159,7 +208,26 @@ class AccountOrderSession:
                             daily_buy_notional += (
                                 entry.quantity * entry.price * spec.contract_size
                             )
-            risk_receipt = check_broker_order(
+            payment_inventory = None
+            verify_payment = None
+            if (
+                self.limits.checks_payment
+                and request.side == "buy"
+                and not request.reduce_only
+            ):
+                read_batch = getattr(self.broker, "portfolio_snapshot", None)
+                if callable(read_batch):
+                    fresh, positions, orders = read_batch()
+                    verify_payment = self.broker.require_portfolio_current
+                    payment_inventory = (positions, orders)
+                else:
+                    fresh = self.broker.account_snapshot()
+                if snapshot.currency != fresh.currency:
+                    raise ValueError("payment_currency_changed")
+                snapshot = fresh
+                self.check_account_risk(snapshot)
+                now = self.clock.now()
+            risk_receipt = getattr(self, "check_order", check_broker_order)(
                 request,
                 broker=self.broker,
                 snapshot=snapshot,
@@ -167,7 +235,10 @@ class AccountOrderSession:
                 now=now,
                 clock=self.clock,
                 daily_buy_notional=daily_buy_notional,
+                payment_inventory=payment_inventory,
             )
+            if verify_payment:
+                verify_payment()
             self.authorize(request, self.clock.now())
             if self.kill_switch.status().state == "halted" and not (
                 allow_halted_reduction and request.reduce_only
@@ -182,24 +253,92 @@ class AccountOrderSession:
                     "INSERT INTO broker_submissions VALUES (?,?,NULL)",
                     (request.client_order_id, request_json),
                 )
+            gate_failed = False
+            gate_passed = False
+
+            def cross():
+                """在原生写入前最后确认，后到停止只处理在途责任。"""
+                nonlocal gate_failed, gate_passed
+                try:
+                    guard = getattr(self, "intervention_guard", None)
+                    if guard is not None:
+                        guard(request)
+                    self.kill_switch.permit(
+                        revision,
+                        reduction=allow_halted_reduction and request.reduce_only,
+                    )
+                except Exception:
+                    gate_failed = True
+                    raise
+                gate_passed = True
+
             try:
 
                 def ready():
-                    """只在实际发出前复核授权和条件，未知写入仍保留原身份。"""
-                    instant = self.clock.now()
-                    self.authorize(request, instant)
-                    if self.kill_switch.status().state == "halted" and not (
-                        allow_halted_reduction and request.reduce_only
-                    ):
-                        raise PermissionError("kill_switch_halted")
-                    return not request.condition or request.condition.satisfied(
-                        self.broker, self.clock.now()
-                    )
+                    """最终核实同一时点交易价格、触发条件、权限和账户，检查函数无发送能力。"""
+                    nonlocal gate_failed, gate_passed
+                    try:
+                        if request.condition or request.arca_session:
+                            try:
+                                quote = self.broker.latest_quote(request.symbol)
+                                dependency = (
+                                    self.broker.latest_quote(request.condition.symbol)
+                                    if request.condition
+                                    and request.condition.symbol != request.symbol
+                                    else quote
+                                )
+                            except QuoteUnavailable:
+                                return False
+                        if verify_payment:
+                            verify_payment()
+                        halted = self.kill_switch.status().state == "halted"
+                        instant = self.clock.now()
+                        self.authorize(request, instant)
+                        if halted and not (
+                            allow_halted_reduction and request.reduce_only
+                        ):
+                            raise PermissionError("kill_switch_halted")
+                        instant = self.clock.now()
+                        if request.submit_before and instant >= request.submit_before:
+                            return False
+                        if request.condition or request.arca_session:
+                            if (
+                                quote.symbol != request.symbol
+                                or not 0
+                                <= (instant - quote.observed_at).total_seconds()
+                                <= self.limits.max_quote_age_seconds
+                            ):
+                                return False
+                            if not request.reduce_only and quote.ask > Decimal(
+                                risk_receipt["risk_price"]
+                            ):
+                                return False
+                            if (
+                                request.arca_session
+                                and not request.arca_session.executable(quote, instant)
+                            ):
+                                return False
+                            if request.condition and not request.condition.accepts(
+                                dependency, instant
+                            ):
+                                return False
+                        if verify_account:
+                            verify_account()
+                        if self.broker.adapter_id != "ibkr":
+                            cross()
+                        return True
+                    except Exception:
+                        gate_failed = True
+                        raise
 
                 guarded = getattr(self.broker, "submit_checked", None)
-                if request.condition and callable(guarded):
-                    result = guarded(request, ready)
-                elif request.condition and not ready():
+                if callable(guarded):
+                    token = _boundary.set(cross)
+                    try:
+                        result = guarded(request, ready)
+                    finally:
+                        _boundary.reset(token)
+                elif not ready():
                     result = BrokerOrderStatus(
                         order_id="retired:" + request.client_order_id,
                         request=request,
@@ -209,10 +348,37 @@ class AccountOrderSession:
                 else:
                     result = self.broker.submit_order(request)
             except Exception:
-                self.armed = False
-                self.kill_switch.halt(
-                    "submission_outcome_unknown_requires_reconciliation"
+                # 仅对提交前已拦截的请求保留账户减仓入口。
+                stopped_before_send = (
+                    gate_failed
+                    and not gate_passed
+                    and self.kill_switch.blocked
+                    and getattr(self, "writer_held", False)
                 )
+                if not stopped_before_send:
+                    self.armed = False
+                if gate_failed and not gate_passed:
+                    blocked = BrokerOrderStatus(
+                        order_id="retired:" + request.client_order_id,
+                        request=request,
+                        state="canceled",
+                        broker_status="not_submitted",
+                    )
+                    with closing(sqlite3.connect(self.database)) as db, db:
+                        db.execute(
+                            "UPDATE broker_submissions SET result=? "
+                            "WHERE client_id=? AND result IS NULL",
+                            (blocked.model_dump_json(), request.client_order_id),
+                        )
+                    if (
+                        not stopped_before_send
+                        and self.kill_switch.status().state != "halted"
+                    ):
+                        self.kill_switch.halt("submission_preflight_failed")
+                else:
+                    self.kill_switch.halt(
+                        "submission_outcome_unknown_requires_reconciliation"
+                    )
                 raise
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
@@ -227,10 +393,11 @@ class AccountOrderSession:
                 baseline["rejects"] = (
                     baseline["rejects"] + 1 if result.state == "rejected" else 0
                 )
-                db.execute(
-                    "UPDATE broker_risk_baseline SET body=? WHERE id=1",
-                    (json.dumps(baseline),),
-                )
+                if baseline != json.loads(row[0]):
+                    db.execute(
+                        "UPDATE broker_risk_baseline SET body=? WHERE id=1",
+                        (json.dumps(baseline),),
+                    )
             if baseline["rejects"] >= self.limits.max_consecutive_rejects:
                 self.kill_switch.halt(
                     "consecutive_broker_rejects", "consecutive_rejects"
@@ -253,6 +420,12 @@ class AccountOrderSession:
             row = db.execute(
                 "SELECT result FROM broker_submissions WHERE client_id=?", (client_id,)
             ).fetchone()
+        if (
+            row
+            and row[0]
+            and json.loads(row[0]).get("broker_status") == "not_submitted"
+        ):
+            return "retired_before_send"
         return (
             "not_submitted"
             if row is None
@@ -366,39 +539,45 @@ class AccountOrderSession:
             raise ValueError("原票查询返回了其他订单的条款")
         return result
 
-    def reconcile_cancellation(self, order_id):
-        """按原票权威终态结清未知撤单，保持账户停单和人工授权独立。"""
-        lookup = getattr(self.broker, "order_status", None)
-        if not callable(lookup):
-            raise ValueError("券商缺少原票状态核对能力")
+    def _working_order(self, ticket, root, request):
+        """修改和撤单必须针对当前仍可控制且条款匹配的原票。"""
+        matches = [v for v in self.broker.open_orders() if v.order_id == ticket]
+        if not matches:
+            return None
+        if len(matches) != 1:
+            raise ValueError("开放票号不唯一")
+        active = matches[0].request
+        if active.client_order_id not in {root, request.client_order_id} or any(
+            getattr(active, key) != getattr(request, key)
+            for key in (
+                "symbol",
+                "side",
+                "quantity",
+                "order_type",
+                "limit_price",
+                "stop_price",
+                "time_in_force",
+            )
+        ):
+            raise ValueError("开放委托不属于指定原票或条款不符")
+        return matches[0]
+
+    def reconcile_cancellation(self, order_id, *, client_id=None):
+        """只查指定原单，短票冲突时要求给出客户引用。"""
         with exclusive_lock(self.database.with_suffix(".submission.lock"), wait=False):
             with closing(sqlite3.connect(self.database)) as db:
-                cancellation = db.execute(
-                    "SELECT result FROM broker_cancellations WHERE order_id=?",
-                    (order_id,),
-                ).fetchone()
-                rows = db.execute(
-                    "SELECT request,result FROM broker_submissions "
-                    "WHERE result IS NOT NULL ORDER BY rowid DESC"
-                ).fetchall()
-            if cancellation is None:
-                raise ValueError("账户账本没有该撤单身份")
-            if cancellation[0]:
-                saved = json.loads(cancellation[0])
-                if "request" in saved:
-                    return BrokerOrderStatus.model_validate(saved)
-            original = next(
-                (
-                    request
-                    for request, result in rows
-                    if json.loads(result)["order_id"] == order_id
-                ),
-                None,
-            )
-            if original is None:
-                raise ValueError("撤单缺少原始下单回执")
-            request = BrokerOrderRequest.model_validate_json(original)
-            result = BrokerOrderStatus.model_validate(lookup(order_id, request))
+                book = OrderBook(db)
+                root = book.resolve(order_id, client=client_id)
+                request = book.current[root].request
+                key, raw = book.cancellation(db, root)
+                if not db.execute(
+                    "SELECT 1 FROM broker_cancellations WHERE order_id=?", (key,)
+                ).fetchone():
+                    raise ValueError("账户账本没有该撤单身份")
+            if raw and "request" in json.loads(raw):
+                result = BrokerOrderStatus.model_validate_json(raw)
+            else:
+                result = self.order_status(order_id, request)
             if (
                 result.order_id != order_id
                 or result.request != request
@@ -410,45 +589,65 @@ class AccountOrderSession:
                 raise ValueError("原撤单缺少可唯一关联的权威终态，结果仍未知")
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.execute(
-                    "UPDATE broker_cancellations SET result=? "
-                    "WHERE order_id=? AND result IS NULL",
-                    (result.model_dump_json(), order_id),
+                    "UPDATE broker_cancellations SET result=? WHERE order_id=? AND "
+                    "result IS NULL",
+                    (result.model_dump_json(), key),
                 )
             return result
 
     def cancel_order(self, order_id, *, request=None):
-        """停单状态仍允许撤单，券商负责最终归属核验。"""
+        """一个原单只登记一次撤单动作。请求超时保留占用并按客户引用核对。"""
         with exclusive_lock(self.database.with_suffix(".submission.lock"), wait=False):
             with closing(sqlite3.connect(self.database)) as db:
-                previous = db.execute(
-                    "SELECT result FROM broker_cancellations WHERE order_id=?",
-                    (order_id,),
+                book = OrderBook(db)
+                root = book.resolve(order_id, request)
+                request = book.current[root].request
+                key, previous = book.cancellation(db, root)
+                exists = db.execute(
+                    "SELECT 1 FROM broker_cancellations WHERE order_id=?", (key,)
                 ).fetchone()
-            if previous:
-                if previous[0] is None:
+            if exists:
+                if previous is None:
                     raise PermissionError(
                         "cancellation_outcome_unknown_requires_reconciliation"
                     )
-                return json.loads(previous[0])
-            if order_id not in {r.order_id for r in self.broker.open_orders()}:
-                if request is not None:
+                saved = json.loads(previous)
+                if "request" in saved:
+                    status = BrokerOrderStatus.model_validate(saved)
+                    if status.order_id != order_id or status.request != request:
+                        raise ValueError("缓存撤单身份或条款冲突")
+                else:
                     status = self.order_status(order_id, request)
-                    if status.state in {"filled", "canceled", "rejected"}:
-                        return status.model_dump(mode="json")
+                if status.state not in {"filled", "canceled", "rejected"}:
+                    raise ValueError("撤单终态仍未知")
+                return status.model_dump(mode="json")
+            if self._working_order(order_id, root, request) is None:
+                status = self.order_status(order_id, request)
+                if status.state in {"filled", "canceled", "rejected"}:
+                    return status.model_dump(mode="json")
                 raise ValueError("order_not_owned")
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.execute(
                     "INSERT INTO broker_cancellations VALUES (?,?,NULL)",
-                    (order_id, self.clock.now().isoformat()),
+                    (key, self.clock.now().isoformat()),
                 )
             try:
-                self.broker.cancel_order(order_id)
+                checked = getattr(self.broker, "cancel_checked", None)
+                if callable(checked):
+                    checked(order_id, root, request)
+                else:
+                    self.broker.cancel_order(order_id)
                 if hasattr(self.broker, "wait_for_order"):
                     result = self.broker.wait_for_order(
                         order_id, statuses={"Cancelled", "ApiCancelled", "Filled"}
                     )
+                    if result.get("intent_id") != root:
+                        raise ValueError("撤单回报不属于原票")
                 else:
-                    result = {"cancel_requested": True}
+                    status = self.order_status(order_id, request)
+                    if status.state not in {"filled", "canceled", "rejected"}:
+                        raise ValueError("撤单已请求，终态仍未知")
+                    result = status.model_dump(mode="json")
             except Exception:
                 self.armed = False
                 self.kill_switch.halt(
@@ -457,7 +656,8 @@ class AccountOrderSession:
                 raise
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.execute(
-                    "UPDATE broker_cancellations SET result=? WHERE order_id=?",
-                    (json.dumps(result), order_id),
+                    "UPDATE broker_cancellations SET result=? WHERE order_id=? AND "
+                    "result IS NULL",
+                    (json.dumps(result), key),
                 )
             return result

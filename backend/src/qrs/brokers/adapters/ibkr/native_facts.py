@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from qrs.brokers.accounts.read_timing import measure_read
 from qrs.brokers.contracts import BrokerQuote, BrokerStatementEntry
 
 from .execution_history import ExecutionHistory, commission
@@ -129,7 +130,7 @@ class NativeIbkrFacts:
             else:
                 self.events.append((kind, payload))
 
-    def statements(self, start, end):
+    def statements(self, start, end, *, complete_snapshot=None):
         """使用官方成交回报和独立费用；不把费用缺失写成零。"""
         now = self.now()
         boundary = self.day_start(now)
@@ -141,7 +142,12 @@ class NativeIbkrFacts:
                 f"[{start.isoformat()}, {min(end, boundary).isoformat()})"
             )
         self._drain()
-        snapshot = self.session.snapshot() if end > boundary else {"executions": []}
+        with measure_read("statement_snapshot"):
+            snapshot = (
+                complete_snapshot
+                if complete_snapshot is not None
+                else (self.session.snapshot() if end > boundary else {"executions": []})
+            )
         self._drain()
         if self.day_start(self.now()) != boundary:
             raise ValueError("IBKR 查询跨过交易日边界，请按新窗口重新核对")
@@ -153,20 +159,36 @@ class NativeIbkrFacts:
             at = execution_time(raw["broker_time"])
             if not max(start, boundary) <= at < end:
                 continue
-            if raw["contract"]["secType"] != "STK":
-                raise ValueError("当前标准 IBKR 成交流只开放已验证的股票现金规则")
+            if raw["contract"]["secType"] not in {"STK", "CASH"}:
+                raise ValueError("不支持的 IBKR 成交资产类型")
             quantity, price = Decimal(str(raw["quantity"])), Decimal(str(raw["price"]))
             if quantity <= 0 or price <= 0 or not raw["exec_id"]:
                 raise ValueError("IBKR 成交数量、价格或执行身份无效")
             sign = {"BOT": 1, "SLD": -1}[raw["side"]]
             identity = raw["exec_id"]
             reference = (
-                raw.get("order_ref") or self.session.owned.get(raw["order_id"])
+                raw.get("order_ref") or None
                 if raw["client_id"] == self.adapter.config.client_id
                 else None
             )
-            result.append(
-                BrokerStatementEntry(
+            if raw["contract"]["secType"] == "CASH":
+                from .currency_execution import currency_execution
+
+                contract = raw["contract"]
+                entry = currency_execution(
+                    pair=contract["symbol"] + "." + contract["currency"],
+                    counter=contract["currency"],
+                    quantity=sign * quantity,
+                    rate=price,
+                    proceeds=-sign * quantity * price,
+                    entry_id="ibkr-execution:" + identity,
+                    occurred_at=at,
+                    source="ibkr_gateway_execution",
+                    client_order_id=reference,
+                    order_id=f"{raw['client_id']}:{raw['order_id']}",
+                )
+            else:
+                entry = BrokerStatementEntry(
                     entry_id="ibkr-execution:" + identity,
                     occurred_at=at,
                     kind="fill",
@@ -181,7 +203,7 @@ class NativeIbkrFacts:
                     client_order_id=reference,
                     order_id=f"{raw['client_id']}:{raw['order_id']}",
                 )
-            )
+            result.append(entry)
             fee = self.fees.get(identity)
             if fee is not None:
                 amount = Decimal(str(fee["commission"]))

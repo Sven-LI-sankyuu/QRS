@@ -33,6 +33,7 @@ import {
   withWindowBounds,
   inferResolution,
   inChartWindow,
+  lastMatching,
   toEpochSec,
   type ChartWindow,
   type TimeResolution,
@@ -197,6 +198,9 @@ export function AllocationChart({
   const container = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const timelineRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const clock = useRef<{ dates: AllocationInput['syncTimeline']; update?: () => void }>({
+    dates: syncTimeline,
+  })
   const turnoverRef = useRef<ISeriesApi<'Histogram'> | null>(null)
   const cleanupDataRef = useRef<(() => void) | null>(null)
   const onDateChangeRef = useRef(onDateChange)
@@ -264,15 +268,17 @@ export function AllocationChart({
     [positionSignature],
   )
   const estimated = scope === 'estimated'
-  const latestActiveDate = prepared
-    ? ([...prepared.data].reverse().find((point) => point.gross >= activeWeightThreshold)?.date ?? null)
-    : null
+  const latestActiveDate = useMemo(
+    () => lastMatching(prepared?.data ?? [], (point) => point.gross >= activeWeightThreshold)?.date ?? null,
+    [prepared],
+  )
   const latestDate = prepared?.data.at(-1)?.date
   const requestedDate = date || selectedDate
-  const chosenDate =
-    requestedDate && prepared?.data.some((point) => toEpochSec(point.date) === toEpochSec(requestedDate))
-      ? requestedDate
-      : latestDate
+  const byTime = useMemo(
+    () => new Map(prepared?.data.map((point) => [toEpochSec(point.date), point])),
+    [prepared],
+  )
+  const chosenDate = requestedDate && byTime.has(toEpochSec(requestedDate)) ? requestedDate : latestDate
   const snapshot = useMemo(
     () => (prepared ? allocationSnapshot(prepared, chosenDate) : null),
     [prepared, chosenDate],
@@ -284,16 +290,20 @@ export function AllocationChart({
   }
   const detailDate = embedded ? (hoveredDate ?? hoverDate ?? chosenDate) : chosenDate
   const detailSnapshot = useMemo(
-    () => (prepared ? allocationSnapshot(prepared, detailDate) : null),
-    [prepared, detailDate],
+    () => (detailDate === chosenDate ? snapshot : prepared ? allocationSnapshot(prepared, detailDate) : null),
+    [prepared, detailDate, chosenDate, snapshot],
   )
   const displayDate = hoveredDate ?? hoverDate ?? chosenDate
-  const displayPoint = displayDate
-    ? prepared?.data.find((point) => toEpochSec(point.date) === toEpochSec(displayDate))
-    : null
+  const displayPoint = displayDate ? byTime.get(toEpochSec(displayDate)) : null
   const displayPosition = netPosition?.points.find(
     (point) => displayDate && toEpochSec(point.date) === toEpochSec(displayDate),
   )?.value
+
+  // 走势逐条到达时只更新共享时间轴和联动，保留已经绘制的仓位与换手图层。
+  useEffect(() => {
+    clock.current.dates = syncTimeline
+    clock.current.update?.()
+  }, [syncTimeline])
 
   useEffect(
     () => () => {
@@ -455,19 +465,11 @@ export function AllocationChart({
     const timeline = timelineRef.current ?? chart.addSeries(LineSeries, netOptions)
     timelineRef.current = timeline
     timeline.applyOptions(netOptions)
-    const timelinePoints = [
-      ...withWindowBounds(
-        prepared.data.map((point) => ({ date: point.date, value: null })),
-        window,
-      ),
-      ...(syncTimeline ?? []).map((date) => ({ date, value: null })),
-      ...(netPosition?.points ?? []).filter((point) => inChartWindow(point.date, window)),
-    ]
-    timeline.setData(
-      [...new Map(timelinePoints.map((point) => [toEpochSec(point.date), point.date])).entries()]
-        .sort(([a], [b]) => a - b)
-        .map(([, date]) => ({ time: chartTime(date, resolution) as Time })),
+    const timelinePoints = withWindowBounds(
+      prepared.data.map((point) => ({ date: point.date, value: null })),
+      window,
     )
+    const ownDates = new Map(timelinePoints.map((point) => [toEpochSec(point.date), point.date]))
     const positionLines: ISeriesApi<'Line'>[] = []
     const positionSegments: Array<Array<{ date: string; value: number }>> = [[]]
     const lotPrecision =
@@ -549,18 +551,31 @@ export function AllocationChart({
       changes.applyOptions({ visible: shown.turnover })
     }
     applyLayers.current()
-    const disconnectSync = connectSync(
-      chart,
-      timeline,
-      (date) => {
-        const point = netByDate.get(toEpochSec(date))
-        return point ? { time: chartTime(date, resolution) as Time, ...point } : null
-      },
-      (event) => {
-        const hoveredDay = formatChartTime(event.time)
-        setHoverDate(hoveredDay)
-      },
-    )
+    const axis = clock.current
+    let disconnectSync: (() => void) | undefined
+    axis.update = () => {
+      disconnectSync?.()
+      const dates = new Map(ownDates)
+      for (const date of axis.dates ?? []) dates.set(toEpochSec(date), date)
+      for (const { date } of netPosition?.points ?? []) {
+        if (inChartWindow(date, window)) dates.set(toEpochSec(date), date)
+      }
+      timeline.setData(
+        [...dates.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([at, date]) => ({ time: (resolution === 'day' ? chartTime(date, resolution) : at) as Time })),
+      )
+      disconnectSync = connectSync(
+        chart,
+        timeline,
+        (date) => {
+          const point = netByDate.get(toEpochSec(date))
+          return point ? { time: chartTime(date, resolution) as Time, ...point } : null
+        },
+        (event) => setHoverDate(formatChartTime(event.time)),
+      )
+    }
+    axis.update()
     const tap = chartTapGuard(chart.chartElement())
     const handleClick = (event: import('lightweight-charts').MouseEventParams<Time>) => {
       if (!tap.isTap()) return
@@ -569,7 +584,7 @@ export function AllocationChart({
       setSelectedDate(clickedDate)
       onDateChangeRef.current?.(clickedDate)
       onPointSelectRef.current?.(clickedDate)
-      const point = prepared.data.find((item) => toEpochSec(item.date) === toEpochSec(clickedDate))
+      const point = byTime.get(toEpochSec(clickedDate))
       const price =
         event.point && event.paneIndex === 0 ? (positive?.coordinateToPrice(event.point.y) ?? null) : null
       const index = point?.complete && price !== null ? allocationBandAt(point.values, price / 100) : null
@@ -580,7 +595,8 @@ export function AllocationChart({
     const cleanup = () => {
       if (cleaned) return
       cleaned = true
-      disconnectSync()
+      axis.update = undefined
+      disconnectSync?.()
       tap.dispose()
       chart.unsubscribeClick(handleClick)
       highlightRef.current = null
@@ -606,7 +622,7 @@ export function AllocationChart({
     resolution,
     timezone,
     window,
-    syncTimeline,
+    byTime,
     syncLeftPriceScaleWidth,
     netPosition,
   ])
@@ -667,9 +683,7 @@ export function AllocationChart({
         direction === 'active' ||
         (direction === 'long' ? row.weight > 0 : row.weight < 0)),
   )
-  const selectedTurnover = prepared.data.find(
-    (point) => detailDate && toEpochSec(point.date) === toEpochSec(detailDate),
-  )?.dailyTurnover
+  const selectedTurnover = detailSnapshot?.dailyTurnover
 
   /** 单一统一持仓明细表：按权重降序排列，支持搜索、方向过滤与点击高亮左侧堆积带。 */
   const renderUnifiedHoldings = (compact: boolean) => {

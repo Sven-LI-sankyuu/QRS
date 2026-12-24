@@ -2,7 +2,6 @@
 
 import json
 from contextlib import closing
-from datetime import UTC, datetime
 from typing import Any
 
 from qrs.config import Settings
@@ -116,16 +115,11 @@ class NotificationQuery:
                         )
                         rows.append(value)
         total = sum(counts.values())
-        service = _read_status(
-            self.settings.runtime_root / "services/notification-worker.json"
+        pipeline = pipeline_status(self.settings, deployment_id, overrides)
+        sender = pipeline.get("sender")
+        service = (
+            {key: sender[key] for key in ("state", "updated_at")} if sender else None
         )
-        if service:
-            service = {key: service[key] for key in ("state", "updated_at")}
-            age = (
-                datetime.now(UTC) - datetime.fromisoformat(service["updated_at"])
-            ).total_seconds()
-            if not 0 <= age < 45:
-                service["state"] = "stale"
         probe = (
             _read_status(
                 self.settings.storage_root / "health_probes" / f"{deployment_id}.json"
@@ -134,7 +128,7 @@ class NotificationQuery:
             else _read_status(self.settings.storage_root / "health_probes/service.json")
         )
         return {
-            "pipeline": pipeline_status(self.settings, deployment_id, overrides),
+            "pipeline": pipeline,
             "total": total,
             "counts": counts,
             "rows": rows,

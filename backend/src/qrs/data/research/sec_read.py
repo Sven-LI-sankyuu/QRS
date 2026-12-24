@@ -102,8 +102,8 @@ def verify_first_disclosures(
     path: Path, entry: dict[str, Any], metrics: pd.DataFrame
 ) -> list[bool]:
     """与完整公司事实记录核对首次申报，范围外原报和同日歧义明确拒绝。"""
-    from qrs.data.sources.sec.sec import METRICS
-    from qrs.data.sources.sec.sec_transport import load_api
+    from qrs.data.sources.us.sec.sec import METRICS
+    from qrs.data.sources.us.sec.sec_transport import load_api
 
     cik = entry["chunk"]["subject"]
     original = load_api(path, {"path": f"sec/{cik}/companyfacts.json"})

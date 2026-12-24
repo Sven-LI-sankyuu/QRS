@@ -27,11 +27,15 @@ def resolve_dataset(
     ):
         raise ValueError("Dataset source_id、dataset_id、revision 必须为单层标识")
     if source_id == "data_feed":
-        from qrs.data.assets.index import DataIndex
+        from .reference_access import check_dataset_access
 
-        from .feed_index import feed_version
-
-        return Path(feed_version(DataIndex(settings), dataset_id, revision)["path"])
+        check_dataset_access(settings, source_id, dataset_id, revision)
+        path = (
+            settings.storage_root / "data_feeds" / dataset_id / "revisions" / revision
+        )
+        if not path.is_dir():
+            raise FileNotFoundError(f"标准源版本目录缺失: {dataset_id}@{revision}")
+        return path
     path = (
         settings.data_sources_root
         / source_id
@@ -44,6 +48,9 @@ def resolve_dataset(
         raise FileNotFoundError(
             f"Dataset revision 不存在: {source_id}/{dataset_id}/{revision}"
         )
+    from .reference_access import check_dataset_access
+
+    check_dataset_access(settings, source_id, dataset_id, revision)
     return path
 
 

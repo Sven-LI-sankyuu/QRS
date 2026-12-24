@@ -3,6 +3,7 @@ import { msg, useLocale } from '@/lib/i18n'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { formatPercent, formatNumber } from '@/lib/format'
+import { lastMatching } from '@/lib/chart-window'
 import type { MarketReviewSource, PositionResult, PositionRow, Target } from '@/lib/market-review'
 import { quantity, reviewTime } from '@/lib/review-comparison'
 import { ChartChoice } from './chart-choice'
@@ -59,10 +60,11 @@ export function ReviewHoldings({
   const list = exact?.detail ?? row?.weights ?? []
   const visible = list.filter((w) => w.symbol.toLowerCase().includes(search.toLowerCase()))
   const { current, pending } = validTargets(exact?.targets ?? data.targets ?? [], date ?? '')
-  const prior = data.rows.filter((r) => date && Date.parse(r.at) <= Date.parse(date) && r.complete).at(-1)
-  const lastTrade = data.rows
-    .filter((r) => date && Date.parse(r.at) <= Date.parse(date) && r.turnover_ratio_percent)
-    .at(-1)
+  const cutoff = Date.parse(date ?? '')
+  const prior = !row?.complete && !hasPosition
+    ? lastMatching(data.rows, (r) => r.complete && Date.parse(r.at) <= cutoff)
+    : undefined
+  const lastTrade = lastMatching(data.rows, (r) => !!r.turnover_ratio_percent && Date.parse(r.at) <= cutoff)
   return (
     <>
       {!row?.complete && !hasPosition && (

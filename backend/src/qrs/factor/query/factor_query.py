@@ -13,6 +13,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as pads
 
 from qrs.config import Settings
+from qrs.data.assets.feed_evidence import read_operation
 from qrs.experiment.artifacts.lifecycle import require_artifacts
 from qrs.experiment.artifacts.tables import RunTableReader
 from qrs.experiment.definition.index import Registry
@@ -164,8 +165,12 @@ class FactorQuery(RunTableReader):
         """读取标准 FactorValue 工件。"""
         return self._run_table(run_id, "factors.parquet", limit)
 
+    @read_operation
     def run_factor_metrics(self, run_id: str) -> dict[str, Any]:
         """读取 Factor 评价聚合指标。"""
+        from qrs.data.assets.reference_access import check_run_access
+
+        check_run_access(self.settings, self.registry.get_run_path(run_id))
         run_path = self.registry.get_run_path(run_id)
         require_artifacts(run_path, ["factor_metrics.json"])
         path = run_path / "factor_metrics.json"
@@ -192,8 +197,12 @@ class FactorQuery(RunTableReader):
             metrics["results"] = [item.model_dump(mode="json") for item in results]
         return metrics
 
+    @read_operation
     def _factor_report(self, run_id: str) -> dict[str, Any]:
         """只读复用本次请求中同一工作区、同一运行的完整报告。"""
+        from qrs.data.assets.reference_access import check_run_access
+
+        check_run_access(self.settings, self.registry.get_run_path(run_id))
         cache = _reports.get()
         if cache is None:
             return self.run_factor_metrics(run_id)

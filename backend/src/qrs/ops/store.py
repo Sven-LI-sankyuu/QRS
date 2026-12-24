@@ -17,7 +17,12 @@ class OpsStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA journal_mode=WAL")
-            integers = {"pid", "restart_count_window", "last_exit_code"}
+            integers = {
+                "pid",
+                "supervisor_pid",
+                "restart_count_window",
+                "last_exit_code",
+            }
             columns = ",".join(
                 f"{name} {'INTEGER' if name in integers else 'TEXT'}"
                 + (" PRIMARY KEY" if name == "service_id" else "")
@@ -25,13 +30,21 @@ class OpsStore:
             )
             connection.execute(f"CREATE TABLE IF NOT EXISTS ops_services ({columns})")
 
+            present = {
+                r[1] for r in connection.execute("PRAGMA table_info(ops_services)")
+            }
+            for name in ServiceRuntimeRow.__dataclass_fields__.keys() - present:
+                kind = "INTEGER" if name in integers else "TEXT"
+                connection.execute(f"ALTER TABLE ops_services ADD COLUMN {name} {kind}")
+
     def write(self, row: ServiceRuntimeRow) -> None:
         """单事务替换一行，读者只会看到完整投影。"""
         values = asdict(row)
         placeholders = ",".join("?" for _ in values)
         with sqlite3.connect(self.path) as connection:
             connection.execute(
-                f"INSERT OR REPLACE INTO ops_services VALUES ({placeholders})",
+                f"INSERT OR REPLACE INTO ops_services ({','.join(values)}) "
+                f"VALUES ({placeholders})",
                 tuple(values.values()),
             )
 

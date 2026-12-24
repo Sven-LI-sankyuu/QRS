@@ -6,6 +6,7 @@ Parquet 只承载稳定索引和规范 JSON 正文，避免不同业务事件的
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -19,9 +20,12 @@ from pydantic_core import from_json
 from qrs.data.instruments.calendar import session_date
 
 
-def read_history(path: Path) -> list[dict[str, Any]]:
+def read_history(
+    path: Path, *, row_digests: list[bytes] | None = None
+) -> list[dict[str, Any]]:
     """读取一个完整原子分区并核对正文与索引身份。"""
-    return _decode_history(pq.read_table(path, page_checksum_verification=True))
+    with pq.ParquetFile(path, page_checksum_verification=True) as partition:
+        return _decode_history(partition.read(), row_digests=row_digests)
 
 
 def read_indexed_prices(path: Path, instrument_id: str) -> list[dict[str, Any]] | None:
@@ -39,7 +43,9 @@ def read_indexed_prices(path: Path, instrument_id: str) -> list[dict[str, Any]] 
         )
 
 
-def _decode_history(table: pa.Table) -> list[dict[str, Any]]:
+def _decode_history(
+    table: pa.Table, *, row_digests: list[bytes] | None = None
+) -> list[dict[str, Any]]:
     """核对读取行的身份、来源水位和可选证券索引。"""
     result = []
     instruments = (
@@ -61,6 +67,9 @@ def _decode_history(table: pa.Table) -> list[dict[str, Any]]:
             and value["instrument_id"] != instruments[index]
         ):
             raise ValueError("观察历史索引与正文不一致")
+        if row_digests is not None:
+            # 只读查询复用原始正文，不能仅凭行号或正文自报的来源摘要判断内容相同。
+            row_digests.append(hashlib.sha256(payload.encode()).digest())
         result.append(value)
     return result
 

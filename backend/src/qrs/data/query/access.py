@@ -23,6 +23,11 @@ class AccessItem(BaseModel):
         "files",
         "yahoo_finance",
         "eastmoney",
+        "csi",
+        "tencent",
+        "sse",
+        "szse",
+        "tdx",
         "stooq",
         "openbb_yfinance",
         "binance",
@@ -104,6 +109,30 @@ _CATALOG = (
         "yahoo_finance", "Yahoo Finance", "open", "public", "https://finance.yahoo.com/"
     ),
     _item("eastmoney", "东方财富", "open", "public", "https://quote.eastmoney.com/"),
+    _item("csi", "中证指数", "open", "public", "https://www.csindex.com.cn/"),
+    _item("tencent", "腾讯财经", "open", "public", "https://stockapp.finance.qq.com/"),
+    _item(
+        "tdx",
+        "通达信",
+        "open",
+        "public",
+        "https://www.tdx.com.cn/products/data/data/g4day/",
+    ),
+    _item(
+        "sse",
+        "上海证券交易所",
+        "open",
+        "public",
+        "https://www.sse.com.cn/assortment/stock/list/share/",
+    ),
+    _item(
+        "szse",
+        "深圳证券交易所",
+        "open",
+        "public",
+        "https://www.szse.cn/market/product/stock/list/index.html",
+        packages=("openpyxl",),
+    ),
     _item(
         "stooq", "Stooq", "open", "public", "https://stooq.com/", frequencies=("1d",)
     ),
@@ -228,7 +257,7 @@ def _check(item: AccessItem, values: dict[str, str] | None) -> AccessCheck:
         return AccessCheck(configuration="invalid", missing=item.keys)
     source = values if item.channel == "dotenv" else os.environ
     if item.purpose == "alpaca_stream":
-        from qrs.data.sources.alpaca.stream import stream_keys
+        from qrs.data.sources.us.alpaca.stream import stream_keys
 
         source = dict(zip(_PAIR, stream_keys(), strict=True))
     missing = tuple(key for key in item.keys if not source.get(key))

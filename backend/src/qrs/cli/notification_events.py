@@ -114,6 +114,9 @@ def register_commands(app: typer.Typer) -> None:
             stopping.set()
 
         with exclusive_lock(root / "notification-worker.lock"):
+            from qrs.ops.query import process_identity
+
+            identity_at_start = process_identity(os.getpid())
             previous_handlers = {
                 number: signal.signal(number, request_stop)
                 for number in (signal.SIGINT, signal.SIGTERM)
@@ -159,6 +162,7 @@ def register_commands(app: typer.Typer) -> None:
                             "configuration_errors": worker.configuration_errors,
                             "updated_at": datetime.now(UTC).isoformat(),
                             "pid": os.getpid(),
+                            "process_instance": identity_at_start,
                             "results": results,
                             "tick_seconds": round(tick_seconds, 3),
                         },

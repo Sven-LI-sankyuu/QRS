@@ -14,7 +14,7 @@ import exchange_calendars as xcals
 import pandas as pd
 
 from qrs.data.assets.paths import dataset_file
-from qrs.data.sources.yahoo.daily import (
+from qrs.data.sources.multi.yahoo.daily import (
     REQUIRED_COLUMNS,
     sha256_file,
     verify_manifest_revision,

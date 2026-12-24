@@ -644,7 +644,7 @@ def build_daily_discovery(
                     "files": {
                         "alpaca_daily.py": sha256_file(Path(__file__)),
                         "provider_transport.py": sha256_file(
-                            Path(__file__).parents[2]
+                            Path(__file__).parents[3]
                             / "transport/provider_transport.py"
                         ),
                     },

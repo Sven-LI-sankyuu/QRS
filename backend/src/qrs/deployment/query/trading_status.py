@@ -357,6 +357,10 @@ def account_status(
         state["extensions"] = [*state["extensions"], result["extension"]]
         health["market"] = dict(result, release=market["release"])
         issues.extend(result["issues"])
+        if include_probe:
+            from qrs.deployment.observation.market_health import pending_market_checks
+
+            issues.extend(pending_market_checks(previous, health["market"]))
     for item in health["active_issues"]:
         if state["lifecycle"] != "active" and item["code"] in {
             "broker_or_observer_unavailable",

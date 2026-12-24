@@ -190,7 +190,7 @@ def data_sec_prepare(
     contact_email: str = typer.Option(..., help="SEC 请求所需的公开联系邮箱"),
 ) -> None:
     """为既有完整股票池冻结官方发行人映射和明确缺口。"""
-    from qrs.data.sources.sec.sec import prepare_universe
+    from qrs.data.sources.us.sec.sec import prepare_universe
 
     _print(
         prepare_universe(
@@ -249,7 +249,7 @@ def data_sec_industry_as_of(
 ) -> None:
     """按历史时点读取已审计SIC行业；缺失、冲突和过旧明确失败。"""
     from qrs.data.assets.paths import resolve_dataset
-    from qrs.data.sources.sec.sec_industry import read_industry
+    from qrs.data.sources.us.sec.sec_industry import read_industry
 
     path = resolve_dataset(get_settings(), "sec", dataset_id, revision)
     frame = read_industry(path, decision_at, symbol, max_age_days)
@@ -322,7 +322,7 @@ def data_audit(source: str, dataset_id: str, revision: str) -> None:
             and query.get("interval") == "1m"
             and report["status"] == "passed"
         ):
-            from qrs.data.sources.massive.massive import coverage_report
+            from qrs.data.sources.us.massive.massive import coverage_report
 
             report["calendar"] = coverage_report(path)
     else:
@@ -459,7 +459,7 @@ def data_fred_as_of(
 ) -> None:
     """离线读取精确历史版本，输出有限样本，可导出全部可知观察值。"""
     from qrs.data.assets.paths import resolve_dataset
-    from qrs.data.sources.fred.fred import read_as_of
+    from qrs.data.sources.us.fred.fred import read_as_of
 
     path = resolve_dataset(get_settings(), "fred", dataset_id, revision)
     frame = read_as_of(path, decision_at, series)
@@ -506,7 +506,7 @@ def data_fred_state(
         consume_states,
         export_states,
     )
-    from qrs.data.sources.fred.fred import DEFINITIONS
+    from qrs.data.sources.us.fred.fred import DEFINITIONS
 
     if decision_at:
         if start is not None or end_exclusive is not None:
@@ -620,8 +620,8 @@ def data_update(
         base_revision = str(candidates[0]["revision"])
     if source == "massive":
         from qrs.data.pipelines.ingestion import audit_snapshot
-        from qrs.data.sources.massive.massive import coverage_report
-        from qrs.data.sources.massive.massive_update import update_massive
+        from qrs.data.sources.us.massive.massive import coverage_report
+        from qrs.data.sources.us.massive.massive_update import update_massive
         from qrs.data.transport.provider_transport import credentials, safe_error
 
         try:
@@ -633,7 +633,7 @@ def data_update(
                 raise ValueError(
                     "Massive 使用固定账号限流，不接受 request-interval 或 FRED 专用参数"
                 )
-            from qrs.data.sources.massive.massive_update import RevisionPolicy
+            from qrs.data.sources.us.massive.massive_update import RevisionPolicy
 
             policy: RevisionPolicy
             if revision_policy is None or revision_policy == "replace_overlap":
@@ -676,7 +676,7 @@ def data_update(
         raise ValueError("revision-policy 仅适用于 Massive 更新")
     if source == "sec":
         from qrs.data.pipelines.ingestion import audit_snapshot, ingest_dataset
-        from qrs.data.sources.sec.sec_updates import build_update_request
+        from qrs.data.sources.us.sec.sec_updates import build_update_request
 
         if (
             request_interval is not None
@@ -705,7 +705,7 @@ def data_update(
         return
     if source == "fred":
         from qrs.data.pipelines.ingestion import audit_snapshot, ingest_dataset
-        from qrs.data.sources.fred.fred_updates import (
+        from qrs.data.sources.us.fred.fred_updates import (
             build_update_request as build_fred_update_request,
         )
         from qrs.data.transport.provider_transport import credentials, safe_error

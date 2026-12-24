@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from qrs.contracts import StrictModel
 
@@ -22,6 +22,7 @@ class IbkrFiveSecondBar(StrictModel):
     con_id: int = Field(gt=0)
     instrument_id: str = Field(min_length=1)
     started_at: datetime
+    received_at: AwareDatetime | None = None
     open: float = Field(gt=0)
     high: float = Field(gt=0)
     low: float = Field(gt=0)
@@ -29,6 +30,10 @@ class IbkrFiveSecondBar(StrictModel):
     volume: float = Field(ge=0)
     wap: float = Field(ge=0)
     count: int = Field(ge=0)
+
+    def same_content(self, other: IbkrFiveSecondBar) -> bool:
+        """重传到达时间可以不同。保留首次收到该版本的时间，不把重传记作更正。"""
+        return self == other.model_copy(update={"received_at": self.received_at})
 
     @model_validator(mode="after")
     def valid_slice(self) -> IbkrFiveSecondBar:
@@ -168,7 +173,7 @@ class IbkrMinuteBarAggregator:
                 old = bucket.get(bar.started_at)
                 if old is None:
                     raise RuntimeError("已完成分钟迟到出现未知五秒片段")
-                if old == bar:
+                if old.same_content(bar):
                     return None
                 self.on_revision(old, bar)
                 bucket[bar.started_at] = bar
@@ -194,7 +199,9 @@ class IbkrMinuteBarAggregator:
         bucket = self._buckets[bar.con_id]
         key = bar.started_at.astimezone(UTC)
         previous = bucket.get(key)
-        if previous is not None and previous != bar:
+        if previous is not None:
+            if previous.same_content(bar):
+                return
             if self.on_revision is None:
                 raise RuntimeError("相同 IBKR 五秒 Bar 身份出现冲突内容")
             self.on_revision(previous, bar)

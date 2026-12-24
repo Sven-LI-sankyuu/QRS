@@ -20,7 +20,13 @@ def feed_source_definition(settings, reference: DatasetRef):
 
     identity = reference.feed_id or reference.dataset_id
     validate_feed_reference(settings, reference)
-    feed, _ = frozen_feed_contract(settings, f"{identity}@{reference.revision}")
+    feed, _ = frozen_feed_contract(
+        settings,
+        f"{identity}@{reference.revision}",
+        symbols=reference.symbols,
+        start=str(reference.start),
+        end_exclusive=str(reference.end_exclusive),
+    )
     return DataSourceDefinition(
         source_id="data_feed",
         name=feed.name,
@@ -38,7 +44,11 @@ def validate_feed_reference(settings, reference: DatasetRef) -> dict:
     from qrs.data.research.input import frozen_feed_contract
 
     feed, manifest = frozen_feed_contract(
-        settings, f"{reference.feed_id or reference.dataset_id}@{reference.revision}"
+        settings,
+        f"{reference.feed_id or reference.dataset_id}@{reference.revision}",
+        symbols=reference.symbols,
+        start=str(reference.start),
+        end_exclusive=str(reference.end_exclusive),
     )
     if (
         feed.frequency != reference.frequency
@@ -53,22 +63,17 @@ def validate_feed_reference(settings, reference: DatasetRef) -> dict:
     return manifest
 
 
-def load_feed_frames(settings, reference: DatasetRef) -> dict[str, pd.DataFrame]:
-    """复用原读取资格或标准 Bar 转换，证券与日期子集不另行复制整库。"""
-    validate_feed_reference(settings, reference)
-    registry = DataIndex(settings)
-    identity = reference.feed_id or reference.dataset_id
-    frame = read_feed_frame(
-        registry,
-        identity,
-        reference.revision,
+def validate_feed_execution(settings, reference: DatasetRef):
+    """登记前核对现有交易适配范围；纯因子研究独立使用时点面板。"""
+    from qrs.data.research.input import frozen_feed_contract
+
+    contract, _ = frozen_feed_contract(
+        settings,
+        f"{reference.feed_id or reference.dataset_id}@{reference.revision}",
         symbols=reference.symbols,
         start=str(reference.start),
         end_exclusive=str(reference.end_exclusive),
     )
-    from qrs.data.research.input import frozen_feed_contract
-
-    contract, _ = frozen_feed_contract(settings, f"{identity}@{reference.revision}")
     if (
         contract.calendar,
         contract.timezone,
@@ -79,6 +84,24 @@ def load_feed_frames(settings, reference: DatasetRef) -> dict[str, pd.DataFrame]
         raise ValueError(
             "当前交易Bar适配器仅实现美股总回报日线；纯因子研究使用统一研究输入"
         )
+    return contract
+
+
+def load_feed_frames(settings, reference: DatasetRef) -> dict[str, pd.DataFrame]:
+    """复用原读取资格或标准 Bar 转换，证券与日期子集不另行复制整库。"""
+    validate_feed_reference(settings, reference)
+    validate_feed_execution(settings, reference)
+    registry = DataIndex(settings)
+    identity = reference.feed_id or reference.dataset_id
+    frame = read_feed_frame(
+        registry,
+        identity,
+        reference.revision,
+        symbols=reference.symbols,
+        start=str(reference.start),
+        end_exclusive=str(reference.end_exclusive),
+        require_research=True,
+    )
     result = {}
     for symbol in reference.symbols:
         selected = frame.loc[frame.symbol.eq(symbol)].copy()

@@ -25,7 +25,7 @@ QRS 将用户策略与因子、外部数据源、回测引擎和通知渠道收�
 
 1. **定义标准 `DataFeed` 合同**：标识严格遵循 `<provider>.<topic>.<frequency>[.<adjustment>]`（例如 `alpaca.us_equity.1d.split`），并在合同中显式固定供应商、数据类型、频率、币种、复权口径、行情范围与时间基准。
 2. **实现抓取器或自有文件转换**：产出包含标准时间列、标的列、必填数值列及真实 `available_at` 的数据表；需要自定义代理或直连策略时复用项目的传输封装。
-3. **接入四步校验合并管道**：把新批次交由 `data/pipelines/feed_merge.py` 执行口径校验、历史重叠防篡改检查（修订冲突触发 `HISTORICAL_REVISION_CONFLICT`）、日历与可用时间审计，以及时间分区 Parquet 的 SHA-256 去重原子发版。
+3. **复用标准合并入口**。通过 `data/assets/feed_merge.py` 核对数据口径、重叠历史、日历和可用时间，验证通过后原子发布不可变版本。保留冲突证据，禁止直接修改旧分区。
 4. **声明更新调度与依赖**：按需在工作区 `configs/data/feed-schedules.yaml` 中声明刷新频率与依赖顺序，并使用 `qrs data feeds`、`qrs data doctor` 和网页 [数据](/data) 核验覆盖区间与样本数据。
 
 ## 三、接入新回测引擎

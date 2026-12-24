@@ -21,7 +21,7 @@ from qrs.deployment.observation.observation_contracts import (
     generation_access,
     read_generation,
 )
-from qrs.io import sha256_file
+from qrs.io import read_json, sha256_file
 from qrs.storage.atomic import atomic_json
 
 from .observation_history import append_history
@@ -37,6 +37,53 @@ def account_database(settings, instance):
         / instance.account_digest
         / "state.sqlite3"
     )
+
+
+def _pending_fees(database, state, statements):
+    """只跟踪未配对流水。旧代首次接管时分批短读，退出数据库事务后再核销。"""
+    pending = set(state.get("pending_fees", []))
+    prepaid = set(state.get("unmatched_fees", []))
+
+    def apply(entries):
+        """兼容费用先于对应成交写入的顺序。"""
+        for _, body, *_ in entries:
+            row = json.loads(body)
+            if row["kind"] in ("fill", "conversion"):
+                key = row["entry_id"]
+                if row["commission"] is None and key not in prepaid:
+                    pending.add(key)
+                prepaid.discard(key)
+            elif (
+                row["kind"] == "fee"
+                and row.get("linked_entry_id")
+                and row["commission"] is not None
+            ):
+                key = row["linked_entry_id"]
+                if key not in pending:
+                    prepaid.add(key)
+                pending.discard(key)
+
+    if "pending_fees" not in state and state["statements"]:
+        mark = 0
+        with closing(
+            sqlite3.connect(
+                database.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2
+            )
+        ) as db:
+            while mark < state["statements"]:
+                rows = db.execute(
+                    "SELECT rowid,body FROM broker_statement_entries "
+                    "WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 1000",
+                    (mark, state["statements"]),
+                ).fetchall()
+                if not rows:
+                    raise ValueError("旧观察水位对应的券商流水缺失")
+                apply(rows)
+                mark = rows[-1][0]
+    apply(statements)
+    state["pending_fees"] = sorted(pending)
+    state["unmatched_fees"] = sorted(prepaid)
+    return len(pending)
 
 
 def publish_broker_observation(
@@ -86,6 +133,7 @@ def publish_broker_observation(
             else {"snapshots": 0, "statements": 0}
         )
         with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
             snapshots = db.execute(
                 "SELECT rowid,body FROM broker_observations "
                 "WHERE rowid>? ORDER BY rowid LIMIT 2000",
@@ -101,16 +149,9 @@ def publish_broker_observation(
                     "SELECT body FROM broker_runtime_status WHERE id=1"
                 ).fetchone()[0]
             )
-            missing_fees = db.execute(
-                "SELECT COUNT(*) FROM broker_statement_entries AS fills "
-                "WHERE json_extract(fills.body,'$.kind')='fill' "
-                "AND json_extract(fills.body,'$.commission') IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM broker_statement_entries AS fees "
-                "WHERE json_extract(fees.body,'$.kind')='fee' "
-                "AND json_extract(fees.body,'$.commission') IS NOT NULL "
-                "AND json_extract(fees.body,'$.linked_entry_id')="
-                "json_extract(fills.body,'$.entry_id'))"
-            ).fetchone()[0]
+        # 费用与流水采用同一水位，不能用尚未发布的后续费用提前核销。
+        missing_fees = _pending_fees(database, state, statements)
+        state["runtime_updated_at"] = runtime.get("updated_at")
         incoming = {}
 
         def collect(row, source, sequence):
@@ -233,6 +274,23 @@ def publish_broker_observation(
                             kind="fee",
                             exec_id=row["entry_id"],
                             commission=float(row["commission"]),
+                        ),
+                        "broker-statements",
+                        sequence,
+                    )
+            elif row["kind"] == "conversion":
+                for currency, amount in (
+                    (row["symbol"][:3], row["quantity"]),
+                    (row["currency"], row["cash_amount"]),
+                ):
+                    collect(
+                        dict(
+                            common,
+                            kind="cash_activity",
+                            currency=currency,
+                            event_id=row["entry_id"] + ":" + currency,
+                            amount=float(amount),
+                            activity_kind="conversion",
                         ),
                         "broker-statements",
                         sequence,
@@ -382,8 +440,22 @@ def publish_broker_observation(
                 key=lambda path: path.stat().st_mtime_ns,
                 reverse=True,
             )
+            try:
+                preserved = set()
+                for name in ("latest.json", "building.json"):
+                    pointer = directory / "review" / name
+                    if pointer.exists():
+                        generation = read_json(pointer)["generation"]
+                        if not isinstance(generation, str) or not generation.isalnum():
+                            raise ValueError("复盘观察定位无效")
+                        preserved.add(generation)
+            except (OSError, ValueError, KeyError, TypeError):
+                # 索引定位异常时保留历史，账户观察不等待可选的目录回收。
+                old = []
+                preserved = set()
             for path in old[12:]:
-                shutil.rmtree(path)
+                if path.name not in preserved:
+                    shutil.rmtree(path)
         return published
 
 

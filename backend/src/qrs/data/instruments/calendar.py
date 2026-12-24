@@ -11,6 +11,35 @@ import exchange_calendars as xcals
 import pandas as pd
 
 
+def calendar_for_range(name, start, end):
+    """仅对已知日历范围增加缓冲；请求超出节假日证据时明确拒绝。"""
+    first, last = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
+    return _bounded_calendar(name, first, last, xcals.get_calendar)
+
+
+@lru_cache(maxsize=128)
+def _bounded_calendar(name, first, last, build):
+    """复用相同范围的已核验日历，避免日历库的默认与定制缓存反复替换。"""
+    probe = build(name)
+    minimum, maximum = probe.bound_min(), probe.bound_max()
+    if (
+        first > last
+        or minimum is not None
+        and first < minimum
+        or maximum is not None
+        and last > maximum
+    ):
+        raise ValueError(
+            f"交易日历 {name} 未覆盖请求范围 {first.date()} 至 {last.date()}"
+        )
+    left, right = first - pd.Timedelta(days=7), last + pd.Timedelta(days=7)
+    if minimum is not None:
+        left = max(left, minimum)
+    if maximum is not None:
+        right = min(right, maximum)
+    return build(name, start=left, end=right)
+
+
 def calendar_from(calendar: str, first: str):
     """同一市场共用至少一年的查询窗口，显式更早起点和默认结束边界保留。"""
     today = datetime.now(UTC).date()
@@ -98,3 +127,34 @@ def session_clock(at: datetime, calendar: str, timezone: str) -> dict[str, Any]:
         until=until.astimezone(UTC).isoformat(),
         value=[day, after_close],
     )
+
+
+@lru_cache(maxsize=1024)
+def arca_bounds(day, segment: str) -> tuple[datetime, datetime]:
+    """按纽约交易日取得 NYSE Arca 延长时段的半开区间，含假日和提前收盘。"""
+    zone = ZoneInfo("America/New_York")
+    exchange = calendar_from("XNYS", day.isoformat())
+    label = pd.Timestamp(day)
+    if day.isoformat() < "2026-12-07" or not exchange.is_session(label):
+        raise ValueError("arca_session_unavailable")
+    opened = exchange.session_open(label).to_pydatetime().astimezone(zone)
+    closed = exchange.session_close(label).to_pydatetime().astimezone(zone)
+    early = datetime.combine(day, time(4), zone)
+    overnight = datetime.combine(day - timedelta(days=1), time(21), zone)
+    late = closed + timedelta(hours=4)
+    return {
+        "overnight": (overnight, early),
+        "early": (early, opened),
+        "core": (opened, closed),
+        "late": (closed, late),
+    }[segment]
+
+
+def arca_trade_date(at: datetime):
+    """纽约晚九点进入下一个有效交易日，暂停、周末和节假日沿用已开始的最近交易日。"""
+    if at.utcoffset() is None:
+        raise ValueError("arca_time_missing_timezone")
+    local = at.astimezone(ZoneInfo("America/New_York"))
+    day = local.date() + timedelta(days=int(local.hour >= 21))
+    exchange = calendar_from("XNYS", (day - timedelta(days=7)).isoformat())
+    return exchange.date_to_session(pd.Timestamp(day), direction="previous").date()

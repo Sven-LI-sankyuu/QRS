@@ -317,7 +317,7 @@ export function Layout() {
           <AppSidebar />
           <SidebarInset className="min-w-0">
             {!terminal && <AppHeader onTargetChange={setPageHeaderTarget} />}
-            <div className="sticky top-topbar z-10 h-0 overflow-visible" ref={setAlertTarget} />
+            <div className="sticky top-topbar z-10 shrink-0" ref={setAlertTarget} />
             <main
               className={
                 terminal

@@ -178,7 +178,7 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
                 self.accountUpdateMultiEnd(request)
             return True
 
-    def cash_balances(self):
+    def cash_balances(self, *, with_settled=False):
         """查询各原币 CashBalance，禁止用折算后的基币总现金充当美元现金。"""
         from decimal import Decimal
 
@@ -193,7 +193,23 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
             try:
                 self.client.reqAccountUpdatesMulti(request, self.account, "", False)
                 try:
-                    self.wait_for({barrier}, time.monotonic() + 15)
+                    from qrs.brokers.accounts.read_timing import read_progress
+
+                    deadline = time.monotonic() + 15
+                    progress = read_progress()
+                    while True:
+                        try:
+                            self.wait_for(
+                                {barrier},
+                                min(deadline, time.monotonic() + 0.01)
+                                if progress
+                                else deadline,
+                            )
+                            break
+                        except TimeoutError:
+                            if not progress or time.monotonic() >= deadline:
+                                raise
+                            progress(datetime.now(UTC))
                 except TimeoutError as exc:
                     raise CashReadTimeout(str(exc)) from exc
                 with self.condition:
@@ -208,6 +224,15 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
                     not value.is_finite() for value in result.values()
                 ):
                     raise ValueError("IBKR 原币现金为空或非法")
+                if with_settled:
+                    settled = {
+                        currency: Decimal(fields["SettledCash"])
+                        for currency, fields in self.cash_summary_rows.items()
+                        if currency in result and "SettledCash" in fields
+                    }
+                    if any(not v.is_finite() for v in settled.values()):
+                        raise ValueError("IBKR 已结算原币现金非法")
+                    return result, settled or None
                 return result
             finally:
                 with self.condition:

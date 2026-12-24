@@ -14,9 +14,30 @@ class HealthCheckSpec(BaseModel):
     target: str = ""
     token_env: str | None = None
     query: str = ""
-    max_age_seconds: float = 120
-    interval_seconds: float = 5
-    startup_seconds: float = 60
+    max_age_seconds: float = Field(120, gt=0, allow_inf_nan=False)
+    interval_seconds: float = Field(5, gt=0, allow_inf_nan=False)
+    startup_seconds: float = Field(60, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        """启动子进程之前拒绝确定不可用的探针配置。"""
+        from urllib.parse import urlsplit
+
+        if self.type != "process" and not self.target.strip():
+            raise ValueError("探针缺少目标")
+        if self.type == "heartbeat" and not self.query.strip():
+            raise ValueError("心跳探针缺少查询")
+        if self.type == "tcp":
+            endpoint = urlsplit("//" + self.target)
+            if not endpoint.hostname or not endpoint.port or endpoint.path:
+                raise ValueError("TCP 探针需要主机和端口")
+        if self.type in {"http", "bridge_http"}:
+            url = urlsplit(self.target)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.port == 0:
+                raise ValueError("HTTP 探针地址无效")
+        if self.type == "bridge_http" and not self.token_env:
+            raise ValueError("桥接探针缺少认证配置")
+        return self
 
 
 class RestartPolicy(BaseModel):
@@ -64,7 +85,10 @@ class ServiceSpec(BaseModel):
             raise ValueError("有状态服务须声明停单命令")
         if not policy.backoff_seconds or min(policy.backoff_seconds) < 0:
             raise ValueError("退避间隔必须非负且不能为空")
-        if min(self.log_rotation.values()) < 1:
+        if (
+            set(self.log_rotation) != {"bytes", "files"}
+            or min(self.log_rotation.values()) < 1
+        ):
             raise ValueError("日志大小和份数必须为正数")
         return self
 
@@ -85,3 +109,9 @@ class ServiceRuntimeRow:
     last_error_summary: str | None = None
     next_restart_at: str | None = None
     updated_at: str = ""
+
+    supervisor_pid: int | None = None
+    supervisor_instance: str | None = None
+    process_instance: str | None = None
+    launch_digest: str | None = None
+    probe_interval: str | None = None

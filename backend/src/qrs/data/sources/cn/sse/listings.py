@@ -1,0 +1,145 @@
+"""获取上交所主板A股与科创板现行目录，保留状态原值和实际取得时刻。
+
+官网股票目录不能查询历史版本，证券代码和公司代码也不足以证明永久主体
+身份。结果仅供现行观察和独立代码核对，不能直接生成历史股票池或交易许可。
+"""
+
+import json
+from datetime import UTC, datetime
+
+import pandas as pd
+
+from qrs.data.pipelines.ingestion import retain_raw_response
+from qrs.data.pipelines.snapshot_collection import collect_snapshot
+from qrs.data.transport.transport_policy import build_http_session
+from qrs.io import write_json
+
+FEED_ID = "sse.cn_stock_listing.snapshot"
+URL = "https://query.sse.com.cn/sseQuery/commonQuery.do"
+REFERER = "https://www.sse.com.cn/assortment/stock/list/share/"
+
+
+def normalize_listing(payload, stock_type):
+    """核对单板完整返回、行序号、代码和上市日期，未知状态原样留存。"""
+    records = payload["result"]
+    total = payload["pageHelp"]["total"]
+    if type(total) is not int or not 0 < total <= 10000 or len(records) != total:
+        raise ValueError("SSE_INCOMPLETE_LISTING：未取得完整板块目录")
+    required = {
+        "A_STOCK_CODE",
+        "STOCK_TYPE",
+        "LIST_DATE",
+        "NUM",
+        "SEC_NAME_CN",
+        "FULL_NAME",
+        "COMPANY_CODE",
+        "STATE_CODE",
+        "STATE_CODE_STOCK",
+        "DELIST_DATE",
+    }
+    rows = []
+    for number, item in enumerate(records, 1):
+        if not required <= item.keys():
+            raise ValueError("SSE_LISTING_SCHEMA：缺少证券身份字段")
+        code = item["A_STOCK_CODE"]
+        if (
+            not isinstance(code, str)
+            or len(code) != 6
+            or not code.isascii()
+            or not code.isdigit()
+            or item["STOCK_TYPE"] != stock_type
+            or str(item["NUM"]) != str(number)
+        ):
+            raise ValueError("SSE_LISTING_IDENTITY：证券类型、代码或行次不符")
+        listed = (
+            pd.to_datetime(item["LIST_DATE"], format="%Y%m%d", errors="raise")
+            .date()
+            .isoformat()
+        )
+        rows.append(
+            dict(
+                symbol=code + ".SSE",
+                source_code=code,
+                source_name=item["SEC_NAME_CN"],
+                source_company_name=item["FULL_NAME"],
+                source_company_code=item["COMPANY_CODE"],
+                source_listing_type=stock_type,
+                listing_date=listed,
+                source_company_state=item["STATE_CODE"],
+                source_security_state=item["STATE_CODE_STOCK"],
+                source_delist_date=item["DELIST_DATE"],
+                source_business_date=None,
+            )
+        )
+    frame = pd.DataFrame(rows)
+    if frame.symbol.duplicated().any():
+        raise ValueError("SSE_DUPLICATE_LISTING：目录代码重复")
+    return frame
+
+
+def collect_listing(settings, session_date, *, refresh_reason=None):
+    """按需取两份完整板块响应，全部核验通过才发布同轮目录观察。"""
+
+    def fetch(began, evidence):
+        """每个板块只取一个完整响应，保留官网参数及原件。"""
+        sources, frames = [], []
+        with build_http_session("sse", settings) as client:
+            for stock_type in ("1", "8"):
+                params = dict(
+                    sqlId="COMMON_SSE_CP_GPJCTPZ_GPLB_GP_L",
+                    type="inParams",
+                    STOCK_TYPE=stock_type,
+                    COMPANY_STATUS="2,4,5,7,8",
+                    REG_PROVINCE="",
+                    CSRC_CODE="",
+                    STOCK_CODE="",
+                    isPagination="true",
+                    **{
+                        "pageHelp.pageSize": 10000,
+                        "pageHelp.pageNo": 1,
+                        "pageHelp.beginPage": 1,
+                        "pageHelp.cacheSize": 1,
+                    },
+                )
+                with client.get(
+                    URL, params=params, headers={"Referer": REFERER}
+                ) as response:
+                    response.raise_for_status()
+                    raw = response.content
+                if len(raw) > 16 * 1024 * 1024:
+                    raise ValueError("SSE_RESPONSE_BUDGET：目录响应超过预算")
+                sources.append(
+                    retain_raw_response(
+                        settings,
+                        FEED_ID,
+                        raw,
+                        dict(
+                            provider="sse",
+                            url=URL,
+                            request=params,
+                            collection_started_at=began.isoformat(),
+                            retrieved_at=datetime.now(UTC).isoformat(),
+                            parser_version="sse-listing-1",
+                        ),
+                    )
+                )
+                write_json(evidence / "pages.json", dict(sources=sources))
+                frames.append(normalize_listing(json.loads(raw), stock_type))
+        return (
+            pd.concat(frames, ignore_index=True),
+            sources,
+            dict(
+                scope="上交所官网主板A股与科创板现行目录，保留存托凭证等来源分类边界",
+                boards={
+                    stock_type: len(frame)
+                    for stock_type, frame in zip(("1", "8"), frames, strict=True)
+                },
+                historical_membership="not_verified",
+                permanent_identity="not_verified",
+                publication_time="collection_only",
+            ),
+        )
+
+    return collect_snapshot(
+        settings, FEED_ID, session_date, fetch, refresh_reason=refresh_reason
+    )

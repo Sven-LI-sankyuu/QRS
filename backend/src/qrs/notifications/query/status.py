@@ -8,6 +8,25 @@ from qrs.notifications.settings import load_settings
 from qrs.notifications.store import NotificationStore
 
 
+def _sender_health(sender, overdue):
+    """心跳须属于本次实际进程，过期待投或已过租约均为积压，不在查询侧处置。"""
+    from qrs.ops.query import process_identity
+
+    if not sender:
+        return None
+    if sender["state"] == "healthy":
+        pid = sender.get("pid")
+        identity = process_identity(pid) if type(pid) is int else None
+        if not identity or identity != sender.get("process_instance"):
+            sender.update(state="unverified", message="发送进程已退出或启动身份不符")
+        elif overdue:
+            sender.update(
+                state="degraded", message="存在已过期的待发消息或超时的发送租约"
+            )
+    sender["overdue_count"] = overdue
+    return sender
+
+
 def pipeline_status(
     settings, deployment_id: str | None = None, overrides: dict | None = None
 ) -> dict:
@@ -63,6 +82,7 @@ def pipeline_status(
     current, historical = {}, {}
     disposition = {}
     actionable = 0
+    overdue = 0
     path = settings.storage_root / "notifications.db"
     if path.is_file():
         with closing(
@@ -99,6 +119,14 @@ def pipeline_status(
             for delivery_state, recent, count in db.execute(sql, [activation, *params]):
                 target = current if recent else historical
                 target[delivery_state] = count
+            overdue = db.execute(
+                "SELECT COUNT(*) FROM deliveries d JOIN events e USING(event_id) WHERE "
+                + predicate
+                + " AND ((d.state='pending' AND julianday(e.expires_at)<=julianday(?)) "
+                "OR (d.state='sending' AND (d.lease_until IS NULL OR "
+                "julianday(d.lease_until)<=julianday(?))))",
+                [*params, now.isoformat(), now.isoformat()],
+            ).fetchone()[0]
             if has_decisions:
                 disposition = dict(
                     db.execute(
@@ -124,6 +152,7 @@ def pipeline_status(
                 "'workspace_notifications_disabled','subscription_disabled')))",
                 [*params, activation],
             ).fetchone()[0]
+    sender = _sender_health(sender, overdue)
     good = (
         source
         and source.get("state") == "healthy"
@@ -165,6 +194,7 @@ def pipeline_status(
                 "error_type",
                 "message",
                 "tick_seconds",
+                "overdue_count",
                 "configuration_errors",
             )
         }

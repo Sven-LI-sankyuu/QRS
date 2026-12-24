@@ -1,4 +1,4 @@
-/** 概览与数据页共用右侧告警抽屉。只复制当前语言的固定指令，不带入账户、日志或外部错误原文。 */
+/** 运行告警共用右侧告警抽屉。只复制当前语言的固定指令，不带入账户、日志或外部错误原文。 */
 import { useState, type ReactElement, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -62,17 +62,24 @@ function AgentPrompt({ text }: { text: string }) {
   )
 }
 
+export type AlertEntry = {
+  id: string
+  title: string
+  severity: 'error' | 'warning'
+  detail: string
+  children?: ReactNode
+}
+
 export function AlertSheet({
   trigger,
-  count,
+  alerts,
   action,
-  children,
 }: {
   trigger: ReactElement
-  count: number
+  alerts: AlertEntry[]
   action?: ReactNode
-  children: ReactNode
 }) {
+  const count = alerts.length
   const msg = useMessages()
   const prompt = msg('common.alertPrompt')
   if (!count) return trigger
@@ -88,24 +95,18 @@ export function AlertSheet({
           <SheetTitle>{msg('common.activeAlerts', { v0: count })}</SheetTitle>
           {action}
         </SheetHeader>
-        <ul className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain px-5">{children}</ul>
+        <ul className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain px-5">
+          {alerts.map((item) => (
+            <AlertItem key={item.id} {...item} />
+          ))}
+        </ul>
         <AgentPrompt key={prompt} text={prompt} />
       </SheetContent>
     </Sheet>
   )
 }
 
-export function AlertItem({
-  title,
-  severity,
-  detail,
-  children,
-}: {
-  title: string
-  severity?: 'error' | 'warning'
-  detail: string
-  children?: ReactNode
-}) {
+function AlertItem({ title, severity, detail, children }: AlertEntry) {
   const msg = useMessages()
   return (
     <li className="space-y-2 py-4 [overflow-wrap:anywhere]">

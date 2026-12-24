@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from math import isfinite
 from threading import RLock
 from typing import Any
+from uuid import uuid4
 
 from qrs.data.instruments.market_data_contracts import (
     MarketDataConfig,
@@ -55,9 +56,13 @@ class IbkrMarketData:
         self._retry: dict[tuple[str, str], tuple[int, float]] = {}
         self._last_change = 0.0
         self._sent = {}
+        self.connection_id = uuid4().hex
+        self._quote_seq = {}
         self._reserved_bar = None
         self._quota_due = {}
         self._pending_retry = {}
+        self._conflicts = {}
+        self._suspended: set[tuple[str, str]] = set()
         self.next_change = None
         self._failed = False
         self._disconnected = False
@@ -109,11 +114,18 @@ class IbkrMarketData:
                     self.history_progress()
         return sorted(result, key=lambda row: (row.started_at, row.instrument_id))
 
-    def wake(self, *, account=False):
+    def wake_account(self, reason):
+        """明确传递账户事实的失效类别。"""
+        self.wake(account=True, reason=reason)
+
+    def wake(self, *, account=False, reason="unknown"):
         """只通知支持事件唤醒的部署输入。"""
         notify = getattr(self.output, "wake", None)
         if notify:
-            notify(account=account)
+            if account and callable(getattr(type(self.output), "account_state", None)):
+                notify(account=True, reason=reason)
+            else:
+                notify(account=account)
 
     def begin_history(self, symbol, start, end):
         """只允许已订阅的分钟合约提交已结束缺口。"""
@@ -265,7 +277,9 @@ class IbkrMarketData:
                 for k, v in self._retry.items()
                 if k in existing or v[1] + 300 > now
             }
-            blocked = {k for k, (_, due) in self._retry.items() if due > now}
+            blocked = self._suspended | {
+                k for k, (_, due) in self._retry.items() if due > now
+            }
             quote_limit = self.age_limits.get("quote")
             quote_refresh_at = (
                 datetime.now(UTC) - quote_limit / 2 if quote_limit is not None else None
@@ -329,6 +343,8 @@ class IbkrMarketData:
 
     def _validated(self, instruments, quotes):
         """按合约、流和标的核对完整目标，验证通过后才能拆旧请求。"""
+        if self._disconnected:
+            raise ConnectionError("IBKR 行情连接已断开")
         if self._failed:
             raise RuntimeError("行情变更中断，须关闭连接后重建订阅")
         quote_rows = instruments if quotes is None else quotes
@@ -403,6 +419,20 @@ class IbkrMarketData:
         if self._reserved_bar not in wanted:
             self._reserved_bar = None
         with self._lock:
+            stamp = datetime.now(UTC)
+            # 每代至少有过一份有效双边回报才允许刷新一次。无首报时不循环拆订。
+            silent = {
+                key
+                for key, req in existing.items()
+                if key in wanted
+                and key[1] == "quote"
+                and key[0] in urgent
+                and self.health[req].state == "stale"
+                and self.health[req].reason == "age_limit"
+                and self._quote_seq.get(req, 0)
+                and (stamp - self.health[req].since).total_seconds() >= 2
+                and (stamp - self._sent[req]).total_seconds() >= 15
+            }
             retry = {
                 key
                 for key, req in existing.items()
@@ -412,11 +442,19 @@ class IbkrMarketData:
                     or (
                         key[1] == "quote"
                         and key[0] in urgent
-                        and self.health[req].state in {"stale", "invalid"}
+                        and self.health[req].state == "invalid"
+                        and (datetime.now(UTC) - self.health[req].since).total_seconds()
+                        >= 30
                     )
                 )
             }
-            pending = [k for k in wanted if k not in existing or k in retry]
+            retry.update(silent)
+            prior_state = {k: self.health[existing[k]].since for k in retry}
+            pending = [
+                k
+                for k in wanted
+                if k not in self._suspended and (k not in existing or k in retry)
+            ]
             due = {
                 k: max(self._retry.get(k, (0, 0))[1], self._quota_due.get(k, 0))
                 for k in pending
@@ -480,8 +518,16 @@ class IbkrMarketData:
                 if count:
                     self._reserved_bar = key
                 if victim in retry:
-                    self._pending_retry[victim] = self.health[request]
-                self._remove(request)
+                    # 额度申请期间可能已经恢复，接收回调与撤销旧身份必须互斥。
+                    with self._lock:
+                        if self.health[request].since != prior_state[victim]:
+                            return
+                        self._pending_retry[victim] = self.health[request]
+                        self._forget(request, self.requests[request])
+                    if self.api.client.isConnected():
+                        self._cancel(request, victim[1])
+                else:
+                    self._remove(request)
                 if key is None:
                     self.api.reserve_market_subscriptions(0, total=len(existing) - 1)
             else:
@@ -535,6 +581,7 @@ class IbkrMarketData:
     def _forget(self, request, row):
         """先撤销本地请求身份，使取消期间的旧回调不再有效。"""
         self._sent.pop(request, None)
+        self._quote_seq.pop(request, None)
         self.cancelled_requests.append(request)
         if self.request_kinds[request] == "quote":
             self.api.quotes.pop(request, None)
@@ -590,10 +637,28 @@ class IbkrMarketData:
                 min(count + 1, 8),
                 time.monotonic() + min(300, 5 * 2**count),
             )
+        key = (self.requests[request].instrument_id, self.request_kinds[request])
         event = self.health[request].change(state, datetime.now(UTC), reason)
-        if event is not None and not disconnected:
-            key = (self.requests[request].instrument_id, self.request_kinds[request])
-            event["retry_in_seconds"] = max(0.0, self._retry[key][1] - time.monotonic())
+        if not disconnected:
+            count, due = self._retry[key]
+            if (
+                reason in {"ibkr_354", "ibkr_10089", "ibkr_10197"}
+                or reason.startswith("market_data_type_")
+                or count >= 8
+            ):
+                self._suspended.add(key)
+                self._conflicts.pop(key, None)
+                if reason == "ibkr_10197":
+                    self._conflicts[key] = (request, datetime.now(UTC))
+            if event is not None:
+                if key in self._suspended:
+                    event["recovery"] = (
+                        "verify_session"
+                        if reason == "ibkr_10197"
+                        else "verify_subscription"
+                    )
+                else:
+                    event["retry_in_seconds"] = max(0.0, due - time.monotonic())
         self._publish_health(request, event)
         if self.request_kinds[request] == "quote":
             raw = self.api.quotes.get(request)
@@ -602,6 +667,63 @@ class IbkrMarketData:
                 raw.pop("data_type", None)
         else:
             self.aggregator.reset(self.requests[request].con_id)
+
+    def confirm_session(
+        self, *, connection, request, checked_at, conflict_cleared, entitlement_verified
+    ):
+        """经受管端明确核验后只释放这一次冲突，沿用原退避、配额和换代控制。"""
+        with self._lock:
+            now = datetime.now(UTC)
+            if (
+                connection != self.connection_id
+                or self._disconnected
+                or not self.api.client.isConnected()
+                or conflict_cleared is not True
+                or entitlement_verified is not True
+                or checked_at.tzinfo is None
+                or not 0 <= (now - checked_at).total_seconds() <= 30
+            ):
+                raise PermissionError("会话和权限核验不完整或已过时")
+            matches = [
+                key
+                for key, (old, at) in self._conflicts.items()
+                if old == request and at <= checked_at
+            ]
+            if len(matches) != 1 or matches[0] not in self._suspended:
+                raise PermissionError("未找到本次行情冲突")
+            key = matches[0]
+            self.output.put_nowait(
+                (
+                    "market_subscription",
+                    dict(
+                        state="session_verified",
+                        connection=connection,
+                        previous_request=request,
+                        key=key,
+                        checked_at=checked_at.isoformat(),
+                    ),
+                )
+            )
+            del self._conflicts[key]
+            self._suspended.remove(key)
+        self.wake(reason="session_verified")
+
+    def subscriptions_preserved(self):
+        """1102 保留现有请求号。双边重新取证，已失效连接仍须独立重建。"""
+        with self._lock:
+            if self._disconnected:
+                return
+            for req, kind in self.request_kinds.items():
+                state = self.health[req]
+                if kind != "quote" or state.state in {"disconnected", "unavailable"}:
+                    continue
+                raw = self.api.quotes.get(req)
+                if raw is not None:
+                    raw["prices"].clear()
+                event = state.change(
+                    "waiting", datetime.now(UTC), "awaiting_restored_prices"
+                )
+                self._publish_health(req, event)
 
     def disconnected(self, reason: str) -> None:
         """使本连接所有订阅失效，迟到回调不可恢复该连接的行情。"""
@@ -641,6 +763,79 @@ class IbkrMarketData:
                 self._publish_health(
                     request, state.check_age(now, limits[self.request_kinds[request]])
                 )
+
+    def decision_quotes(self, instruments, clock, max_age):
+        """在回调锁内一次核对当前请求和双侧时刻。只返回不可变报价与诊断副本。"""
+        from qrs.brokers.contracts import BrokerQuote
+
+        if not 0 < max_age <= 30 or len(set(instruments)) != len(instruments):
+            raise ValueError("决策时效或报价名单无效")
+        with self._lock:
+            if self._disconnected or not self.api.client.isConnected():
+                raise ConnectionError("行情连接已失效")
+            at = clock.now()
+            selected = {}
+            for req, item in self.requests.items():
+                if (
+                    self.request_kinds[req] == "quote"
+                    and item.instrument_id in instruments
+                ):
+                    if item.instrument_id in selected:
+                        raise ValueError("重复行情请求")
+                    selected[item.instrument_id] = req
+            quotes, details = {}, {}
+            for key in instruments:
+                req = selected.get(key)
+                row = details[key] = dict(request=req, reason="not_subscribed")
+                if req is None:
+                    continue
+                item = self.requests[req]
+                health = self.health[req]
+                raw = self.api.quotes.get(req, {})
+                prices = raw.get("prices", {})
+                row.update(
+                    symbol=item.symbol,
+                    sequence=self._quote_seq.get(req, 0),
+                    sent_at=self._sent[req].isoformat(),
+                    state=health.state,
+                )
+                if health.state != "live" or raw.get("data_type") != 1:
+                    row["reason"] = health.reason or health.state
+                    continue
+                if not {"1", "2"} <= prices.keys():
+                    row["reason"] = "one_sided"
+                    continue
+                bid, ask = prices["1"], prices["2"]
+                first, second = (
+                    datetime.fromisoformat(x["received_at"]) for x in (bid, ask)
+                )
+                row.update(bid_at=first.isoformat(), ask_at=second.isoformat())
+                oldest = min(first, second)
+                if (
+                    max(first, second) > at
+                    or oldest < self._sent[req]
+                    or oldest != health.last_valid_at
+                ):
+                    row["reason"] = "clock_or_generation"
+                elif (at - oldest).total_seconds() > max_age:
+                    row["reason"] = "age_limit"
+                elif not 0 < bid["price"] <= ask["price"] < 1e100:
+                    row["reason"] = "invalid_spread"
+                else:
+                    if item.symbol in quotes:
+                        raise ValueError("决策标的身份不唯一")
+                    quotes[item.symbol] = BrokerQuote(
+                        symbol=item.symbol,
+                        bid=bid["price"],
+                        ask=ask["price"],
+                        observed_at=oldest,
+                    )
+                    row["reason"] = None
+            return (
+                at,
+                quotes,
+                dict(connection=self.connection_id, at=at.isoformat(), items=details),
+            )
 
     def broker_quote(self, symbol: str):
         """返回活动证券的实时报价；使用最早一侧接收时间核验新鲜度。"""
@@ -690,7 +885,7 @@ class IbkrMarketData:
                 key
                 for (key, kind), (_, due) in self._retry.items()
                 if kind == "quote" and due > now
-            }
+            } | {key for key, kind in self._suspended if kind == "quote"}
 
     def _valid(
         self,
@@ -701,6 +896,8 @@ class IbkrMarketData:
     ) -> None:
         """确认水位，先交付有效价格，再通知调用方行情恢复。"""
         state = self.health[request]
+        if quote is not None:
+            self._quote_seq[request] = self._quote_seq.get(request, 0) + 1
         event = state.observe(
             market_at, now, self.age_limits.get(self.request_kinds[request])
         )
@@ -715,10 +912,10 @@ class IbkrMarketData:
 
     def quote(self, request: int) -> None:
         """将双边回报规范化，保留接收时间语义。"""
-        if (
-            self.request_kinds.get(request) != "quote"
-            or self.health[request].state == "disconnected"
-        ):
+        if self.request_kinds.get(request) != "quote" or self.health[request].state in {
+            "disconnected",
+            "unavailable",
+        }:
             return
         try:
             self._quote(request)
@@ -791,6 +988,8 @@ class IbkrMarketData:
         volume: Any,
         wap: Any,
         count: int,
+        *,
+        received_at: datetime,
     ) -> None:
         """复用已有严格五秒聚合器后输出统一分钟事件。"""
         if (
@@ -802,10 +1001,24 @@ class IbkrMarketData:
                 block=False,
             )
             return
-        if request in self.health and self.health[request].state == "disconnected":
+        if request in self.health and self.health[request].state in {
+            "disconnected",
+            "unavailable",
+        }:
             return
         try:
-            self._bar(request, timestamp, open_, high, low, close, volume, wap, count)
+            self._bar(
+                request,
+                timestamp,
+                open_,
+                high,
+                low,
+                close,
+                volume,
+                wap,
+                count,
+                received_at,
+            )
         except (ValueError, ArithmeticError, TypeError, RuntimeError) as error:
             if self.request_kinds.get(request) != "five_second_bar":
                 raise
@@ -840,6 +1053,7 @@ class IbkrMarketData:
         volume: Any,
         wap: Any,
         count: int,
+        received_at: datetime,
     ) -> None:
         """复用已有严格五秒聚合器后输出统一分钟事件。"""
         if request in self.cancelled_requests:
@@ -870,11 +1084,12 @@ class IbkrMarketData:
         except OSError as error:
             raise ValueError(f"IBKR 五秒时刻超出范围 {timestamp}") from error
         progress["last_started_at"] = started.isoformat()
-        progress["last_received_at"] = datetime.now(UTC).isoformat()
+        progress["last_received_at"] = received_at.isoformat()
         raw = IbkrFiveSecondBar(
             con_id=instrument.con_id,
             instrument_id=instrument.instrument_id,
             started_at=started,
+            received_at=received_at,
             open=open_,
             high=high,
             low=low,
@@ -958,7 +1173,10 @@ class IbkrMarketData:
                 revision=revision,
             )
             self.emitted_minute[completed.con_id] = completed.started_at
-            self.output.put(("bar", value), block=False)
+            if callable(getattr(type(self.output), "put_bar", None)):
+                self.output.put_bar(value, request, self.connection_id)
+            else:
+                self.output.put(("bar", value), block=False)
             self._valid(request, value.ended_at, value.received_at)
 
     def subscription_diagnostics(self) -> list[dict[str, Any]]:

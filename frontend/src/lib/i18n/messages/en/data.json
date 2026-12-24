@@ -1,4 +1,6 @@
 {
+  "data.indexQuotes": "Index prices",
+  "data.marketSnapshots": "Market observations",
   "data.idle": "Idle",
   "data.noData": "No data",
   "data.current": "Current",
@@ -302,6 +304,11 @@
   "data.accessFiles": "Check fields and availability times before importing your own market data.",
   "data.accessYahoo": "Check versions and sessions for adjusted US bars and global watchlists.",
   "data.accessEastmoney": "Check the display universe for mainland China A shares.",
+  "data.accessCsi": "Price index daily bars; valuation definitions and historical release times remain unverified.",
+  "data.accessTencent": "After-close observations; publish after complete and consistent pagination.",
+  "data.accessSse": "Current A-share and STAR listings, plus daily margin reports; historical identity and publication times need evidence.",
+  "data.accessSzse": "Complete A-share workbook checked against dated metadata; cannot reconstruct past membership.",
+  "data.accessTdx": "Dated Shanghai, Shenzhen and Beijing packages; include non-stock products and unverified per-product units.",
   "data.accessStooq": "Explicitly select this backup for US stock and ETF displays.",
   "data.accessOpenbb": "Install the data extra and audit both series of US daily bars against the calendar.",
   "data.accessBinance": "Use spot, USDT perpetual and mark price archives. Check funding at settlement.",

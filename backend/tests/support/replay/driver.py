@@ -444,10 +444,9 @@ class ReplayAccount:
         self._checkpoint()
         return results
 
-    def observe(self, *, publish=True):
-        """直接进入已有账户对账与网页投影，不建立第二份展示账本。"""
+    def observe(self):
+        """复用账户对账，展示由独立维护任务生成。"""
         return self.session.observe(
             statement_start=self.since,
             statement_end=self.clock.now() + timedelta(microseconds=1),
-            publish=publish,
         )

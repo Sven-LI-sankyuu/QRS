@@ -515,31 +515,31 @@ def fetch_chunk(
 ) -> dict[str, Any]:
     """获取单块来源结果，完整保留 OpenBB 标准化字段与额外元数据。"""
     if isinstance(request.query, DeribitChainQuery):
-        from qrs.data.sources.deribit.deribit import fetch_chain
+        from qrs.data.sources.crypto.deribit.deribit import fetch_chain
 
         return fetch_chain(settings, request, chunk)
     if isinstance(request.query, SecIndustryQuery):
-        from qrs.data.sources.sec.sec_industry import fetch_industry
+        from qrs.data.sources.us.sec.sec_industry import fetch_industry
 
         return fetch_industry(settings, request, chunk)
     if isinstance(request.query, SecFinancialQuery):
-        from qrs.data.sources.sec.sec import fetch_financial
+        from qrs.data.sources.us.sec.sec import fetch_financial
 
         if artifact_root is None:
             raise ValueError("SEC 多工件获取必须提供暂存根目录")
         return fetch_financial(settings, request, chunk, artifact_root)
     if isinstance(request.query, IbkrBarsQuery):
-        from qrs.data.sources.ibkr.ibkr import fetch_history as fetch_ibkr_history
+        from qrs.data.sources.multi.ibkr.ibkr import fetch_history as fetch_ibkr_history
 
         return fetch_ibkr_history(settings, request, chunk)
     if isinstance(request.query, FredHistoryQuery):
-        from qrs.data.sources.fred.fred import fetch_history
+        from qrs.data.sources.us.fred.fred import fetch_history
 
         payload = fetch_history(settings, request, chunk, secrets)
     elif isinstance(request.query, OpenBBEquityQuery):
         wait_for_slot(settings, request.source_id, 1.0)
         result_process = subprocess.run(
-            [sys.executable, "-m", "qrs.data.sources.openbb.openbb_worker"],
+            [sys.executable, "-m", "qrs.data.sources.multi.openbb.openbb_worker"],
             input=json.dumps(
                 {
                     "symbol": chunk.subject,
@@ -598,30 +598,32 @@ def normalize_chunk(
     """生成来源级检查表；所有数据仅承诺在本次获取时已可取得。"""
     query = request.query
     if isinstance(query, DeribitChainQuery):
-        from qrs.data.sources.deribit.deribit import normalize_chain
+        from qrs.data.sources.crypto.deribit.deribit import normalize_chain
 
         return normalize_chain(request, chunk, payload)
     if isinstance(query, IbkrBarsQuery):
-        from qrs.data.sources.ibkr.ibkr import normalize_history
+        from qrs.data.sources.multi.ibkr.ibkr import normalize_history
 
         return normalize_history(request, chunk, payload)
     if isinstance(query, SecIndustryQuery):
-        from qrs.data.sources.sec.sec_industry import normalize_industry
+        from qrs.data.sources.us.sec.sec_industry import normalize_industry
 
         return normalize_industry(request, chunk, payload)
     if isinstance(query, SecFinancialQuery):
-        from qrs.data.sources.sec.sec import normalize_financial
+        from qrs.data.sources.us.sec.sec import normalize_financial
 
         return normalize_financial(request, chunk, payload)
     if (
         isinstance(query, MassiveBarsQuery)
         and payload.get("capture_level") == "reconciled_raw_response"
     ):
-        from qrs.data.sources.massive.massive_update import normalize_reconciled_chunk
+        from qrs.data.sources.us.massive.massive_update import (
+            normalize_reconciled_chunk,
+        )
 
         return normalize_reconciled_chunk(request, chunk, payload)
     if isinstance(query, FredHistoryQuery):
-        from qrs.data.sources.fred.fred import normalize_history
+        from qrs.data.sources.us.fred.fred import normalize_history
 
         frame = normalize_history(request, chunk, payload)
         validate_chunk(request, chunk, frame)
@@ -784,7 +786,7 @@ def normalize_chunk(
             & (frame["session_date"] < chunk.end_exclusive)
         ].reset_index(drop=True)
     elif isinstance(query, OpenBBEquityQuery):
-        from qrs.data.sources.openbb.openbb_daily import normalize_daily_pair
+        from qrs.data.sources.multi.openbb.openbb_daily import normalize_daily_pair
 
         frame = normalize_daily_pair(payload, chunk.subject)
     elif isinstance(query, FredSeriesQuery):
@@ -925,7 +927,7 @@ def validate_chunk(
     elif isinstance(query, OpenBBEquityQuery):
         identity, dates, keys = "symbol", frame["date"], ["date"]
     elif isinstance(query, FredHistoryQuery):
-        from qrs.data.sources.fred.fred import validate_history_frame
+        from qrs.data.sources.us.fred.fred import validate_history_frame
 
         validate_history_frame(frame, chunk)
         identity, dates, keys = (

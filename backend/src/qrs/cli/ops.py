@@ -139,14 +139,12 @@ def register_commands(parent: typer.Typer) -> None:
         json_output: bool = typer.Option(False, "--json"), config: Path | None = None
     ) -> None:
         """只读展示全部服务的存活、健康、重启次数和最近错误。"""
-        database = (
-            load_config(config)[1] if config else get_settings().storage_root / "ops.db"
-        )
+        from qrs.ops.query import service_rows
+
         active_config = config or get_settings().config_root / "ops/services.yaml"
-        identities = {spec.service_id for spec in load_config(active_config)[0]}
-        rows = [
-            row for row in OpsStore.read(database) if row["service_id"] in identities
-        ]
+        services, database, _ = load_config(active_config)
+        specs = {spec.service_id: spec for spec in services}
+        rows = service_rows(OpsStore.read(database), specs)
         if json_output:
             typer.echo(json.dumps(rows, ensure_ascii=False, indent=2))
             return

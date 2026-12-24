@@ -6,10 +6,35 @@ from types import SimpleNamespace as Object
 import pytest
 
 from qrs.api.public_view import mask_workspace
-from qrs.deployment.query.market_review import deployment_review_source
+from qrs.deployment.observation.review_source import _review_evidence
 from qrs.deployment.releases.replay import _digest, check_input, check_journal
 from qrs.strategy.indicator_overlays import decision_overlays
 from qrs.strategy.query.review_indicators import frozen_lines
+from qrs.strategy.query.review_models import ReviewCapabilities
+
+
+def compiled_source(query, identity, revision):
+    """按固定观察提供的原件测试发布阶段核验。"""
+    import pandas as pd
+
+    published = query.published(identity, revision)
+    instance = query.registry.bounded(identity)
+    cutoff = pd.Timestamp(published["generated_at"])
+    caps = ReviewCapabilities(
+        source_id=identity,
+        revision=str(revision),
+        available=False,
+        currency=instance.currency,
+        scope=published.get("activity_scope", "unknown"),
+        symbols=published["review_symbols"],
+        through=cutoff.isoformat(),
+    )
+    events_key, events = query._select_history(identity, "events", published)
+    snapshots = query._select_history(identity, "snapshots", published)[1]
+    caps, source = _review_evidence(
+        query, instance, caps, cutoff, set(caps.symbols), snapshots, events, events_key
+    )
+    return caps, source, published
 
 
 def test_replay_prefix_conflicts_and_tail():
@@ -81,7 +106,7 @@ def test_review_turnover_and_conflict(monkeypatch):
         currency="USD",
     )
     monkeypatch.setattr(
-        "qrs.deployment.query.market_review.frozen_feed_contract",
+        "qrs.deployment.observation.review_source.frozen_feed_contract",
         lambda *args, **kwargs: (contract, {}),
     )
     records = []
@@ -131,19 +156,20 @@ def test_review_turnover_and_conflict(monkeypatch):
         settings=None,
         published=published,
         registry=Object(bounded=lambda _: instance),
-        _rows=lambda _, kind, p: (
+        _select_history=lambda _, kind, p: (
+            (),
             []
             if kind == "snapshots"
             else [
                 dict(kind="decision_record", payload=r, recorded_at=r["decision_at"])
                 for r in records
-            ]
+            ],
         ),
     )
-    caps, source, _ = deployment_review_source(query, "demo", 12)
+    caps, source, _ = compiled_source(query, "demo", 12)
     assert caps.symbols == ["A", "B"] and caps.input_versions == [a, b] and caps.reason
     assert len(source["evidence"]) == 3
-    old, _, _ = deployment_review_source(query, "demo", 9)
+    old, _, _ = compiled_source(query, "demo", 9)
     assert old.symbols == ["A"] and old.input_versions == [a]
     points = [
         p
@@ -448,3 +474,90 @@ def test_minute_price_batch(tmp_path, monkeypatch):
     file.write_bytes(b"broken")
     with pytest.raises(ValueError, match="SHA-256"):
         review_price_batch(None, source, ["A", "B"], "1m")
+
+
+def test_journal_review_revalidates_prices_and_partitions(monkeypatch):
+    """发布前核对逐柱原件，内容变化反映为新证据，局部选择不污染下一次核验。"""
+    from qrs.deployment.query.trading_history import TradingHistory
+    from qrs.strategy.query.market_review import review_prices
+
+    minute = dict(
+        instrument_id="DEMO.SMART",
+        provider="ibkr",
+        feed="realtime",
+        coverage="full",
+        started_at="2024-01-10T14:30:00Z",
+        ended_at="2024-01-10T14:31:00Z",
+        received_at="2024-01-10T14:31:01Z",
+        open=100,
+        high=105,
+        low=99,
+        close=101,
+        volume=100,
+        turnover=10000,
+    )
+    event = dict(
+        row_key="bar",
+        kind="consumed_bars",
+        recorded_at="2024-01-10T14:31:03Z",
+        journal_id="journal",
+        source_digest="a" * 64,
+        payload=dict(
+            input_version="b" * 64, available_at="2024-01-10T14:31:02Z", bars=[minute]
+        ),
+    )
+    version = 1
+    instance = Object(
+        strategy_id="sample",
+        end_exclusive=None,
+        currency="USD",
+        calendar="XNYS",
+        timezone="America/New_York",
+        started_at="2024-01-10T14:00:00Z",
+    )
+    query = Object(
+        registry=Object(bounded=lambda _: instance),
+        settings=None,
+        _history=TradingHistory(),
+        published=lambda *_: dict(
+            revision=1,
+            generated_at="2024-01-10T14:35:00Z",
+            activity_scope="single",
+            review_symbols=["DEMO"],
+        ),
+        _select_history=lambda _, kind, view: (
+            (version,),
+            [event] if kind == "events" else [],
+        ),
+    )
+    calls = []
+
+    def page(settings, source, **filters):
+        """从已核对的逐柱证据取价，记录原生页读取次数。"""
+        close = next(iter(source["actual_bars"].values()))[3]
+        calls.append(close)
+        return dict(
+            bars=[
+                dict(
+                    close=close,
+                    close_at=minute["ended_at"],
+                    available_at=minute["received_at"],
+                    input_version=event["payload"]["input_version"],
+                )
+            ],
+            gaps=[],
+            has_more_after=False,
+        )
+
+    for expected in (101, 101, 102):
+        if expected == 102:
+            version += 1
+            minute["close"] = expected
+        caps, source, _ = compiled_source(query, "demo", 1)
+        assert caps.symbols == ["DEMO"] and source["instrument_id"] == "DEMO"
+        source["read_price_page"] = lambda *args, source=source: page(None, source)
+        prices = review_prices(None, source, "DEMO", "1m")
+        assert prices["prices"][0]["close"] == expected
+        caps.symbols.clear()
+        source["instrument_id"] = "other"
+    assert calls == [101, 101, 102]

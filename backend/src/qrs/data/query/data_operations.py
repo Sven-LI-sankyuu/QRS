@@ -14,6 +14,8 @@ from typing import Any
 import pandas as pd
 
 from qrs.config import Settings
+from qrs.data.assets.access import install_run_visibility
+from qrs.data.assets.feed_evidence import read_operation
 from qrs.data.assets.feeds import get_feed, pipeline_feed_id
 from qrs.data.assets.index import DataIndex
 from qrs.data.assets.market_watch import WatchMarket
@@ -122,6 +124,7 @@ class DataOperationsQuery:
         self.registry = registry
         self.store = DataOpsStore(settings, initialize=False)
 
+    @read_operation
     def pipelines(
         self,
         *,
@@ -140,13 +143,21 @@ class DataOperationsQuery:
         latest, heartbeat, dependency_waits = {}, None, {}
         if self.store.path.exists():
             with self.store.connect(readonly=True) as connection:
-                rows = connection.execute("""
+                visible = install_run_visibility(connection, self.settings)
+                selection = " AND pipeline_id=?" if pipeline_id is not None else ""
+                parameters = (pipeline_id,) if pipeline_id is not None else ()
+                rows = connection.execute(
+                    f"""
                     SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
                         PARTITION BY pipeline_id,source_id,dataset_key
                         ORDER BY target_date DESC,
                             started_at DESC,run_id DESC
-                    ) n FROM data_runs WHERE pipeline_id IS NOT NULL) WHERE n=1
-                """).fetchall()
+                    ) n FROM data_runs WHERE pipeline_id IS NOT NULL
+                        {selection} AND {visible}
+                    ) WHERE n=1
+                """,
+                    parameters,
+                ).fetchall()
                 latest = {
                     (row["pipeline_id"], row["source_id"], row["dataset_key"]): dict(
                         row
@@ -164,6 +175,12 @@ class DataOperationsQuery:
                         row["pipeline_id"]: dict(row)
                         for row in connection.execute(
                             "SELECT * FROM data_dependency_waits"
+                            + (
+                                " WHERE pipeline_id=?"
+                                if pipeline_id is not None
+                                else ""
+                            ),
+                            parameters,
                         )
                     }
         now = now or datetime.now(UTC)
@@ -179,18 +196,21 @@ class DataOperationsQuery:
             "heartbeat_at": heartbeat["heartbeat_at"] if heartbeat else None,
             "pid": heartbeat["pid"] if heartbeat else None,
         }
-        feed_rows = (
-            versions
-            if versions is not None
-            else self.registry._rows(
-                "SELECT feed_id,end_exclusive,revision FROM ("
-                "SELECT *,ROW_NUMBER() OVER ("
-                "PARTITION BY feed_id ORDER BY "
-                "created_at DESC, revision DESC) n FROM feed_revisions "
-                "WHERE storage_kind='partitioned') "
-                "WHERE n=1 AND audit_state='passed'"
-            )
-        )
+        if versions is None:
+            from .data_feeds import DataFeedQuery
+
+            selected_feeds = {
+                pipeline_feed_id(item["pipeline_id"], item["source_id"], self.settings)
+                for item in definitions
+            }
+            versions = [
+                row
+                for selected in sorted(selected_feeds)
+                for row in DataFeedQuery(self.settings, self.registry).revisions(
+                    feed_id=selected
+                )
+            ]
+        feed_rows = [row for row in versions if row["audit_state"] == "passed"]
         feed_versions = {row["feed_id"]: row for row in feed_rows}
         unresolved = self.store.unresolved(pipeline_id)
         result = []
@@ -333,6 +353,7 @@ class DataOperationsQuery:
             )
         return {"scheduler": scheduler, "pipelines": result}
 
+    @read_operation
     def runs(
         self,
         *,
@@ -378,7 +399,12 @@ class DataOperationsQuery:
                 "limit": limit,
                 "facets": {"states": []},
             }
-        clauses, args = [], []
+        clauses, args = (
+            [
+                "qrs_run_visible(metadata_json,source_id,dataset_key,pipeline_id,published_revision)"
+            ],
+            [],
+        )
         if recent_days is not None:
             from datetime import timedelta
 
@@ -414,6 +440,7 @@ class DataOperationsQuery:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         group = group_failures and manual_only and active_only
         with self.store.connect(readonly=True) as connection:
+            install_run_visibility(connection, self.settings)
             facet_states = [
                 row[0]
                 for row in connection.execute(

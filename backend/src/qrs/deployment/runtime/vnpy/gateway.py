@@ -115,6 +115,8 @@ class AccountGateway(BaseGateway):
             timing.effective_at <= self.session.clock.now() < timing.expires_at
         ):
             raise ValueError("目标不在有效期内，禁止提交券商委托")
+        if timing is not None and getattr(self.session, "uses_account_service", False):
+            request = request.model_copy(update={"submit_before": timing.expires_at})
         self.record_submission(request)
         try:
             if timing is not None and not (
@@ -172,7 +174,9 @@ class AccountGateway(BaseGateway):
             dict(
                 client_id=request.client_order_id,
                 at=self.session.clock.now().isoformat(),
-                status="blocked" if phase == "not_submitted" else "unconfirmed",
+                status="blocked"
+                if phase in {"not_submitted", "retired_before_send"}
+                else "unconfirmed",
                 processing_reason=str(error),
                 phase=phase,
             ),
@@ -208,27 +212,47 @@ class AccountGateway(BaseGateway):
         order.extra = {"fact": receipt, "at": self.session.clock.now()}
         return order
 
-    def refresh(self, since, seen):
+    def refresh(self, since, seen, *, decision_batch=None):
         """以持久票号和逐笔成交核对策略归属，重复回执不会重复更新仓位。"""
-        until = self.session.clock.now()
-        # 券商读取半开区间；Python 时间的下一微秒使已发生在当前时刻的成交可见。
-        entries = (
-            self.session.broker.fetch_statement_entries(
-                since, until + timedelta(microseconds=1)
+        if decision_batch is not None:
+            _, until, entries = decision_batch
+        else:
+            until = self.session.clock.now()
+            # 券商读取半开区间；Python 时间的下一微秒使已发生在当前时刻的成交可见。
+            entries = (
+                self.session.broker.fetch_statement_entries(
+                    since, until + timedelta(microseconds=1)
+                )
+                if since <= until
+                else ()
             )
-            if since <= until
-            else ()
-        )
         self.session.record_statements(entries)
         for ticket, prior in self.tickets.items():
             if prior.state in {"open", "partially_filled"}:
-                self.tickets[ticket] = self.session.order_status(ticket, prior.request)
+                from qrs.brokers.accounts.read_timing import measure_read
+
+                with measure_read("order_status"):
+                    self.tickets[ticket] = self.session.order_status(
+                        ticket, prior.request
+                    )
 
         self.filled = defaultdict(Decimal)
         for entry in entries:
             if entry.kind != "fill" or entry.order_id not in self.tickets:
                 continue
-            order = self.order_data(self.tickets[entry.order_id])
+            status = self.tickets[entry.order_id]
+            request = status.request
+            if entry.client_order_id and entry.client_order_id not in {
+                request.client_order_id,
+                request.original_client_id,
+            }:
+                continue
+            if (
+                not entry.client_order_id
+                and self.session.manifest.broker.kind == "ibkr"
+            ):
+                raise ValueError("逐笔缺少原单引用，禁止按短票回调策略")
+            order = self.order_data(status)
             if (
                 entry.symbol != order.symbol
                 or entry.quantity is None
@@ -270,11 +294,13 @@ class AccountGateway(BaseGateway):
 
         self.reported = self.tickets.copy()
 
-    def refresh_portfolio(self):
+    def refresh_portfolio(self, *, decision_batch=None):
         """支持整户核验的券商用同一次请求更新资金和持仓。"""
         batch = getattr(self.session.broker, "portfolio_snapshot", None)
-        if callable(batch):
-            snapshot, positions, _ = batch()
+        if decision_batch is not None or callable(batch):
+            snapshot, positions, _ = (
+                decision_batch[0] if decision_batch is not None else batch()
+            )
             self.query_account(snapshot)
             self.query_position(positions)
         else:

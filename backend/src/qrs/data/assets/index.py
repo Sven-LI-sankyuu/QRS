@@ -162,19 +162,26 @@ class DataIndex(SQLiteIndex):
             placeholders = ",".join(["(?,?,?)"] * len(archived))
             where = f" WHERE (source_id,dataset_id,revision) NOT IN ({placeholders})"
             args = [v for key in archived for v in key]
-        sql = "SELECT list_json,created_at,revision FROM datasets" + where
-        if not all_versions:
-            sql = (
-                """SELECT list_json,created_at,revision FROM (
-                SELECT list_json, created_at, revision,
-                    ROW_NUMBER() OVER (PARTITION BY source_id, dataset_id
-                        ORDER BY created_at DESC, revision DESC) AS position
-                FROM datasets"""
-                + where
-                + ") WHERE position=1"
-            )
-        rows = self._rows(sql + " ORDER BY created_at DESC, revision DESC", tuple(args))
-        return [json.loads(row["list_json"]) for row in rows]
+        from .reference_access import check_dataset_access
+
+        rows = self._rows(
+            "SELECT * FROM datasets"
+            + where
+            + " ORDER BY created_at DESC, revision DESC",
+            tuple(args),
+        )
+        seen, visible = set(), []
+        for row in rows:
+            key = (row["source_id"], row["dataset_id"])
+            if not all_versions and key in seen:
+                continue
+            try:
+                check_dataset_access(self.settings, *key, row["revision"])
+            except PermissionError:
+                continue
+            visible.append(json.loads(row["list_json"]))
+            seen.add(key)
+        return visible
 
     def dataset_record(
         self, source: str, dataset: str, revision: str
@@ -187,6 +194,9 @@ class DataIndex(SQLiteIndex):
         )
         if len(rows) != 1:
             raise KeyError("数据版本未登记")
+        from .reference_access import check_dataset_access
+
+        check_dataset_access(self.settings, source, dataset, revision)
         return rows[0]
 
     def _scan_datasets(self) -> list[tuple[object, ...]]:

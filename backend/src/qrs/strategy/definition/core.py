@@ -48,6 +48,7 @@ class PortfolioView(BrokerModel):
     currency: str | None = None
     position_values: dict[str, Decimal] = Field(default_factory=dict)
     cash_by_currency: dict[str, Decimal] | None = None
+    settled_by_currency: dict[str, Decimal] | None = None
     open_orders: tuple[BrokerOrderStatus, ...] = ()
 
 

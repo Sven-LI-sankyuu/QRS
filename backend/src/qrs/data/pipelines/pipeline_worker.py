@@ -74,16 +74,31 @@ def _execute(settings, store, run_id, run):
     ]
     transport = root / "requests.jsonl"
     try:
+        from qrs.data.assets.access import acquisition_scope
+        from qrs.data.assets.feeds import pipeline_feed_id
+
+        from .feed_preparation import validate_parent_versions
+        from .pipeline_catalog import feed_pipeline_config
+
+        scope_config = (
+            feed_pipeline_config(settings).get(run["pipeline_id"], {})
+            if pipeline["kind"] == "feed"
+            else {}
+        )
+        feed_id = pipeline_feed_id(run["pipeline_id"], run["source_id"], settings)
         if authorization := os.environ.get("QRS_DATA_APPROVED_PROXY_AUTH"):
             allowed = read_json(Path(authorization)).get("allowed_pipelines")
             if allowed is not None and run["pipeline_id"] not in allowed:
                 raise PermissionError("下载授权未包含此流水线")
         with (
+            acquisition_scope(settings, feed_id, []),
             record_requests(transport),
             exclusive_lock(
                 settings.storage_root / "data_ops" / f"{run['pipeline_id']}.lock"
             ),
         ):
+            pinned = json.loads(run["metadata_json"]).get("parent_versions", {})
+            validate_parent_versions(settings, pipeline, target, pinned, scope_config)
             feed = None
             if pipeline["kind"] == "feed":
                 from .feed_maintenance import refresh_feed
@@ -93,7 +108,9 @@ def _execute(settings, store, run_id, run):
                 if feed_config.get("prepare_command"):
                     from .feed_preparation import prepare_feed
 
-                    feed = prepare_feed(settings, pipeline, target, feed_config)
+                    feed = prepare_feed(
+                        settings, pipeline, target, feed_config, pinned_parents=pinned
+                    )
                 else:
                     feed = refresh_feed(settings, run["pipeline_id"], target)
                 revision = feed["feed_revision"]
@@ -104,6 +121,7 @@ def _execute(settings, store, run_id, run):
                 revision = feed["feed_revision"]
             else:
                 raise ValueError("数据流水线来源尚未实现或未验收")
+        validate_parent_versions(settings, pipeline, target, pinned, scope_config)
         if feed is None:
             raise ValueError("在线数据发布缺少唯一标准源版本")
         if feed:
@@ -131,13 +149,17 @@ def _execute(settings, store, run_id, run):
             )
 
             source = display_source(
-                settings, run["dataset_key"].split(":", 1)[1], revision
+                settings,
+                run["dataset_key"].split(":", 1)[1],
+                revision,
+                source_id=run["source_id"],
+                pipeline_id=run["pipeline_id"],
             )
             if source is None or source[1]["upstream_source_id"] != run["source_id"]:
                 raise ValueError("看盘发布来源与请求不一致")
             directory, manifest = source
             covered = covered_sessions(
-                display_frames(directory, manifest),
+                display_frames(directory, manifest, settings),
                 manifest["symbols"],
                 run["source_id"],
             )

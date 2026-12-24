@@ -56,7 +56,31 @@ class ManagedCore:
                     limit_price=100,
                 )
             ]
+        if context.features["kind"] == "trim":
+            previous, self.stop = self.stop, "trim-stop"
+            return [
+                OrderIntent(
+                    **dict(base, quantity=2),
+                    client_order_id=self.stop,
+                    side="sell",
+                    order_type="stop",
+                    stop_price=95,
+                    reduce_only=True,
+                    time_in_force="gtc",
+                    action="replace",
+                    target_client_order_id=previous,
+                ),
+                OrderIntent(
+                    **dict(base, quantity=2),
+                    client_order_id="trim",
+                    side="sell",
+                    order_type="market",
+                    reduce_only=True,
+                    after_client_order_ids=(self.stop,),
+                ),
+            ]
         if context.features["kind"] == "exit":
+            base["quantity"] = self.quantity
             return [
                 OrderIntent(
                     **base,
@@ -166,6 +190,9 @@ def test_native_partial_protection_and_recovery(runtime_factory, monkeypatch, tm
         advance(1, 0)
         (stop,) = broker.open_orders()
         assert stop.request.order_type == "stop" and stop.request.quantity == 4
+        assert host.protection_coverage() == [
+            dict(symbol="A", owned="4.0", covered="4", confirmed=True)
+        ]
         reports = host.strategy.rule.order_reports
         host.release_resources()
         host = portfolio.NativePortfolio(ProtectedStrategy, session, fixture.store)
@@ -175,6 +202,15 @@ def test_native_partial_protection_and_recovery(runtime_factory, monkeypatch, tm
         )
         advance(11, 0)
         assert [o.order_id for o in broker.open_orders()] == [stop.order_id]
+        advance(1, 4, "trim")
+        advance(1, 4)
+        (reduced,) = broker.open_orders()
+        assert reduced.order_id == stop.order_id and reduced.request.quantity == 2
+        assert host.strategy.rule.quantity == broker.positions()[0].quantity == 2
+        assert host.protection_coverage()[0]["confirmed"]
+        observed = host.gateway.reported.pop(stop.order_id)
+        assert not host.protection_coverage()[0]["confirmed"]
+        host.gateway.reported[stop.order_id] = observed
         advance(1, 4, "exit")
         advance(1, 4)
         advance(1, 4)
@@ -600,3 +636,100 @@ def test_cross_day_restart_and_settled_handoff(runtime_factory, monkeypatch, tmp
             session.disconnect()
 
     assert run("reference", False) == run("interrupted", True)
+
+
+@pytest.mark.parametrize("action", ["replace", "cancel"])
+def test_stop_fills_before_dependent_exit(action):
+    """撤改时先成交的保护单不能授权原数量卖出。"""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+
+    from qrs.brokers.contracts import BrokerOrderStatus
+    from qrs.brokers.orders.working import WorkingInstructions
+    from qrs.data.instruments.clock import SimulationClock
+
+    now = datetime(2026, 12, 22, 15, tzinfo=UTC)
+    terms = dict(
+        symbol="A",
+        side="sell",
+        quantity=2,
+        reduce_only=True,
+        effective_at=now,
+        expires_at=now + timedelta(minutes=1),
+    )
+    prior = OrderIntent(
+        **terms,
+        order_type="stop",
+        stop_price=95,
+        client_order_id="adjust",
+        action=action,
+        target_client_order_id="old",
+    )
+    follow = OrderIntent(
+        **terms,
+        order_type="market",
+        client_order_id="exit",
+        after_client_order_ids=("adjust",),
+    )
+    work = WorkingInstructions({})
+    original = OrderIntent(
+        **terms, order_type="stop", stop_price=95, client_order_id="old"
+    )
+    work.add([original, prior, follow])
+    work.done["old"] = "ticket"
+
+    work.done["adjust"] = "ticket"
+    work.current["ticket"] = "adjust"
+    status = BrokerOrderStatus(
+        order_id="ticket",
+        request=prior.to_broker_request(now),
+        state="filled",
+        filled_quantity=2,
+    )
+    session = NS(
+        order_status=Mock(return_value=status),
+        submit_order=Mock(),
+        clock=SimulationClock(now),
+    )
+    with pytest.raises(ValueError, match="保护修改后|先决委托"):
+        list(work.advance(session, {"ticket": status}, {"A"}))
+    session.submit_order.assert_not_called()
+
+
+def test_dependency_validation_precedes_submission_and_restore():
+    """无效批次不应部分写入。恢复不得信任被改动的客户身份及票号。"""
+    from datetime import UTC, datetime
+
+    from qrs.brokers.orders.working import WorkingInstructions
+
+    now = datetime(2026, 12, 22, 15, tzinfo=UTC)
+    terms = dict(
+        symbol="A",
+        side="buy",
+        order_type="market",
+        quantity=2,
+        effective_at=now,
+        expires_at=now + timedelta(minutes=1),
+    )
+    first = OrderIntent(**terms, client_order_id="first")
+    second = OrderIntent(
+        **terms, client_order_id="second", after_client_order_ids=("first",)
+    )
+    work = WorkingInstructions({})
+    with pytest.raises(ValueError, match="成环"):
+        work.add(
+            [first.model_copy(update=dict(after_client_order_ids=("second",))), second]
+        )
+    assert not work.intents
+    with pytest.raises(ValueError, match="先决"):
+        work.add([second])
+    assert not work.intents
+    work.add([first, second])
+    saved = work.snapshot()
+    assert WorkingInstructions(saved).snapshot() == saved
+    with pytest.raises(ValueError, match="身份"):
+        WorkingInstructions(dict(saved, current={"unknown": "first"}))
+    saved["intents"]["first"]["client_order_id"] = "different"
+    with pytest.raises(ValueError, match="身份"):
+        WorkingInstructions(saved)

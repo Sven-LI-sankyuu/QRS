@@ -82,12 +82,21 @@ def runtime_factory(tmp_path, replay_strategy):
 @pytest.fixture(autouse=True)
 def isolated_host(tmp_path, monkeypatch):
     """每个场景共享自己的主机账户归属，同一场景内可创建多个工作区。"""
+    import os
+    from pathlib import Path
+
+    from qrs.brokers.accounts import ownership
+
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "host-state"))
+    monkeypatch.setattr(
+        ownership, "host_state_root", lambda: Path(os.environ["XDG_STATE_HOME"])
+    )
     for key in (
         "QRS_WORKSPACE",
         "QRS_PROJECT_ROOT",
         "QRS_PLUGIN_PATHS",
         "QRS_PROXY_CONFIG",
+        "QRS_FEED_SCHEDULES_CONFIG",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("QRS_STORAGE_ROOT", str(tmp_path / "qrs-storage"))

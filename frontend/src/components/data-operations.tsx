@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ViewTabs } from '@/components/view-tabs'
 import { api } from '@/lib/api'
-import type { components } from '@/lib/api-types.generated'
 import { DataHealth } from '@/components/data-health'
 import { formatBeijingTime } from '@/lib/format'
 import type { DataPipeline, DataRun } from '@/lib/data-operations-schemas'
@@ -170,7 +169,7 @@ const runColumns: ColumnDef<DataRun>[] = [
   },
 ]
 
-export function DataOperations({ issues }: { issues?: components['schemas']['Issue'][] }) {
+export function DataOperations() {
   useLocale()
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('pipeline'))
   const [view, setView] = useState(selected ? 'history' : 'manual')
@@ -214,7 +213,6 @@ export function DataOperations({ issues }: { issues?: components['schemas']['Iss
   return (
     <>
       <DataHealth
-        issues={issues}
         scheduler={pipelines.data?.scheduler}
         enabled={pipelines.data?.pipelines.some((row) => row.enabled) ?? false}
       />

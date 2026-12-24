@@ -14,7 +14,7 @@ import os
 import secrets as random_secrets
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, ExitStack
 from contextvars import copy_context
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -66,6 +66,39 @@ SNAPSHOT_SCHEMA = "provider-snapshot-1.0"
 ALPACA_BATCH_FETCH_WORKERS = 8
 
 
+def retain_raw_response(settings, feed_id, body, metadata):
+    """按授权范围和内容留存一次原件；具体请求证据由发布清单引用。"""
+    import hashlib
+    import tempfile
+
+    from qrs.data.assets.access import authorization_scope
+
+    recorded_scope = authorization_scope(settings, feed_id)
+    scope = hashlib.sha256(recorded_scope.encode()).hexdigest()[:16]
+    digest = hashlib.sha256(body).hexdigest()
+    root = settings.storage_root / "source_evidence" / scope
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / (digest + ".raw")
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as handle:
+        temporary = Path(handle.name)
+        handle.write(body)
+    try:
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            if sha256_file(path) != digest:
+                raise ValueError("来源原件摘要不符") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {
+        **metadata,
+        "raw_path": str(path.relative_to(settings.storage_root)),
+        "sha256": digest,
+        "bytes": len(body),
+        "authorization_scope": recorded_scope,
+    }
+
+
 def _pipeline_identity(
     source: str,
     *,
@@ -79,27 +112,29 @@ def _pipeline_identity(
         "data/transport/provider_transport.py",
         "data/sources/providers.py",
         "data/pipelines/ingestion.py",
-        "data/sources/openbb/openbb_daily.py",
-        "data/sources/openbb/openbb_worker.py",
-        "data/sources/fred/fred.py",
-        "data/sources/fred/fred_updates.py",
+        "data/sources/multi/openbb/openbb_daily.py",
+        "data/sources/multi/openbb/openbb_worker.py",
+        "data/sources/us/fred/fred.py",
+        "data/sources/us/fred/fred_updates.py",
     ]
     if source == "massive":
         files.extend(
             [
-                "data/sources/massive/massive.py",
-                "data/sources/massive/massive_update.py",
+                "data/sources/us/massive/massive.py",
+                "data/sources/us/massive/massive_update.py",
             ]
         )
     if alpaca_window:
-        files.append("data/sources/alpaca/windows.py")
+        files.append("data/sources/us/alpaca/windows.py")
     if source == "deribit":
-        files.extend(["data/sources/deribit/deribit.py", "data/instruments/options.py"])
+        files.extend(
+            ["data/sources/crypto/deribit/deribit.py", "data/instruments/options.py"]
+        )
     if source == "ibkr":
         files.extend(
             [
-                "data/sources/ibkr/ibkr.py",
-                "data/sources/massive/massive.py",
+                "data/sources/multi/ibkr/ibkr.py",
+                "data/sources/us/massive/massive.py",
                 "data/instruments/instruments.py",
                 "brokers/adapters/ibkr/broker.py",
                 "brokers/adapters/ibkr/market.py",
@@ -112,12 +147,12 @@ def _pipeline_identity(
     if official_sec:
         files.extend(
             [
-                "data/sources/sec/sec.py",
-                "data/sources/sec/sec_transport.py",
-                "data/sources/sec/sec_documents.py",
+                "data/sources/us/sec/sec.py",
+                "data/sources/us/sec/sec_transport.py",
+                "data/sources/us/sec/sec_documents.py",
                 "data/research/sec_read.py",
-                "data/sources/sec/sec_updates.py",
-                "data/sources/sec/sec_industry.py",
+                "data/sources/us/sec/sec_updates.py",
+                "data/sources/us/sec/sec_industry.py",
             ]
         )
     versions = provider_versions(
@@ -203,7 +238,7 @@ def _write_chunk(
     frame.to_parquet(table_path, index=False, compression="zstd")
     extra_files = []
     if isinstance(request.query, SecFinancialQuery):
-        from qrs.data.sources.sec.sec import materialize_tables
+        from qrs.data.sources.us.sec.sec import materialize_tables
 
         extra_files = materialize_tables(root, request, chunk, payload)
     return {
@@ -366,13 +401,83 @@ def ingest_dataset(
         },
     )
     try:
-        result = _ingest_dataset_impl(
-            settings,
-            request,
-            resume=resume,
-            max_chunks=max_chunks,
-            reuse_downloads=reuse_downloads,
+        from qrs.data.assets.access import acquisition_scope, check_current_acquisition
+        from qrs.data.assets.reference_access import (
+            check_dataset_access,
+            native_access_key,
         )
+
+        key = native_access_key(request.source_id, request.dataset_id)
+        _, published = _paths(settings, request, resume or "unused")
+        if resume and published.exists():
+            check_dataset_access(
+                settings, request.source_id, request.dataset_id, resume
+            )
+            result = _ingest_dataset_impl(
+                settings,
+                request,
+                resume=resume,
+                max_chunks=max_chunks,
+                reuse_downloads=reuse_downloads,
+            )
+        else:
+            selected = getattr(request.query, "symbols", None)
+            with ExitStack() as stack:
+                for identity in dict.fromkeys([key, *([feed_id] if feed_id else [])]):
+                    stack.enter_context(
+                        acquisition_scope(
+                            settings,
+                            identity,
+                            selected or [],
+                            all_symbols=selected is None,
+                        )
+                    )
+                for parent_revision in (request.parent_revision, reuse_downloads):
+                    if parent_revision:
+                        prior_staging, prior_published = _paths(
+                            settings, request, parent_revision
+                        )
+                        if (
+                            parent_revision == reuse_downloads
+                            and not prior_published.exists()
+                        ):
+                            from qrs.data.assets.access import (
+                                authorization_scope,
+                                check_feed_access,
+                            )
+
+                            progress = read_json(prior_staging / "progress.json")
+                            if progress.get(
+                                "authorization_scope"
+                            ) != authorization_scope(settings, key):
+                                raise PermissionError("重解析暂存缺少同范围归属证据")
+                            for operation in ("read", "derive"):
+                                check_feed_access(
+                                    settings,
+                                    key,
+                                    operation,
+                                    manifest={
+                                        "authorization_scope": progress[
+                                            "authorization_scope"
+                                        ]
+                                    },
+                                )
+                        else:
+                            check_dataset_access(
+                                settings,
+                                request.source_id,
+                                request.dataset_id,
+                                parent_revision,
+                                "derive",
+                            )
+                result = _ingest_dataset_impl(
+                    settings,
+                    request,
+                    resume=resume,
+                    max_chunks=max_chunks,
+                    reuse_downloads=reuse_downloads,
+                )
+                check_current_acquisition()
     except Exception as error:
         message = safe_error(error, credentials(settings))
         failure = classify_data_error(
@@ -430,8 +535,14 @@ def _ingest_dataset_impl(
     staging, destination = _paths(settings, request, revision)
     request_dict = request.model_dump(mode="json")
     request_hash = ingestion_request_hash(request_dict)
+    from qrs.data.assets.access import authorization_scope
+    from qrs.data.assets.reference_access import native_access_key
+
+    native_key = native_access_key(request.source_id, request.dataset_id)
+    scope = authorization_scope(settings, native_key)
+
     if isinstance(request.query, AlpacaWindowBarsQuery):
-        from qrs.data.sources.alpaca.windows import (
+        from qrs.data.sources.us.alpaca.windows import (
             validate_minute_acquisition,
         )
 
@@ -452,14 +563,14 @@ def _ingest_dataset_impl(
         if request.parent_revision is not None and isinstance(
             request.query, SecFinancialQuery
         ):
-            from qrs.data.sources.sec.sec_updates import validate_parent
+            from qrs.data.sources.us.sec.sec_updates import validate_parent
 
             _, parent = _paths(settings, request, request.parent_revision)
             validate_parent(parent, request)
         if request.parent_revision is not None and isinstance(
             request.query, FredHistoryQuery
         ):
-            from qrs.data.sources.fred.fred import load_history
+            from qrs.data.sources.us.fred.fred import load_history
 
             _, parent = _paths(settings, request, request.parent_revision)
             _, parent_manifest = load_history(parent)
@@ -509,6 +620,8 @@ def _ingest_dataset_impl(
         chunks = plan_chunks(request)
         if resume:
             state = read_json(staging / "progress.json")
+            if state.get("authorization_scope") != scope:
+                raise PermissionError("原生暂存范围不符或缺少归属，禁止跨范围续采")
             if state["request_hash"] != request_hash or state["pipeline"] != pipeline:
                 raise ValueError(
                     "恢复请求或获取代码、依赖已改变，请使用原版本恢复或新建快照"
@@ -520,6 +633,7 @@ def _ingest_dataset_impl(
         else:
             staging.mkdir(parents=True, exist_ok=False)
             state = {
+                "authorization_scope": scope,
                 "schema_version": SNAPSHOT_SCHEMA,
                 "source_id": request.source_id,
                 "dataset_id": request.dataset_id,
@@ -536,7 +650,7 @@ def _ingest_dataset_impl(
             if reuse_downloads is not None:
                 state["reused_download_revision"] = reuse_downloads
                 if isinstance(request.query, SecFinancialQuery):
-                    from qrs.data.sources.sec.sec_transport import clone_downloads
+                    from qrs.data.sources.us.sec.sec_transport import clone_downloads
 
                     state["reused_file_count"] = clone_downloads(
                         settings, request, reuse_downloads, staging
@@ -774,7 +888,7 @@ def _ingest_dataset_impl(
             completed_at=datetime.now(UTC).isoformat(),
         )
         if isinstance(request.query, FredHistoryQuery):
-            from qrs.data.sources.fred.fred import compare_histories
+            from qrs.data.sources.us.fred.fred import compare_histories
 
             manifest.update(
                 research_ready=True,
@@ -819,7 +933,7 @@ def _ingest_dataset_impl(
                 update_mode="initial_financial_archive",
             )
             if parent is not None:
-                from qrs.data.sources.sec.sec_updates import compare_parent
+                from qrs.data.sources.us.sec.sec_updates import compare_parent
 
                 manifest["update_comparison"] = compare_parent(
                     staging, request, entries
@@ -855,6 +969,12 @@ def _ingest_dataset_impl(
                 availability_policy="provider_published_utc",
                 historical_vintages=False,
             )
+        from qrs.data.assets.access import check_current_acquisition
+
+        check_current_acquisition()
+        if authorization_scope(settings, native_key) != scope:
+            raise PermissionError("原生发布期间授权范围变化，禁止提交")
+        manifest["authorization_scope"] = scope
         DataKind(manifest["data_kind"])
         write_json(staging / "manifest.json", manifest)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -887,7 +1007,7 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
     request = IngestRequest.model_validate(manifest["request"])
     if isinstance(request.query, AlpacaWindowBarsQuery):
         try:
-            from qrs.data.sources.alpaca.windows import (
+            from qrs.data.sources.us.alpaca.windows import (
                 validate_minute_acquisition_parent,
             )
 
@@ -943,7 +1063,7 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
                 isinstance(request.query, FredHistoryQuery)
                 and request.query.incremental_start is not None
             ):
-                from qrs.data.sources.fred.fred_updates import parent_state
+                from qrs.data.sources.us.fred.fred_updates import parent_state
 
                 if payload.get("inherited") != parent_state(
                     path.parent / str(request.parent_revision), request, chunk
@@ -953,7 +1073,7 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
             actual = pd.read_parquet(table_path)
             pd.testing.assert_frame_equal(expected, actual)
             if isinstance(request.query, SecFinancialQuery):
-                from qrs.data.sources.sec.sec import audit_tables
+                from qrs.data.sources.us.sec.sec import audit_tables
 
                 sec_coverage.append(
                     audit_tables(path, request, chunk, payload, entry["files"])
@@ -964,7 +1084,9 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
             if actual.empty:
                 empty_chunks.append(chunk.key)
             if isinstance(request.query, OpenBBEquityQuery):
-                from qrs.data.sources.openbb.openbb_daily import audit_daily_coverage
+                from qrs.data.sources.multi.openbb.openbb_daily import (
+                    audit_daily_coverage,
+                )
 
                 coverage = audit_daily_coverage(
                     actual,
@@ -982,7 +1104,7 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
         errors.append("manifest 汇总行数或块数不一致")
     if manifest.get("update_mode") == "overlap_reconciliation":
         try:
-            from qrs.data.sources.massive.massive_update import audit_update_manifest
+            from qrs.data.sources.us.massive.massive_update import audit_update_manifest
 
             if request.source_id != "massive":
                 raise ValueError("重叠合并模式只接受 Massive 来源")
@@ -1018,7 +1140,7 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
             errors.append("FRED 研究声明与冻结合同不一致")
         if request.parent_revision is not None:
             try:
-                from qrs.data.sources.fred.fred import compare_histories
+                from qrs.data.sources.us.fred.fred import compare_histories
 
                 parent = path.parent / request.parent_revision
                 parent_manifest = read_json(parent / "manifest.json")
@@ -1077,7 +1199,7 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
     if isinstance(request.query, SecFinancialQuery):
         if request.parent_revision is not None:
             try:
-                from qrs.data.sources.sec.sec_updates import compare_parent
+                from qrs.data.sources.us.sec.sec_updates import compare_parent
 
                 parent = path.parent / request.parent_revision
                 if (
@@ -1111,7 +1233,7 @@ def audit_snapshot(path: Path) -> dict[str, Any]:
             ],
         )
     if isinstance(request.query, SecIndustryQuery):
-        from qrs.data.sources.sec.sec_industry import audit_industry
+        from qrs.data.sources.us.sec.sec_industry import audit_industry
 
         try:
             coverage = audit_industry(path, request)

@@ -94,6 +94,7 @@ class BrokerConfiguration(BaseModel):
             parameters[name] = os.environ[variable]
         if self.kind == "alpaca":
             parameters["settings"] = settings
+            parameters["allow_orders"] = allow_orders
         if self.kind == "ibkr":
             if parameters.get("environment", environment) != environment:
                 raise ValueError("IBKR 券商与部署环境不符")

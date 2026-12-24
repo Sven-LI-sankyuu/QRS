@@ -22,6 +22,16 @@ def validate_dataset_ref(
         from qrs.data.research.feed_research import validate_feed_reference
 
         return validate_feed_reference(settings, reference)
+    from .reference_access import check_dataset_access
+
+    check_dataset_access(
+        settings,
+        reference.source_id,
+        reference.dataset_id,
+        reference.revision,
+        "derive",
+        symbols=reference.symbols,
+    )
     return get_data_source(reference.source_id).validate_reference(settings, reference)
 
 
@@ -57,6 +67,16 @@ def load_dataset_frames(
 
         frames = load_feed_frames(settings, reference)
     else:
+        from .reference_access import check_dataset_access
+
+        check_dataset_access(
+            settings,
+            reference.source_id,
+            reference.dataset_id,
+            reference.revision,
+            "derive",
+            symbols=reference.symbols,
+        )
         frames = get_data_source(reference.source_id).load_frames(settings, reference)
     if reference.availability_policy == "session_close":
         for frame in frames.values():

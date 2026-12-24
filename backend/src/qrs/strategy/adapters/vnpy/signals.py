@@ -101,10 +101,10 @@ class SignalPortfolio(StrategyTemplate):
     def update_order(self, order):
         """原生框架先更新活动订单，再按权威终态释放规则预留。"""
         super().update_order(order)
+        fact, at = self.strategy_engine.order_fact(order)
         callback = getattr(self.rule, "on_order", None)
         if callback is None:
             return
-        fact, at = self.strategy_engine.order_fact(order)
         self.decision_context = dict(
             decision_at=at,
             available_at=at,

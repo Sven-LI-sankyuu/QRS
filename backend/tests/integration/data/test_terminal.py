@@ -14,7 +14,7 @@ from qrs.config import Settings
 from qrs.data.query import terminal
 from qrs.data.query.indicators import compute_layers
 from qrs.data.sources import watch
-from qrs.data.sources.binance.watch import stream_bar
+from qrs.data.sources.crypto.binance.watch import stream_bar
 from qrs.data.sources.watch_symbols import WatchBar, search, symbol
 from qrs.io import sha256_file, write_json, write_yaml
 from qrs.strategy.query.review_indicators import reference_values
@@ -259,6 +259,36 @@ def test_published_factor_delay_and_identity(workspace):
         price_adjustment="split",
         start="2024-01-01",
         end_exclusive="2025-01-01",
+    )
+    parent = workspace.data_sources_root / "yahoo_finance/datasets/daily/revisions/v1"
+    parent.mkdir(parents=True)
+    raw = parent / "AAPL.csv"
+    pd.DataFrame(
+        [
+            dict(
+                symbol="AAPL",
+                date="2024-03-04",
+                open=100.0,
+                high=101.0,
+                low=99.0,
+                close=100.0,
+                volume=1000,
+            )
+        ]
+    ).to_csv(raw, index=False)
+    write_json(
+        parent / "manifest.json",
+        dict(
+            source_id="yahoo_finance",
+            dataset_id="daily",
+            revision="v1",
+            symbols=["AAPL"],
+            files=[dict(file="AAPL.csv", sha256=sha256_file(raw))],
+        ),
+    )
+    write_json(
+        parent / "quality_report.json",
+        dict(manifest_sha256=sha256_file(parent / "manifest.json")),
     )
     formula = dict(
         definition=dict(factor_id="price_momentum"), parameters={"period": 5}

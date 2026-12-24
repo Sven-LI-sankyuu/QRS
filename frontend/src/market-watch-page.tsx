@@ -211,13 +211,13 @@ function ClosingQuotes({ view }: { view: MarketWatch }) {
   )
 }
 
-function MarketPanel({ market }: { market: WatchMarket }) {
+function MarketPanel({ market, dataset, source }: { market: WatchMarket; dataset?: string; source?: string }) {
   useLocale()
   const navigate = useNavigate({ from: '/market-watch' })
   const [chosen, setChosen] = useState('')
   const sessions = useQuery({
-    queryKey: ['market-sessions', market],
-    queryFn: ({ signal }) => api.marketSessions(market, signal),
+    queryKey: ['market-sessions', market, dataset, source],
+    queryFn: ({ signal }) => api.marketSessions(market, signal, { dataset, source }),
     refetchInterval: 60_000,
   })
   const latest = sessions.data?.target_session ?? ''
@@ -233,8 +233,8 @@ function MarketPanel({ market }: { market: WatchMarket }) {
   ]
   const available = sessions.data?.sessions.includes(day) ?? false
   const quote = useQuery({
-    queryKey: ['market-watch', market, day],
-    queryFn: ({ signal }) => api.marketWatch(market, day, signal),
+    queryKey: ['market-watch', market, day, dataset, source],
+    queryFn: ({ signal }) => api.marketWatch(market, day, signal, { dataset, source }),
     enabled: available,
     refetchInterval: available ? 60_000 : false,
   })
@@ -406,8 +406,9 @@ function MarketPanel({ market }: { market: WatchMarket }) {
 
 export function MarketWatchPage() {
   useLocale()
-  const { market, layout, symbol } = route.useSearch()
+  const { market, layout, symbol, dataset, source } = route.useSearch()
   const config = runtimeConfig()
+  if ((dataset || source) && !market) return <EmptyState>{msg('terminal.linkConflict')}</EmptyState>
   if (!config.allow_review) return <EmptyState>{msg('common.unpublished')}</EmptyState>
   if (
     layout !== undefined &&
@@ -417,5 +418,5 @@ export function MarketWatchPage() {
   if (symbol !== undefined && (!symbol || market || layout !== undefined))
     return <EmptyState>{msg('guide.invalidSymbol')}</EmptyState>
   if (!market) return <Terminal key={layout} pin={layout} symbol={symbol} />
-  return <MarketPanel key={market} market={market} />
+  return <MarketPanel key={`${market}:${dataset ?? ''}:${source ?? ''}`} market={market} dataset={dataset} source={source} />
 }

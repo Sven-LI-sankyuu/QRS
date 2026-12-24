@@ -11,15 +11,15 @@ import exchange_calendars as xcals
 from pydantic import ValidationError
 
 from qrs.data.pipelines.timing import stage
-from qrs.data.sources import eastmoney
-from qrs.data.sources.binance import watch as binance
+from qrs.data.sources.crypto.binance import watch as binance
+from qrs.data.sources.multi import eastmoney
+from qrs.data.sources.multi.yahoo.daily import API_TEMPLATES, USER_AGENT
 from qrs.data.sources.watch_symbols import (
     SECONDS,
     QuoteProtocolError,
     WatchBar,
     WatchQuote,
 )
-from qrs.data.sources.yahoo.daily import API_TEMPLATES, USER_AGENT
 from qrs.data.transport.transport_policy import build_http_session
 
 

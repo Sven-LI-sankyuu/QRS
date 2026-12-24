@@ -21,6 +21,32 @@ def output(value: object) -> None:
 def register_commands(app: typer.Typer) -> None:
     """注册实例控制面，生命周期操作始终不会调用券商。"""
 
+    @app.command("maturity")
+    def assessment(
+        deployment_id: str,
+        action: Literal[
+            "status", "observe", "promote", "development", "withdraw"
+        ] = "status",
+        release: str | None = None,
+        operator: str | None = None,
+        criteria: Path | None = None,
+        proof: Path | None = None,
+    ):
+        """核实自动策略的观察依据。变更只影响自动版本准入。"""
+        from qrs.deployment.releases.maturity import maturity
+
+        output(
+            maturity(
+                get_settings(),
+                deployment_id,
+                action,
+                release=release,
+                operator=operator,
+                criteria=read_yaml(criteria) if criteria else None,
+                proof=proof,
+            )
+        )
+
     @app.command("readiness")
     def readiness(deployment_id: str) -> None:
         """只读核对声明的时段、输入、执行发布及账户状态。"""
@@ -60,6 +86,39 @@ def register_commands(app: typer.Typer) -> None:
         from qrs.deployment.controls.kill_switch import deployment_kill_switch
 
         settings = get_settings()
+        from datetime import UTC, timedelta
+        from uuid import uuid4
+
+        from qrs.brokers.accounts.control import call, endpoint
+        from qrs.deployment.definition.deployment_registry import Deployments
+
+        instance = Deployments(settings).get(deployment_id)
+        key = instance.environment + "-" + instance.account_digest
+        command = "halt-" + uuid4().hex
+        if Path(endpoint(key)).is_socket():
+            try:
+                reply = call(
+                    key,
+                    dict(
+                        action="halt",
+                        id=command,
+                        reason=reason,
+                        deadline=(
+                            datetime.now(UTC) + timedelta(seconds=30)
+                        ).isoformat(),
+                    ),
+                )
+            except OSError:
+                reply = None
+            if reply and reply.get("ok"):
+                output(reply)
+                return
+            deployment_kill_switch(settings, deployment_id).halt(
+                reason, operator=getpass.getuser(), explicit=True
+            )
+            raise typer.BadParameter(
+                f"账户停单已登记，发送端未确认，请核实原生客户端和指令 {command}"
+            )
         switch = deployment_kill_switch(settings, deployment_id)
         state = switch.halt(reason, operator=getpass.getuser(), explicit=True)
         output(state.model_dump(mode="json"))
@@ -78,7 +137,9 @@ def register_commands(app: typer.Typer) -> None:
             BrokerDeploymentSession(settings, config).cancel_working_orders()
 
     @app.command("reconcile-cancellation")
-    def reconcile_cancellation(manifest: Path, order_id: str):
+    def reconcile_cancellation(
+        manifest: Path, order_id: str, client_id: str | None = None
+    ):
         """只读核对原撤单终态，结清未知记录后仍保持账户停单。"""
         from qrs.deployment.definition.manifest import load_deployment_manifest
         from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
@@ -92,7 +153,11 @@ def register_commands(app: typer.Typer) -> None:
         session = BrokerDeploymentSession(get_settings(), config)
         try:
             session.connect()
-            output(session.reconcile_cancellation(order_id).model_dump(mode="json"))
+            output(
+                session.reconcile_cancellation(
+                    order_id, client_id=client_id
+                ).model_dump(mode="json")
+            )
         finally:
             session.disconnect()
 
@@ -168,6 +233,52 @@ def register_commands(app: typer.Typer) -> None:
                 broker_kind=manifest.broker.kind,
                 environment=manifest.environment,
                 observation_only=manifest.observation_only,
+            )
+        )
+
+    @app.command("build-review-index")
+    def build_review_index(
+        deployment_id: str, revision: int | None = None, rebuild: bool = False
+    ) -> None:
+        """从固定观察显式重建只读复盘工件，不连券商、不改变观察或交易发布。"""
+        from qrs.deployment.observation.observation_contracts import generation_access
+        from qrs.deployment.observation.review_index import build_review_index as build
+        from qrs.deployment.query.deployment_history import DeploymentHistoryQuery
+
+        query = DeploymentHistoryQuery(get_settings())
+        directory = query.root / deployment_id
+        from qrs.deployment.observation.review_index import (
+            generation_name,
+            index_directory,
+        )
+        from qrs.storage.atomic import atomic_json
+        from qrs.storage.locking import exclusive_lock
+
+        root = index_directory(query.settings, deployment_id)
+        with exclusive_lock(root / "build.lock", wait=True):
+            with generation_access(directory):
+                published = query.published(deployment_id, revision)
+                generation = generation_name(query, deployment_id, published)
+                atomic_json(
+                    root / "building.json",
+                    dict(generation=generation),
+                )
+            try:
+                result = build(
+                    query,
+                    deployment_id,
+                    published,
+                    rebuild=rebuild,
+                    generation=generation,
+                )
+            finally:
+                (root / "building.json").unlink(missing_ok=True)
+        output(
+            dict(
+                deployment_id=deployment_id,
+                revision=result["revision"],
+                instruments=len(result["prices"]),
+                observation_sha256=result["observation_sha256"],
             )
         )
 
@@ -271,7 +382,7 @@ def register_commands(app: typer.Typer) -> None:
             )
             Deployments(settings).create(deployment)
             session = BrokerDeploymentSession(settings, config, broker=broker)
-            session.observe(snapshot=snapshot, publish=True)
+            session.observe(snapshot=snapshot)
             output(
                 dict(
                     deployment_id=config.deployment_id,
@@ -359,7 +470,7 @@ def register_commands(app: typer.Typer) -> None:
     @app.command("account-owner-host")
     def account_owner_host():
         """显示接收节点标识，供原账户所有者定向交出发送权。"""
-        from qrs.deployment.controls.account_owner import recipient_id
+        from qrs.brokers.accounts.ownership import recipient_id
 
         output({"recipient": recipient_id()})
 
@@ -430,6 +541,7 @@ def register_commands(app: typer.Typer) -> None:
         confirm: bool = False,
         switch_from: str | None = None,
         continuous: bool = False,
+        via_account: bool = False,
         wait_for_authorization: bool = False,
     ) -> None:
         """从标准输入逐行读取事件，显式启用冻结策略及账户下单门禁。"""
@@ -444,6 +556,7 @@ def register_commands(app: typer.Typer) -> None:
             execute=True,
             switch_from=switch_from,
             continuous=continuous,
+            via_account=via_account,
             wait_for_authorization=wait_for_authorization,
         )
 

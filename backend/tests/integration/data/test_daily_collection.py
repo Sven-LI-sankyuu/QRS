@@ -40,7 +40,7 @@ def test_coverage_resume_concurrency_and_revision(tmp_path):
             {
                 "symbol": symbol,
                 "timestamp": stamps,
-                "available_at": stamps,
+                "available_at": stamps + pd.Timedelta(hours=price - 10),
                 "open": price,
                 "close": price,
                 "high": price,

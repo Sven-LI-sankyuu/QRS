@@ -1,0 +1,104 @@
+"""用独立源的历史扩容核对单源查询的结果与实际文件读取范围。"""
+
+from pathlib import Path
+
+import pytest
+from support.feed_fixtures import FEED, publish, rows, settings_at
+
+from qrs.data.assets.feed_merge import merge_feed
+from qrs.data.assets.feeds import get_feed
+from qrs.data.assets.index import ReadonlyDataIndex
+from qrs.data.query.data_feeds import DataFeedQuery
+from qrs.io import write_json
+
+
+@pytest.mark.parametrize("unrelated_sources", [1, 10])
+def test_detail_limits_candidates_before_opening_manifests(
+    tmp_path, monkeypatch, unrelated_sources
+):
+    """无关源有多版历史时，详情仍与目录摘要一致且不打开其清单。"""
+    settings = settings_at(tmp_path)
+    publish(settings, rows())
+    others = []
+    for number in range(unrelated_sources):
+        other = get_feed(FEED, settings).model_copy(
+            update={"feed_id": f"fixture{number}.us_equity.1d.raw"}
+        )
+        others.append(other.feed_id)
+        write_json(
+            settings.config_root / f"data/feeds/{other.feed_id}.json",
+            other.model_dump(mode="json"),
+        )
+        for symbol in ("X", "Y", "Z"):
+            merge_feed(
+                settings,
+                other.feed_id,
+                rows(symbol),
+                other.contract(),
+                eligibility="research",
+            )
+    query = DataFeedQuery(settings, ReadonlyDataIndex(settings))
+    expected = next(item for item in query.list() if item["feed_id"] == FEED)
+    opened, returned = [], []
+    original_open, original_rows = Path.open, query.registry._rows
+
+    def observe_file(path, *args, **kwargs):
+        """保留所有校验，仅记录版本清单读取。"""
+        if path.name == "manifest.json":
+            opened.append(path)
+        return original_open(path, *args, **kwargs)
+
+    def observe_sql(sql, parameters=()):
+        """记录SQL真正返回的版本，避免先取全库再在Python过滤。"""
+        result = original_rows(sql, parameters)
+        if "feed_revisions" in sql and not sql.startswith("PRAGMA"):
+            returned.extend(result)
+        return result
+
+    monkeypatch.setattr(Path, "open", observe_file)
+    monkeypatch.setattr(query.registry, "_rows", observe_sql)
+    detail = query.detail(FEED)
+    assert detail["current"] == expected
+    assert detail["sample"][0]["close"] == 1.0
+    assert all(not set(others).intersection(path.parts) for path in opened)
+    assert all(item.get("feed_id") in (None, FEED) for item in returned)
+
+
+def test_symbol_search_reads_current_sources_and_only_matching_history(
+    tmp_path, monkeypatch
+):
+    """反查 A 时保留其他源的当前摘要，其他源无关历史不会解码清单。"""
+    from qrs.data.query.data_status import data_status
+
+    settings = settings_at(tmp_path)
+    other = get_feed(FEED, settings).model_copy(
+        update={"feed_id": "fixture.us_equity.1d.raw"}
+    )
+    write_json(
+        settings.config_root / f"data/feeds/{other.feed_id}.json",
+        other.model_dump(mode="json"),
+    )
+    for symbol in ("X", "Y", "Z"):
+        publish(settings, rows(symbol))
+        result = merge_feed(
+            settings,
+            other.feed_id,
+            rows(symbol),
+            other.contract(),
+            eligibility="research",
+        )
+    publish(settings, rows("A"))
+    opened = []
+    original = Path.open
+
+    def observe(path, *args, **kwargs):
+        """只记录读取，摘要核验和实际查询均保持完整。"""
+        if path.name == "manifest.json" and other.feed_id in path.parts:
+            opened.append(path.parent.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    value = data_status(settings, symbol="A")
+    assert {a.feed_id for a in value.available} == {FEED, other.feed_id}
+    assert [m.feed_id for m in value.symbol_matches] == [FEED]
+    assert opened == [result["revision"]]

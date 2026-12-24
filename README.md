@@ -193,8 +193,15 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 进阶公开示例与数据入口：
 - 拉数前先用 `qrs data status --json` 查看本地版本与异常，用 `qrs data status --symbol AAPL --json` 精确反查标的覆盖，结束日不含当天。
 - 公开因子输入复用，先运行 `uv pip install --python .venv/bin/python './backend[research]'`，再运行 `.venv/bin/python examples/factor_research/run.py --workspace /absolute/empty/workspace`
+- 两只匿名资产定时轮换，安装 `./backend[vnpy]` 后运行 `.venv/bin/python examples/timed_rotation/run.py /absolute/empty/rotation`，核对分次成交、保护改单、重启恢复、反向退出和到期未成交。使用本地模拟与合成数据。
+
 - 双因子到本地模拟，先运行 `uv pip install --python .venv/bin/python './backend[vnpy,research]'`，再运行 `.venv/bin/python examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
 - Binance 公开数据：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`
+- 中证价格指数按需准备：`qrs data collect-csi --symbol 000300.SSE --symbol 000905.SSE --start 2026-12-01 --end-exclusive 2026-12-23`；当前保留探索资格，估值定义与历史发布时间仍待核验。
+- 独立目录看盘：`qrs market-watch view --session 2026-12-23 --dataset DATASET --source csi`；目录须先登记中证价格指数，可读版本直接复用，不改变默认看盘源。
+- 部署复盘重建：`qrs deployment build-review-index DEPLOYMENT_ID --revision N`；只生成本地只读工件，不连接券商或改变交易发布。
+- 盘后宽度观察：`qrs data collect-breadth YYYY-MM-DD`；只在完整分页和统计必需字段一致后发布。来源维护用 `qrs data source-decision --help`，外部池无归属旧版的精确授权用 `qrs data grant-legacy --help`。
+- 交易所现行名录：`qrs data collect-listing sse YYYY-MM-DD` 或 `szse`；日期整包：`qrs data collect-tdx YYYY-MM-DD`；上交所两融明细：`qrs data collect-margin YYYY-MM-DD`。均默认手动，保持探索用途。
 - 贡献代码时，每个克隆配置一次 `git config core.hooksPath .githooks`，推送时只做轻量本地检查。官方开源仓对拉取请求和 `main` 推送运行完整验证。以下命令供按需预览、复测或运行全部作业。
   ```bash
   python3 scripts/ci/pre_push.py --preview

@@ -83,23 +83,38 @@ def register_commands(app: typer.Typer) -> None:
         revision: str | None = None,
         output: Path | None = None,
         market: WatchMarket = WatchMarket.CN,
+        dataset: str | None = None,
+        source: str | None = None,
     ) -> None:
         """从正式已登记版本生成指定收盘观察，不联网。"""
         from qrs.data.pipelines.market_watch import build_market_watch
         from qrs.storage.atomic import atomic_json
 
-        value = build_market_watch(session, revision=revision, market=market)
+        value = build_market_watch(
+            session,
+            revision=revision,
+            market=market,
+            dataset_id=dataset,
+            source_id=source,
+        )
         if output:
             atomic_json(output / "snapshot.json", value.model_dump(mode="json"))
             atomic_json(output / "report.json", value.report.model_dump(mode="json"))
         typer.echo(value.model_dump_json(indent=2))
 
     @app.command("view")
-    def view(session: str | None = None, market: WatchMarket = WatchMarket.CN) -> None:
+    def view(
+        session: str | None = None,
+        market: WatchMarket = WatchMarket.CN,
+        dataset: str | None = None,
+        source: str | None = None,
+    ) -> None:
         """读取与网页相同的指定收盘观察。"""
         from qrs.data.query.market_watch import MarketWatchQuery
 
-        value = MarketWatchQuery(get_settings(), market).snapshot(session)
+        value = MarketWatchQuery(
+            get_settings(), market, dataset_id=dataset, source_id=source
+        ).snapshot(session)
         typer.echo(value.model_dump_json(indent=2))
 
     @app.command("emit-test")

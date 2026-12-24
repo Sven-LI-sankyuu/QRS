@@ -32,6 +32,9 @@ def daily_warmup(settings, reference: str, symbols: list[str], *, as_of: datetim
     row = feed_version(index, feed_id, revision)
     definition = get_feed(feed_id, settings)
     manifest = read_json(Path(row["path"]) / "manifest.json")
+    from qrs.data.assets.access import check_feed_access
+
+    check_feed_access(settings, feed_id, "derive", manifest=manifest, symbols=symbols)
     if (
         definition.data_kind,
         definition.frequency,

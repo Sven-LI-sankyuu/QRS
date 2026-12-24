@@ -11,7 +11,7 @@ import tempfile
 import zlib
 from collections.abc import Iterator
 from contextlib import closing
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter_ns
 from typing import Any
@@ -414,6 +414,7 @@ class EventJournal:
                     self.timings.append(
                         dict(
                             kinds=[k for k, _, _ in entries],
+                            returned_at=datetime.now(UTC).isoformat(),
                             lock_ns=locked - started,
                             total_ns=perf_counter_ns() - started,
                             **elapsed,

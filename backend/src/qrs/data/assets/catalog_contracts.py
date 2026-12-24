@@ -7,6 +7,8 @@ class DataKind(StrEnum):
     """表达数据自身的形态，策略身份由血缘和冻结合同保存。"""
 
     EQUITY_BARS = "equity_bars"
+    INDEX_BARS = "index_bars"
+    MARKET_SNAPSHOT = "market_snapshot"
     COMMODITY_BARS = "commodity_bars"
     BENCHMARK_SERIES = "benchmark_series"
     MACRO_SERIES = "macro_series"

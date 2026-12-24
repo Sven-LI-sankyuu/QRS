@@ -38,6 +38,72 @@ def _files(directory: Path) -> dict[str, str]:
     return files
 
 
+def _check_order_capabilities(settings, manifest):
+    """仅对有静态能力声明的原生交易路径预检，运行时仍核实真实会话。"""
+    if (
+        manifest.observation_only
+        or manifest.native_model_sha256
+        or not manifest.strategy_id
+        or manifest.broker.kind not in {"ibkr", "paper_sim", "alpaca"}
+    ):
+        return
+    from qrs.config import settings_scope
+    from qrs.strategy.definition.registry import get_strategy
+
+    with settings_scope(settings):
+        _, implementation, parameters = get_strategy(manifest.strategy_id)
+        parameters.model_validate(manifest.strategy_parameters)
+        factory = getattr(implementation, "vnpy_template", None)
+        template = factory() if factory else implementation
+    if manifest.broker.kind == "alpaca":
+        from qrs.brokers.adapters.alpaca.adapter import OvernightPaper
+        from qrs.brokers.contracts import BrokerCapabilities
+
+        window = manifest.broker.parameters.get("overnight")
+        if window is not None:
+            scope = OvernightPaper.model_validate(window)
+            if (
+                manifest.environment != "paper"
+                or set(scope.symbols) != set(manifest.symbols)
+                or manifest.execution_policy.authorization_expires_at != scope.end
+            ):
+                raise ValueError("Alpaca 夜间发布范围不一致")
+            BrokerCapabilities(order_types=("limit",)).require_portfolio(template)
+        else:
+            BrokerCapabilities().require_portfolio(template)
+        return
+    if manifest.broker.kind == "ibkr":
+        from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+
+        capabilities = IBKRBrokerAdapter.capabilities()
+    else:
+        from qrs.brokers.adapters.simulated.broker import PaperSimBroker
+        from qrs.brokers.contracts import BrokerSymbolSpec
+
+        specs = {
+            k: BrokerSymbolSpec.model_validate(v)
+            for k, v in manifest.broker.parameters["symbols"].items()
+        }
+        if manifest.symbols and (
+            not set(manifest.symbols) <= specs.keys()
+            or any(k != v.symbol for k, v in specs.items())
+        ):
+            raise ValueError("模拟合约未覆盖冻结标的")
+        capabilities = PaperSimBroker.configured_capabilities(specs)
+        if any(s.arca_segments for s in specs.values()):
+            for symbol, spec in specs.items():
+                if not spec.arca_segments:
+                    raise ValueError(f"缺少 {symbol} 的分段路由和行情来源")
+                try:
+                    capabilities.require_portfolio(template)
+                except ValueError as error:
+                    raise ValueError(
+                        f"{symbol} ARCX {','.join(spec.arca_segments)} {error}"
+                    ) from error
+            return
+    capabilities.require_portfolio(template)
+
+
 def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
     """核验已登记的账户和策略，将完整发布原子写入新目录。"""
     manifest = load_deployment_manifest(path)
@@ -57,6 +123,7 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
         and manifest.broker.kind not in plugin_entries("qrs.broker_adapters")
     ):
         raise ValueError("部署所选券商尚未登记")
+    _check_order_capabilities(settings, manifest)
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     releases = Deployments(settings).directory(manifest.deployment_id) / "releases"
@@ -121,11 +188,14 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
             ):
                 raise ValueError("同一发布身份已冻结其他内容，请分配新 release_id")
             # 先固定摘要；意外中断后可用相同内容再次发布到新目录。
+            from .maturity import fingerprint
+
             if not binding.exists():
                 publish_json(
                     binding,
                     {
                         **identity,
+                        "behavior": fingerprint(manifest, receipt["files"]),
                         "workspace_commit": receipt["source"]
                         .get("workspace_git", {})
                         .get("commit"),
@@ -178,11 +248,14 @@ def start_release(
     continuous: bool = False,
     wait_for_authorization: bool = False,
     repair_shutdown: bool = False,
+    via_account: bool = False,
 ) -> None:
     """核验完整副本后启动冻结代码，读取当前账户事实并发布观察。"""
     import sys
 
     directory = directory.resolve()
+    if via_account and (not execute or repair_shutdown or switch_from or continuous):
+        raise ValueError("独立账户接入只接受已授权的同版标准输入")
     if repair_shutdown and (
         not execute or continuous or switch_from or wait_for_authorization
     ):
@@ -216,6 +289,10 @@ def start_release(
         registered["sha256"],
     ) != (deployment.deployment_id, manifest.release_id, sha256):
         raise ValueError("发布未在当前部署登记或摘要不符")
+    if execute and not repair_shutdown:
+        from .maturity import require_admitted
+
+        require_admitted(settings, manifest)
     if wait_for_authorization:
         if not execute or manifest.observation_only:
             raise ValueError("只有交易运行可等待发送授权")
@@ -264,6 +341,8 @@ def start_release(
             sha256,
             "--confirm",
         ]
+        if via_account:
+            arguments.append("--via-account")
         if switch_from:
             arguments.extend(["--switch-from", switch_from])
         if continuous:

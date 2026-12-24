@@ -8,8 +8,10 @@ import sqlite3
 from contextlib import closing
 from decimal import Decimal
 
-from qrs.brokers.contracts import BrokerOrderStatus, BrokerStatementEntry
-from qrs.deployment.controls.account_owner import settled, writer_lock
+from qrs.brokers.accounts.ownership import writer_lock
+from qrs.brokers.contracts import BrokerStatementEntry
+from qrs.brokers.orders.identity import OrderBook
+from qrs.deployment.controls.account_owner import settled
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.io import read_json
 from qrs.storage.event_journal import EventJournal
@@ -104,28 +106,18 @@ def handoff_settled_release(
                 "input_digest": event.digest,
                 "disposition": "archived_before_rule_decision",
             }
-        current = {}
-        for (row,) in db.execute(
-            "SELECT result FROM broker_submissions ORDER BY rowid"
-        ):
-            if row is None:
-                raise ValueError("原账户存在未知提交")
-            receipt = BrokerOrderStatus.model_validate_json(row)
-            current[receipt.order_id] = receipt
+        book = OrderBook(db)
         verified = {}
         statements = [
             BrokerStatementEntry.model_validate_json(body)
             for (body,) in db.execute("SELECT body FROM broker_statement_entries")
         ]
-        for ticket, receipt in current.items():
+        for client, receipt in book.current.items():
+            ticket = receipt.order_id
             status = session.order_status(ticket, receipt.request)
             if status.state not in {"filled", "canceled", "rejected"}:
                 raise ValueError("原账户订单尚未取得权威终态")
-            fills = [
-                row
-                for row in statements
-                if row.kind == "fill" and row.order_id == ticket
-            ]
+            fills = list(book.fills(statements, client))
             if any(
                 row.symbol != receipt.request.symbol
                 or not row.quantity
@@ -144,7 +136,7 @@ def handoff_settled_release(
                     for row in statements
                 ):
                     raise ValueError("原票成交费用尚未确认")
-            verified[ticket] = status.model_dump(mode="json")
+            verified[client] = status.model_dump(mode="json")
         if (
             session.broker.open_orders()
             or {p.symbol: p.quantity for p in session.broker.positions() if p.quantity}

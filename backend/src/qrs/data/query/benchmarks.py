@@ -96,7 +96,7 @@ class BenchmarkQuery:
         feed_frames = None
         if current is not None:
             dataset_path, manifest = current
-            feed_frames = display_frames(dataset_path, manifest)
+            feed_frames = display_frames(dataset_path, manifest, self.settings)
             selected = {
                 "path": str(dataset_path),
                 "source_id": "data_feed",

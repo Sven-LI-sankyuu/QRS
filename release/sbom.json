@@ -2,7 +2,7 @@
   "schema_version": "2.0",
   "format": "QRS dependency and license evidence inventory",
   "locks": {
-    "backend/uv.lock": "e39148577bd18a4a142acdeac34489205747411abfd8cc5026091188c04b59ec",
+    "backend/uv.lock": "35bf309272818f02dc898b0664a24878e950469e5f7259b2c065512b8158d4fc",
     "frontend/pnpm-lock.yaml": "ebddd21f05b2beedd0d688df63a0bf9f8483f8e16a1b465c3c700ab4a3e09d78"
   },
   "packages": [
@@ -2928,6 +2928,54 @@
         }
       ],
       "status": "lock_only_not_distributed"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "et-xmlfile",
+      "version": "2.0.0",
+      "relationship": "transitive_or_optional",
+      "source": {
+        "registry": "https://pypi.org/simple"
+      },
+      "modified": false,
+      "distributed_in_qrs_wheel": false,
+      "license_evidence": [
+        {
+          "path": "release/licenses/python.txt",
+          "source": "python/et-xmlfile-2.0.0/et_xmlfile-2.0.0.dist-info/LICENCE.python",
+          "sha256": "4ccdaaebc0f44b83720ec0399bb7ab329adce067dd62f73c5535a2dc05628ab2"
+        },
+        {
+          "path": "release/licenses/python.txt",
+          "source": "python/et-xmlfile-2.0.0/et_xmlfile-2.0.0.dist-info/LICENCE.rst",
+          "sha256": "0c84bb42f5d367e5ebf9fc2dde35b16141df5ee0fdc189250858bc6c5560f69e"
+        }
+      ],
+      "archives": [
+        {
+          "url": "https://files.pythonhosted.org/packages/d3/38/af70d7ab1ae9d4da450eeec1fa3918940a5fafb9055e934af8d6eb0c2313/et_xmlfile-2.0.0.tar.gz",
+          "hash": "sha256:dab3f4764309081ce75662649be815c4c9081e88f0837825f90fd28317d4da54",
+          "size": 17234,
+          "upload-time": "2024-10-25T17:25:40.039Z"
+        },
+        {
+          "url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+          "hash": "sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa",
+          "size": 18059,
+          "upload-time": "2024-10-25T17:25:39.051Z"
+        }
+      ],
+      "status": "installed_metadata_verified_external_dependency",
+      "license": "MIT",
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "authors": "See AUTHORS.txt",
+      "project_urls": [
+        "Documentation, https://openpyxl.pages.heptapod.net/et_xmlfile/",
+        "Source, https://foss.heptapod.net/openpyxl/et_xmlfile",
+        "Tracker, https://foss.heptapod.net/openpyxl/et_xmfile/-/issues"
+      ]
     },
     {
       "ecosystem": "pypi",
@@ -7241,6 +7289,49 @@
       "project_urls": [
         "Homepage, https://openbb.co",
         "Repository, https://github.com/deeleeramone/openbb-danglewood"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "openpyxl",
+      "version": "3.1.5",
+      "relationship": "transitive_or_optional",
+      "source": {
+        "registry": "https://pypi.org/simple"
+      },
+      "modified": false,
+      "distributed_in_qrs_wheel": false,
+      "license_evidence": [
+        {
+          "path": "release/licenses/python.txt",
+          "source": "python/openpyxl-3.1.5/openpyxl-3.1.5.dist-info/LICENCE.rst",
+          "sha256": "0c84bb42f5d367e5ebf9fc2dde35b16141df5ee0fdc189250858bc6c5560f69e"
+        }
+      ],
+      "archives": [
+        {
+          "url": "https://files.pythonhosted.org/packages/3d/f9/88d94a75de065ea32619465d2f77b29a0469500e99012523b91cc4141cd1/openpyxl-3.1.5.tar.gz",
+          "hash": "sha256:cf0e3cf56142039133628b5acffe8ef0c12bc902d2aadd3e0fe5878dc08d1050",
+          "size": 186464,
+          "upload-time": "2024-06-28T14:03:44.161Z"
+        },
+        {
+          "url": "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+          "hash": "sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
+          "size": 250910,
+          "upload-time": "2024-06-28T14:03:41.161Z"
+        }
+      ],
+      "status": "installed_metadata_verified_external_dependency",
+      "license": "MIT",
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "authors": "See AUTHORS",
+      "project_urls": [
+        "Documentation, https://openpyxl.readthedocs.io/en/stable/",
+        "Source, https://foss.heptapod.net/openpyxl/openpyxl",
+        "Tracker, https://foss.heptapod.net/openpyxl/openpyxl/-/issues"
       ]
     },
     {

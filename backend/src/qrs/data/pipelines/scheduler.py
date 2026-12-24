@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from qrs.config import Settings
+from qrs.data.assets.feeds import pipeline_feed_id
 from qrs.data.assets.market_watch import WatchMarket
 from qrs.data.pipelines.benchmark_maintenance import target_date
 from qrs.data.pipelines.market_watch import previous_session
@@ -30,7 +31,9 @@ from .ops_store import DataOpsStore, timestamp
 from .pipeline_catalog import ensure_pipelines, validate_source
 
 
-def pipeline_target(settings: Settings, pipeline_id: str) -> str:
+def pipeline_target(
+    settings: Settings, pipeline_id: str, *, now: datetime | None = None
+) -> str:
     """目标日期沿用市场现有日历，核心基准覆盖前一完整自然日。"""
     if pipeline_id not in {"benchmark", "cn", "us", "commodities"}:
         from qrs.data.assets.feeds import get_feed
@@ -38,9 +41,11 @@ def pipeline_target(settings: Settings, pipeline_id: str) -> str:
         from .feed_schedule import schedule_window
         from .pipeline_catalog import feed_pipeline_config
 
-        definition = get_feed(pipeline_id)
+        definition = get_feed(pipeline_id, settings)
         rule = feed_pipeline_config(settings)[pipeline_id]["schedule"]
-        target = schedule_window(rule, definition.timezone)["target_date"]
+        target = schedule_window(rule, definition.scheduling_timezone, now)[
+            "target_date"
+        ]
         if target is None:
             raise ValueError("手工任务需要显式目标日期配置")
         return target
@@ -90,7 +95,16 @@ def start_run(
     download_authorization: Path | None = None,
 ) -> tuple[str, subprocess.Popen]:
     """先登记运行，再启动独立直连子进程；输出归本次证据目录。"""
-    validate_source(pipeline["pipeline_id"], pipeline["source_id"])
+    validate_source(pipeline["pipeline_id"], pipeline["source_id"], store.settings)
+    from qrs.data.assets.access import check_feed_access
+
+    check_feed_access(
+        store.settings,
+        pipeline_feed_id(
+            pipeline["pipeline_id"], pipeline["source_id"], store.settings
+        ),
+        "acquire",
+    )
     if download_authorization is not None and trigger != "manual":
         raise ValueError("下载网络例外只允许明确授权的单次手工恢复")
     if download_authorization is not None:
@@ -111,6 +125,7 @@ def start_run(
         )
         if approved.is_file():
             download_authorization = approved.resolve(strict=True)
+    versions = parent_versions(store.settings, pipeline, target)
     store.record_run_start(
         run_id,
         pipeline["dataset_key"],
@@ -121,6 +136,7 @@ def start_run(
         metadata={
             "pipeline": pipeline,
             "planned_at": planned_at,
+            "parent_versions": versions,
             "waiting_since": waiting_since,
             "full_rebuild": full_rebuild,
             "download_authorization": str(download_authorization)
@@ -227,7 +243,7 @@ def run_pipeline(
     pipeline = pipelines[pipeline_id]
     previous_source = pipeline["source_id"]
     if source_id is not None:
-        validate_source(pipeline_id, source_id)
+        validate_source(pipeline_id, source_id, settings)
         pipeline["source_id"] = source_id
     run_id, process = start_run(
         store,
@@ -351,7 +367,6 @@ def maintain_all(
 ) -> None:
     """维护一个独立心跳，四条流水线并行执行，单条错误不会退出主循环。"""
     store = DataOpsStore(settings)
-    validate_dependency_graph()
     ensure_pipelines(store)
     started = timestamp()
     stopping = False
@@ -389,8 +404,14 @@ def maintain_all(
                     pipeline_id = pipeline["pipeline_id"]
                     if not pipeline["enabled"] or pipeline_id in active:
                         continue
+                    decision = store.source_decision(
+                        pipeline_feed_id(pipeline_id, pipeline["source_id"], settings)
+                    )
+                    if decision and decision["state"] in {"suspended", "retired"}:
+                        continue
                     definition = get_feed(
-                        pipeline_feed_id(pipeline_id, pipeline["source_id"])
+                        pipeline_feed_id(pipeline_id, pipeline["source_id"], settings),
+                        settings,
                     )
                     window = schedule_window(
                         pipeline["schedule_rule"], definition.scheduling_timezone
@@ -412,7 +433,15 @@ def maintain_all(
                             "WHERE pipeline_id=? AND target_date=?",
                             (pipeline_id, target),
                         ).fetchone()
-                    if not dependencies_ready(store, pipeline, target):
+                    try:
+                        if not dependencies_ready(store, pipeline, target):
+                            continue
+                    except ValueError as exc:
+                        import logging
+
+                        logging.getLogger(__name__).error(
+                            "数据依赖无效 %s %s", pipeline_id, exc
+                        )
                         continue
                     try:
                         active[pipeline_id] = start_run(
@@ -443,13 +472,27 @@ def maintain_all(
                 signal.signal(kind, handler)
 
 
-def validate_dependency_graph(definitions=None) -> dict[str, tuple[str, ...]]:
+def validate_dependency_graph(
+    definitions=None, *, settings=None, root=None
+) -> dict[str, tuple[str, ...]]:
     """检查完整目录中的引用和环；调度依赖独立于不可变行情合同。"""
-    from qrs.data.assets.feeds import DEFINITIONS
+    from qrs.data.assets.feeds import DEFINITIONS, workspace_feeds
 
+    from .pipeline_catalog import feed_pipeline_config
+
+    if definitions is None:
+        definitions = workspace_feeds(settings) if settings else DEFINITIONS
+    config = feed_pipeline_config(settings) if settings else {}
     nodes = {
-        item.feed_id: item.depends_on
-        for item in (definitions if definitions is not None else DEFINITIONS)
+        item.feed_id: tuple(
+            dict.fromkeys(
+                (
+                    *item.depends_on,
+                    *config.get(item.feed_id, {}).get("dependencies", ()),
+                )
+            )
+        )
+        for item in definitions
     }
     visited, active = set(), set()
 
@@ -467,7 +510,7 @@ def validate_dependency_graph(definitions=None) -> dict[str, tuple[str, ...]]:
         active.remove(node)
         visited.add(node)
 
-    for node in nodes:
+    for node in nodes if root is None else (root,):
         visit(node)
     return nodes
 
@@ -481,26 +524,25 @@ def dependencies_ready(
     wait_minutes: int = 120,
 ) -> bool:
     """上游覆盖同一目标才放行；等待入独立状态表，超过期限才产生真实失败。"""
-    from qrs.data.assets.feeds import get_feed, pipeline_feed_id
+    from qrs.data.assets.feed_references import target_feed
+    from qrs.data.assets.feeds import pipeline_feed_id
     from qrs.data.assets.index import DataIndex
 
-    definition = get_feed(
-        pipeline_feed_id(pipeline["pipeline_id"], pipeline["source_id"])
+    name = pipeline_feed_id(
+        pipeline["pipeline_id"], pipeline["source_id"], store.settings
     )
-    if not definition.depends_on:
+    graph = validate_dependency_graph(settings=store.settings, root=name)
+    parents = graph[name]
+    if not parents:
         return True
     clock = now or datetime.now(UTC)
     store.settings.ensure_directories()
     registry = DataIndex(store.settings)
     missing = []
-    for parent in definition.depends_on:
-        rows = registry._rows(
-            "SELECT end_exclusive FROM feed_revisions "
-            "WHERE feed_id=? AND audit_state=? "
-            "ORDER BY end_exclusive DESC LIMIT 1",
-            (parent, "passed"),
-        )
-        if not rows or rows[0]["end_exclusive"] <= target:
+    for parent in parents:
+        try:
+            target_feed(registry, parent, target)
+        except (ValueError, FileNotFoundError):
             missing.append(parent)
     with store.connect() as db:
         if not missing:
@@ -576,3 +618,22 @@ def dependencies_ready(
             recovered=False,
         )
     return False
+
+
+def parent_versions(settings, pipeline, target, additional=()):
+    """启动前固定本次实际依赖的源版本，供子进程在消费前和完成后复核。"""
+    from qrs.data.assets.feed_references import target_feed
+    from qrs.data.assets.feeds import pipeline_feed_id
+    from qrs.data.assets.index import DataIndex
+
+    name = pipeline_feed_id(
+        pipeline["pipeline_id"], pipeline.get("source_id"), settings
+    )
+    parents = validate_dependency_graph(settings=settings, root=name)[name]
+    try:
+        return {
+            f: target_feed(DataIndex(settings), f, target)["revision"]
+            for f in dict.fromkeys((*parents, *additional))
+        }
+    except (ValueError, FileNotFoundError) as exc:
+        raise ValueError(f"FEED_DEPENDENCY_NOT_READY：{exc}") from exc

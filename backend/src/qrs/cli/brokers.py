@@ -57,10 +57,36 @@ def _environment(env_file: Path | None) -> None:
 
 
 def register_commands(app: typer.Typer) -> None:
-    """复用主 CLI 的 trade 对象，领域模块保持不依赖入口。"""
+    """复用主 CLI 的 broker 对象，领域模块保持不依赖入口。"""
     from .ibkr_statements import register_commands as register_statement_commands
 
     register_statement_commands(app)
+
+    @app.command("direct")
+    def direct(account: str, message: str):
+        """向已连接的实际账户投递 JSON 指令或查询 status、inventory。"""
+        from qrs.brokers.accounts.control import call
+
+        reply = call(
+            account,
+            json.loads(message) if message.startswith("{") else {"action": message},
+        )
+        _output(reply)
+        if not reply["ok"]:
+            raise typer.Exit(1)
+
+    @app.command("serve-account")
+    def serve_account(profile: Path, claim: bool = False, with_strategy: bool = False):
+        """加载私有账户档案，持锁启动独立账户入口，默认停单。"""
+        from qrs.brokers.accounts.control import serve
+
+        def attach(control, header):
+            """只有明确开放本机模拟策略且实际接入时才导入部署模块。"""
+            from qrs.deployment.runtime.attached import attach as attach_release
+
+            return attach_release(control, header)
+
+        serve(profile, claim, attach=attach if with_strategy else None)
 
     @app.command("preflight")
     def preflight() -> None:

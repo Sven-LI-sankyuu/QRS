@@ -18,7 +18,10 @@ def observe_decision_journals(settings, instance, state, collect):
         for path in root.glob("*/events.sqlite3")
     ):
         raise ValueError("策略事件日志缺少归属配置")
+    remaining = 1000
     for path in sorted(root.glob("*/run.json")):
+        if not remaining:
+            break
         identity = JournalIdentity.model_validate(read_json(path))
         if (identity.deployment_id, identity.strategy_id, identity.release_id) != (
             instance.deployment_id,
@@ -31,7 +34,12 @@ def observe_decision_journals(settings, instance, state, collect):
         journal = EventJournal(identity, path.parent, readonly=True)
         mark = watermarks.get(path.parent.name, {"sequence": 0, "digest": None})
         inputs = {}
-        while batch := journal.read_batch(mark["sequence"], mark["digest"], limit=100):
+        while remaining and (
+            batch := journal.read_batch(
+                mark["sequence"], mark["digest"], limit=min(remaining, 100)
+            )
+        ):
+            remaining -= len(batch)
             for event in batch:
                 if event.kind == "deployment_contract":
                     symbols.update(event.payload.get("symbols", []))

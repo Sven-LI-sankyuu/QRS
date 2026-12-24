@@ -8,6 +8,12 @@
 | --- | --- | --- | --- |
 | 首次跑通流程 / 离线自检 | `qrs demo seed` 或 `examples/classic_channel/run.py` | 零网络、零密钥 | 全自动完成，无需向用户索要任何凭据 |
 | 美股与 ETF 日线 | Yahoo Finance | 免密钥，OpenBB 路径另需 data 扩展 | 审计交易日和复权口径。Stooq 仅作显式展示备用，东方财富用于 A 股核心看盘 |
+| 沪深300、中证500价格指数 | 中证 `csi.cn_index.1d.price` | 免密钥，手动按需 | `qrs data collect-csi --help`。历史发布时间未知时仅供探索，`source_peg` 定义与量额单位待核验，不计算正式估值分位 |
+| 当天盘后涨跌家数观察 | 腾讯 `tencent.cn_breadth.snapshot` | 免密钥，完整分页 | `qrs data collect-breadth --help`。上游无历史日期和固定快照令牌，分页、统计必需字段或范围核验失败即拒发。状态查询不联网 |
+| 沪深交易所现行证券目录 | 上交所、深交所 | 免密钥，深交所需 data 扩展的 openpyxl | `qrs data collect-listing {sse,szse} --help`。只获取现行观察，完整名录不能倒填历史成员；科创板保留来源产品分类边界 |
+| 沪深京按日期整包观察 | 通达信 `tdx.cn_daily_package.snapshot` | 免密钥，按交易日手动取整包 | `qrs data collect-tdx --help`。核对六个文件和目录映射，含非股票及零值记录；量额单位、币种和日线研究资格仍待逐产品验证 |
+| 上交所两融单日报告 | `sse.cn_margin.1d.report` | 免密钥，完整分页，业务日由响应证明 | `qrs data collect-margin --help`。融资金额以元计，融券数量单位依证券类型；缺失金额留空，历史公开时刻未知，只供取得后的探索 |
+| 历史A股股票池、公司行动与两融因子 | 尚无通过本项目完整验收的默认来源 | 先查成员生效、披露时刻与历史修订证据 | 通达信与上交所明细已支持探索采集；BaoStock 的截断响应和历史完整性仍待解决。禁止用当前名单替代历史成员，或将交易所明细合计当作汇总总额 |
 | 加密现货与 USDT 永续历史 | Binance 归档 | 无需密钥 | 区分成交、标记价与结算费率事件，核对覆盖 |
 | 比特币反向期权 | Deribit 当前链 | 无需密钥 | 只做单点核验，禁止充当历史回测输入 |
 | 用户自有表格或行情 | CSV / Parquet（Excel 先转格式） | 无需外部密钥 | 对齐合同和 `available_at`，通过 `qrs data merge` 发布 |
@@ -33,10 +39,4 @@
    - 按用户本地实际情况在 `configs/network/proxy.yaml` 中登记外部本地代理端口（`mode: external`）或受管本地代理服务（`mode: managed`，通过现有受管服务运维状态核对启停与健康）。
    - 在 `configs/data/transport-policy.yaml` 中配置 QRS 工作区级默认代理（支持 `default` 后优先复用）或按 `providers.<id>` 精确绑定 `proxy_profile`，对适合直连的源可显式保留 `mode: direct`。核对优先级更高的 `QRS_TRANSPORT_<PROVIDER>`，始终保持操作系统全局代理环境不变，禁止在网页界面添加代理引导文案，也禁止为验证状态启用交易或通知。
 
-## 四、后续各源深度操作专题预留位
-
-后续按需在同目录下补充单供应商深度排障文档（不新增顶层 Skill）：
-- `mt5-demo-and-ticks.md`：MT5 模拟账户开立与逐笔历史导出核验。
-- `alpaca-onboarding.md`：Alpaca 模拟账户、纸面端点与 IEX/SIP 差异。
-- `ibkr-subscriptions.md`：IBKR 行情数据包选型与 TWS/Gateway 端口排查。
-- `massive-minute-and-master.md`：Massive 分钟线按月续传与历史证券主档构建。
+仅在真实任务中反复需要且系统不易发现的操作另建参考页；开通步骤归公开接入指南，协议字段和支持范围归源码及正式合同。退役来源退出新取推荐，获准旧版的读取说明继续保留。

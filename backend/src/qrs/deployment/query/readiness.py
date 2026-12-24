@@ -231,6 +231,65 @@ def _submission_checks(ledger):
     return result
 
 
+def payment_check(directory, opened, now, release):
+    """只认本交易日、当前发布的最新检查。首次异常与恢复分列，不返还账户原件。"""
+    latest = directory / "preopen-payment.json"
+    first = directory / "preopen-payment-warning.json"
+    if not (latest.exists() or first.exists()):
+        return None
+    result = dict(
+        owner="account",
+        name="payment",
+        state="unknown",
+        advisory=True,
+        deadline=opened.isoformat(),
+    )
+    try:
+        if first.exists():
+            original = read_json(first)
+            first_at = datetime.fromisoformat(original["at"])
+            if (
+                not original["reasons"]
+                or first_at > now
+                or datetime.fromisoformat(original["session_open"]) != opened
+            ):
+                return result
+            result["first_at"] = first_at.isoformat()
+        row = read_json(latest)
+        at, valid, check = [
+            datetime.fromisoformat(row[k]) for k in ("at", "valid_until", "next_check")
+        ]
+        if (
+            not release
+            or row["release"] != release
+            or datetime.fromisoformat(row["session_open"]) != opened
+            or not at <= now
+            or not (at <= valid <= opened and at <= check <= opened)
+            or (result.get("first_at") and first_at > at)
+            or not isinstance(row["reasons"], list)
+            or row["advisory_only"] is not True
+        ):
+            return result
+        result.update(
+            at=at.isoformat(),
+            valid_until=valid.isoformat(),
+            next_check=check.isoformat(),
+        )
+        if now >= valid:
+            result["state"] = "stale"
+        elif row["reasons"]:
+            result["state"] = "pending"
+        else:
+            result["state"] = "verified"
+        if row.get("recovered_at"):
+            recovered = datetime.fromisoformat(row["recovered_at"])
+            if result.get("first_at") and first_at <= recovered <= at:
+                result["recovered_at"] = recovered.isoformat()
+        return result
+    except ERRORS:
+        return result
+
+
 def readiness(settings, instance, status, now=None):
     """逐项报告并行阻断。结果仅用于说明，不作为发送许可。"""
     name = instance.deployment_id
@@ -405,6 +464,17 @@ def readiness(settings, instance, status, now=None):
         auth = "unknown"
         if not any(item["name"] == "release" for item in checks):
             checks.append(dict(owner="operations", name="release", state="unknown"))
+    release = next(
+        (
+            v.get("evidence")
+            for v in checks
+            if v["name"] == "release" and v["state"] == "verified"
+        ),
+        None,
+    )
+    advisory = payment_check(root / "readiness" / label, opened, now, release)
+    if advisory:
+        checks.append(advisory)
     checks.append(dict(owner="operations", name="authorization", state=auth))
     if plan.services:
         checks.extend(_services(settings, name, plan, now))

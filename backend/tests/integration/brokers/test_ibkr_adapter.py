@@ -63,7 +63,8 @@ def test_ibkr_order_mapping_uses_existing_executor():
 
 
 @pytest.mark.parametrize("changes", [0, 1, 2])
-def test_observation_rechecks_changes(changes):
+@pytest.mark.parametrize("poll", [False, True])
+def test_observation_rechecks_changes(changes, poll):
     """原币查询期间的成交使整批失效，连续变化不能产生观察。"""
     from datetime import UTC, datetime
     from threading import Condition
@@ -140,22 +141,43 @@ def test_observation_rechecks_changes(changes):
 
     session.snapshot = Mock(side_effect=snapshot)
     session.cash_balances = balances
+
+    def collect():
+        """第一轮返回尚未收齐，第二轮提交同一请求的全部回执。"""
+        yield None
+        yield session.snapshot()
+
+    session.collect_snapshot = collect
+
+    def observe():
+        """两条路径必须执行相同的身份、完整性与期间失效检查。"""
+        if not poll:
+            return adapter.observation_snapshot()
+        rows = adapter.poll_observation()
+        assert next(rows) is None
+        result = next(rows)
+        if result is None:
+            result = next(rows)
+        view, proof = result
+        assert proof["request"] == session.execution_request and proof["executions"]
+        return view
+
     if changes == 2:
         with pytest.raises(RuntimeError, match="连续"):
-            adapter.observation_snapshot()
+            observe()
         session.register_submission.assert_not_called()
     else:
-        account, positions, orders = adapter.observation_snapshot()
+        account, positions, orders = observe()
         assert account.equity == 101 + changes and account.cash == 50
         assert positions[0].quantity == 2 and positions[0].market_value == 50
         assert orders[0].order_id == "17:7" and orders[0].filled_quantity == 2
-        session.register_submission.assert_called_once_with(7, "fixture")
+        session.register_submission.assert_not_called()
     assert session.snapshot.call_count == min(changes + 1, 2)
     invalid = snapshot()
     invalid["account_digest"] = "different"
     session.snapshot.side_effect = lambda: invalid
     with pytest.raises(ValueError, match="身份"):
-        adapter.observation_snapshot()
+        observe()
 
 
 def test_late_end_and_partial_snapshot():
@@ -504,3 +526,173 @@ def test_client_id_conflict_outside_reconnect(case):
     api.error(1 if case == "wrong_request" else -1, 0, 326, "in use")
     error = RuntimeError("other" if case == "different_error" else api.failure)
     assert broker.observation_recovery(error) is None
+
+
+def test_idle_decision_commits_one_generation():
+    """没有在途委托的单轮决策只读一次整户，一旦订单变化就拒绝原证据。"""
+    import queue
+    from datetime import UTC, datetime, timedelta
+    from threading import Condition
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+    from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
+    from qrs.data.instruments.clock import SystemClock
+
+    config = IbkrConnectionConfig(
+        environment="paper", account="DUFAKE", client_id=9, host="localhost", port=7497
+    )
+    api = SimpleNamespace(
+        condition=Condition(),
+        observation_generation=0,
+        execution_request=41,
+        output=queue.Queue(),
+        account_refreshing=False,
+        transport_lost=False,
+        failure=None,
+        client=Mock(),
+    )
+    adapter = IBKRBrokerAdapter(config, session=api, execution_timezone="UTC")
+
+    def snapshot():
+        """包含执行结束屏障与同一请求所属的实际成交。"""
+        api.execution_request += 1
+        at = datetime.now(UTC)
+        return dict(
+            execution_request=api.execution_request,
+            started_at=at.isoformat(),
+            completed_at=at.isoformat(),
+            account_digest=config.account_digest,
+            environment="paper",
+            client_id=9,
+            account=dict(currency="USD", equity=100, available_funds=80),
+            account_values={"TotalCashValue:USD": 80},
+            positions=[],
+            portfolio=[],
+            open_orders=[],
+            executions=[
+                dict(
+                    broker_time=at.strftime("%Y%m%d-%H:%M:%S"),
+                    client_id=9,
+                    order_id=1,
+                    order_ref="known",
+                    contract=dict(secType="STK", symbol="TEST", currency="USD"),
+                    side="BOT",
+                    quantity=1,
+                    price="20",
+                    exec_id="known-fill",
+                )
+            ],
+        )
+
+    api.snapshot = Mock(side_effect=snapshot)
+    api.cash_balances = Mock(return_value={"USD": 80})
+    batch, until, entries = adapter.decision_batch(
+        datetime.now(UTC) - timedelta(seconds=10), SystemClock()
+    )
+    assert api.snapshot.call_count == api.cash_balances.call_count == 1
+    assert batch[0].equity == 100 and len(entries) == 1 and entries[0].price == 20
+    assert entries[0].occurred_at <= until
+    proof = adapter.take_observation_proof(batch)
+    assert (
+        proof["request"] == 42
+        and proof["executions"]
+        and proof["currencies"] == ["USD"]
+    )
+    assert adapter.take_observation_proof(batch) is None
+    adapter.require_portfolio_current()
+    check = adapter.submission_guard()
+    check()
+    api.observation_generation += 1
+    with pytest.raises(RuntimeError, match="风控期间"):
+        check()
+    with pytest.raises(RuntimeError, match="截面"):
+        adapter.require_portfolio_current()
+    adapter.observation_snapshot()
+    assert api.snapshot.call_count == 2
+    with pytest.raises(RuntimeError):
+        adapter.require_portfolio_current()
+
+
+def test_cooperative_wait_and_cash_barrier():
+    """等候账户回报时可消费行情，重入整户及旧请求均失败，真实原币已结算额不混同总额。"""
+    import queue
+    import time
+    from datetime import UTC, datetime
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.accounts.read_timing import read_scope
+    from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
+    from qrs.brokers.adapters.ibkr.ibkr_session import (
+        AccountSnapshotRequest,
+        BrokerSession,
+    )
+
+    config = IbkrConnectionConfig(
+        environment="paper", account="DUFAKE", client_id=9, host="localhost", port=7497
+    )
+    api = BrokerSession(config, queue.Queue())
+    api.execution_request = 41
+    api.account_refreshing = True
+    api._snapshot_result = Mock(return_value={"execution_request": 41})
+    request = AccountSnapshotRequest(
+        datetime.now(UTC), time.monotonic() + 1, {"executions"}, 41
+    )
+
+    def advance(now):
+        """只发回已存在请求的回报，未获得新连接或交易能力。"""
+        assert now >= request.started
+        with pytest.raises(RuntimeError, match="重叠"):
+            api.begin_snapshot()
+        api.execDetailsEnd(40)
+        assert "executions" not in api.ready
+        api.execDetailsEnd(41)
+
+    assert api._cooperate(request, advance) == {"execution_request": 41}
+    api.account_refreshing = False
+    api.client.reqAccountUpdatesMulti = Mock()
+    api.client.cancelAccountUpdatesMulti = Mock()
+
+    def finish(now):
+        """余额先后到达，只有同一请求的结束屏障可以放行。"""
+        req = api.cash_active
+        for key, val in (("CashBalance", "200"), ("SettledCash", "100")):
+            api.accountUpdateMulti(req, api.account, "", key, val, "USD")
+        api.accountUpdateMultiEnd(req)
+
+    with read_scope({}, finish):
+        assert api.cash_balances(with_settled=True) == ({"USD": 200}, {"USD": 100})
+    assert api.client.reqAccountUpdatesMulti.call_count == 1
+
+
+def test_qualified_equity_ladder_is_shared_by_observer_and_sender():
+    """两条入口保留完整券商阶梯，跨价格分段仍按声明方向舍入。"""
+    from decimal import ROUND_DOWN, ROUND_UP, Decimal
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+
+    raw = InstrumentSubscription(instrument_id="TEST.SMART", con_id=123, symbol="TEST")
+    session = SimpleNamespace(
+        read_only_observer=True,
+        qualify=Mock(
+            return_value=(raw, SimpleNamespace(conId=123), [(0, 0.0001), (1, 0.01)])
+        ),
+    )
+    adapter = SimpleNamespace(
+        allow_orders=False,
+        session=session,
+        specs={},
+        instruments={},
+        executor=SimpleNamespace(contracts={}, price_rules={}),
+    )
+    verified = IBKRBrokerAdapter.verify_observation_instrument(adapter, "TEST")
+    spec = IBKRBrokerAdapter.symbol_spec(adapter, "TEST")
+    assert adapter.instruments["TEST"] == verified and spec.price_tick == Decimal(
+        ".0001"
+    )
+    assert verified.round_price(".99999", rounding=ROUND_UP) == 1
+    assert verified.round_price("1.004", rounding=ROUND_DOWN) == 1
+    assert verified.round_price("1.004", rounding=ROUND_UP) == Decimal("1.01")
+    with pytest.raises(ValueError, match="阶梯"):
+        raw.with_market_rule([(1, 0.01), (0, 0.0001)])

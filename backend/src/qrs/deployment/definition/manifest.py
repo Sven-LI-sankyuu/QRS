@@ -130,6 +130,9 @@ class DeploymentManifest(BaseModel):
 def frozen_manifest(manifest, settings):
     """把工作区内的模拟账本或账户报表目录固定为可迁移的工作区引用。"""
     content = manifest.model_dump(mode="json")
+    for key in ("require_currency_cash", "require_settled_cash", "payment_fee_buffer"):
+        if not content["risk_limits"][key]:
+            del content["risk_limits"][key]
     if not content["risk_limits"]["quote_currency_order_caps"]:
         del content["risk_limits"]["quote_currency_order_caps"]
     if not content["reference_run_id"]:

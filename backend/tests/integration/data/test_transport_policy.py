@@ -78,7 +78,7 @@ def test_final_connection_failure_is_safe(tmp_path, monkeypatch, stage):
     import socket
     import traceback
 
-    from qrs.data.sources.yahoo.daily import request_json
+    from qrs.data.sources.multi.yahoo.daily import request_json
 
     settings = Settings(tmp_path, tmp_path / "storage")
     monkeypatch.setenv(

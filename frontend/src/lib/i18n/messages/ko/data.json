@@ -1,4 +1,6 @@
 {
+  "data.indexQuotes": "지수 시세",
+  "data.marketSnapshots": "시장 관측",
   "data.noData": "데이터 없음",
   "data.current": "최신",
   "data.updating": "업데이트 중",
@@ -85,6 +87,11 @@
   "data.accessFiles": "보유 시장 데이터의 필드와 이용 가능 시각을 확인한 뒤 가져오세요.",
   "data.accessYahoo": "미국 주식 수정 일봉과 글로벌 지표의 버전과 거래일을 확인하세요.",
   "data.accessEastmoney": "중국 A주 표시 범위를 확인하세요.",
+  "data.accessCsi": "가격지수 일봉. 가치평가 정의와 과거 공표 시각은 미검증 상태입니다.",
+  "data.accessTencent": "장 마감 후 관측. 전체 페이지와 중복 값 일치 확인 후 게시합니다.",
+  "data.accessSse": "현재 A주·커촹반 명부와 일별 신용거래 명세. 과거 종목 식별과 공개 시각은 미검증입니다.",
+  "data.accessSzse": "A주 전체 파일과 명부 날짜를 대조합니다. 과거 구성으로 소급할 수 없습니다.",
+  "data.accessTdx": "상하이·선전·베이징 날짜별 파일. 비주식 상품을 포함하며 상품별 단위는 미검증입니다.",
   "data.accessStooq": "미국 주식과 상장지수펀드 표시용 예비 경로를 직접 선택하세요.",
   "data.accessOpenbb": "data 확장 설치 후 미국 주식 일봉 두 계열을 거래 달력과 대조하세요.",
   "data.accessBinance": "현물, USDT 무기한 및 표시 가격 기록을 사용하고 정산 시점의 펀딩비율을 확인하세요.",

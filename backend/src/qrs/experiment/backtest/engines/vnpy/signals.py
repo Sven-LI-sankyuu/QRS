@@ -1,5 +1,6 @@
 """使带账户规则的原生组合模板消费冻结事件，由稀疏历史引擎独立撮合、计费及结算。"""
 
+from copy import copy
 from decimal import Decimal
 
 import pandas as pd
@@ -10,6 +11,7 @@ from qrs.brokers.contracts import (
     QuoteUnavailable,
 )
 from qrs.brokers.orders.working import WorkingInstructions
+from qrs.data.instruments.calendar import arca_trade_date
 from qrs.strategy.definition.core import PortfolioView, StrategyContext
 from vnpy.trader.constant import Direction, Exchange, Offset, Status
 from vnpy.trader.object import OrderData
@@ -48,6 +50,20 @@ class HistoricalOrders:
         """只使用原生历史撮合；补充保护单由稀疏引擎在真实行情上触发。"""
         if allow_halted_reduction:
             raise ValueError("历史引擎没有持续部署的停机发送授权")
+        if bool(request.arca_session) != bool(self.engine.arca_source):
+            raise ValueError("arca_missing_order_scope")
+        if request.arca_session:
+            if (
+                self.engine.currency != "USD"
+                or request.arca_session.source != self.engine.arca_source
+                or not request.submit_before
+                or request.submit_before > request.arca_session.bounds[1]
+                or self.now() >= request.submit_before
+                or not request.arca_session.executable(
+                    self.latest_quote(request.symbol), self.now()
+                )
+            ):
+                raise ValueError("arca_quote_unavailable")
         if request.condition and not request.condition.satisfied(self, self.now()):
             return BrokerOrderStatus(
                 order_id="expired:" + request.client_order_id,
@@ -56,7 +72,7 @@ class HistoricalOrders:
                 broker_status="condition_unavailable",
             )
         engine = self.engine
-        symbol = request.symbol + ".SMART"
+        symbol = engine.instrument_ids[request.symbol]
         volume = int(request.quantity)
         if volume != request.quantity:
             raise ValueError("股票回测要求整股")
@@ -110,13 +126,47 @@ class HistoricalOrders:
 class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
     """以原生订单管理和逐日结算运行同一 SignalPortfolio 模板。"""
 
-    def __init__(self):
+    def __init__(self, *, exchange, currency, arca_source=None):
         """每次运行单独建立原生订单、历史映射及待生效动作。"""
         super().__init__()
+        self.exchange = Exchange(exchange)
+        if not currency or len(currency) != 3 or currency != currency.upper():
+            raise ValueError("实验需明确结算币种")
+        if arca_source is not None and (not arca_source or currency != "USD"):
+            raise ValueError("arca_history_requires_source_and_us_cash")
+        self.arca_source = arca_source
+        self.currency = currency
+        self.instrument_ids = {}
         self.working = WorkingInstructions({})
         self.port = HistoricalOrders(self)
         self.decisions = []
         self.action_decisions = {}
+        self.currency_replay = None
+        self.bounded = set()
+        self.depth = {}
+
+    def update_daily_close(self, bars, dt):
+        """专用延长时段实验采用场所交易日，保留原始行情和成交瞬间。"""
+        label = arca_trade_date(dt) if self.arca_source else dt.date()
+        super().update_daily_close(
+            bars, dt.replace(year=label.year, month=label.month, day=label.day)
+        )
+
+    def calculate_result(self):
+        """原生逐日结算从 datetime.date 取日键，只对该步骤提供按交易日标记的副本。"""
+        if not self.arca_source:
+            return super().calculate_result()
+        originals = self.trades
+        try:
+            self.trades = {k: copy(v) for k, v in originals.items()}
+            for trade in self.trades.values():
+                day = arca_trade_date(trade.datetime)
+                trade.datetime = trade.datetime.replace(
+                    year=day.year, month=day.month, day=day.day
+                )
+            return super().calculate_result()
+        finally:
+            self.trades = originals
 
     def stage_actions(self, strategy, actions):
         """把当前原生回调产生的金融动作纳入有效期检查。"""
@@ -160,7 +210,7 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
             entry_id=trade.vt_tradeid,
             occurred_at=trade.datetime,
             kind="fill",
-            currency="USD",
+            currency=self.currency,
             cash_amount=-qty * price - fee,
             symbol=req.symbol,
             quantity=qty,
@@ -172,12 +222,108 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         )
         return fact, self.datetime
 
-    def consume(self, at, bars, decision, quotes):
+    def _fill(self, order, price, reason, *, quantity=None):
+        """同一切片内的止损和市价优先消耗深度。不能核实全量时拒绝推断。"""
+        if order.symbol in self.depth:
+            amount = order.volume - order.traded if quantity is None else quantity
+            if amount > self.depth[order.symbol]:
+                raise ValueError("历史切片不足以证明非限价委托已全部成交")
+            self.depth[order.symbol] -= amount
+        super()._fill(order, price, reason, quantity=quantity)
+
+    def cross_limit_order(self):
+        """显式给出深度时按该时点可见的对手价逐票消耗。其余仍用原生 Bar 撮合。"""
+        if not self.depth and not self.bounded:
+            return super().cross_limit_order()
+        deferred = {}
+        for ticket, order in list(self.active_limit_orders.items()):
+            if order.symbol not in self.bounded:
+                continue
+            self.active_limit_orders.pop(ticket)
+            deferred[ticket] = order
+            self._notify_pending(order)
+            if order.vt_symbol not in self.actual_vt_symbols or not self.depth.get(
+                order.symbol
+            ):
+                continue
+            quote = self.port.quotes[order.symbol]
+            buy = order.direction == Direction.LONG
+            price = quote.ask if buy else quote.bid
+            if (buy and price > Decimal(str(order.price))) or (
+                not buy and price < Decimal(str(order.price))
+            ):
+                continue
+            amount = min(order.volume - order.traded, self.depth[order.symbol])
+            self._fill(order, price, "quoted_limit", quantity=amount)
+            if order.status == Status.ALLTRADED:
+                del deferred[ticket]
+        try:
+            super().cross_limit_order()
+        finally:
+            self.active_limit_orders.update(deferred)
+
+    def consume(self, at, bars, decision, quotes, *, currency_frame=None):
         """先执行此前已生效的指令并撮合，再用当时可知的完整输入决策。"""
+        if not self.instrument_ids:
+            self.instrument_ids = {v.rsplit(".", 1)[0]: v for v in self.vt_symbols}
+            if len(self.instrument_ids) != len(self.vt_symbols) or any(
+                v.rsplit(".", 1)[1] != self.exchange.value for v in self.vt_symbols
+            ):
+                raise ValueError("账户回放合约身份冲突")
+        if (
+            not at.tzinfo
+            or any(
+                key != bar.vt_symbol or key not in self.vt_symbols or bar.datetime != at
+                for key, bar in bars.items()
+            )
+            or any(
+                key != q.symbol or key not in self.instrument_ids or q.observed_at > at
+                for key, q in quotes.items()
+            )
+        ):
+            raise ValueError("回放行情超出冻结范围或当前时钟")
+        if self.arca_source:
+            if (
+                currency_frame is not None
+                or any(
+                    not q.arca_session
+                    or q.arca_session.source != self.arca_source
+                    or not q.arca_session.contains(at)
+                    or not q.arca_session.contains(q.observed_at)
+                    for q in quotes.values()
+                )
+                or any(b.symbol not in quotes for b in bars.values())
+            ):
+                raise ValueError("arca_invalid_history_scope")
+        elif any(q.arca_session for q in quotes.values()):
+            raise ValueError("arca_missing_history_source")
         if self.datetime is not None and at <= self.datetime:
             raise ValueError("历史输入时钟必须严格递增")
+        if self.datetime is None and currency_frame is not None:
+            from .currency import CurrencyReplay
+
+            if self.currency != "USD":
+                raise ValueError("当前多币种回放需要美元本位")
+            self.currency_replay = CurrencyReplay(self.capital)
+        if (currency_frame is None) != (self.currency_replay is None):
+            raise ValueError("逐币资金须覆盖全部决策与撮合时刻")
         self.datetime = at
         self.port.quotes = quotes
+        self.depth = {}
+        for symbol, q in quotes.items():
+            if q.available_volume is None:
+                if symbol in self.bounded:
+                    raise ValueError("历史切片丢失已声明的可成交量")
+                continue
+            if q.observed_at != at or q.available_volume != int(q.available_volume):
+                raise ValueError("历史成交量必须是当前时点的整股数量")
+            self.depth[symbol] = int(q.available_volume)
+            self.bounded.add(symbol)
+        if any(
+            bar.symbol in self.bounded and bar.symbol not in self.depth
+            for bar in bars.values()
+        ):
+            raise ValueError("历史切片丢失已声明的双边报价")
         symbols = {s.rsplit(".", 1)[0] for s in self.vt_symbols}
         self.working.expire(self.port, self.port.tickets)
         while True:
@@ -190,7 +336,7 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
                 self.port.requests[result.order_id] = result.request
                 order = OrderData(
                     symbol=result.request.symbol,
-                    exchange=Exchange.SMART,
+                    exchange=self.exchange,
                     orderid=result.order_id.removeprefix("BACKTESTING."),
                     gateway_name="BACKTESTING",
                     direction=Direction.LONG
@@ -202,6 +348,17 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
                 )
                 order.vt_orderid = result.order_id
                 self.strategy.update_order(order)
+        for ticket in self.active_limit_orders:
+            request = self.port.requests[ticket]
+            if (
+                request.arca_session
+                and self.instrument_ids[request.symbol] in bars
+                and (
+                    request.symbol not in quotes
+                    or not request.arca_session.executable(quotes[request.symbol], at)
+                )
+            ):
+                raise ValueError("arca_bar_without_executable_quote")
         self.new_bars(at, bars)
         snapshot = self.account_snapshot()
         if snapshot["cash"] < -1e-7:
@@ -210,15 +367,29 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
             s.rsplit(".", 1)[0]: q for s, q in snapshot["positions"].items() if q
         }
         values = {
-            s: Decimal(str(self.bars[s + ".SMART"].close_price)) * q
+            s: Decimal(str(self.bars[self.instrument_ids[s]].close_price)) * q
             for s, q in quantities.items()
         }
+        balances = {self.currency: snapshot["cash"]}
+        settled = None
+        if self.currency_replay:
+            balances, settled, offset = self.currency_replay.apply(
+                at, currency_frame, snapshot["cash"]
+            )
+            for key in ("cash", "equity"):
+                snapshot[key] += float(offset)
+                if (
+                    self.intraday_observations
+                    and self.intraday_observations[-1]["at"] == at.isoformat()
+                ):
+                    self.intraday_observations[-1][key] = snapshot[key]
         portfolio = PortfolioView(
             equity=snapshot["equity"],
             cash=snapshot["cash"],
-            cash_by_currency={"USD": snapshot["cash"]},
+            cash_by_currency=balances,
+            settled_by_currency=settled,
             available_funds=snapshot["cash"],
-            currency="USD",
+            currency=self.currency,
             quantities=quantities,
             position_values=values,
             open_orders=tuple(
@@ -253,10 +424,23 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         )
 
         daily = self.calculate_result() if self.trades else empty_daily_result(self)
+        adjustment = self.currency_replay.adjust(daily) if self.currency_replay else 0
         metrics = self.calculate_statistics(daily, output=False)
+        metrics["funding_basis"] = (
+            "verified_currency_ledger"
+            if self.currency_replay
+            else f"{self.currency.lower()}_cash_assumption"
+        )
         positions = position_frame(self)
         equity = enrich_daily_ledger(daily, positions)
-        if abs(float(equity.iloc[-1]["cash"]) - self.account_snapshot()["cash"]) > 1e-6:
+        if (
+            abs(
+                float(equity.iloc[-1]["cash"])
+                - self.account_snapshot()["cash"]
+                - adjustment
+            )
+            > 1e-6
+        ):
             raise ValueError("历史逐日账本与整账户现金不符")
         metrics["engine"] = "vnpy"
         return BacktestResult(
@@ -271,6 +455,15 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
             strategy_targets=pd.DataFrame(),
             logs=self.system_logs,
             extra_artifacts={
+                **(
+                    {
+                        "currency_ledger.parquet": pd.DataFrame(
+                            self.currency_replay.receipts
+                        )
+                    }
+                    if self.currency_replay
+                    else {}
+                ),
                 "decisions.parquet": decision_frame(self.strategy.decision_records),
                 "intraday_equity.parquet": pd.DataFrame(
                     self.intraday_observations,
@@ -278,3 +471,95 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
                 ),
             },
         )
+
+
+def run_account_events(
+    rows,
+    config,
+    template,
+    *,
+    exchange,
+    currency,
+    arca_source=None,
+    required=(),
+    prepare=None,
+    verify=None,
+):
+    """从冻结事件表复用原生账户、成交和结算。仅消费显式报价与本时点实际行情。"""
+    import json
+
+    from qrs.brokers.contracts import BrokerQuote
+    from vnpy.trader.constant import Interval
+    from vnpy.trader.object import BarData
+
+    exchange = Exchange(exchange)
+    if rows.empty or rows.event_id.duplicated().any():
+        raise ValueError("完整账户事件为空或身份重复")
+    moments = pd.to_datetime(rows["at_time"], utc=True)
+    if not moments.is_monotonic_increasing or moments.duplicated().any():
+        raise ValueError("完整账户事件时钟必须严格递增")
+    documents = [json.loads(payload) for payload in rows.event_json]
+    symbols = sorted(
+        {symbol + "." + exchange.value for item in documents for symbol in item["bars"]}
+    )
+    if not symbols or not set(required) <= set(symbols):
+        raise ValueError("账户回放缺少必需资产行情")
+    engine = SignalBacktestingEngine(
+        exchange=exchange, currency=currency, arca_source=arca_source
+    )
+    portfolio = config.portfolio
+    if (
+        portfolio.allow_short
+        or portfolio.allow_financing
+        or config.execution.contract_size != 1
+    ):
+        raise ValueError("该账户回放仅支持无融资的整股买入和持仓卖出")
+    engine.set_parameters(
+        vt_symbols=symbols,
+        interval=Interval.MINUTE,
+        start=moments.iloc[0].to_pydatetime(),
+        end=moments.iloc[-1].to_pydatetime(),
+        capital=portfolio.capital,
+        rates=dict.fromkeys(symbols, config.cost.commission_rate),
+        slippages=dict.fromkeys(symbols, config.cost.slippage),
+        sizes=dict.fromkeys(symbols, 1),
+        priceticks=dict.fromkeys(symbols, config.execution.price_tick),
+    )
+    engine.add_strategy(template, config.strategy_parameters)
+    engine.strategy.on_init()
+    engine.strategy.inited = True
+    engine.strategy.on_start()
+    engine.strategy.trading = True
+    for stamp, item in zip(moments, documents, strict=True):
+        at = stamp.to_pydatetime()
+        quotes = {s: BrokerQuote.model_validate(v) for s, v in item["quotes"].items()}
+        bars = {
+            s + "." + exchange.value: BarData(
+                symbol=s,
+                exchange=exchange,
+                datetime=at,
+                interval=Interval.MINUTE,
+                open_price=v["open"],
+                low_price=v["low"],
+                high_price=v["high"],
+                close_price=v["close"],
+                volume=v["volume"],
+                gateway_name="HISTORY",
+            )
+            for s, v in item["bars"].items()
+        }
+        if prepare is not None:
+            prepare(item)
+        engine.consume(
+            at,
+            bars,
+            item.get("decision"),
+            quotes,
+            currency_frame=item.get("currency_frame"),
+        )
+    engine.strategy.trading = False
+    engine.strategy.on_stop()
+
+    if verify is not None:
+        verify(engine.strategy.rule)
+    return engine.result()

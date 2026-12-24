@@ -469,7 +469,8 @@ export function StrategyPerformance({
         },
         signal,
       ),
-    enabled: Boolean(activity),
+    // 初次载入尚未确定统计窗口，避免先读取全量摘要再重复读取同一期间。
+    enabled: Boolean(activity) && (!returnsLoading || window !== null),
     staleTime: Infinity,
   })
   const buildPerformanceRows = useCallback((): Array<[string, ReactNode]> => {

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from qrs.data.pipelines.timing import measure_run
 from qrs.data.sources import watch
-from qrs.data.sources.binance.watch import events
+from qrs.data.sources.crypto.binance.watch import events
 from qrs.data.sources.watch_symbols import SECONDS, WatchBar, WatchSymbol
 from qrs.data.transport.transport_policy import terminal_operation
 

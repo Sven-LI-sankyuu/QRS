@@ -319,8 +319,8 @@ def normalize_history(
     frame["price_semantics"] = query.price_semantics
     frame["retrieved_at"] = payload["retrieved_at"]
     frame["available_at"] = payload["retrieved_at"]
-    from qrs.data.sources.massive.massive import classify_sessions
     from qrs.data.sources.providers import validate_chunk
+    from qrs.data.sources.us.massive.massive import classify_sessions
 
     frame = classify_sessions(frame, "1m")
     if not (frame["session"] == "regular").all():

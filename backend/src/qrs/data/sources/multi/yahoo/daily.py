@@ -26,6 +26,7 @@ import pandas as pd
 import requests
 
 from qrs.config import Settings
+from qrs.data.assets.access import authorization_scope
 from qrs.data.assets.paths import dataset_file, resolve_dataset
 from qrs.data.transport.download_transport import download_session
 from qrs.io import read_json
@@ -870,6 +871,9 @@ def download_yahoo_dataset(
             "symbols": symbols,
             "files": entries,
         }
+        identity["authorization_scope"] = authorization_scope(
+            settings, f"native:yahoo_finance/{dataset_id}"
+        )
         revision = _revision(identity)
         final = dataset_root / revision
         if final.exists():
@@ -1103,6 +1107,9 @@ def update_yahoo_dataset(
             "update_mode": "incremental_overlap_reconciliation",
             "overlap_days": overlap_days,
         }
+        identity["authorization_scope"] = authorization_scope(
+            settings, f"native:yahoo_finance/{dataset_id}"
+        )
         revision = _revision(identity)
         final = revisions_root / revision
         if final.exists():
@@ -1198,6 +1205,9 @@ def derive_yahoo_subset(
             "parent_revision": base_revision,
             "subset_reason": reason,
         }
+        identity["authorization_scope"] = authorization_scope(
+            settings, f"native:yahoo_finance/{dataset_id}"
+        )
         revision = _revision(identity)
         final = root / revision
         if final.exists():

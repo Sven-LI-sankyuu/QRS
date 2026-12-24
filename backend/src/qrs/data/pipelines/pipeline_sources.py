@@ -13,7 +13,7 @@ from typing import Any
 import pandas as pd
 import requests
 
-from qrs.data.sources.eastmoney import kline_rows, request_klines
+from qrs.data.sources.multi.eastmoney import kline_rows, request_klines
 
 
 class SourceResponseError(RuntimeError):

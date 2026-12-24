@@ -59,6 +59,7 @@ class DeploymentReadView(ObservationView):
 
     deployment: dict[str, Any] = {}
     history_version: str = ""
+    market_revision: int | None = None
     status_state: dict[str, Any] = {}
     extensions: list[dict[str, Any]] = []
 
@@ -162,7 +163,23 @@ class DeploymentHistoryQuery:
                     view = candidate
                     break
             else:
-                raise ValueError("Deployment 观察代已更新且不再保留，请刷新后重新分页")
+                from qrs.deployment.observation.review_index import (
+                    context_identity,
+                    index_directory,
+                    retained_view,
+                )
+                from qrs.io import read_json
+
+                root = index_directory(self.settings, deployment_id)
+                pointer = root / "latest.json"
+                ready = read_json(pointer) if pointer.exists() else {}
+                if ready.get("revision") != revision or ready.get(
+                    "context_sha256"
+                ) != context_identity(self.settings, deployment_id):
+                    raise ValueError(
+                        "Deployment 观察代已更新且不再保留，请刷新后重新分页"
+                    )
+                view = retained_view(root, deployment_id, ready)
         if type(instance).model_validate(view["instance"]) != instance:
             from qrs.deployment.definition.strategy_binding import (
                 validate_bound_observation,
@@ -241,11 +258,13 @@ class DeploymentHistoryQuery:
         ):
             if start and path.parent.name < start or end and path.parent.name > end:
                 continue
-            identity, candidates = self._history.partition(
+            identity, candidates, digests = self._history.partition(
                 path, instrument_id if kind == "prices" else None
             )
-            partitions.append((path, identity))
-            for row in candidates:
+            # 文件替换必须重读，但新观察追加到同一分区不应使旧观察的复盘失效。
+            selected = hashlib.sha256()
+            count = len(rows)
+            for index, row in enumerate(candidates):
                 source = row["source_run_id"]
                 if source != "account-snapshot":
                     watermark = watermarks.get(source)
@@ -260,6 +279,12 @@ class DeploymentHistoryQuery:
                     instrument_id is None or row.get("instrument_id") == instrument_id
                 ):
                     rows.append(row)
+                    if digests is not None:
+                        selected.update(digests[index])
+            if len(rows) > count:
+                partitions.append(
+                    (path, selected.digest() if digests is not None else identity)
+                )
         rows.sort(
             key=lambda row: (
                 row.get("at") or row.get("decision_at") or row["recorded_at"],
@@ -324,7 +349,7 @@ class DeploymentHistoryQuery:
             include_report,
             include_events,
         )
-        return self._history.result(
+        view = self._history.result(
             key,
             lambda: self._view(
                 deployment_id,
@@ -334,6 +359,11 @@ class DeploymentHistoryQuery:
                 include_events,
             ),
         ).model_copy(deep=True)
+
+        from qrs.deployment.observation.review_index import ready_revision
+
+        view.market_revision = ready_revision(self.settings, deployment_id, published)
+        return view
 
     def _view(
         self,
@@ -790,10 +820,11 @@ class DeploymentHistoryQuery:
                 include_observation_points=include_observation_points,
             )
 
-        actual = deepcopy(
+        # 逐笔观测只在本次请求生成，只有共享结果需要防止调用方改写。
+        actual = (
             calculate()
             if include_observation_points
-            else self._history.result(key, calculate)
+            else deepcopy(self._history.result(key, calculate))
         )
         actual["revision"] = published["revision"]
         if not include_allocations:

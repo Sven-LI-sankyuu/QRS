@@ -26,7 +26,7 @@ export type RangePreset = {
 }
 
 /** 反向寻找有效事实，兼容项目现有的 ES2022 浏览器目标。 */
-function lastMatching<T>(values: readonly T[], predicate: (value: T) => boolean): T | undefined {
+export function lastMatching<T>(values: readonly T[], predicate: (value: T) => boolean): T | undefined {
   for (let index = values.length - 1; index >= 0; index--) {
     if (predicate(values[index])) return values[index]
   }

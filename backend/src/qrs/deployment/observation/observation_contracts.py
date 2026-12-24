@@ -73,11 +73,14 @@ class ObservationView(BaseModel):
 
 
 @contextmanager
-def generation_access(directory: Path, *, write: bool = False) -> Iterator[None]:
+def generation_access(
+    directory: Path, *, write: bool = False, wait: bool = True
+) -> Iterator[None]:
     """协调观察代读取与发布清理，读者完成校验前保留其目录。"""
     descriptor = os.open(directory / "generation.lock", os.O_CREAT | os.O_RDWR, 0o600)
     with os.fdopen(descriptor, "rb") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        mode = fcntl.LOCK_EX if write else fcntl.LOCK_SH
+        fcntl.flock(handle, mode if wait else mode | fcntl.LOCK_NB)
         try:
             yield
         finally:
@@ -159,11 +162,13 @@ def read_generation(
     directory: Path,
     private: bool = False,
     generation: str | None = None,
+    *,
+    wait: bool = True,
 ) -> dict[str, Any]:
     """固定读取一代清单并核对文件摘要，查询端不需要导入交易运行器。"""
     if generation is not None and not generation.isalnum():
         raise ValueError("观察代标识无效")
-    with generation_access(directory):
+    with generation_access(directory, wait=wait):
         manifest = read_json(
             directory / "generations" / generation / "manifest.json"
             if generation

@@ -35,7 +35,7 @@ export const marketWatchSchema = z.object({
       price_change_percent: z.number(),
       high: z.number(),
       low: z.number(),
-      volume: z.number(),
+      volume: z.number().nullable(),
     }),
   ),
   history: z.array(

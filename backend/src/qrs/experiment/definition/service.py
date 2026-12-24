@@ -73,6 +73,20 @@ def register_experiment(
         if any(not tag.strip() for tag in tags):
             raise ValueError("实验标签不能为空")
         experiment_input.tags = sorted(set(experiment_input.tags + tags))
+    if (
+        isinstance(experiment_input.data, DatasetRef)
+        and experiment_input.data.source_id == "data_feed"
+    ):
+        from qrs.data.assets.feed_read import validate_new_research_availability
+
+        data = experiment_input.data
+        validate_new_research_availability(
+            settings,
+            f"{data.feed_id or data.dataset_id}@{data.revision}",
+            data.symbols,
+            str(data.start),
+            str(data.end_exclusive),
+        )
     definition = (
         get_strategy(experiment_input.strategy_id)[0]
         if experiment_input.strategy_id
@@ -165,8 +179,17 @@ def register_experiment(
             f"data.source_id={source.source_id} 的市场与策略 "
             f"{definition.strategy_id} 不兼容"
         )
+    if (
+        experiment_input.mode is RunMode.BACKTEST
+        and experiment_input.engine == "vnpy"
+        and isinstance(experiment_input.data, DatasetRef)
+        and experiment_input.data.source_id == "data_feed"
+    ):
+        from qrs.data.research.feed_research import validate_feed_execution
+
+        validate_feed_execution(settings, experiment_input.data)
     if experiment_input.auxiliary_fred is not None:
-        from qrs.data.sources.fred.fred import consume_reference
+        from qrs.data.sources.us.fred.fred import consume_reference
 
         consume_reference(settings, experiment_input.auxiliary_fred)
         if experiment_input.auxiliary_fred.state_policy is not None:

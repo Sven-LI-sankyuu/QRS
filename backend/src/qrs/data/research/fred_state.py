@@ -20,7 +20,7 @@ import pandas as pd
 from qrs.config import Settings
 from qrs.data.assets.contracts import FredResearchRef, FredStatePolicy
 from qrs.data.assets.paths import resolve_dataset
-from qrs.data.sources.fred.fred import DEFINITIONS, load_history, select_as_of
+from qrs.data.sources.us.fred.fred import DEFINITIONS, load_history, select_as_of
 from qrs.io import read_json, sha256_file, write_json
 from qrs.storage.locking import exclusive_lock
 
@@ -184,6 +184,11 @@ def select_states(
 def consume_states(settings: Settings, reference: FredResearchRef) -> pd.DataFrame:
     """读取已审计的来源后生成状态，供 CLI 和研究 Run 共用。"""
     path = resolve_dataset(settings, "fred", reference.dataset_id, reference.revision)
+    from qrs.data.assets.reference_access import check_dataset_access
+
+    check_dataset_access(
+        settings, "fred", reference.dataset_id, reference.revision, "derive"
+    )
     frame, manifest = load_history(path)
     return select_states(frame, manifest, reference)
 
@@ -241,6 +246,11 @@ def audit_export(settings: Settings, path: Path) -> dict[str, Any]:
         raise ValueError("FRED 状态导出公式与定义不一致")
     reference = FredResearchRef.model_validate(manifest["reference"])
     source = resolve_dataset(settings, "fred", reference.dataset_id, reference.revision)
+    from qrs.data.assets.reference_access import check_dataset_access
+
+    check_dataset_access(
+        settings, "fred", reference.dataset_id, reference.revision, "derive"
+    )
     if sha256_file(source / "manifest.json") != manifest["source_manifest_sha256"]:
         raise ValueError("FRED 状态来源摘要改变")
     if len(manifest["files"]) != 2 or {
@@ -280,6 +290,11 @@ def export_states(
     """原子发布可重算的研究导出，拒绝覆盖已有产物或来源 revision。"""
     output = output.expanduser().resolve()
     source = resolve_dataset(settings, "fred", reference.dataset_id, reference.revision)
+    from qrs.data.assets.reference_access import check_dataset_access
+
+    check_dataset_access(
+        settings, "fred", reference.dataset_id, reference.revision, "derive"
+    )
     if (
         output.is_relative_to(settings.data_sources_root)
         and "revisions" in output.relative_to(settings.data_sources_root).parts

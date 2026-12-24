@@ -39,7 +39,7 @@ def data_doctor(
     waiting = []
     conflicts = []
     try:
-        graph = validate_dependency_graph()
+        graph = validate_dependency_graph(settings=settings)
         dag = {"status": "passed", "edges": {k: list(v) for k, v in graph.items() if v}}
     except ValueError as error:
         dag = {"status": "failed", "reason": str(error)}

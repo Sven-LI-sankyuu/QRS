@@ -101,3 +101,116 @@ def test_dependencies_are_excluded_from_contract_and_cycles_fail():
         validate_dependency_graph(
             [feed, other.model_copy(update={"depends_on": (feed.feed_id,)})]
         )
+
+
+def test_actual_target_day_and_frozen_parent(tmp_path):
+    """同月有前后分区仍不能放行中间缺日、左界外或右界外的交易。"""
+    settings = Settings(tmp_path, tmp_path / "storage")
+    settings.ensure_directories()
+    store = DataOpsStore(settings)
+    feed = get_feed("massive.us_security_master.1d")
+    batch = pd.DataFrame(
+        dict(
+            symbol=["AAA", "BBB"],
+            timestamp=pd.to_datetime(["2026-12-07T05:00Z", "2026-12-09T05:00Z"]),
+            available_at=pd.to_datetime(["2026-12-07T23:00Z", "2026-12-09T23:00Z"]),
+            active=[True, True],
+        )
+    )
+    merge_feed(settings, feed.feed_id, batch, feed.contract(), eligibility="research")
+    pipeline = dict(pipeline_id="alpaca.us_equity.1d.raw", source_id="alpaca")
+    for day in (6, 8, 10):
+        assert not dependencies_ready(store, pipeline, f"2026-12-{day:02}")
+    assert dependencies_ready(store, pipeline, "2026-12-09")
+
+
+def test_workspace_schedule_cycle_and_independent_root(tmp_path, monkeypatch):
+    """实际工作区定义与调度依赖共同成环，只阻断受影响的任务。"""
+    import yaml
+
+    from qrs.data.pipelines.scheduler import pipeline_target
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    root = settings.config_root / "data"
+    (root / "feeds").mkdir(parents=True)
+    parent = get_feed("massive.us_security_master.1d")
+    a, b = "sample.source", "sample.consumer"
+    for key, deps in [(a, [b]), (b, [])]:
+        feed = parent.model_copy(
+            update=dict(
+                feed_id=key, depends_on=tuple(deps), schedule_timezone="Asia/Shanghai"
+            )
+        )
+        (root / "feeds" / (key + ".json")).write_text(feed.model_dump_json())
+    path = root / "feed-schedules.yaml"
+    rule = "weekly:2:6:30"
+    path.write_text(
+        yaml.safe_dump(dict(feeds={b: dict(dependencies=[a], schedule=rule)}))
+    )
+    monkeypatch.setenv("QRS_FEED_SCHEDULES_CONFIG", str(path))
+    with pytest.raises(ValueError, match="环"):
+        validate_dependency_graph(settings=settings)
+    with pytest.raises(ValueError, match="环"):
+        dependencies_ready(
+            DataOpsStore(settings),
+            dict(pipeline_id=b, source_id="sample"),
+            "2026-12-22",
+        )
+    assert (
+        validate_dependency_graph(settings=settings, root=parent.feed_id)[
+            parent.feed_id
+        ]
+        == ()
+    )
+    at = datetime(2026, 12, 22, 22, 30, tzinfo=UTC)
+    assert pipeline_target(settings, b, now=at) == "2026-12-22"
+    assert pipeline_target(settings, b, now=at - timedelta(seconds=1)) == "2026-12-15"
+
+
+def test_parent_switch_during_preparation(tmp_path, monkeypatch):
+    """真实写入新父版本，子进程即使成功也不允许以另一份父数据验收。"""
+    import json
+    import subprocess
+
+    from qrs.data.assets.feed_references import target_feed
+    from qrs.data.assets.index import DataIndex
+    from qrs.data.pipelines.feed_preparation import prepare_feed
+    from qrs.data.pipelines.scheduler import parent_versions
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    settings.ensure_directories()
+    parent = get_feed("massive.us_security_master.1d")
+    child = dict(pipeline_id="alpaca.us_equity.1d.raw", source_id="alpaca")
+    target = "2026-12-09"
+
+    def publish(symbol):
+        """同一目标日增加不同主体形成精确修订。"""
+        frame = pd.DataFrame(
+            dict(
+                symbol=[symbol],
+                timestamp=pd.to_datetime(["2026-12-09T05:00Z"]),
+                available_at=pd.to_datetime(["2026-12-09T23:00Z"]),
+                active=[True],
+            )
+        )
+        merge_feed(
+            settings, parent.feed_id, frame, parent.contract(), eligibility="research"
+        )
+
+    publish("AAA")
+    with pytest.raises(ValueError, match="缺少标的"):
+        target_feed(DataIndex(settings), parent.feed_id, target, symbols=["AAA", "BBB"])
+    pinned = parent_versions(settings, child, target)
+
+    def change_parent(*args, **kwargs):
+        """模拟命令运行期间另一个合规发布推进父版本。"""
+        assert json.loads(kwargs["env"]["QRS_PARENT_VERSIONS"]) == pinned
+        publish("BBB")
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", change_parent)
+    with pytest.raises(ValueError, match="换版"):
+        prepare_feed(
+            settings, child, target, dict(prepare_command=["{python}", "{target}"])
+        )
+    assert parent_versions(settings, child, target) != pinned

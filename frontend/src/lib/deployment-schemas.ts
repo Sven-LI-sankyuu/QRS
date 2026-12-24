@@ -14,6 +14,12 @@ const readiness = z.object({
     state: z.enum(['missing', 'pending', 'failed', 'verified', 'unknown', 'mismatch', 'expired', 'blocked', 'stale']),
     at: z.string().nullish(),
     start: z.string().nullish(),
+    advisory: z.boolean().optional(),
+    first_at: z.string().nullish(),
+    recovered_at: z.string().nullish(),
+    valid_until: z.string().nullish(),
+    deadline: z.string().nullish(),
+    next_check: z.string().nullish(),
     evidence: z.string().nullish(),
     version: z.string().nullish(),
   })),
@@ -482,6 +488,7 @@ export const brokerViewSchema = z.object({
   decisions: z.array(brokerEventSchema),
   orders: z.array(brokerOrderSchema),
   history_version: z.string().optional(),
+  market_revision: z.number().int().positive().nullable().optional(),
   status_state: deploymentStatusSchema.optional(),
   extensions: z
     .array(

@@ -196,6 +196,9 @@ def test_generic_runtime_web_projection(runtime_factory):
         rt.session.broker.process_quote(quote(symbol, at=rt.clock.now()))
     rt.activate()
     rt.observe()
+    from qrs.deployment.observation.broker_schedule import publish_pending
+
+    publish_pending(rt.session.settings, "generic-web")
     history = DeploymentHistoryQuery(rt.session.settings)
     view = history.view("generic-web", include_report=True)
     assert view.account["cash"] == 0 and view.account["equity"] == 1000

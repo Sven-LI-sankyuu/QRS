@@ -1,4 +1,6 @@
 {
+  "data.indexQuotes": "指数価格",
+  "data.marketSnapshots": "市場観測",
   "data.noData": "データなし",
   "data.current": "最新",
   "data.updating": "更新中",
@@ -85,6 +87,11 @@
   "data.accessFiles": "手元の市場データの項目と利用可能時刻を確認して取り込みます。",
   "data.accessYahoo": "米国株調整済み日足と世界の指標は版と取引日を確認。",
   "data.accessEastmoney": "中国A株の表示対象を確認。",
+  "data.accessCsi": "価格指数の日足。評価指標の定義と過去の公表時刻は未検証。",
+  "data.accessTencent": "引け後の観測。全ページと重複値の一致を確認して公開。",
+  "data.accessSse": "現行A株・科創板名簿と日次信用取引明細。過去の銘柄識別と公開時刻は未検証。",
+  "data.accessSzse": "A株全件ファイルと名簿日付を照合。過去の構成は復元不可。",
+  "data.accessTdx": "上海・深圳・北京の日付別ファイル。株式以外を含み、商品別の単位は未検証。",
   "data.accessStooq": "米国株と上場投信の表示用予備経路を明示的に選択。",
   "data.accessOpenbb": "data 拡張を導入し米国株日足の両系列を取引暦と照合。",
   "data.accessBinance": "現物、USDT 無期限、マーク価格の履歴を使い、資金調達料率は決済時に確認。",

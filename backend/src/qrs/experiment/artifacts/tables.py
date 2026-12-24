@@ -30,6 +30,9 @@ class RunTableReader:
         run_path = self.registry.get_run_path(run_id)
         if run_path.name.startswith("."):
             raise FileNotFoundError(f"Run 尚未发布结果工件: {run_id}")
+        from qrs.data.assets.reference_access import check_run_access
+
+        check_run_access(self.settings, run_path)
         require_artifacts(run_path, [name])
         path = run_path / name
         if not path.is_file():

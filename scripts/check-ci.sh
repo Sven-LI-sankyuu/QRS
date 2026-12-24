@@ -139,7 +139,7 @@ frontend() {
   run install "${launcher[@]}" pnpm install --frozen-lockfile
   run typecheck pnpm exec tsc -b
   run lint pnpm lint
-  run terminal-bars node --test scripts/terminal-bars.test.mjs
+  run frontend-tests node --test scripts/*.test.mjs
   run build pnpm build
   run pages pnpm build:pages
   popd >/dev/null

@@ -3,6 +3,9 @@
 from datetime import UTC, datetime, time
 from decimal import Decimal
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from qrs.brokers.contracts import (
     BrokerAccountSnapshot,
@@ -21,6 +24,40 @@ from qrs.config import Settings
 from qrs.data.transport.transport_policy import build_http_session
 
 
+class OvernightPaper(BaseModel):
+    """限定某个美东夜间的模拟限价执行。指示报价单独标识，不宣称可成交。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    start: AwareDatetime
+    end: AwareDatetime
+    symbols: tuple[str, ...]
+    max_quantity: int = Field(gt=0)
+    max_fraction: Decimal = Field(gt=0, le=1)
+    max_age: float = Field(gt=0)
+    feed: str
+
+    @model_validator(mode="after")
+    def valid(self):
+        """不可跨场次，不能把延迟行情或普通时段当作夜盘。"""
+        from datetime import timedelta
+
+        eastern = ZoneInfo("America/New_York")
+        start = self.start.astimezone(eastern)
+        day = (start + timedelta(hours=4)).date()
+        if (
+            self.feed not in {"overnight", "boats"}
+            or not self.symbols
+            or len(set(self.symbols)) != len(self.symbols)
+            or day.weekday() >= 5
+            or not datetime.combine(day - timedelta(days=1), time(20), eastern)
+            <= self.start
+            < self.end
+            <= datetime.combine(day, time(4), eastern)
+        ):
+            raise ValueError("Alpaca 夜盘时段或行情来源无效")
+        return self
+
+
 class AlpacaBroker:
     """默认模拟端点；实盘须显式授权，密钥仅绑定本适配器会话。"""
 
@@ -33,6 +70,8 @@ class AlpacaBroker:
         api_secret: str,
         environment="paper",
         allow_live=False,
+        overnight=None,
+        allow_orders=True,
     ):
         """拒绝未知环境和未授权实盘，禁止任意主机覆盖。"""
         if (
@@ -48,6 +87,13 @@ class AlpacaBroker:
             if environment == "paper"
             else "https://api.alpaca.markets"
         )
+        self.overnight = (
+            OvernightPaper.model_validate(overnight) if overnight is not None else None
+        )
+        if self.overnight and environment != "paper":
+            raise ValueError("夜间适配仅开放独立模拟账户")
+        self.require_open_session = False
+        self.allow_orders = allow_orders is True
         self.session = build_http_session("alpaca", settings)
         self.session.headers.update(
             {"APCA-API-KEY-ID": api_key, "APCA-API-SECRET-KEY": api_secret}
@@ -67,7 +113,47 @@ class AlpacaBroker:
     def connect(self):
         """核验账户可读后建立会话。"""
         self.account_snapshot()
+        if self.overnight:
+            self._permissions()
+            for symbol in self.overnight.symbols:
+                self.symbol_spec(symbol)
         self.connected = True
+
+    def risk_day(self, moment, timezone):
+        """美东晚上八点开始归入下一交易日，午夜不二次重置基线。"""
+        from datetime import timedelta
+
+        if not self.overnight:
+            return moment.astimezone(timezone).date()
+        return (
+            moment.astimezone(ZoneInfo("America/New_York")) + timedelta(hours=4)
+        ).date()
+
+    def daily_execution_start(self, moment, timezone):
+        """夜间跨过自然日时仍统计当晚已成交的买单。"""
+        from datetime import timedelta
+
+        local = moment.astimezone(timezone)
+        if not self.overnight:
+            return local.replace(hour=0, minute=0, second=0, microsecond=0)
+        day = self.risk_day(moment, timezone)
+        return datetime.combine(
+            day - timedelta(days=1), time(20), ZoneInfo("America/New_York")
+        )
+
+    def _permissions(self):
+        """交易日与账户设置须在启动和写出前核实。"""
+        day = self.risk_day(self.overnight.start, None).isoformat()
+        if (
+            self._request("GET", "/v2/account/configurations").get(
+                "disable_overnight_trading"
+            )
+            is not False
+        ):
+            raise PermissionError("Alpaca 夜间权限未证实")
+        days = self._request("GET", "/v2/calendar", params=dict(start=day, end=day))
+        if len(days) != 1 or days[0]["date"] != day:
+            raise ValueError("Alpaca 夜间交易日不符")
 
     def disconnect(self):
         """释放 HTTP 连接池。"""
@@ -83,7 +169,11 @@ class AlpacaBroker:
 
     def capabilities(self):
         """当前适配器开放整数美股订单及完整账户流水。"""
-        return BrokerCapabilities()
+        return (
+            BrokerCapabilities(order_types=("limit",))
+            if self.overnight
+            else BrokerCapabilities()
+        )
 
     def symbol_spec(self, symbol):
         """核验资产可交易性，整数股和美股价格步长由真实报价决定。"""
@@ -94,6 +184,13 @@ class AlpacaBroker:
             or asset["status"] != "active"
         ):
             raise ValueError("Alpaca 标的未实现或不可交易")
+        if self.overnight and (
+            symbol not in self.overnight.symbols
+            or asset.get("symbol") != symbol
+            or "overnight_tradable" not in asset.get("attributes", [])
+            or "overnight_halted" in asset.get("attributes", [])
+        ):
+            raise PermissionError("Alpaca 合约没有可用夜间权限")
         tick = (
             Decimal("0.01") if self.latest_quote(symbol).ask >= 1 else Decimal("0.0001")
         )
@@ -108,6 +205,20 @@ class AlpacaBroker:
 
     def latest_quote(self, symbol):
         """读取最新实际双边报价，缺项及零价由模型拒绝。"""
+        if self.overnight:
+            if symbol not in self.overnight.symbols:
+                raise ValueError("超出冻结夜间标的")
+            response = self.session.get(
+                "https://data.alpaca.markets/v2/stocks/quotes/latest",
+                params={"symbols": symbol, "feed": self.overnight.feed},
+                allow_redirects=False,
+                timeout=(4, 5),
+            )
+            response.raise_for_status()
+            row = response.json()["quotes"][symbol]
+            return BrokerQuote(
+                symbol=symbol, bid=row["bp"], ask=row["ap"], observed_at=row["t"]
+            )
         response = self.session.get(
             "https://data.alpaca.markets/v2/stocks/"
             + quote(symbol, safe="")
@@ -123,10 +234,26 @@ class AlpacaBroker:
     def account_snapshot(self):
         """读取账户真实现金、净资产与购买力。"""
         row = self._request("GET", "/v2/account")
+        if (self.overnight or self.require_open_session) and (
+            row["status"] != "ACTIVE"
+            or row["currency"] != "USD"
+            or any(
+                row[k] is not False
+                for k in (
+                    "account_blocked",
+                    "trading_blocked",
+                    "trade_suspended_by_user",
+                )
+            )
+        ):
+            raise PermissionError("Alpaca 模拟账户不可交易")
         return BrokerAccountSnapshot(
             account_id=row["id"],
             currency=row["currency"],
             cash=row["cash"],
+            cash_by_currency={row["currency"]: row["cash"]}
+            if row["currency"] == "USD"
+            else None,
             equity=row["equity"],
             available_funds=row["buying_power"],
             observed_at=datetime.now(UTC),
@@ -195,8 +322,37 @@ class AlpacaBroker:
                 raise ValueError("Alpaca 委托分页时间边界不唯一")
             after = cursor
 
+    def _verified(self, row, request):
+        """只恢复本地时效和触发证据，核对券商持有的全部经济条款。"""
+        result = self._order(row)
+        expected = request.model_copy(update=dict(condition=None, submit_before=None))
+        if result.request != expected or row.get("extended_hours", False) != bool(
+            self.overnight
+        ):
+            raise ValueError("Alpaca 原票条款或时段不符")
+        if result.filled_quantity > request.quantity or (
+            result.state == "filled" and result.filled_quantity != request.quantity
+        ):
+            raise ValueError("Alpaca 成交数量不符")
+        return result.model_copy(update={"request": request})
+
+    def order_status(self, ticket, request):
+        """按原券商编号核查实时状态，不能用挂单消失推断成交。"""
+        row = self._request("GET", "/v2/orders/" + quote(ticket, safe=""))
+        if row["id"] != ticket:
+            raise ValueError("Alpaca 原票编号不符")
+        return self._verified(row, request)
+
     def submit_order(self, request):
+        """仅普通委托可直接走适配器。夜盘强制经过账户会话的最终检查。"""
+        if self.overnight:
+            raise PermissionError("夜间仅支持受管模拟会话")
+        return self.submit_checked(request, lambda: True)
+
+    def submit_checked(self, request, ready):
         """只发送一次下单请求；不支持的减仓语义明确拒绝。"""
+        if not self.allow_orders or request.arca_session:
+            raise PermissionError("Alpaca 发送未授权或指定路由不支持")
         if request.order_type == "stop" or request.replaces_order_id is not None:
             raise ValueError("unsupported_order_capability")
         if not self.connected:
@@ -206,16 +362,83 @@ class AlpacaBroker:
             raise ValueError("Alpaca 未提供原子 reduce_only 或独立仓位订单")
         body = request.model_dump(
             mode="json",
-            exclude={"reduce_only", "position_id", "order_type"},
+            include={
+                "symbol",
+                "side",
+                "quantity",
+                "client_order_id",
+                "time_in_force",
+                "limit_price",
+            },
             exclude_none=True,
         )
         body["type"] = request.order_type
         body["qty"] = body.pop("quantity")
-        return self._order(self._request("POST", "/v2/orders", json=body))
+        ok = True
+        if self.overnight:
+            scope = self.overnight
+            if (
+                request.time_in_force != "day"
+                or request.order_type != "limit"
+                or not request.submit_before
+                or request.submit_before > scope.end
+                or request.quantity > scope.max_quantity
+            ):
+                raise ValueError("Alpaca 夜间限价条款或数量不符")
+            self._permissions()
+            account = self.account_snapshot()
+            held = self.positions()
+            if self.open_orders():
+                raise PermissionError("夜间独立模拟仍有活动委托")
+            if request.side == "buy":
+                if held or request.quantity * request.limit_price > min(
+                    account.cash,
+                    account.available_funds,
+                    account.equity * scope.max_fraction,
+                ):
+                    raise PermissionError("夜间独立模拟资金或敞口不足")
+            elif (
+                len(held) != 1
+                or held[0].symbol != request.symbol
+                or held[0].quantity < request.quantity
+            ):
+                raise PermissionError("夜间独立模拟只可卖出已有数量")
+            latest = self.latest_quote(request.symbol)
+            at = datetime.now(UTC)
+            ok = (
+                scope.start <= at < scope.end
+                and 0 <= (at - latest.observed_at).total_seconds() <= scope.max_age
+            )
+            body["extended_hours"] = True
+        elif self.require_open_session:
+            if not self._request("GET", "/v2/clock")["is_open"]:
+                raise PermissionError("当前常规时段已关闭")
+        if not ok or not ready():
+            return BrokerOrderStatus(
+                order_id="retired:" + request.client_order_id,
+                request=request,
+                state="canceled",
+                broker_status="not_submitted",
+            )
+        return self._verified(self._request("POST", "/v2/orders", json=body), request)
 
     def cancel_order(self, order_id):
         """按券商订单编号撤单，错误继续暴露。"""
-        self._request("DELETE", "/v2/orders/" + quote(order_id, safe=""))
+        if not self.allow_orders:
+            raise PermissionError("Alpaca 撤单未授权")
+        path = "/v2/orders/" + quote(order_id, safe="")
+        self._request("DELETE", path)
+        from time import monotonic, sleep
+
+        until = monotonic() + 8
+        while monotonic() < until:
+            row = self._request("GET", path)
+            if row["id"] != order_id:
+                raise ValueError("Alpaca 撤单回执身份不符")
+            if row["status"] in {"filled", "canceled", "expired"}:
+                return
+            sleep(0.15)
+        raise TimeoutError("Alpaca 撤单结果待核对")
 
     def fetch_statement_entries(self, start, end_exclusive):
         """按活动 ID 翻页，保留成交和全部非成交净现金事件。"""
@@ -278,6 +501,7 @@ class AlpacaBroker:
                         quantity=quantity,
                         price=row.get("price") if fill else None,
                         source="alpaca",
+                        order_id=row.get("order_id") if fill else None,
                     )
                 )
             if len(rows) < 100:

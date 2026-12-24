@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from qrs.config import Settings, get_settings
-from qrs.data.sources.binance.definition import binance_feeds
+from qrs.data.sources.crypto.binance.definition import binance_feeds
 
 
 class DataFeedDefinition(BaseModel):
@@ -38,6 +38,9 @@ class DataFeedDefinition(BaseModel):
     market_data_feed: Literal["sip", "iex"] | None = None
     depends_on: tuple[str, ...] = ()
     key_columns: tuple[str, ...] = ("symbol", "timestamp")
+    field_units: dict[str, str] | None = None
+    security_type: str | None = None
+    price_definition: str | None = None
 
     @field_validator("schedule")
     @classmethod
@@ -99,6 +102,115 @@ def _definition(feed_id: str, name: str, provider: str, topic: str, **values):
 
 
 DEFINITIONS = (
+    _definition(
+        "sse.cn_margin.1d.report",
+        "上交所 · 融资融券每日明细",
+        "sse",
+        "cn_margin",
+        data_kind="market_snapshot",
+        frequency="1d",
+        price_adjustment="none",
+        time_basis="report_date",
+        currency="CNY",
+        calendar="XSHG",
+        timezone="Asia/Shanghai",
+        security_type="unclassified_margin_eligible_products",
+        field_units={
+            "financing_balance": "CNY",
+            "financing_purchase_amount": "CNY",
+            "financing_repayment_amount": "CNY",
+            "securities_lending_balance_amount": "CNY",
+            "source_securities_lending_quantity": "unverified_per_security_type",
+            "source_securities_lending_sold_quantity": "unverified_per_security_type",
+            "source_securities_lending_repaid_quantity": "unverified_per_security_type",
+        },
+    ),
+    _definition(
+        "tdx.cn_daily_package.snapshot",
+        "通达信 · 沪深京原始日期整包",
+        "tdx",
+        "cn_daily_package",
+        data_kind="market_snapshot",
+        frequency="snapshot",
+        price_adjustment="none",
+        time_basis="report_date",
+        currency="per_record",
+        calendar="XSHG",
+        timezone="Asia/Shanghai",
+        security_type="unclassified_vendor_products",
+        price_definition="unverified_reported_values",
+        field_units={
+            "source_quantity": "unverified_per_product",
+            "source_amount": "unverified_per_product",
+        },
+    ),
+    _definition(
+        "sse.cn_stock_listing.snapshot",
+        "上交所 · 现行A股与科创板目录",
+        "sse",
+        "cn_stock_listing",
+        data_kind="security_master",
+        frequency="snapshot",
+        price_adjustment="none",
+        time_basis="collection_interval",
+        currency="CNY",
+        calendar="XSHG",
+        timezone="Asia/Shanghai",
+        security_type="official_main_and_star_listing_scope",
+        field_units={"listing_date": "exchange_calendar_date"},
+    ),
+    _definition(
+        "szse.cn_stock_listing.snapshot",
+        "深交所 · 现行A股目录",
+        "szse",
+        "cn_stock_listing",
+        data_kind="security_master",
+        frequency="snapshot",
+        price_adjustment="none",
+        time_basis="collection_interval",
+        currency="CNY",
+        calendar="XSHG",
+        timezone="Asia/Shanghai",
+        security_type="official_a_share_listing_scope",
+        field_units={"listing_date": "exchange_calendar_date"},
+    ),
+    _definition(
+        "csi.cn_index.1d.price",
+        "中证 · 中国价格指数日线",
+        "csi",
+        "cn_index",
+        data_kind="index_bars",
+        currency="CNY",
+        calendar="XSHG",
+        timezone="Asia/Shanghai",
+        time_basis="session_close",
+        security_type="index",
+        price_definition="price_index",
+        field_units={
+            "open": "index_points",
+            "high": "index_points",
+            "low": "index_points",
+            "close": "index_points",
+            "volume": "source_unverified",
+            "source_trading_value": "source_unverified",
+            "source_peg": "definition_unverified",
+        },
+    ),
+    _definition(
+        "tencent.cn_breadth.snapshot",
+        "腾讯 · 沪深京盘后宽度快照",
+        "tencent",
+        "cn_breadth",
+        data_kind="market_snapshot",
+        frequency="snapshot",
+        currency="CNY",
+        calendar="XSHG",
+        timezone="Asia/Shanghai",
+        time_basis="collection_interval",
+        security_type="a_share",
+        price_definition="unadjusted_snapshot",
+        field_units={"close": "CNY", "change": "CNY", "reference_price": "CNY"},
+    ),
     _definition(
         "yahoo.us_equity.1d.adj",
         "Yahoo · 美股日线（复权）",
@@ -377,12 +489,27 @@ def initialize_feed_tables(connection: sqlite3.Connection) -> None:
             merge_summary_json TEXT NOT NULL, created_at TEXT NOT NULL,
             storage_kind TEXT NOT NULL, path TEXT NOT NULL,
             source_refs_json TEXT NOT NULL, manifest_sha256 TEXT NOT NULL,
+            authorization_scope TEXT,
             PRIMARY KEY(feed_id, revision)
         );
         CREATE INDEX IF NOT EXISTS idx_feed_revisions_latest
             ON feed_revisions(feed_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS feed_subjects (
+            feed_id TEXT NOT NULL, revision TEXT NOT NULL, symbol TEXT NOT NULL,
+            first TEXT, last TEXT,
+            PRIMARY KEY(feed_id,revision,symbol)
+        );
+        CREATE INDEX IF NOT EXISTS idx_feed_subjects_symbol
+            ON feed_subjects(symbol,feed_id,revision);
         """
     )
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(feed_revisions)")
+    }
+    if "authorization_scope" not in columns:
+        connection.execute(
+            "ALTER TABLE feed_revisions ADD COLUMN authorization_scope TEXT"
+        )
 
 
 def register_feed_definitions(registry) -> None:
@@ -412,8 +539,12 @@ def feed_enabled(registry) -> bool:
     return bool(registry._rows("SELECT feed_id FROM data_feeds LIMIT 1"))
 
 
-def pipeline_feed_id(pipeline_id: str, source_id: str | None = None) -> str:
+def pipeline_feed_id(
+    pipeline_id: str, source_id: str | None = None, settings: Settings | None = None
+) -> str:
     """按明确供应商选择 A 股口径，旧 Yahoo 与新东方财富保持独立版本。"""
     if pipeline_id == "cn" and source_id == "yahoo_finance":
         return "market_watch.cn.1d"
-    return get_feed(PIPELINE_FEEDS.get(pipeline_id, pipeline_id)).feed_id
+    if pipeline_id == "cn" and source_id == "csi":
+        return "csi.cn_index.1d.price"
+    return get_feed(PIPELINE_FEEDS.get(pipeline_id, pipeline_id), settings).feed_id

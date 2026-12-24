@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from functools import lru_cache
-from pathlib import Path
 
+from qrs.data.assets.feed_evidence import feed_manifest, read_operation
 from qrs.data.assets.feed_index import feed_version
 from qrs.data.assets.feed_read import preview_feed
 from qrs.data.assets.feeds import (
@@ -21,15 +20,12 @@ from qrs.data.assets.feeds import (
 )
 from qrs.data.pipelines.feed_schedule import schedule_label
 from qrs.data.pipelines.ops_store import ACTIVE_RUN, DataOpsStore
-from qrs.io import FileIdentity, file_identity, read_json
 
 from .data_operations import DataOperationsQuery, data_run_display_state
 
 
-@lru_cache(maxsize=128)
-def _freshness_summary(path: Path, identity: FileIdentity) -> dict:
+def _freshness_summary(watermarks) -> dict:
     """同一不可变版本只解析一次逐标的新鲜度，目录仅保留四项轻量汇总。"""
-    watermarks = read_json(path).get("symbol_freshness", {})
     result = {
         "current": sum(item["status"] == "current" for item in watermarks.values()),
         "deferred": sum(item["status"] == "deferred" for item in watermarks.values()),
@@ -38,8 +34,6 @@ def _freshness_summary(path: Path, identity: FileIdentity) -> dict:
         ),
         "providers": sorted({item["provider_used"] for item in watermarks.values()}),
     }
-    if file_identity(path) != identity:
-        raise ValueError("标准源目录版本在读取期间发生变化，请重新查询")
     return result
 
 
@@ -61,32 +55,154 @@ class DataFeedQuery:
         """保存只读依赖，不初始化标准源或运维数据库。"""
         self.settings, self.registry = settings, registry
 
-    def revisions(self, *, history: bool = False) -> list[dict]:
+    @read_operation
+    def revisions(
+        self, *, history: bool = False, feed_id: str | None = None, symbol=None
+    ) -> list[dict]:
         """按最新发布时间排序，目录每源一行，标的反查使用完整版本序列。"""
-        return self.registry._rows(
-            """
-            SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
-                PARTITION BY feed_id ORDER BY created_at DESC,revision DESC
-            ) position FROM feed_revisions WHERE storage_kind='partitioned')
-            WHERE position=1 OR ? ORDER BY created_at DESC, revision DESC, feed_id
-        """,
-            (history,),
+        from qrs.data.assets.access import access_rule
+        from qrs.data.assets.feed_index import visible_feed_revisions
+
+        definitions = (
+            (get_feed(feed_id, self.settings),)
+            if feed_id is not None
+            else workspace_feeds(self.settings)
+        )
+        if not history:
+            from qrs.data.assets.feed_index import assert_index_current
+
+            for definition in definitions:
+                assert_index_current(self.registry, definition.feed_id)
+        has_scope = any(
+            row["name"] == "authorization_scope"
+            for row in self.registry._rows("PRAGMA table_info(feed_revisions)")
+        )
+        from qrs.data.assets.feed_index import visible_selection
+
+        condition, parameters = visible_selection(
+            self.settings,
+            [
+                item.feed_id
+                for item in definitions
+                if symbol is None
+                or access_rule(self.settings, item.feed_id).symbols is None
+                or symbol in access_rule(self.settings, item.feed_id).symbols
+            ],
+            has_scope=has_scope,
         )
 
-    def list(self) -> list[dict]:
+        selected = " AND feed_id=?" if feed_id is not None else ""
+        if symbol is not None:
+            has_subjects = self.registry._rows(
+                "SELECT name FROM sqlite_master WHERE name='feed_subjects'"
+            )
+            if not has_subjects and not self.registry._rows(
+                "SELECT 1 FROM feed_revisions WHERE storage_kind='partitioned' "
+                f"AND ({condition}) LIMIT 1",
+                parameters,
+            ):
+                return []
+            if not has_subjects or self.registry._rows(
+                "SELECT 1 FROM feed_revisions WHERE storage_kind='partitioned' "
+                f"AND ({condition}) "
+                "AND NOT EXISTS (SELECT 1 FROM feed_subjects s "
+                "WHERE s.feed_id=feed_revisions.feed_id "
+                "AND s.revision=feed_revisions.revision AND s.symbol='') "
+                "LIMIT 1",
+                parameters,
+            ):
+                raise ValueError(
+                    "FEED_SUBJECT_INDEX_REQUIRED：请执行 "
+                    "qrs data import-feeds --subjects-only"
+                )
+            selected += (
+                " AND EXISTS (SELECT 1 FROM feed_subjects s "
+                "WHERE s.feed_id=feed_revisions.feed_id "
+                "AND s.revision=feed_revisions.revision AND s.symbol=?)"
+            )
+        rows = self.registry._rows(
+            f"""
+            SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
+                PARTITION BY feed_id ORDER BY created_at DESC,revision DESC
+            ) position FROM feed_revisions WHERE storage_kind='partitioned'
+            {selected} AND ({condition}))
+            WHERE position=1 OR ?
+            ORDER BY created_at DESC, revision DESC, feed_id
+        """,
+            (
+                *([feed_id] if feed_id is not None else []),
+                *([symbol] if symbol is not None else []),
+                *parameters,
+                history or not has_scope,
+            ),
+        )
+        rows = visible_feed_revisions(self.registry, rows)
+        if symbol is not None:
+            rows = [
+                row
+                for row in rows
+                if access_rule(self.settings, row["feed_id"]).symbols is None
+                or symbol in access_rule(self.settings, row["feed_id"]).symbols
+            ]
+        if history:
+            return rows
+        latest = {}
+        for row in rows:
+            latest.setdefault(row["feed_id"], row)
+        return list(latest.values())
+
+    @read_operation
+    def list(self, *, feed_id: str | None = None) -> list[dict]:
         """一次选择每个标准源当前版本，响应不包含主体数组和内部路径。"""
-        versions = self.revisions()
+        versions = self.revisions(feed_id=feed_id)
         latest = {row["feed_id"]: row for row in versions}
+        pipeline_id = (
+            next(
+                (key for key, value in PIPELINE_FEEDS.items() if value == feed_id),
+                feed_id,
+            )
+            if feed_id is not None
+            else None
+        )
         pipelines = {
             pipeline_feed_id(row["pipeline_id"], row["source_id"]): row
-            for row in DataOperationsQuery(self.settings, self.registry).pipelines()[
-                "pipelines"
-            ]
+            for row in DataOperationsQuery(self.settings, self.registry).pipelines(
+                pipeline_id=pipeline_id,
+                versions=[row for row in versions if row["audit_state"] == "passed"],
+            )["pipelines"]
         }
-        attempts = self._attempts()
+        attempts = self._attempts(
+            feed_id=feed_id, dataset_keys=_dataset_keys(latest.get(feed_id))
+        )
         result = []
-        for definition in workspace_feeds(self.settings):
+        definitions = (
+            (get_feed(feed_id, self.settings),)
+            if feed_id is not None
+            else workspace_feeds(self.settings)
+        )
+        for definition in definitions:
             row = latest.get(definition.feed_id)
+            from qrs.data.assets.access import access_rule, manifest_view
+
+            if (
+                row
+                and access_rule(self.settings, definition.feed_id).symbols is not None
+            ):
+                scoped = manifest_view(self.settings, feed_manifest(row))
+                row = {
+                    **row,
+                    **{
+                        field: scoped[field]
+                        for field in (
+                            "subject_count",
+                            "row_count",
+                            "start",
+                            "end_exclusive",
+                            "eligibility",
+                        )
+                    },
+                }
+
             pipeline = pipelines.get(definition.feed_id)
             attempt = attempts.get("feed:" + definition.feed_id)
             if pipeline:
@@ -127,11 +243,14 @@ class DataFeedQuery:
                 attempt.get("error_summary") or attempt["state"] if attempt else None
             )
             merge_summary = json.loads(row["merge_summary_json"]) if row else {}
-            manifest_path = Path(row["path"]) / "manifest.json" if row else None
+            watermarks = feed_manifest(row).get("symbol_freshness", {}) if row else {}
+            allowed = access_rule(self.settings, definition.feed_id).symbols
+            if allowed is not None:
+                watermarks = {
+                    key: value for key, value in watermarks.items() if key in allowed
+                }
             freshness = (
-                deepcopy(
-                    _freshness_summary(manifest_path, file_identity(manifest_path))
-                )
+                deepcopy(_freshness_summary(watermarks))
                 if row and row["storage_kind"] == "partitioned"
                 else dict(current=0, deferred=0, max_lag_sessions=None, providers=[])
             )
@@ -201,25 +320,76 @@ class DataFeedQuery:
             )
         return result
 
-    def _attempts(self) -> dict:
+    def access_issues(self, visible):
+        """索引已有版本却无法读取时明确报告授权缺项，避免误报尚未发布。"""
+        from qrs.data.assets.access import check_feed_access
+
+        seen = {row["feed_id"] for row in visible}
+        rows = self.registry._rows(
+            "SELECT * FROM (SELECT *,ROW_NUMBER() OVER ("
+            "PARTITION BY feed_id ORDER BY created_at DESC) position "
+            "FROM feed_revisions "
+            "WHERE storage_kind='partitioned') WHERE position=1"
+        )
+        issues = set()
+        for row in rows:
+            if row["feed_id"] in seen:
+                continue
+            manifest = {
+                key: row.get(key) for key in ("authorization_scope", "revision")
+            }
+            try:
+                check_feed_access(
+                    self.settings,
+                    row["feed_id"],
+                    "read",
+                    manifest=manifest,
+                    dependencies=False,
+                )
+            except PermissionError:
+                code = (
+                    "LEGACY_SCOPE_REQUIRED"
+                    if manifest.get("authorization_scope") is None
+                    else "FEED_READ_RESTRICTED"
+                )
+                issues.add((row["feed_id"], code))
+        return issues
+
+    def _attempts(self, *, feed_id=None, dataset_keys=()) -> dict:
         """以一次 SQL 取得各数据键当前运行，已替代失败不进入当前异常。"""
         store = DataOpsStore(self.settings, initialize=False)
         if not store.path.exists():
             return {}
+        condition, parameters = "", ()
+        if feed_id is not None:
+            keys = ("feed:" + feed_id, *dataset_keys)
+            marks = ",".join("?" for _ in keys)
+            condition = (
+                f" AND (dataset_key IN ({marks}) "
+                "OR json_extract(metadata_json,'$.feed_id')=?)"
+            )
+            parameters = (*keys, feed_id)
         with store.connect(readonly=True) as connection:
-            rows = connection.execute(f"""
+            from qrs.data.assets.access import install_run_visibility
+
+            visible = install_run_visibility(connection, self.settings, feed_id=feed_id)
+            rows = connection.execute(
+                f"""
                 WITH candidates AS (
                     SELECT *,COALESCE('feed:'||
                         json_extract(metadata_json,'$.feed_id'),dataset_key) feed_key
-                    FROM data_runs WHERE {ACTIVE_RUN}
+                    FROM data_runs WHERE {ACTIVE_RUN} {condition} AND {visible}
                 )
                 SELECT * FROM (SELECT *,ROW_NUMBER() OVER (
                     PARTITION BY feed_key
                     ORDER BY started_at DESC,run_id DESC
                 ) position FROM candidates) WHERE position=1
-            """).fetchall()
+            """,
+                parameters,
+            ).fetchall()
         return {row["feed_key"]: dict(row) for row in rows}
 
+    @read_operation
     def detail(
         self,
         feed_id: str,
@@ -231,10 +401,12 @@ class DataFeedQuery:
         symbol: str | None = None,
     ) -> dict:
         """抽屉读取版本历史、近期运行、分页主体和十行样本，不接受文件路径。"""
+        from qrs.data.assets.access import access_rule, manifest_view
+
         definition = get_feed(feed_id, self.settings)
         if offset < 0 or not 1 <= limit <= 100:
             raise ValueError("主体分页范围无效")
-        summaries = self.list()
+        summaries = self.list(feed_id=feed_id)
         summary = next(row for row in summaries if row["feed_id"] == feed_id)
         current_definition = definition.model_dump(mode="json") | {
             "update_mode": summary["update_mode"],
@@ -250,27 +422,56 @@ class DataFeedQuery:
                 "sample": [],
             }
         row = feed_version(self.registry, feed_id, revision)
-        manifest = read_json(Path(row["path"]) / "manifest.json")
-        subjects = manifest["symbols"]
+        manifest = feed_manifest(row)
+        from qrs.data.assets.access import visible_symbols
+
+        subjects = visible_symbols(self.settings, feed_id, manifest)
         subjects = sorted(
             value for value in subjects if q.casefold() in value.casefold()
         )
-        if symbol and symbol not in manifest["symbols"]:
+        if symbol and symbol not in subjects:
+            from qrs.data.assets.access import check_feed_access
+
+            check_feed_access(self.settings, feed_id, "read", symbols=[symbol])
             raise ValueError("指定版本不含该主体")
-        versions = self.registry._rows(
-            "SELECT revision,parent_revision,start,end_exclusive,subject_count,"
-            "row_count,audit_state,eligibility,merge_summary_json,created_at,"
-            "storage_kind FROM feed_revisions WHERE feed_id=? "
-            "AND storage_kind='partitioned' "
-            "ORDER BY created_at DESC,revision DESC",
-            (feed_id,),
-        )
+        fields = {
+            "revision",
+            "parent_revision",
+            "start",
+            "end_exclusive",
+            "subject_count",
+            "row_count",
+            "audit_state",
+            "eligibility",
+            "merge_summary_json",
+            "created_at",
+            "storage_kind",
+        }
+        versions = [
+            {key: value for key, value in entry.items() if key in fields}
+            for entry in self.revisions(history=True, feed_id=feed_id)
+        ]
         for version in versions:
+            if access_rule(self.settings, feed_id).symbols is not None:
+                source_row = feed_version(self.registry, feed_id, version["revision"])
+                scoped = manifest_view(self.settings, feed_manifest(source_row))
+                version.update(
+                    {
+                        field: scoped[field]
+                        for field in (
+                            "subject_count",
+                            "row_count",
+                            "start",
+                            "end_exclusive",
+                            "eligibility",
+                        )
+                    }
+                )
             version["merge_summary"] = json.loads(version.pop("merge_summary_json"))
         chosen = symbol or (subjects[0] if subjects else None)
         sample = (
             preview_feed(self.registry, row, chosen)
-            if row["audit_state"] == "passed"
+            if row["audit_state"] == "passed" and chosen is not None
             else []
         )
         return {
@@ -315,6 +516,9 @@ class DataFeedQuery:
         )
         marks = ",".join("?" for _ in keys)
         with store.connect(readonly=True) as connection:
+            from qrs.data.assets.access import install_run_visibility
+
+            visible = install_run_visibility(connection, self.settings, feed_id=feed_id)
             rows = connection.execute(
                 "SELECT run_id,state,error_code,error_summary,next_retry_at,"
                 "started_at,finished_at,published_revision FROM data_runs "
@@ -322,7 +526,7 @@ class DataFeedQuery:
                 + marks
                 + ") OR pipeline_id=? OR json_extract(metadata_json,'$.feed_id')=?) "
                 "AND (source_id=? OR json_extract(metadata_json,'$.feed_id')=?) "
-                "ORDER BY started_at DESC,run_id DESC LIMIT 20",
+                f"AND {visible} ORDER BY started_at DESC,run_id DESC LIMIT 20",
                 (
                     *keys,
                     pipeline_id,

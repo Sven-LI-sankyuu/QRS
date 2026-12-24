@@ -25,10 +25,6 @@ class BrokerAccountRiskControls(StrictModel):
     defensive_instrument_limits: dict[int, float] = Field(
         default_factory=dict, description="显式核验的资金占位基金及其整账户市值比例上限"
     )
-    allow_defensive_rebalance_after_stop: bool = Field(
-        default=False,
-        description="账户触发亏损停止后，仅允许已核验资金占位基金的现金配置买入",
-    )
     cash_allocation_daily_fraction: float | None = Field(
         default=None,
         gt=0,
@@ -45,8 +41,7 @@ class BrokerAccountRiskControls(StrictModel):
         ):
             raise ValueError("防守基金合约身份或仓位比例无效")
         if (
-            self.allow_defensive_rebalance_after_stop
-            or self.cash_allocation_daily_fraction is not None
+            self.cash_allocation_daily_fraction is not None
         ) and not self.defensive_instrument_limits:
             raise ValueError("防守补仓例外必须明确冻结基金合约")
         if (

@@ -1,7 +1,9 @@
 /** 调度器和待处理问题共用本机状态投影，不重复读取配置和行情。 */
 import type { ReactElement } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { AlertItem, AlertSheet } from '@/components/alert-sheet'
+import { AlertRibbon } from '@/components/alert-ribbon'
+import { SheetClose } from '@/components/ui/sheet'
+import { AlertSheet, type AlertEntry } from '@/components/alert-sheet'
 import { Button } from '@/components/ui/button'
 import type { components } from '@/lib/api-types.generated'
 import { useMessages } from '@/lib/i18n'
@@ -16,7 +18,7 @@ export function DataIssueSheet({
   onViewLogs,
 }: {
   issues: Issue[]
-  trigger: ReactElement
+  trigger?: ReactElement
   onViewLogs?: () => void
 }) {
   const msg = useMessages()
@@ -30,38 +32,28 @@ export function DataIssueSheet({
     AUTH_ERROR: msg('data.checkAccess'),
     ACQUISITION_INCOMPLETE: msg('data.awaitingContinuation'),
   }
-  return (
-    <AlertSheet
-      count={issues.length}
-      trigger={trigger}
-      action={
-        onViewLogs && (
-          <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onViewLogs}>
-            {msg('data.updateLogs')}
-            <ArrowRight />
-          </Button>
-        )
-      }
-    >
-      {issues.map((item) => (
-        <AlertItem
-          key={item.feed_id + '/' + item.code}
-          title={item.feed_id === 'scheduler' ? msg('data.schedulerStatus') : item.feed_id}
-          detail={reasons[item.code] ?? msg('common.updateFailed')}
-        >
-          <code className="block font-mono text-xs text-muted-foreground">{item.code}</code>
-        </AlertItem>
-      ))}
-    </AlertSheet>
+  const alerts: AlertEntry[] = issues.map((item) => ({
+    id: item.feed_id + '/' + item.code,
+    severity: 'warning',
+    title: item.feed_id === 'scheduler' ? msg('data.schedulerStatus') : item.feed_id,
+    detail: reasons[item.code] ?? msg('common.updateFailed'),
+    children: <code className="block font-mono text-xs text-muted-foreground">{item.code}</code>,
+  }))
+  const action = onViewLogs && (
+    <SheetClose render={<Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onViewLogs} />}>
+      {msg('data.updateLogs')}
+      <ArrowRight />
+    </SheetClose>
   )
+  return trigger
+    ? <AlertSheet alerts={alerts} trigger={trigger} action={action} />
+    : <AlertRibbon alerts={alerts} action={action} />
 }
 
 export function DataHealth({
-  issues,
   scheduler,
   enabled,
 }: {
-  issues?: Issue[]
   scheduler?: { status: string; heartbeat_at: string | null }
   enabled: boolean
 }) {
@@ -84,17 +76,6 @@ export function DataHealth({
             </span>
           )}
         </div>
-      )}
-      {!!issues?.length && (
-        <DataIssueSheet
-          issues={issues}
-          trigger={
-            <Button variant="ghost" size="sm" className="ml-auto text-destructive">
-              {msg('data.attention')} · {issues.length}
-              <ArrowRight />
-            </Button>
-          }
-        />
       )}
     </div>
   )

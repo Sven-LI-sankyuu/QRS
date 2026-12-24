@@ -122,6 +122,15 @@ class PaperSimBroker:
         self.symbols = {
             k: BrokerSymbolSpec.model_validate(v) for k, v in symbols.items()
         }
+        self.arca_account = any(spec.arca_segments for spec in self.symbols.values())
+        if self.arca_account and (
+            currency != "USD"
+            or session_timezone != "America/New_York"
+            or allow_short
+            or account_type != "equity_cash"
+            or not all(spec.arca_segments for spec in self.symbols.values())
+        ):
+            raise ValueError("arca_requires_separate_us_cash_account")
         if any(spec.binance for spec in self.symbols.values()):
             if (
                 allow_short
@@ -265,7 +274,14 @@ class PaperSimBroker:
 
     def capabilities(self):
         """现金账户支持市价、限价及小数数量。"""
-        if any(spec.binance for spec in self.symbols.values()):
+        return self.configured_capabilities(self.symbols)
+
+    @staticmethod
+    def configured_capabilities(symbols):
+        """冻结前从规格取得能力，禁止预检创建模拟账本。"""
+        if any(spec.arca_segments for spec in symbols.values()):
+            return BrokerCapabilities(order_types=("limit",), positions_scoped=True)
+        if any(spec.binance for spec in symbols.values()):
             return BrokerCapabilities(
                 fractional=True, positions_scoped=True, order_types=("limit",)
             )
@@ -318,7 +334,17 @@ class PaperSimBroker:
 
     def process_quote(self, quote: BrokerQuote):
         """每条新报价只分配一次流动性，按委托入库顺序撮合。"""
-        self.symbol_spec(quote.symbol)
+        spec = self.symbol_spec(quote.symbol)
+        scope = quote.arca_session
+        if scope or self.arca_account:
+            if (
+                not scope
+                or scope.segment not in spec.arca_segments
+                or scope.source != spec.arca_source
+                or not scope.contains(quote.observed_at)
+                or quote.observed_at > self.clock.now()
+            ):
+                raise ValueError("arca_quote_source_or_session_mismatch")
         if (
             isinstance(self.clock, SimulationClock)
             and quote.observed_at > self.clock.now()
@@ -354,7 +380,13 @@ class PaperSimBroker:
                     "partially_filled",
                 }:
                     if (
+                        order.request.submit_before
+                        and not order.request.persistent_protection
+                        and max(self.clock.now(), quote.observed_at)
+                        >= order.request.submit_before
+                    ) or (
                         order.request.time_in_force == "day"
+                        and not order.request.arca_session
                         and order.submitted_at is not None
                         and order.submitted_at.astimezone(self.session_timezone).date()
                         < quote.observed_at.astimezone(self.session_timezone).date()
@@ -377,6 +409,10 @@ class PaperSimBroker:
         if request.position_id is not None:
             raise ValueError("净额模拟账户不接受 position_id")
         quote = self.latest_quote(request.symbol)
+        if request.arca_session and not request.arca_session.executable(
+            quote, self.clock.now()
+        ):
+            raise ValueError("arca_quote_unavailable")
         with self._db() as db:
             row = db.execute(
                 "SELECT body FROM paper_orders WHERE client_id=?",
@@ -404,6 +440,7 @@ class PaperSimBroker:
                         "side",
                         "order_type",
                         "time_in_force",
+                        "arca_session",
                         "reduce_only",
                     )
                 ):
@@ -431,6 +468,15 @@ class PaperSimBroker:
     def _match(self, db, order, quote):
         """按可用量部分成交；现金和可卖数量约束包含其他未成交委托。"""
         request = order.request
+        now = self.clock.now()
+        if (
+            request.submit_before
+            and now >= request.submit_before
+            and not request.persistent_protection
+        ):
+            raise ValueError("order_outside_effective_interval")
+        if request.arca_session and not request.arca_session.executable(quote, now):
+            return order
         if db.execute(
             "SELECT 1 FROM paper_delistings WHERE symbol=?", (request.symbol,)
         ).fetchone():
@@ -698,6 +744,12 @@ class PaperSimBroker:
             account_id=self.account_id,
             currency=self.currency,
             cash=cash,
+            cash_by_currency={self.currency: cash}
+            if self.account_type == "equity_cash"
+            else None,
+            settled_by_currency={self.currency: cash}
+            if self.account_type == "equity_cash"
+            else None,
             equity=equity,
             available_funds=(equity if self.account_type == "margin_netting" else cash)
             - initial,
@@ -925,13 +977,16 @@ class PaperSimBroker:
     def save_daily_snapshot(self):
         """保存实际日终调用时刻的账户快照，不伪造过去日终。"""
         snapshot = self.account_snapshot()
+        day = snapshot.observed_at.astimezone(self.session_timezone).date()
+        if self.arca_account:
+            from qrs.data.instruments.calendar import arca_trade_date
+
+            day = arca_trade_date(snapshot.observed_at)
         with self._db() as db:
             db.execute(
                 "INSERT OR REPLACE INTO paper_daily_snapshots VALUES (?,?)",
                 (
-                    snapshot.observed_at.astimezone(self.session_timezone)
-                    .date()
-                    .isoformat(),
+                    day.isoformat(),
                     snapshot.model_dump_json(),
                 ),
             )

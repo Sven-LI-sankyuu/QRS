@@ -13,7 +13,7 @@ from qrs.brokers.adapters.ibkr.market_closure import (
     facts,
     verified_spans,
 )
-from qrs.brokers.contracts import BrokerOrderStatus
+from qrs.brokers.orders.identity import OrderBook
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.io import read_json
 from qrs.storage.event_journal import EventJournal
@@ -80,7 +80,17 @@ def _journals(root, deployment, active, start, end):
 
 def _tickets(history, db, requests, start, end):
     """将没有券商时间的提交反查到原始下单日志，并确认未留在途原票。"""
-    current = {}
+    book = OrderBook(db)
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='broker_manual_actions'"
+    ).fetchone():
+        for client, at, raw in db.execute(
+            "SELECT m.client_id,m.at,m.request FROM broker_manual_actions m "
+            "JOIN broker_submissions s ON m.client_id=s.client_id"
+        ):
+            if client in requests:
+                raise ValueError("人工指令与策略日志重复认领原单")
+            requests[client] = (json.loads(raw), datetime.fromisoformat(at))
     for client, raw, response in db.execute(
         "SELECT client_id,request,result FROM broker_submissions ORDER BY rowid"
     ):
@@ -89,16 +99,17 @@ def _tickets(history, db, requests, start, end):
         req, at = requests.pop(client)
         if req != json.loads(raw) or start <= at < end:
             raise ValueError("原始提交与订单日志不一致")
-        receipt = BrokerOrderStatus.model_validate_json(response)
-        current[receipt.order_id] = receipt
+
     if requests:
         raise ValueError("存在未对上账户原票的提交日志")
+    keys = {book.cancellation(db, root)[0] for root in book.current}
     if any(
-        ticket not in current
-        for (ticket,) in db.execute("SELECT order_id FROM broker_cancellations")
+        key not in keys
+        for (key,) in db.execute("SELECT order_id FROM broker_cancellations")
     ):
         raise ValueError("撤单没有对应原票")
-    for ticket, receipt in current.items():
+    for receipt in book.current.values():
+        ticket = receipt.order_id
         if receipt.state in {"open", "partially_filled"} and not (
             history.completed_fill(ticket, receipt.request)
             or history.completed_cancellation(ticket, receipt.request)

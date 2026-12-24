@@ -15,6 +15,12 @@ import type { components } from '@/lib/api-types.generated'
 import { formatBeijingTime } from '@/lib/format'
 
 const kindLabels: Record<string, string> = {
+  get index_bars() {
+    return msg('data.indexQuotes')
+  },
+  get market_snapshot() {
+    return msg('data.marketSnapshots')
+  },
   get crypto_bars() {
     return msg('data.cryptoTrades')
   },

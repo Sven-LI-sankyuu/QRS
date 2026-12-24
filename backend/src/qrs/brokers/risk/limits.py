@@ -9,6 +9,18 @@ class AccountRiskLimits(BaseModel):
     """券商中立的绝对金额及账户停单阈值，不自动缩小订单。"""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    require_currency_cash: bool = Field(
+        default=False,
+        description="股票买入必须由实际计价币余额覆盖，不使用折算购买力。",
+    )
+    require_settled_cash: bool = False
+
+    @property
+    def checks_payment(self):
+        """已结算模式同时要求真实原币足额。"""
+        return self.require_currency_cash or self.require_settled_cash
+
+    payment_fee_buffer: float = Field(default=0, ge=0)
     allow_equity_short: bool = False
     short_collateral_rate: float = Field(default=1.5, ge=1)
     max_short_exposure_fraction: float = Field(default=0, ge=0)
@@ -54,11 +66,20 @@ class AccountRiskLimits(BaseModel):
 
 
 def check_broker_order(
-    request, *, broker, snapshot, limits, now, clock=None, daily_buy_notional=None
+    request,
+    *,
+    broker,
+    snapshot,
+    limits,
+    now,
+    clock=None,
+    daily_buy_notional=None,
+    payment_inventory=None,
 ):
     """通用发送前检查：报价、在途占用、多空授权、净敞口和保证金同路径裁决。"""
     from decimal import Decimal
 
+    from qrs.brokers.accounts.funding import currency_need, payable, pending_cost
     from qrs.brokers.contracts import validate_order
 
     spec = broker.symbol_spec(request.symbol)
@@ -83,6 +104,10 @@ def check_broker_order(
         return quotes[symbol]
 
     quote = fresh_quote(request.symbol)
+    if request.arca_session and not request.arca_session.executable(
+        quote, clock.now() if clock else now
+    ):
+        raise ValueError("arca_quote_unavailable")
     conversions = {}
 
     def multiplier(contract):
@@ -114,7 +139,9 @@ def check_broker_order(
     quantities = {}
     inventory = getattr(broker, "risk_inventory", None)
     positions, orders = (
-        inventory()
+        payment_inventory
+        if payment_inventory is not None
+        else inventory()
         if callable(inventory)
         else (broker.positions(), broker.open_orders())
     )
@@ -187,6 +214,8 @@ def check_broker_order(
         ),
         Decimal(0),
     )
+    cash_reservations = {}
+    buffer = Decimal(str(limits.payment_fee_buffer))
     for order in orders:
         pending = order.request
         remaining = pending.quantity - order.filled_quantity
@@ -197,6 +226,18 @@ def check_broker_order(
             pending.stop_price or pending_price_mark,
             pending_price_mark,
         )
+        if (
+            limits.checks_payment
+            and request.side == "buy"
+            and pending_spec.currency == spec.currency
+        ):
+            pending_cost(
+                cash_reservations,
+                order,
+                pending_price,
+                pending_spec.contract_size,
+                buffer,
+            )
         rate = pending_spec.initial_margin_rate or Decimal(1)
         if not pending.reduce_only:
             reserved += (
@@ -274,6 +315,28 @@ def check_broker_order(
             str(limits.max_daily_buy_equity_fraction)
         ):
             raise ValueError("max_daily_buy_equity_fraction")
+    payment = None
+    if limits.checks_payment and request.side == "buy" and not reduction:
+        available = payable(
+            balances=snapshot.cash_by_currency,
+            settled=snapshot.settled_by_currency,
+            currency=spec.currency,
+            reservations=cash_reservations,
+            require_settled=limits.require_settled_cash,
+        )
+        if currency_need(available, quote_amount + buffer):
+            raise ValueError(
+                "insufficient_settled_currency"
+                if limits.require_settled_cash
+                else "insufficient_currency_cash"
+            )
+        payment = dict(
+            currency=spec.currency,
+            available=str(available),
+            required=str(quote_amount + buffer),
+            reserved=str(sum(cash_reservations.values())),
+            source="settled_cash" if limits.require_settled_cash else "currency_cash",
+        )
     required_margin = Decimal(0)
     if not reduction:
         if (
@@ -327,12 +390,89 @@ def check_broker_order(
             raise ValueError("max_gross_exposure")
     return {
         "accepted": True,
+        **({"payment": payment} if payment else {}),
         "notional": str(notional),
         "reserved": str(reserved),
         "margin": str(required_margin),
+        "risk_price": str(price),
         "quote_amount": str(quote_amount),
         "quote_currency": spec.currency,
         "allocated_gross": str(allocated),
         "currency_quotes": [q.model_dump(mode="json") for q in conversions.values()],
         "at": now.isoformat(),
     }
+
+
+def check_limit_exit(request, broker, snapshot, limits, now):
+    """明确只减仓的限价操作仅依赖原仓和同向在途占用，不依赖报价或跨资产估值。"""
+    from decimal import Decimal
+
+    from qrs.brokers.contracts import validate_order
+
+    if (
+        not request.reduce_only
+        or request.order_type != "limit"
+        or request.condition
+        or request.arca_session
+    ):
+        raise ValueError("退出价格需要独立核验")
+    spec = broker.symbol_spec(request.symbol)
+    validate_order(request, spec, at=now)
+    if (
+        "limit" not in broker.capabilities().order_types
+        or spec.currency != snapshot.currency
+    ):
+        raise ValueError("限价或计价币种未核实")
+    positions, orders = broker.positions(), broker.open_orders()
+    held = sum(
+        (
+            p.quantity
+            for p in positions
+            if p.symbol == request.symbol
+            and (request.position_id is None or p.position_id == request.position_id)
+        ),
+        Decimal(0),
+    )
+    reserved = Decimal(0)
+    qty = request.quantity
+    replaced = False
+    for order in orders:
+        if order.request.symbol != request.symbol or order.request.side != request.side:
+            continue
+        if order.order_id == request.replaces_order_id:
+            if not broker.capabilities().order_modification or replaced:
+                raise ValueError("invalid_order_replacement")
+            replaced = True
+            qty -= order.filled_quantity
+        else:
+            reserved += order.request.quantity - order.filled_quantity
+    if (
+        (request.replaces_order_id and not replaced)
+        or qty <= 0
+        or (held > 0) != (request.side == "sell")
+        or qty + reserved > abs(held)
+    ):
+        raise ValueError("invalid_reduce_only_position")
+    amount = request.limit_price * qty * spec.contract_size
+    cap = limits.quote_currency_order_caps.get(spec.currency)
+    if (
+        amount > Decimal(str(limits.max_order_notional))
+        or (
+            limits.max_order_equity_fraction
+            and amount
+            > snapshot.equity * Decimal(str(limits.max_order_equity_fraction))
+        )
+        or (
+            limits.quote_currency_order_caps
+            and (cap is None or amount > Decimal(str(cap)))
+        )
+    ):
+        raise ValueError("max_order_notional")
+    return dict(
+        at=now.isoformat(),
+        accepted=True,
+        risk_price=str(request.limit_price),
+        notional=str(amount),
+        reserved_quantity=str(reserved),
+        path="limit_exit",
+    )

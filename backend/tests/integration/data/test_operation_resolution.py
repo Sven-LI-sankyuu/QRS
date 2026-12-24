@@ -141,8 +141,9 @@ def test_verified_manual_merge_only_settles_matching_day(store, monkeypatch, tmp
             enabled=True,
         )
     )
-    registry = Mock()
-    registry._rows.return_value = []
+    from qrs.data.assets.index import ReadonlyDataIndex
+
+    registry = ReadonlyDataIndex(store.settings)
     view = DataOperationsQuery(store.settings, registry).pipelines()["pipelines"][0]
     assert view["last_run"]["state"] == "superseded"
     assert view["last_run"]["error_summary"] is None

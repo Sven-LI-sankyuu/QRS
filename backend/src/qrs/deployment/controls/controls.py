@@ -142,8 +142,12 @@ def _verified_result(db, code, identity, result):
             and status.request.client_order_id == identity
             and status.request == BrokerOrderRequest.model_validate_json(original[0])
         )
+    from qrs.brokers.orders.identity import OrderBook
+
+    book = OrderBook(db)
+    root = book.resolve(status.order_id, status.request)
     return (
-        status.order_id == identity
+        book.cancellation(db, root)[0] == identity
         and status.state in {"filled", "canceled"}
         and status.filled_quantity <= status.request.quantity
         and (
@@ -267,6 +271,31 @@ def account_evidence(settings, deployment, registry, previous, *, market=None):
                     checked.update(
                         {"shutdown_pending", "protection_gap", "protection_missing"}
                     )
+                elif shutdown.get("state") == "running":
+                    complete = journal.latest_event("deployment_complete")
+                    if (
+                        complete
+                        and complete.sequence > event.sequence
+                        and "protection" in complete.payload
+                    ):
+                        gaps = [
+                            r
+                            for r in complete.payload["protection"]
+                            if r["confirmed"] is not True
+                        ]
+                        checked.update({"protection_gap", "protection_missing"})
+                        if gaps:
+                            issues.append(
+                                dict(
+                                    source="runtime",
+                                    severity="error",
+                                    code="protection_gap",
+                                    message="成交与有效保护尚未对平",
+                                    scope="deployment",
+                                    observed_at=complete.recorded_at.isoformat(),
+                                    evidence=dict(affected=len(gaps)),
+                                )
+                            )
                 elif shutdown.get("state") == "pending":
                     issues.append(
                         dict(

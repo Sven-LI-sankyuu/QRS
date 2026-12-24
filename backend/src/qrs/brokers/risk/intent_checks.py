@@ -100,15 +100,7 @@ def evaluate_trading_intent(
             and state.pending_signed_quantity == 0
         )
         switch = kill_switch.status()
-        defensive_rebalance = (
-            switch.trigger_source in {"daily_loss_limit", "max_drawdown"}
-            and controls is not None
-            and controls.allow_defensive_rebalance_after_stop
-            and intent.side is TradingIntentSide.BUY
-            and intent.purpose == "cash_allocation"
-            and intent.con_id in controls.defensive_instrument_limits
-        )
-        if switch.state == "halted" and not (reduction or defensive_rebalance):
+        if switch.state == "halted" and not reduction:
             return RiskDecision(
                 accepted=False, reason="kill_switch_halted", order_notional=0
             )
@@ -201,22 +193,13 @@ def evaluate_trading_intent(
                 raise ValueError("整账户风险控制的权益基数必须为正数")
             daily_loss = max(session_start - equity, 0) / session_start
             drawdown = max(peak - equity, 0) / peak
-            cash_buffer_exception = (
-                defensive and controls.allow_defensive_rebalance_after_stop
-            )
-            if (
-                daily_loss >= controls.max_account_daily_loss_fraction
-                and not cash_buffer_exception
-            ):
+            if daily_loss >= controls.max_account_daily_loss_fraction:
                 return RiskDecision(
                     accepted=False,
                     reason="max_account_daily_loss",
                     order_notional=notional,
                 )
-            if (
-                drawdown >= controls.max_account_drawdown_fraction
-                and not cash_buffer_exception
-            ):
+            if drawdown >= controls.max_account_drawdown_fraction:
                 return RiskDecision(
                     accepted=False,
                     reason="max_account_drawdown",

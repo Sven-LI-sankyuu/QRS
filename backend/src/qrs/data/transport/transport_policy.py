@@ -89,6 +89,11 @@ class ProviderTransportPolicy(BaseModel):
 
 
 DEFAULTS = {
+    "tdx": {"allowed_domains": ("www.tdx.com.cn",), "rate_limit_per_minute": 30},
+    "sse": {"allowed_domains": ("query.sse.com.cn",), "rate_limit_per_minute": 30},
+    "szse": {"allowed_domains": ("www.szse.cn",), "rate_limit_per_minute": 30},
+    "csi": {"allowed_domains": ("www.csindex.com.cn",)},
+    "tencent": {"allowed_domains": ("proxy.finance.qq.com",)},
     "binance": {
         "allowed_domains": (
             "api.binance.com",
@@ -299,9 +304,13 @@ class ProviderSession(requests.Session):
         import json
 
         while budget["remaining"]:
+            from qrs.data.assets.access import check_current_acquisition
+
+            check_current_acquisition()
             waiting = time.monotonic()
             with measure_stage("rate_limit"):
                 self._take_token()
+            check_current_acquisition()
             budget["remaining"] -= 1
             budget["attempts"] += 1
             attempt = budget["attempts"]

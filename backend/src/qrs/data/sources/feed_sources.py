@@ -215,6 +215,15 @@ def merge_registered_dataset(
     feed_id, _ = classify_dataset(manifest)
     if feed_id is None:
         return None
+    from qrs.data.assets.reference_access import check_dataset_access
+
+    check_dataset_access(
+        registry.settings,
+        manifest["source_id"],
+        manifest["dataset_id"],
+        manifest["revision"],
+        "derive",
+    )
     definition = get_feed(feed_id)
     quality = read_json(path / "quality_report.json")
     frame = source_frame(path, feed_id)
@@ -234,7 +243,13 @@ def merge_registered_dataset(
         definition.contract(),
         registry=registry,
         source_refs=[
-            {key: manifest[key] for key in ("source_id", "dataset_id", "revision")}
+            {
+                "kind": "dataset_revision",
+                **{
+                    key: manifest[key]
+                    for key in ("source_id", "dataset_id", "revision")
+                },
+            }
         ],
         accept_historical_revision=accept_historical_revision,
         eligibility=eligibility,

@@ -5,10 +5,13 @@ from decimal import Decimal
 from qrs.strategy.definition.core import PortfolioView
 
 
-def account_portfolio(session):
+def account_portfolio(session, *, decision_batch=None):
     """每次从券商事实重建真实组合，禁止按提交单估算现金。"""
     batch = getattr(session.broker, "portfolio_snapshot", None)
-    if callable(batch):
+    if decision_batch is not None:
+        session.broker.require_portfolio_current()
+        snapshot, positions, orders = decision_batch
+    elif callable(batch):
         snapshot, positions, orders = batch()
     else:
         snapshot = session.broker.account_snapshot()
@@ -55,5 +58,6 @@ def account_portfolio(session):
         quantities=quantities,
         position_values=values,
         cash_by_currency=snapshot.cash_by_currency,
+        settled_by_currency=snapshot.settled_by_currency,
         open_orders=tuple(orders),
     )

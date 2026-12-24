@@ -7,6 +7,7 @@ from support.data_fixtures import make_panel
 from typer.testing import CliRunner
 
 from qrs.cli.app import app
+from qrs.config import settings_scope
 from qrs.data.assets.demo.demo_fixture import synthetic_tables
 
 
@@ -14,7 +15,8 @@ def test_demo_cli_and_repeated_seed_preserve_revision(demo_settings, monkeypatch
     """CLI 可直接读取同一存储，force 再验仍保持全部输入版本。"""
     settings, metadata = demo_settings
     monkeypatch.setenv("QRS_STORAGE_ROOT", str(settings.storage_root))
-    result = CliRunner().invoke(app, ["demo", "seed", "--force"])
+    with settings_scope(settings):
+        result = CliRunner().invoke(app, ["demo", "seed", "--force"])
     assert result.exit_code == 0, result.output
     repeated = json.loads(result.output)
     assert (

@@ -27,6 +27,7 @@ import requests
 from pydantic import BaseModel, ConfigDict, Field
 
 from qrs.config import Settings
+from qrs.data.assets.access import authorization_scope
 from qrs.data.assets.contracts import (
     DatasetDownloadRequest,
     DatasetRef,
@@ -37,7 +38,7 @@ from qrs.data.assets.contracts import (
 from qrs.data.assets.paths import resolve_dataset
 from qrs.data.quality.audit import audit_file
 from qrs.data.quality.audit_status import AuditStatus
-from qrs.data.sources.yahoo.daily import (
+from qrs.data.sources.multi.yahoo.daily import (
     USER_AGENT,
     YahooHistoryRevision,
     YahooPartialDailyError,
@@ -142,7 +143,7 @@ class BenchmarkCatalog(_StrictModel):
 
     schema_version: Literal["1.0"]
     dataset_id: str
-    price_field: Literal["adjclose"]
+    price_field: Literal["close", "adjclose"]
     benchmarks: list[BenchmarkDefinition]
 
 
@@ -184,6 +185,11 @@ def _cached_catalog(
 ) -> BenchmarkCatalog:
     """同一份配置只解析和校验一次，失败不会缓存。"""
     catalog = BenchmarkCatalog.model_validate(read_yaml(path))
+    if catalog.price_field == "close" and any(
+        item.relationship not in {"index", "futures_series"}
+        for item in catalog.benchmarks
+    ):
+        raise ValueError("收盘价格目录当前只支持真实指数与期货序列")
     identifiers = [item.benchmark_id for item in catalog.benchmarks]
     if len(identifiers) != len(set(identifiers)):
         raise ValueError("基准目录含重复 benchmark_id")
@@ -504,6 +510,8 @@ class BenchmarkLibraryAdapter(DataSourceAdapter):
         """从目录指定的上游代码创建一份完整且不可变的基准快照。"""
         validate_dataset_id(request.dataset_id)
         catalog = load_benchmark_catalog(settings, request.dataset_id)
+        if catalog.price_field != "adjclose":
+            raise ValueError("该快照采集器只支持 adjclose，价格指数请经标准源按需准备")
         if request.dataset_id != catalog.dataset_id:
             raise ValueError(
                 f"benchmark_library 的 dataset_id 必须是 {catalog.dataset_id}"
@@ -600,6 +608,9 @@ class BenchmarkLibraryAdapter(DataSourceAdapter):
                 "symbols": selected_ids,
                 "files": entries,
             }
+            identity["authorization_scope"] = authorization_scope(
+                settings, f"native:benchmark_library/{request.dataset_id}"
+            )
             revision = _revision(identity)
             final = dataset_root / revision
             if final.exists():
@@ -972,6 +983,9 @@ class BenchmarkLibraryAdapter(DataSourceAdapter):
             }
             if allow_volume_revision:
                 identity["volume_revision_policy"] = VOLUME_POLICIES[request.dataset_id]
+            identity["authorization_scope"] = authorization_scope(
+                settings, f"native:benchmark_library/{request.dataset_id}"
+            )
             revision = _revision(identity)
             new_manifest = {
                 "schema_version": "1.0",

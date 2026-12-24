@@ -50,7 +50,7 @@ def refresh_market_watch(
         root, manifest = source
         if all(
             target in set(frame.date)
-            for frame in display_frames(root, manifest).values()
+            for frame in display_frames(root, manifest, settings).values()
         ):
             return build_market_watch(
                 target, dataset, manifest["revision"], settings, market=market
@@ -123,7 +123,7 @@ def review_market_watch_rebuild(
     previous_session_date = schedule.on_or_before(
         pd.Timestamp(session) - pd.Timedelta(days=1)
     )
-    previous_frames = display_frames(parent, old)
+    previous_frames = display_frames(parent, old, settings)
     results = []
     for entry in manifest["files"]:
         identifier = entry["benchmark_id"]

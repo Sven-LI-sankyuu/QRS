@@ -76,6 +76,9 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
                 "manifest": None,
                 "artifact_state": None,
             }
+        from qrs.data.assets.reference_access import check_run_access
+
+        check_run_access(self.settings, path)
         payload = read_yaml(path / "run.yaml")
         payload.setdefault("failure_stage", None)
         metrics_path = path / "metrics.json"

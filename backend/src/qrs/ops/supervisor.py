@@ -56,10 +56,14 @@ def probe(spec: ServiceSpec) -> None:
             row = connection.execute(check.query).fetchone()
         if not row or not row[0]:
             raise RuntimeError("缺少服务心跳")
+        stamp = datetime.fromisoformat(row[0])
         if (
-            datetime.now(UTC) - datetime.fromisoformat(row[0])
-        ).total_seconds() > check.max_age_seconds:
-            raise RuntimeError("服务心跳已过期")
+            not stamp.tzinfo
+            or not 0
+            <= (datetime.now(UTC) - stamp).total_seconds()
+            <= check.max_age_seconds
+        ):
+            raise RuntimeError("服务心跳已过期、来自未来或缺少时区")
 
 
 class Supervisor:
@@ -91,6 +95,18 @@ class Supervisor:
         row.actual_state = state or previous
         row.last_error_summary = error
         row.updated_at = now()
+        from .query import launch_digest, process_identity
+
+        row.supervisor_pid = os.getpid()
+        row.supervisor_instance = process_identity(os.getpid())
+        if not row.pid:
+            row.process_instance = None
+        elif row.process_instance is None:
+            row.process_instance = process_identity(row.pid, parent=os.getpid())
+        row.launch_digest = launch_digest(self.specs[row.service_id])
+        row.probe_interval = str(
+            self.specs[row.service_id].healthcheck.interval_seconds
+        )
         self.store.write(row)
         fault = {"circuit_open", "crashed_locked"}
         if (
@@ -161,6 +177,8 @@ class Supervisor:
             process = output = None
             try:
                 row.started_at = now()
+                row.process_instance = None
+                row.last_health_ok_at = None
                 row.last_exit_code = None
                 await self.disarm(spec, environment)
                 self.save(row, "starting")

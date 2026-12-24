@@ -1945,7 +1945,7 @@ export interface components {
              * Purpose
              * @enum {string}
              */
-            purpose: "demo" | "files" | "yahoo_finance" | "eastmoney" | "stooq" | "openbb_yfinance" | "binance" | "deribit" | "sec" | "fred" | "alpaca" | "alpaca_assets" | "alpaca_stream" | "massive" | "ibkr" | "ibkr_flex" | "mt5_import" | "mt5_bridge";
+            purpose: "demo" | "files" | "yahoo_finance" | "eastmoney" | "csi" | "tencent" | "sse" | "szse" | "tdx" | "stooq" | "openbb_yfinance" | "binance" | "deribit" | "sec" | "fred" | "alpaca" | "alpaca_assets" | "alpaca_stream" | "massive" | "ibkr" | "ibkr_flex" | "mt5_import" | "mt5_bridge";
             /**
              * Tier
              * @enum {string}
@@ -2125,12 +2125,28 @@ export interface components {
              */
             minimum_available_funds: number;
             /**
+             * Payment Fee Buffer
+             * @default 0
+             */
+            payment_fee_buffer: number;
+            /**
              * Quote Currency Order Caps
              * @description 按已核验合约计价币种另设的单笔绝对上限。
              */
             quote_currency_order_caps?: {
                 [key: string]: number;
             };
+            /**
+             * Require Currency Cash
+             * @description 股票买入必须由实际计价币余额覆盖，不使用折算购买力。
+             * @default false
+             */
+            require_currency_cash: boolean;
+            /**
+             * Require Settled Cash
+             * @default false
+             */
+            require_settled_cash: boolean;
             /**
              * Short Collateral Rate
              * @default 1.5
@@ -2859,6 +2875,8 @@ export interface components {
             } | null;
             /** Lifecycle */
             lifecycle?: string | null;
+            /** Market Revision */
+            market_revision?: number | null;
             /**
              * Observation Source
              * @default broker
@@ -4235,17 +4253,30 @@ export interface components {
          * @description 本地核验的归属、时刻和原始证据。
          */
         ReadinessCheck: {
+            /**
+             * Advisory
+             * @default false
+             */
+            advisory: boolean;
             /** At */
             at?: string | null;
+            /** Deadline */
+            deadline?: string | null;
             /** Evidence */
             evidence?: string | null;
+            /** First At */
+            first_at?: string | null;
             /** Name */
             name: string;
+            /** Next Check */
+            next_check?: string | null;
             /**
              * Owner
              * @enum {string}
              */
             owner: "data" | "strategy" | "operations" | "account";
+            /** Recovered At */
+            recovered_at?: string | null;
             /** Start */
             start?: string | null;
             /**
@@ -4253,6 +4284,8 @@ export interface components {
              * @enum {string}
              */
             state: "missing" | "pending" | "failed" | "verified" | "unknown" | "mismatch" | "expired" | "blocked" | "stale";
+            /** Valid Until */
+            valid_until?: string | null;
             /** Version */
             version?: string | null;
         };
@@ -7238,6 +7271,8 @@ export interface operations {
         parameters: {
             query?: {
                 market?: components["schemas"]["WatchMarket"];
+                dataset?: string | null;
+                source?: string | null;
             };
             header?: never;
             path?: never;
@@ -7324,6 +7359,8 @@ export interface operations {
         parameters: {
             query?: {
                 session?: string | null;
+                dataset?: string | null;
+                source?: string | null;
             };
             header?: never;
             path: {

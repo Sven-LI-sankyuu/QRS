@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from qrs.config import Settings
+from qrs.data.assets.feed_evidence import evidence_json, read_operation
 from qrs.data.assets.index import DataIndex
 from qrs.data.assets.market_watch import MARKETS, MarketWatchSnapshot, WatchMarket
 from qrs.data.pipelines.market_watch import (
@@ -16,7 +18,7 @@ from qrs.data.pipelines.market_watch import (
     previous_session,
 )
 from qrs.data.sources.benchmark import load_benchmark_catalog
-from qrs.io import FileIdentity, file_identity, read_json
+from qrs.io import FileIdentity, file_identity
 
 
 def indexed_sessions(settings, pipeline, row, manifest, clock):
@@ -88,6 +90,7 @@ def _source_sessions(
     provider: str,
     settings: Settings,
     market: WatchMarket,
+    symbols: tuple[str, ...],
 ) -> tuple[str, ...]:
     """每个不可变版本核验一次内容，真实共同日期决定可展示范围。"""
     from qrs.data.pipelines.display_feeds import (
@@ -96,8 +99,17 @@ def _source_sessions(
         watch_sessions,
     )
 
-    manifest = read_json(root / "manifest.json")
-    frames = display_frames(root, manifest)
+    original = evidence_json(root / "manifest.json")
+    manifest = {
+        **original,
+        "symbols": list(symbols),
+        "partitions": [
+            entry
+            for entry in original["partitions"]
+            if set(symbols).intersection(entry["symbols"])
+        ],
+    }
+    frames = display_frames(root, manifest, settings)
     dates = covered_sessions(frames, manifest["symbols"], provider)
     return watch_sessions(dates, market, settings)
 
@@ -109,15 +121,20 @@ def _dataset_snapshot(
     session: str,
     revision: str,
     identity: tuple[FileIdentity, ...],
+    breadth_json: str,
+    provider: str,
+    dataset: str,
 ) -> MarketWatchSnapshot:
     """复用按版本和日期生成的只读视图，同一工件不随轮询重复哈希。"""
     return build_market_watch(
         session,
-        MARKETS[market].dataset,
+        dataset,
         revision,
         settings,
         market=market,
         persist=False,
+        breadth_selection=json.loads(breadth_json),
+        source_id=provider,
     )
 
 
@@ -130,18 +147,30 @@ class MarketWatchQuery:
         market: WatchMarket = WatchMarket.CN,
         *,
         registry: DataIndex | None = None,
+        dataset_id: str | None = None,
+        source_id: str | None = None,
     ) -> None:
         """固定市场定义与只读观察目录。"""
         self.registry = registry
         self.market = market
         self.settings = settings
+        self.dataset = dataset_id or MARKETS[market].dataset
+        self.provider = source_id
+        if source_id is not None:
+            from qrs.data.pipelines.pipeline_catalog import validate_source
+
+            validate_source(market.value, source_id)
 
     def _source(self) -> tuple[Path, dict[str, Any], tuple[FileIdentity, ...]] | None:
         """定位最新审计来源，缺版本时返回空结果。"""
         from qrs.data.pipelines.display_feeds import display_source
 
         current = display_source(
-            self.settings, MARKETS[self.market].dataset, registry=self.registry
+            self.settings,
+            self.dataset,
+            registry=self.registry,
+            source_id=self.provider,
+            pipeline_id=self.market.value,
         )
         if current is not None:
             root, manifest = current
@@ -155,6 +184,12 @@ class MarketWatchQuery:
                     ],
                 ]
             )
+            catalog = (
+                self.settings.config_root
+                / "data/benchmark-library"
+                / (self.dataset + ".yaml")
+            )
+            identity += (file_identity(catalog),)
             return root, manifest, identity
         return None
 
@@ -162,9 +197,15 @@ class MarketWatchQuery:
         """列表与详情使用同一版本及前收核验。"""
         root, manifest, identity = source
         return _source_sessions(
-            root, identity, manifest["upstream_source_id"], self.settings, self.market
+            root,
+            identity,
+            manifest["upstream_source_id"],
+            self.settings,
+            self.market,
+            tuple(manifest["symbols"]),
         )
 
+    @read_operation
     def sessions(
         self, *, include_pipeline: bool = True, now: datetime | None = None
     ) -> dict[str, Any]:
@@ -173,7 +214,7 @@ class MarketWatchQuery:
         catalog = (
             self.settings.config_root
             / "data/benchmark-library"
-            / (MARKETS[self.market].dataset + ".yaml")
+            / (self.dataset + ".yaml")
         )
         source = self._source()
         target = (
@@ -201,7 +242,7 @@ class MarketWatchQuery:
             result["dataset_id"] = manifest["dataset_id"]
             result["covered_dates"] = values
         result.update(coverage_gaps(self.market, self.settings, values, target))
-        if include_pipeline:
+        if include_pipeline and self.dataset == MARKETS[self.market].dataset:
             from .data_operations import DataOperationsQuery, service_summary
 
             registry = (
@@ -227,6 +268,7 @@ class MarketWatchQuery:
                 result.pop(field, None)
         return result
 
+    @read_operation
     def snapshot(self, session: str | None = None) -> MarketWatchSnapshot:
         """指定日期严格读取，默认日期由真实已发布资料决定。"""
         session = session or self.sessions()["default_session"]
@@ -237,8 +279,20 @@ class MarketWatchQuery:
         source = self._source()
         if source is None or session not in self._available(source):
             raise FileNotFoundError(f"该市场没有已发布的行情日期 {session}")
+        breadth = None
+        if self.market == WatchMarket.CN:
+            from .market_breadth import market_breadth
+
+            breadth = market_breadth(self.settings, session)
         value = _dataset_snapshot(
-            self.settings, self.market, session, source[1]["revision"], source[2]
+            self.settings,
+            self.market,
+            session,
+            source[1]["revision"],
+            source[2],
+            json.dumps(breadth, ensure_ascii=False, sort_keys=True),
+            source[1]["upstream_source_id"],
+            self.dataset,
         )
         if (
             value.session_date != session
@@ -248,9 +302,7 @@ class MarketWatchQuery:
         result = value.model_copy(deep=True)
         metadata = {
             entry.benchmark_id: entry
-            for entry in load_benchmark_catalog(
-                self.settings, MARKETS[self.market].dataset
-            ).benchmarks
+            for entry in load_benchmark_catalog(self.settings, self.dataset).benchmarks
         }
         for item in result.items:
             definition = metadata[item["benchmark_id"]]
@@ -264,7 +316,7 @@ class MarketWatchQuery:
             )
             item["return_basis"] = (
                 "price_return"
-                if definition.relationship == "futures_series"
+                if definition.relationship in {"futures_series", "index"}
                 else "adjusted_return"
             )
         result.presentation = {

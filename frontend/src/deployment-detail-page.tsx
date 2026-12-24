@@ -1,5 +1,7 @@
 import { issueText, statementStatus } from '@/lib/deployment-labels'
 import { msg, useLocale } from '@/lib/i18n'
+import { AlertRibbon } from '@/components/alert-ribbon'
+import type { AlertEntry } from '@/components/alert-sheet'
 import { Lineage } from '@/components/lineage'
 import { useState } from 'react'
 /** 部署详情按概况、表现、图表、仓位、诊断、活动与审计纵向排列。 */
@@ -22,7 +24,7 @@ import { Events, Candidates, Reports } from '@/components/deployment-activity'
 import { DataTable } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
 import { api } from '@/lib/api'
-import { DeploymentQueryScope } from '@/lib/deployment-query'
+import { DeploymentQueryScope, deploymentReviewOptions } from '@/lib/deployment-query'
 import { formatBeijingTime, formatNumber, formatScalar } from '@/lib/format'
 import { lifecycleLabels, gateLabels, healthLabels } from '@/lib/deployment-labels'
 import type { BrokerView, DeploymentStatus } from '@/lib/deployment-schemas'
@@ -53,6 +55,13 @@ function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['re
     window: msg('deployment.readiness.window'),
     submitted: msg('deployment.readiness.submitted'),
     expiry: msg('deployment.readiness.expiry'),
+    payment: msg('deployment.readiness.payment'),
+    advisory: msg('deployment.readiness.advisory'),
+    firstIssue: msg('deployment.readiness.firstIssue'),
+    lastRecovery: msg('deployment.readiness.lastRecovery'),
+    validUntil: msg('deployment.readiness.validUntil'),
+    nextCheck: msg('deployment.readiness.nextCheck'),
+    resolveBy: msg('deployment.readiness.resolveBy'),
     data: msg('deployment.readiness.data'),
     strategy: msg('deployment.readiness.strategy'),
     operations: msg('deployment.readiness.operations'),
@@ -81,7 +90,7 @@ function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['re
   const account = report.checks.find((item) => item.name === 'observation')
   const history = report.checks.find((item) => item.name === 'history')
   const problems = report.checks.filter((item) => item.state !== 'verified')
-  const otherProblems = problems.filter((item) => item !== history && item !== account)
+  const otherProblems = problems.filter((item) => !item.advisory && item !== history && item !== account)
   const checks = [...problems, ...report.checks.filter((item) => item.state === 'verified')]
   return (
     <details className="rounded-md border px-3 py-2 text-sm" data-testid="session-readiness">
@@ -107,6 +116,12 @@ function SessionReadiness({ report }: { report: NonNullable<DeploymentStatus['re
           <span>{label(item.owner)}</span>
           <strong>{item.owner === 'data' ? item.name : label(item.name)}</strong>
           <span>{label(item.state)}</span>
+          {item.advisory && <span>{label('advisory')}</span>}
+          {item.first_at && <time>{label('firstIssue')} {formatBeijingTime(item.first_at)}</time>}
+          {item.recovered_at && <time>{label('lastRecovery')} {formatBeijingTime(item.recovered_at)}</time>}
+          {item.valid_until && <time>{label('validUntil')} {formatBeijingTime(item.valid_until)}</time>}
+          {item.deadline && <time>{label('resolveBy')} {formatBeijingTime(item.deadline)}</time>}
+          {item.next_check && <time>{label('nextCheck')} {formatBeijingTime(item.next_check)}</time>}
           {['lookup', 'clock', 'gap'].includes(item.name) && item.start && item.at ? (
             <time>[{formatBeijingTime(item.start)}, {formatBeijingTime(item.at)})</time>
           ) : (
@@ -343,6 +358,58 @@ function PublishedDeployment({ status }: { status: DeploymentStatus }) {
   )
 }
 
+/** 仅呈现本部署的已发布问题，反馈指令不携带账户和日志。 */
+function deploymentAlerts(state: DeploymentStatus): AlertEntry[] {
+  const { health, deployment_id, name } = state
+  const entries = health.active_issues.map((issue): AlertEntry => {
+    const evidence = Object.fromEntries(
+      Object.entries(issue)
+        .filter(([key, value]) =>
+          value != null && !['message', 'severity', 'pending_ids', 'episode', 'pending_count'].includes(key),
+        )
+        .map(([key, value]) => [
+          key,
+          typeof value === 'string' && ['halted_at', 'checked_at', 'observed_at'].includes(key)
+            ? formatBeijingTime(value)
+            : value,
+        ]),
+    )
+    return {
+      id: JSON.stringify([deployment_id, issue.source, issue.code, issue.episode, issue.pending_ids]),
+      severity: issue.severity === 'warning' || (issue.severity !== 'error' && ['stale', 'offline'].includes(health.status))
+        ? 'warning'
+        : 'error',
+      title: name,
+      detail: issueText(issue),
+      children: (
+        <details>
+          <summary className="cursor-pointer text-xs">{msg('common.viewDetails')}</summary>
+          <RecordTable
+            value={evidence}
+            labels={{
+              halted_at: msg('deployment.orderHaltBeijing'),
+              checked_at: msg('deployment.lastReconciliationBeijing'),
+              evidence_gap: msg('deployment.missingEvidence'),
+              verification_interrupted: msg('deployment.verificationInterrupted'),
+              source: msg('common.source'),
+              code: msg('deployment.issueCode'),
+              scope: msg('deployment.scope2'),
+              observed_at: msg('deployment.observedBeijing'),
+              recovery_phase: msg('deployment.recoveryPhase'),
+            }}
+          />
+        </details>
+      ),
+    }
+  })
+  return entries.concat(health.warnings.map((detail) => ({
+    id: JSON.stringify([deployment_id, detail]),
+    title: name,
+    severity: 'warning' as const,
+    detail,
+  })))
+}
+
 export function DeploymentDetailPage() {
   useLocale()
   const { deploymentId: id } = useParams({ from: '/deployments/$deploymentId' })
@@ -365,7 +432,7 @@ export function DeploymentDetailPage() {
     setSeen({ id, revision, reset: reset ? status.dataUpdatedAt : seen.id === id ? seen.reset : 0 })
   }
   const query = useQuery({
-    queryKey: ['deployment-view', id, 'review', seen.reset],
+    ...deploymentReviewOptions(id, seen.reset),
     queryFn: async ({ signal }) => {
       const view = await api.deploymentView(id, signal)
       return {
@@ -375,13 +442,6 @@ export function DeploymentDetailPage() {
       }
     },
     enabled: !!status.data && !published && status.data.revision > 0,
-    gcTime: 30 * 60_000,
-    staleTime: 30_000,
-    // 只在发布代有变化时重读，避免按快照频率反复中断整页查询。
-    refetchInterval: (current) =>
-      status.data && current.state.data && status.data.revision !== current.state.data.source_sequence
-        ? 30_000
-        : false,
   })
   const state = status.data
   const badges = state && (
@@ -418,7 +478,12 @@ export function DeploymentDetailPage() {
               ]
             : [{ label: msg('deployment.deploymentDetails') }]
         }
-        actions={<div className="hidden flex-wrap gap-2 sm:flex">{badges}</div>}
+        actions={
+          <div className="flex items-center gap-2">
+            <AlertRibbon key={id} alerts={state ? deploymentAlerts(state) : []} complete={status.isSuccess} />
+            <div className="hidden flex-wrap gap-2 sm:flex">{badges}</div>
+          </div>
+        }
       />
       {state && (
         <div className="flex flex-wrap items-center gap-2 sm:hidden">
@@ -427,25 +492,7 @@ export function DeploymentDetailPage() {
         </div>
       )}
       <QueryError error={status.error ?? query.error} />
-      {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
-        <div className="border-l-2 border-amber-600 px-3 py-1 text-sm" data-testid="deployment-alerts">
-          <p role="status">
-            {[...state.health.active_issues.map(issueText), ...state.health.warnings].slice(0, 2).join(' · ')}
-          </p>
-          <a
-            className="underline"
-            href="#deployment-issues"
-            onClick={() => {
-              const details = document.getElementById('deployment-issues')
-              if (details instanceof HTMLDetailsElement) details.open = true
-            }}
-          >
-            {msg('deployment.viewAll', {
-              v0: state.health.active_issues.length + state.health.warnings.length,
-            })}
-          </a>
-        </div>
-      )}
+      {(status.isPending || query.isLoading) && <LoadingState>{msg('review.loading')}</LoadingState>}
       {state && published && <PublishedDeployment key={id} status={state} />}
       {state && !published && state.revision === 0 && (
         <EmptyState>{msg('deployment.noPublishedAccountObservations')}</EmptyState>
@@ -498,47 +545,6 @@ export function DeploymentDetailPage() {
         </DeploymentQueryScope>
       )}
       {state?.readiness && <SessionReadiness report={state.readiness} />}
-      {state && (state.health.active_issues.length > 0 || state.health.warnings.length > 0) && (
-        <CollapsibleSection id="deployment-issues" title={msg('deployment.currentIssues')}>
-          {state.health.active_issues.map((issue) => {
-            const visible = Object.fromEntries(
-              Object.entries({ ...issue, message: issueText(issue) })
-                .filter(
-                  ([key, value]) =>
-                    value != null && !['pending_ids', 'episode', 'pending_count'].includes(key),
-                )
-                .map(([key, value]) => [
-                  key,
-                  typeof value === 'string' && ['halted_at', 'checked_at', 'observed_at'].includes(key)
-                    ? formatBeijingTime(value)
-                    : value,
-                ]),
-            )
-            return (
-              <RecordTable
-                key={issue.source + issue.code}
-                value={visible}
-                labels={{
-                  halted_at: msg('deployment.orderHaltBeijing'),
-                  checked_at: msg('deployment.lastReconciliationBeijing'),
-                  evidence_gap: msg('deployment.missingEvidence'),
-                  verification_interrupted: msg('deployment.verificationInterrupted'),
-                  source: msg('common.source'),
-                  code: msg('deployment.issueCode'),
-                  message: msg('deployment.currentIssue'),
-                  severity: msg('deployment.severity'),
-                  scope: msg('deployment.scope2'),
-                  observed_at: msg('deployment.observedBeijing'),
-                  recovery_phase: msg('deployment.recoveryPhase'),
-                }}
-              />
-            )
-          })}
-          {state.health.warnings.map((warning) => (
-            <p key={warning}>{warning}</p>
-          ))}
-        </CollapsibleSection>
-      )}
       {state && !published && (
         <CollapsibleSection title={msg('deployment.accountOrderLimitsAndHalts')}>
           <AccountRestrictions state={state} />
@@ -593,6 +599,16 @@ function marketField(key: string | null | undefined, original: string) {
       return msg('deployment.market.coverage')
     case 'displaced':
       return msg('deployment.market.displaced')
+    case 'queue':
+      return msg('deployment.market.queue')
+    case 'payment':
+      return msg('deployment.market.payment')
+    case 'funding':
+      return msg('deployment.market.funding')
+    case 'bid_stop':
+      return msg('deployment.market.bid_stop')
+    case 'zero_size':
+      return msg('deployment.market.zero_size')
     case 'conditions':
       return msg('deployment.market.conditions')
     case 'errors':

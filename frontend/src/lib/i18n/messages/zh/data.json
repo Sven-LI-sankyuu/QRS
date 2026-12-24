@@ -1,4 +1,6 @@
 {
+  "data.indexQuotes": "指数行情",
+  "data.marketSnapshots": "市场观察",
   "data.idle": "静止",
   "data.noData": "暂无数据",
   "data.current": "最新",
@@ -300,6 +302,11 @@
   "data.accessFiles": "自有市场数据，导入前核对字段和可知时间。",
   "data.accessYahoo": "美股复权日线与全球看盘基准，先核对版本和交易日。",
   "data.accessEastmoney": "A 股核心看盘日线，核对展示范围。",
+  "data.accessCsi": "价格指数日线；估值定义与历史发布时间待核验。",
+  "data.accessTencent": "盘后分批观察；完整分页和数值一致后发布。",
+  "data.accessSse": "现行A股与科创板目录、每日两融明细；历史身份和披露时刻待核。",
+  "data.accessSzse": "A股完整工作簿与目录日期核对；不能倒填历史成员。",
+  "data.accessTdx": "沪深京日期整包；含非股票产品，单位逐类待核。",
   "data.accessStooq": "美股与基金看盘备用，须显式选择。",
   "data.accessOpenbb": "美股双口径日线，安装 data 扩展后核对日历。",
   "data.accessBinance": "现货、USDT 永续和标记价归档，资金费率按结算事件核对。",

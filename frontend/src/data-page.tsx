@@ -3,6 +3,7 @@ import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
 import { DataAccess } from '@/components/data-access'
 import { runtimeConfig } from '@/lib/runtime-config'
+import { DataIssueSheet } from '@/components/data-health'
 import { DataOperations } from '@/components/data-operations'
 import { DataFeedCatalog } from '@/components/data-feed-catalog'
 import { ViewTabs } from '@/components/view-tabs'
@@ -29,6 +30,12 @@ import { formatDate, humanLabel } from '@/lib/format'
 import { auditStatusSchema, type DatasetSummary, type DataSource } from '@/lib/schemas'
 
 const kinds: Record<string, string> = {
+  get index_bars() {
+    return msg('data.indexQuotes')
+  },
+  get market_snapshot() {
+    return msg('data.marketSnapshots')
+  },
   get equity_bars() {
     return msg('data.equityQuotes')
   },
@@ -243,25 +250,33 @@ export function DataPage() {
       <PageHeader
         title={msg('terms.data')}
         actions={
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={msg('data.refreshCatalog')}
-            disabled={status.isFetching}
-            onClick={() => {
-              for (const key of [
-                'data-status',
-                'data-pipelines',
-                'data-runs',
-                'datasets',
-                'data-catalog',
-                'data-feed-detail',
-              ])
-                void client.invalidateQueries({ queryKey: [key] })
-            }}
-          >
-            <RefreshCw className={status.isFetching ? 'animate-spin' : undefined} />
-          </Button>
+          <div className="flex items-center gap-2">
+            {local && (
+              <DataIssueSheet
+                issues={local.issues}
+                onViewLogs={tab === 'operations' ? undefined : () => setTab('operations')}
+              />
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={msg('data.refreshCatalog')}
+              disabled={status.isFetching}
+              onClick={() => {
+                for (const key of [
+                  'data-status',
+                  'data-pipelines',
+                  'data-runs',
+                  'datasets',
+                  'data-catalog',
+                  'data-feed-detail',
+                ])
+                  void client.invalidateQueries({ queryKey: [key] })
+              }}
+            >
+              <RefreshCw className={status.isFetching ? 'animate-spin' : undefined} />
+            </Button>
+          </div>
         }
       />
       {published ? (
@@ -289,7 +304,7 @@ export function DataPage() {
           <OtherAssets />
         </>
       )}
-      {tab === 'operations' && !published && <DataOperations issues={local?.issues} />}
+      {tab === 'operations' && !published && <DataOperations />}
     </>
   )
 }
