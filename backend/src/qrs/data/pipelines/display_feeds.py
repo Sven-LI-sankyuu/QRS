@@ -108,9 +108,37 @@ def display_source(
     }
 
 
+def ordered_daily_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """分区按发布批次组织。单标的展示序列按交易日唯一、升序交付。"""
+    days = pd.to_datetime(frame["date"], errors="raise").dt.strftime("%Y-%m-%d")
+    if days.isna().any():
+        raise ValueError("展示日线缺少交易日")
+    if days.duplicated().any():
+        raise ValueError("展示日线含重复交易日")
+    return frame.assign(date=days).sort_values("date", ignore_index=True)
+
+
+def _overlaps(entry, symbols, period):
+    """仅在分区明确给出标的交易日边界时排除区间外的数据。"""
+    if not entry["rows"]:
+        return False
+    for symbol in set(symbols).intersection(entry["symbols"]):
+        span = entry.get("symbol_ranges", {}).get(symbol)
+        if (
+            not period
+            or not span
+            or (span["first"] <= period[1] and span["last"] >= period[0])
+        ):
+            return True
+    return False
+
+
 @lru_cache(maxsize=24)
 def _frames(
-    root: Path, identities: tuple[FileIdentity, ...], symbols: tuple[str, ...]
+    root: Path,
+    identities: tuple[FileIdentity, ...],
+    symbols: tuple[str, ...],
+    period: tuple[str, str] | None,
 ) -> dict[str, pd.DataFrame]:
     """每个不可变分区版本只核验并解码一次，文件身份变化后重新验证。"""
     manifest = evidence_json(root / "manifest.json")
@@ -118,7 +146,7 @@ def _frames(
         [
             read_partition(root.parents[1], entry, symbols=symbols, lineage=True)
             for entry in manifest["partitions"]
-            if entry["rows"] and set(symbols).intersection(entry["symbols"])
+            if _overlaps(entry, symbols, period)
         ],
         ignore_index=True,
     )
@@ -127,33 +155,44 @@ def _frames(
         if contract["data_kind"] != "index_bars" or contract["frequency"] != "1d":
             raise ValueError("看盘来源缺少已声明的交易日期")
         frame["date"] = frame.timestamp.dt.tz_convert(contract["timezone"])
-    frame["date"] = pd.to_datetime(frame["date"]).dt.strftime("%Y-%m-%d")
     return {
-        str(symbol): group.reset_index(drop=True)
+        str(symbol): ordered_daily_frame(group)
         for symbol, group in frame.groupby("symbol", sort=False)
     }
 
 
 @read_operation
 def display_frames(
-    root: Path, manifest: dict, settings: Settings
+    root: Path,
+    manifest: dict,
+    settings: Settings,
+    *,
+    symbols: tuple[str, ...] | None = None,
+    period: tuple[str, str] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """从标准分区提供逐标的视图，读取层不落第二份原始价格文件。"""
+    selected = tuple(manifest["symbols"]) if symbols is None else symbols
+    if not selected or not set(selected).issubset(manifest["symbols"]):
+        raise ValueError("请求标的不在已审核的展示目录中")
     check_feed_access(
         settings,
         manifest["feed_id"],
         "read",
         manifest=manifest,
-        symbols=manifest["symbols"],
+        symbols=list(selected),
     )
     identities = tuple(
         file_identity(path)
         for path in [
             root / "manifest.json",
-            *[root.parents[1] / row["file"] for row in manifest["partitions"]],
+            *[
+                root.parents[1] / row["file"]
+                for row in manifest["partitions"]
+                if _overlaps(row, selected, period)
+            ],
         ]
     )
-    return _frames(root, identities, tuple(manifest["symbols"]))
+    return _frames(root, identities, selected, period) if len(identities) > 1 else {}
 
 
 def _fetch_yahoo_display_frame(

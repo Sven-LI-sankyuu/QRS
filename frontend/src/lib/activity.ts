@@ -20,6 +20,10 @@ export type ActivitySource = {
   key: string
   read: (filters: ActivityRequest, signal: AbortSignal) => Promise<ActivityResponse>
 }
+export type AccountFill = {
+  date: string
+  kind: NonNullable<ActivityDay['account_marker']>
+}
 export type ActivityMarker = {
   date: string
   text: string

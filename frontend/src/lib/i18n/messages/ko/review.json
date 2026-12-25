@@ -1,4 +1,6 @@
 {
+  "review.accountFills": "계좌 체결",
+  "review.accountFillLegend": "상단은 매도, 하단은 매수입니다. 같은 날 매수와 매도가 모두 체결되면 양쪽에 표시합니다.",
   "review.strategyDecision": "전략 판단",
   "review.orderAction": "주문 동작",
   "review.orderUpdate": "주문 응답",

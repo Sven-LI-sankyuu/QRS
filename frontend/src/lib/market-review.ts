@@ -55,7 +55,7 @@ export type PositionRequest = {
 }
 export type Holding = { symbol: string; weight: number; quantity?: number; market_value?: number }
 export type PositionRow = Omit<import('./allocation').ObservedAllocation, 'weights'> & {
-  weights: Holding[]
+  weights: (Holding & { members?: Holding[]; group_side?: 'long' | 'short' })[]
   long: number
   short: number
   count: number

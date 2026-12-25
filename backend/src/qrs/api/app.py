@@ -1168,10 +1168,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get(
         "/api/runs/{run_id}/benchmarks", response_model=list[BenchmarkOverlay]
     )
-    def run_benchmarks(run_id: str) -> list[dict[str, object]]:
-        """返回可选的平台基准累计收益和回撤时序。"""
+    def run_benchmarks(
+        run_id: str, benchmark_id: str | None = None
+    ) -> list[dict[str, object]]:
+        """默认返回已审计基准目录，指定一项时计算该曲线。"""
         try:
-            return query_service.run_benchmarks(run_id)
+            return query_service.run_benchmarks(
+                run_id, () if benchmark_id is None else (benchmark_id,)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (KeyError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1511,9 +1517,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return run_weights(experiment_run(experiment_id, variant), limit, offset)
 
     @application.get("/api/experiments/{experiment_id}/benchmarks")
-    def experiment_benchmarks(experiment_id: str, variant: str | None = None) -> Any:
+    def experiment_benchmarks(
+        experiment_id: str, variant: str | None = None, benchmark_id: str | None = None
+    ) -> Any:
         """读取适配器可用的基准。"""
-        return run_benchmarks(experiment_run(experiment_id, variant))
+        return run_benchmarks(experiment_run(experiment_id, variant), benchmark_id)
 
     @application.get("/api/experiments/{experiment_id}/logs")
     def experiment_logs(experiment_id: str, variant: str | None = None) -> Any:

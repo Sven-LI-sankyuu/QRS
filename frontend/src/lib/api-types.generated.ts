@@ -1461,7 +1461,7 @@ export interface paths {
         };
         /**
          * Run Benchmarks
-         * @description 返回可选的平台基准累计收益和回撤时序。
+         * @description 默认返回已审计基准目录，指定一项时计算该曲线。
          */
         get: operations["run_benchmarks_api_runs__run_id__benchmarks_get"];
         put?: never;
@@ -2194,7 +2194,7 @@ export interface components {
             /** Account Fill Count */
             account_fill_count: number;
             /** Account Marker */
-            account_marker?: ("buy" | "sell" | "neutral") | null;
+            account_marker?: ("buy" | "sell" | "both") | null;
             /** Buy Count */
             buy_count: number;
             /** Closed Trade Count */
@@ -2303,7 +2303,7 @@ export interface components {
             /** Account Fill Count */
             account_fill_count: number;
             /** Account Marker */
-            account_marker?: ("buy" | "sell" | "neutral") | null;
+            account_marker?: ("buy" | "sell" | "both") | null;
             /** Buy Count */
             buy_count: number;
             /** Closed Trade Count */
@@ -6628,6 +6628,7 @@ export interface operations {
         parameters: {
             query?: {
                 variant?: string | null;
+                benchmark_id?: string | null;
             };
             header?: never;
             path: {
@@ -7740,7 +7741,9 @@ export interface operations {
     };
     run_benchmarks_api_runs__run_id__benchmarks_get: {
         parameters: {
-            query?: never;
+            query?: {
+                benchmark_id?: string | null;
+            };
             header?: never;
             path: {
                 run_id: string;

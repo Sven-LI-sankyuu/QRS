@@ -1,4 +1,6 @@
 {
+  "review.accountFills": "Account fills",
+  "review.accountFillLegend": "Sells above, buys below. A day with both appears in both rows.",
   "review.strategyDecision": "Strategy decision",
   "review.orderAction": "Order action",
   "review.orderUpdate": "Order update",
@@ -206,8 +208,6 @@
   "review.updatingPerformance": "Updating performance…",
   "review.noRecordedPositionAtThisTime": "No recorded position at this time",
   "review.lastSnapshot": " · Last snapshot ",
-  "review.tooManyPointsSearchInstrumentsOrShorten": "Too many points. Search instruments or shorten the range.",
-  "review.top15ByMeanAbsoluteWeightRemaining": "Top 15 by mean absolute weight, remaining positions grouped by side",
   "review.long3": "Long ",
   "review.short3": " / Short ",
   "review.netExposure2": " / Net exposure ",
@@ -359,7 +359,6 @@
   "review.marketComparison": "Market comparison",
   "review.lockCandle": "Lock candle",
   "review.candleSnapshot": "Candle snapshot",
-  "review.blueUpArrowsMarkBuysAmberDown": "Blue up arrows mark buys, amber down arrows mark sells. Dots show two-way fills or decisions and orders without fills.",
   "review.endOfDay": "End of day",
   "review.intraday": "Intraday",
   "review.intradayEquityNotes": "Intraday equity notes",

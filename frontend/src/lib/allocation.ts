@@ -1,4 +1,5 @@
 import { msg } from '@/lib/i18n'
+import type { PositionRow } from '@/lib/market-review'
 /** 按目标变化事件重建权重状态，保留当日最后一次决策和真实资金比例。 */
 import { toEpochSec } from '@/lib/chart-window'
 
@@ -121,6 +122,88 @@ export type ObservedAllocation = {
   turnover_ratio_percent: number | null
 }
 
+// 汇总图通常有 15 个标的、两个汇总色带和一个额外定位标的。
+const bandColors = [
+  '#5475a3',
+  '#528a80',
+  '#9b7a56',
+  '#8271a4',
+  '#5b8da2',
+  '#a36e78',
+  '#7b8c53',
+  '#5860ad',
+  '#b45880',
+  '#4499a6',
+  '#be8145',
+  '#9962ac',
+  '#519960',
+  '#8b6b62',
+  '#977c33',
+  '#778598',
+  '#95564c',
+  '#587160',
+]
+
+export function allocationColor(index: number, focused = false) {
+  return focused ? '#f59e0b' : bandColors[index % bandColors.length]
+}
+
+/** 图与表共享整个区间的色带顺序，按日筛选、排序或搜索不改变颜色。 */
+export function observedSymbols(snapshots: ObservedAllocation[]) {
+  return [...new Set(snapshots.flatMap((snapshot) => snapshot.weights.map((item) => item.symbol)))].sort()
+}
+
+/** 同时持有的证券不能共色。按持有时长优先分配，超出色带预算就保留原汇总。 */
+export function compactBands(rows: PositionRow[]) {
+  const dates = new Map<string, number[]>()
+  for (const [index, row] of rows.entries()) {
+    if (row.count > bandColors.length) return null
+    for (const band of row.weights) {
+      if (band.group_side && !band.members) return null
+      for (const { symbol } of band.members ?? [band]) {
+        if (!dates.has(symbol)) dates.set(symbol, [])
+        dates.get(symbol)!.push(index)
+      }
+    }
+  }
+  const occupied: Set<number>[] = []
+  const slots = new Map<string, number>()
+  for (const [symbol, days] of [...dates].sort(
+    (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]),
+  )) {
+    let slot = occupied.findIndex((busy) => days.every((day) => !busy.has(day)))
+    if (slot < 0) {
+      if (occupied.length === bandColors.length) return null
+      slot = occupied.push(new Set()) - 1
+    }
+    for (const day of days) occupied[slot].add(day)
+    slots.set(symbol, slot)
+  }
+  return slots
+}
+
+/** 仅给无内置明细的堆积画布按色带传值。高亮独占一层，避免其他时段的同色资产一起变亮。 */
+export function positionBandRows(
+  rows: PositionRow[],
+  slots: Map<string, number>,
+  highlight: string | null,
+): ObservedAllocation[] {
+  return rows.map((row) => {
+    const weights = row.weights
+      .flatMap((band) => band.members ?? [band])
+      .flatMap((item) => {
+        const symbol = String(slots.get(item.symbol)!).padStart(2, '0')
+        return item.symbol === highlight
+          ? [
+              { symbol, weight: 0 },
+              { symbol: 'highlight', weight: item.weight },
+            ]
+          : [{ symbol, weight: item.weight }]
+      })
+    return { ...row, weights }
+  })
+}
+
 /** 按原始分辨率读取完整仓位；仅使用后端声明的交易日与缺失节点。 */
 export function prepareObservedAllocation(
   snapshots: ObservedAllocation[],
@@ -144,9 +227,7 @@ export function prepareObservedAllocation(
       throw new Error(msg('common.cannotComputeCompleteWeightsFromPartialPositions'))
     days.set(time, snapshot)
   }
-  const symbols = [
-    ...new Set(ordered.flatMap((snapshot) => snapshot.weights.map((item) => item.symbol))),
-  ].sort()
+  const symbols = observedSymbols(ordered)
   const data: ReturnType<typeof allocationHistory>['data'] = []
   const dates = ordered.map((point) => point.date)
   for (const date of dates) {

@@ -44,7 +44,7 @@ import {
   type TimeResolution,
 } from '@/lib/chart-window'
 import { ScaleModeControl, type ChartScaleMode } from '@/components/time-range-bar'
-import type { ActivityMarker } from '@/lib/activity'
+import type { AccountFill, ActivityMarker } from '@/lib/activity'
 
 export type { ChartTimeRange } from '@/lib/chart-sync'
 const EMPTY_MARKERS: ActivityMarker[] = []
@@ -82,6 +82,7 @@ export function TradingChart({
   onSeriesSelect,
   onDateSelect,
   markers = EMPTY_MARKERS,
+  accountFills,
   scaleMargins,
   showCrosshairValues = false,
   hideTimeScale = false,
@@ -117,6 +118,7 @@ export function TradingChart({
   onPointSelect?: (date: string) => void
   onDateSelect?: (date: string) => void
   markers?: ActivityMarker[]
+  accountFills?: AccountFill[]
   scaleMargins?: { top: number; bottom: number }
   showCrosshairValues?: boolean
   hideTimeScale?: boolean
@@ -147,6 +149,8 @@ export function TradingChart({
     callbacks.current = { onPointSelect, onDateSelect, onSeriesSelect }
   }, [onPointSelect, onDateSelect, onSeriesSelect])
   const container = useRef<HTMLDivElement>(null)
+  const sellRow = useRef<SVGPathElement>(null)
+  const buyRow = useRef<SVGPathElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const timelineRef = useRef<ReturnType<IChartApi['addSeries']> | null>(null)
   const timelineSignatureRef = useRef<string | null>(null)
@@ -199,6 +203,8 @@ export function TradingChart({
     const chart = createChart(container.current, {
       ...UNIFIED_CHART_INTERACTION,
       autoSize: true,
+      // 右侧留白和最小间距只在建图时设定。分批加线或切换标记时写入会覆盖当前视口。
+      timeScale: { rightOffset: 2, minBarSpacing: 0.001 },
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
       },
@@ -253,8 +259,6 @@ export function TradingChart({
         borderColor: dark ? '#3f3f46' : '#e4e4e7',
         timeVisible: effectiveResolution !== 'day',
         secondsVisible: effectiveResolution === 'second',
-        rightOffset: 2,
-        minBarSpacing: 0.001,
         tickMarkFormatter: tradeSequence
           ? (value: Time) => String(value)
           : effectiveResolution !== 'day'
@@ -568,7 +572,7 @@ export function TradingChart({
                   position: marker.kind === 'buy' ? ('belowBar' as const) : ('aboveBar' as const),
                   shape,
                   color: tradeColor(marker.kind, dark),
-                  size: showText ? 0.6 : 0.25,
+                  size: 0.6,
                   text: showText ? marker.text : '',
                 }
               }),
@@ -657,7 +661,13 @@ export function TradingChart({
       if (day) callbacks.current.onPointSelect?.(day)
       if (day) callbacks.current.onDateSelect?.(day)
     }
+    // 连续两次点击同一点时，图表库将第二次单独作为双击上报。
+    const repeatSelection = (event: MouseEventParams<Time>) => {
+      const day = formatChartTime(event.time)
+      if (day && tap.isTap()) callbacks.current.onDateSelect?.(day)
+    }
     chart.subscribeClick(handleClick)
+    chart.subscribeDblClick(repeatSelection)
     let cleaned = false
     const disconnect = () => {
       if (cleaned) return
@@ -666,6 +676,7 @@ export function TradingChart({
       tap.dispose()
       markerCleanups.forEach((cleanup) => cleanup())
       chart.unsubscribeClick(handleClick)
+      chart.unsubscribeDblClick(repeatSelection)
       if (disconnectRef.current === disconnect) disconnectRef.current = null
     }
     disconnectRef.current = disconnect
@@ -699,6 +710,48 @@ export function TradingChart({
     connectSync,
     marketColorConvention,
   ])
+
+  // 账户成交与价格无关。两行共用主图的时间坐标，同一交易日可同时出现买卖。
+  useEffect(() => {
+    const chart = chartRef.current
+    const sells = sellRow.current
+    const buys = buyRow.current
+    if (!chart || !sells || !buys || !accountFills?.length) return
+    const scale = chart.timeScale()
+    const fills = accountFills.map(({ date, kind }) => ({
+      time: chartTime(date, effectiveResolution) as Time,
+      kind,
+    }))
+    const draw = () => {
+      const right = chart.priceScale('right').width()
+      const width = chart.chartElement().clientWidth - right
+      const range = scale.getVisibleLogicalRange()
+      if (!range || width <= 0) return
+      const stroke = Math.max(1, Math.min(4, (0.6 * width) / (range.to - range.from)))
+      let sellPath = ''
+      let buyPath = ''
+      for (const { time, kind } of fills) {
+        const x = scale.timeToCoordinate(time)
+        if (x == null || x < 0 || x >= width) continue
+        const tick = 'M' + (Math.floor(x) + 0.5) + ' 3v8'
+        if (kind === 'sell' || kind === 'both') sellPath += tick
+        if (kind === 'buy' || kind === 'both') buyPath += tick
+      }
+      for (const path of [sells, buys]) {
+        path.setAttribute('stroke-width', String(stroke))
+        path.ownerSVGElement!.style.width = width + 'px'
+      }
+      sells.setAttribute('d', sellPath)
+      buys.setAttribute('d', buyPath)
+    }
+    draw()
+    scale.subscribeVisibleLogicalRangeChange(draw)
+    scale.subscribeSizeChange(draw)
+    return () => {
+      scale.unsubscribeVisibleLogicalRangeChange(draw)
+      scale.unsubscribeSizeChange(draw)
+    }
+  }, [accountFills, effectiveResolution, syncTimeline, rightPriceScaleWidth, series])
 
   useEffect(() => {
     const palette = readMarketPalette()
@@ -762,7 +815,23 @@ export function TradingChart({
         }
       >
         {/* 绘图区先由布局定高；画布脱离文档流，避免自动尺寸反过来撑高父容器。 */}
-        <div ref={container} className="absolute inset-0" />
+        <div
+          ref={container}
+          className={accountFills?.length ? 'absolute inset-x-0 inset-y-[14px]' : 'absolute inset-0'}
+        />
+        {!!accountFills?.length &&
+          (['sell', 'buy'] as const).map((side) => (
+            <div
+              key={side}
+              className={`pointer-events-none absolute inset-x-0 flex h-[14px] items-center gap-2 text-[11px] font-medium ${side === 'sell' ? 'top-0' : 'bottom-0'}`}
+              style={{ color: tradeColor(side, resolvedTheme === 'dark') }}
+            >
+              <svg aria-hidden className="h-full shrink-0 overflow-hidden" width="0">
+                <path ref={side === 'sell' ? sellRow : buyRow} stroke="currentColor" />
+              </svg>
+              {side === 'sell' ? msg('terms.sell') : msg('terms.buy')}
+            </div>
+          ))}
       </ChartContextMenu>
     </div>
   )

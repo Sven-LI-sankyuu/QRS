@@ -7,7 +7,7 @@ import { experimentBreadcrumbs } from '@/lib/breadcrumbs'
 import { runtimeConfig } from '@/lib/runtime-config'
 import { ViewTabs } from '@/components/view-tabs'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { LazyAllocationChart as AllocationChart } from '@/components/result-section'
@@ -26,6 +26,7 @@ import {
   RecordTable,
   StatusBadge,
 } from '@/components/domain'
+import { seriesBounds } from '@/lib/chart-window'
 import { SYNC_LEFT_PRICE_SCALE_WIDTH } from '@/lib/chart-sync'
 import { type HeadlineMetric } from '@/components/strategy-performance'
 import { Button } from '@/components/ui/button'
@@ -87,6 +88,29 @@ function ResultOverview({
     enabled: Boolean(runId) && loadBenchmarks,
     staleTime: 5 * 60_000,
   })
+  // 以目录顺序组织曲线，独立取消和重试。时间轴校验留在查询边界，坏数据不进图表。
+  const chosen = (benchmarks.data ?? []).filter(
+    (item) => activeBenchmarks.includes(item.benchmark_id) && item.available,
+  )
+  const seriesQueries = useQueries({
+    queries: chosen.map(({ benchmark_id: id, revision }) => ({
+      queryKey: ['benchmark-series', runId, historyVersion, id, revision],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const rows = await results.benchmarks(signal, id)
+        const item = rows[0]
+        if (rows.length !== 1 || item.benchmark_id !== id) throw new Error(msg('review.failedToLoadQuotes'))
+        if (item.revision !== revision) throw new Error(msg('review.quoteRevisionChangedRefreshThePage'))
+        if (!item.available) throw new Error(item.unavailable_reason ?? msg('review.quotesUnavailable'))
+        if (!seriesBounds(item.points.map((point) => point.date)))
+          throw new Error(msg('review.quotesUnavailable'))
+        return item
+      },
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+  })
+  const selectedBenchmarks = seriesQueries.flatMap((query) => (query.data ? [query.data] : []))
+  const seriesStatus = new Map(chosen.map((item, index) => [item.benchmark_id, seriesQueries[index]]))
   if (!runId) return <EmptyState>{msg('experiment.noSuccessfulResultsForTheseParameters')}</EmptyState>
   const curves = account.data?.points ?? []
   const realized = account.data?.realized_balance ?? []
@@ -110,9 +134,6 @@ function ResultOverview({
         date: sampledAccount ? point.date.slice(0, 10) : point.date,
         value: point.net_index - 100,
       }))
-  const selectedBenchmarks = (benchmarks.data ?? []).filter(
-    (item) => activeBenchmarks.includes(item.benchmark_id) && item.available,
-  )
   const toggleBenchmark = (item: BenchmarkOverlay) => {
     if (!item.available) return
     setActiveBenchmarks((current) =>
@@ -375,7 +396,9 @@ function ResultOverview({
               }
               showGross={showGross}
               toggleGross={() => setShowGross((value) => !value)}
-              loaded={loadBenchmarks}
+              seriesStatus={seriesStatus}
+              catalogError={benchmarks.error}
+              retryCatalog={() => void benchmarks.refetch()}
               load={() => setLoadBenchmarks(true)}
               loading={benchmarks.isLoading}
               benchmarks={benchmarks.data ?? []}
@@ -438,7 +461,6 @@ function ResultOverview({
           historyVersion={historyVersion}
         />
       )}
-      <QueryError error={benchmarks.error as Error | null} />
     </div>
   )
 }

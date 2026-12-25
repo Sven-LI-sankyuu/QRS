@@ -455,7 +455,7 @@
     max-width: calc(100% - var(--credit-left) - var(--credit-right) - 10px);
     padding: 1px 3px;
     border-radius: 3px;
-    background: color-mix(in srgb, var(--background) 80%, transparent);
+    background: color-mix(in srgb, var(--background) 34%, transparent);
     color: color-mix(in srgb, var(--foreground) 62%, var(--background));
     font: 500 10px/1.15 system-ui, sans-serif;
     letter-spacing: normal;

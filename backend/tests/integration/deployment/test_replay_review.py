@@ -229,10 +229,11 @@ def test_account_activity_directions():
     for rows, marker in (
         ([buy, buy, order], "buy"),
         ([sell], "sell"),
-        ([buy, sell], "neutral"),
-        ([event("d", kind="decision")], "neutral"),
-        ([order], "neutral"),
-        ([event("u"), buy], "neutral"),
+        ([buy, sell], "both"),
+        ([event("d", kind="decision")], None),
+        ([order], None),
+        ([event("u"), buy], "buy"),
+        ([event("u")], None),
         ([event("c", kind="closed_trade")], None),
     ):
         data = activity_response(
@@ -561,3 +562,72 @@ def test_journal_review_revalidates_prices_and_partitions(monkeypatch):
         caps.symbols.clear()
         source["instrument_id"] = "other"
     assert calls == [101, 101, 102]
+
+
+def test_position_bands_preserve_small_active_holdings(monkeypatch):
+    """汇总色带保留真实的稀疏持仓，定位单一证券后不重复计入汇总。"""
+    from qrs.strategy.query import review_positions as positions
+
+    weights = [dict(symbol=f"s{i}", weight=0.02) for i in range(15)]
+    weights += [dict(symbol="a", weight=0.01), dict(symbol="b", weight=-0.01)]
+    row = dict(
+        date="2024-01-10", at="2024-01-10T17:00:00Z", complete=True, weights=weights
+    )
+    data = positions.project_positions([row], mode="summary")
+    visible = data["rows"][0]
+    assert visible["count"] == 17
+    assert visible["long"] == pytest.approx(0.31)
+    assert visible["short"] == pytest.approx(-0.01)
+    long, short = visible["weights"][-2:]
+    assert long["group_side"] == "long" and long["members"] == [weights[-2]]
+    assert short["group_side"] == "short" and short["members"] == [weights[-1]]
+    focused = positions.project_positions([row], mode="summary", focus="a")
+    bands = focused["rows"][0]["weights"]
+    assert bands[-2] == weights[-2] and bands[-1] == short
+    monkeypatch.setattr(positions, "MAX_CELLS", 16)
+    bounded = positions.project_positions([row])
+    assert all("members" not in band for band in bounded["rows"][0]["weights"])
+    assert len(positions.project_positions([row], at=row["at"])["detail"]) == 17
+
+
+def test_sparse_review_checks_flat_symbols_before_projection(tmp_path, monkeypatch):
+    """省略大组合的空仓显示对象前仍逐日验明成员、路由身份与账户总额。"""
+    import pandas as pd
+
+    from qrs.experiment.query import market_review as review
+    from qrs.strategy.query import review_positions as positions
+
+    caps = Object(
+        calendar="24/7", timezone="UTC", symbols=["a", "b"], price_currency=None
+    )
+    equity = [dict(date="2024-01-10", balance=100, market_value=20)]
+    query = Object(_backtest_facts=lambda _: {"equity": equity})
+    path = tmp_path / "positions.parquet"
+    monkeypatch.setattr(positions, "MAX_CELLS", 1)
+    monkeypatch.setattr(review, "run_review_source", lambda *a, **kw: (caps, None))
+    monkeypatch.setattr(
+        review, "verified_run_file", lambda q, r, f: path if f == path.name else None
+    )
+
+    def load(symbols, values):
+        """构造可独立控制覆盖和金额的原始快照。"""
+        pd.DataFrame(
+            dict(
+                date="2024-01-10",
+                vt_symbol=symbols,
+                position=values,
+                market_value=values,
+            )
+        ).to_parquet(path)
+        return review.run_review_positions(query, "run")["rows"][0]
+
+    row = load(["a.SMART", "b"], [20, 0])
+    assert row["complete"] and row["count"] == 1
+    assert row["weights"] == [
+        dict(symbol="a", weight=0.2, quantity=20, market_value=20)
+    ]
+    assert not load(["a"], [20])["complete"]
+    assert not load(["a", "x"], [20, 0])["complete"]
+    assert not load(["a", "b"], [19, 0])["complete"]
+    with pytest.raises(ValueError, match="身份重复"):
+        load(["a.SMART", "a"], [20, 0])

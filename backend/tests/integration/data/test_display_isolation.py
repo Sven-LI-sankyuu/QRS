@@ -327,3 +327,60 @@ def test_incomplete_display_parent_stops_before_fetch(display_setup, monkeypatch
     monkeypatch.setattr(display, "_fetch_yahoo_display_frame", unexpected)
     with pytest.raises(ValueError, match="父版回读行数"):
         display.refresh_display_feed(settings, pipeline, "2026-12-08", "incomplete")
+
+
+def test_benchmark_menu_and_selected_partitions(display_setup, monkeypatch):
+    """打开目录不读行情，选中后只读取对应标的，并独立于分区交付顺序。"""
+    from qrs.data.query import benchmarks
+
+    settings, pipeline, items = display_setup
+    display.refresh_display_feed(settings, pipeline, "2026-12-08", "selected")
+    monkeypatch.setattr(
+        benchmarks,
+        "load_benchmark_catalog",
+        lambda *_: SimpleNamespace(
+            dataset_id=pipeline["dataset_key"], benchmarks=items
+        ),
+    )
+    query = benchmarks.BenchmarkQuery(settings, Registry(settings))
+    reads = []
+    read = display.read_partition
+
+    def traced(*args, **kwargs):
+        """记录分区读取范围，故意按相反顺序提供交易日。"""
+        reads.append(kwargs["symbols"])
+        return read(*args, **kwargs).iloc[::-1]
+
+    monkeypatch.setattr(display, "read_partition", traced)
+    start, end = "2026-12-07", "2026-12-08"
+    menu = query.benchmark_overlays(start, end, ())
+    assert [row["benchmark_id"] for row in menu] == [
+        item.benchmark_id for item in items
+    ]
+    assert all(row["available"] and not row["points"] for row in menu)
+    with pytest.raises(ValueError, match="未知基准标识"):
+        query.benchmark_overlays(start, end, ("missing",))
+    assert not reads
+    (curve,) = query.benchmark_overlays(start, end, ("SPY",))
+    assert curve["benchmark_id"] == "SPY"
+    assert [p["date"] for p in curve["points"]] == [start, end]
+    assert reads and set(reads) == {("SPY",)}
+
+
+def test_benchmark_return_follows_session_order():
+    """乱序交易日按首日归零并计算回撤，冲突日、缺日期和非法价格在入图前失败。"""
+    from qrs.data.query.benchmarks import benchmark_points
+
+    start, middle, end = "2026-12-01", "2026-12-02", "2026-12-03"
+    rows = pd.DataFrame({"date": [end, start, middle], "adjclose": [120, 100, 90]})
+    ordered = display.ordered_daily_frame(rows)
+    points = benchmark_points(ordered, start, end)
+    assert [p.date for p in points] == [start, middle, end]
+    assert [p.cumulative_return_percent for p in points] == pytest.approx([0, -10, 20])
+    assert [p.drawdown_percent for p in points] == pytest.approx([0, -10, 0])
+    with pytest.raises(ValueError, match="重复交易日"):
+        display.ordered_daily_frame(rows.assign(date=[start, start, end]))
+    with pytest.raises(ValueError, match="缺少交易日"):
+        display.ordered_daily_frame(rows.assign(date=[start, None, end]))
+    with pytest.raises(ValueError, match="有限正数"):
+        benchmark_points(ordered.assign(adjclose=[0, 90, 120]), start, end)

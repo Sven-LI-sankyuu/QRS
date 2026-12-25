@@ -12,6 +12,7 @@ import type {
   SeriesType,
   Time,
 } from 'lightweight-charts'
+import { resetPriceScales } from './chart-view'
 import { chartTime } from '@/lib/chart-window'
 import { zonedTime } from '@/lib/format'
 
@@ -38,6 +39,7 @@ export const UNIFIED_CHART_INTERACTION = {
 }
 
 export const SYNC_LEFT_PRICE_SCALE_WIDTH = 58
+export const REVIEW_AXIS_WIDTH = 84
 
 /** 隐藏时间轴的收益子图会报告轴宽为零，按画布扣除左右价格轴。 */
 function plotWidth(chart: IChartApi) {
@@ -122,18 +124,34 @@ export type ChartSyncOptions = {
 
 // 同一工作台复用同一个时间数组。以数组身份分组，避免相同日期的独立工作台互相影响。
 type SyncGroup = {
-  charts: Map<IChartApi, Connection['applyHover']>
+  charts: Map<IChartApi, Connection>
+  axisFrame?: number
   driver?: IChartApi
   moving?: boolean
   cursor?: string
 }
 const groups = new WeakMap<readonly string[], SyncGroup>()
 
+// 较长的价格标签会挤窄单个绘图区。按同组实际刻度宽度对齐，保留库的自适应能力。
+function alignGroupAxes(group: SyncGroup) {
+  if (group.charts.size < 2 || group.axisFrame != null) return
+  group.axisFrame = requestAnimationFrame(() => {
+    group.axisFrame = undefined
+    const scales = [...group.charts.keys()].map((peer) => peer.priceScale('right'))
+    const widest = Math.max(...scales.map((scale) => scale.width()))
+    for (const scale of scales) {
+      if (scale.width() < widest && scale.options().minimumWidth < widest) {
+        scale.applyOptions({ minimumWidth: widest })
+      }
+    }
+  })
+}
+
 type HoverPoint = { time: Time; value: number; series: ISeriesApi<SeriesType> }
 type Connection = {
   applyRange: (range: ChartTimeRange) => void
   applyHover: (date: string | null | undefined) => void
-  fit: () => void
+  reset: () => void
 }
 
 /** 统一日期格式；日内时序保留完整时刻，避免将同一天的不同观测合并。 */
@@ -147,7 +165,10 @@ export function formatChartTime(time: Time | undefined): string | null {
 /** 联动图共用同一交易时区。每次切换时区或周期时创建格式器，避免逐个刻度重复初始化。 */
 export function intradayTicks(timeZone = 'UTC') {
   return (value: Time, type: number) => {
-    if (typeof value !== 'number') return formatChartTime(value) ?? ''
+    if (typeof value !== 'number') {
+      const day = formatChartTime(value) ?? ''
+      return type === 0 ? day.slice(0, 4) : type === 1 ? day.slice(0, 7) : day
+    }
     const stamp = zonedTime(value * 1000, timeZone)
     return type >= 3 ? stamp.slice(11, type === 4 ? 19 : 16) : stamp.slice(0, 10)
   }
@@ -273,28 +294,13 @@ export function useChartSync(options: ChartSyncOptions) {
         group.driver = chart
         gestureUntil = Date.now() + 1200
       }
-      // 按住绘图区时四块画布一起接收同一个目标区间。轴拖动、触摸和单图仍由图表库处理。
-      if (timelineKey) chart.applyOptions({ handleScroll: { pressedMouseMove: false } })
-      let pan: { x: number; range: LogicalRange; width: number } | null = null
+      // 图表库处理本面板的横向平移和手动纵轴拖动。组内仅传播时间范围，允许首尾留白。
+      if (timelineKey) chart.applyOptions({ timeScale: { tickMarkMaxCharacterLength: 12 } })
       const moveTogether = (from: number, to: number) => {
         for (const peer of group.charts.keys()) peer.timeScale().setVisibleLogicalRange({ from, to })
       }
       const startPress = (event: PointerEvent) => {
         if (event.button !== 0) return
-        const scale = chart.timeScale()
-        const bounds = element.getBoundingClientRect()
-        const left = bounds.left + chart.priceScale('left').width()
-        const range = scale.getVisibleLogicalRange()
-        if (
-          timelineKey &&
-          range &&
-          event.pointerType !== 'touch' &&
-          event.clientX >= left &&
-          event.clientX < left + plotWidth(chart) &&
-          event.clientY < bounds.bottom - scale.height()
-        ) {
-          pan = { x: event.clientX, range, width: plotWidth(chart) }
-        }
         pressing = true
         markGesture()
         group.moving = true
@@ -312,18 +318,7 @@ export function useChartSync(options: ChartSyncOptions) {
       const endPress = () => {
         if (!pressing) return
         pressing = false
-        pan = null
         commit()
-      }
-      const markDrag = (event: PointerEvent) => {
-        if (!pressing || !event.buttons) return
-        markGesture()
-        if (!pan) return
-        const distance = event.clientX - pan.x
-        if (Math.abs(distance) < 3 && !pending) return
-        const { from, to } = pan.range
-        const delta = (distance * (to - from)) / pan.width
-        moveTogether(from - delta, to - delta)
       }
       const unbindWheel = bindChartWheel(chart, (from, to) => {
         markGesture()
@@ -333,7 +328,6 @@ export function useChartSync(options: ChartSyncOptions) {
       window.addEventListener('pointerup', endPress)
       window.addEventListener('pointercancel', endPress)
       window.addEventListener('blur', endPress)
-      window.addEventListener('pointermove', markDrag)
       const applyRange = (range: ChartTimeRange) => {
         if (group.moving || sameRange(readRange(), range) || !chart.timeScale().getVisibleRange()) return
         applyingRange = true
@@ -375,8 +369,16 @@ export function useChartSync(options: ChartSyncOptions) {
           applyingRange = false
         }
       }
-      group.charts.set(chart, applyHover)
-      const connection = { applyRange, applyHover, fit }
+      const reset = () => {
+        window.clearTimeout(commitTimer)
+        pending = null
+        pressing = false
+        gestureUntil = 0
+        resetPriceScales(chart)
+        fit()
+      }
+      const connection = { applyRange, applyHover, reset }
+      group.charts.set(chart, connection)
       connectionRef.current = connection
       const initialRange =
         optionsRef.current.visibleTimeRange === undefined
@@ -405,6 +407,9 @@ export function useChartSync(options: ChartSyncOptions) {
         })
       })
       resizeObserver.observe(element)
+      const alignAxes = () => alignGroupAxes(group)
+      chart.timeScale().subscribeSizeChange(alignAxes)
+      alignAxes()
 
       const handleRange = () => {
         const range = readRange()
@@ -418,19 +423,18 @@ export function useChartSync(options: ChartSyncOptions) {
         }
         // 拖动时由手势所在图直接驱动其余图。页面只在停下后接收最终区间，
         // 避免每个像素都重算账户、持仓和价格序列，或把上一帧的区间写回主图。
-        if (!pan)
-          for (const peer of group.charts.keys()) {
-            if (peer === chart) continue
-            const scale = peer.timeScale()
-            const current = scale.getVisibleLogicalRange()
-            if (
-              current &&
-              Math.abs(current.from - range.logicalRange.from) < 1e-7 &&
-              Math.abs(current.to - range.logicalRange.to) < 1e-7
-            )
-              continue
-            scale.setVisibleLogicalRange(range.logicalRange)
-          }
+        for (const peer of group.charts.keys()) {
+          if (peer === chart) continue
+          const scale = peer.timeScale()
+          const current = scale.getVisibleLogicalRange()
+          if (
+            current &&
+            Math.abs(current.from - range.logicalRange.from) < 1e-7 &&
+            Math.abs(current.to - range.logicalRange.to) < 1e-7
+          )
+            continue
+          scale.setVisibleLogicalRange(range.logicalRange)
+        }
         pending = range
         group.moving = true
         if (!pressing) {
@@ -438,11 +442,13 @@ export function useChartSync(options: ChartSyncOptions) {
           commitTimer = window.setTimeout(commit, 120)
         }
       }
-      const handleReset = () => {
+      const handleReset = (event: Event) => {
+        event.preventDefault()
         group.driver = undefined
         group.moving = false
-        fit()
-        optionsRef.current.onVisibleTimeRangeChange?.(readRange())
+        for (const peer of group.charts.values()) peer.reset()
+        // null 表示跟随完整区间，逐条到达的新曲线也会纳入视口。
+        optionsRef.current.onVisibleTimeRangeChange?.(null)
       }
       element.addEventListener('qrs-chart-reset', handleReset)
       const handleHover = (event: MouseEventParams<Time>) => {
@@ -461,8 +467,8 @@ export function useChartSync(options: ChartSyncOptions) {
         displayedHover = formatChartTime(event.time)
         if (onHoverDate) {
           group.cursor = displayedHover ?? undefined
-          for (const [peer, move] of group.charts) {
-            if (peer !== chart) move(displayedHover)
+          for (const [peer, connection] of group.charts) {
+            if (peer !== chart) connection.applyHover(displayedHover)
           }
         }
         onCrosshairMove?.(event)
@@ -483,7 +489,12 @@ export function useChartSync(options: ChartSyncOptions) {
         guide?.dispose()
         unbindWheel()
         window.clearTimeout(commitTimer)
+        chart.timeScale().unsubscribeSizeChange(alignAxes)
         group.charts.delete(chart)
+        if (!group.charts.size && group.axisFrame != null) {
+          cancelAnimationFrame(group.axisFrame)
+          group.axisFrame = undefined
+        }
         if (group.driver === chart) {
           group.driver = undefined
           group.moving = false
@@ -492,7 +503,6 @@ export function useChartSync(options: ChartSyncOptions) {
         window.removeEventListener('pointerup', endPress)
         window.removeEventListener('pointercancel', endPress)
         window.removeEventListener('blur', endPress)
-        window.removeEventListener('pointermove', markDrag)
         element.removeEventListener('qrs-chart-reset', handleReset)
         if (connectionRef.current === connection) connectionRef.current = null
       }
@@ -509,7 +519,7 @@ export function useChartSync(options: ChartSyncOptions) {
   }, [options.hoveredDate])
 
   useEffect(() => {
-    if (options.fitTrigger) connectionRef.current?.fit()
+    if (options.fitTrigger) connectionRef.current?.reset()
   }, [options.fitTrigger])
 
   return connect

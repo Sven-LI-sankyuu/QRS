@@ -666,8 +666,13 @@ export const api = {
       tradeReviewDiagnosticsSchema,
       signal,
     ),
-  benchmarks: (runId: string, signal?: AbortSignal) =>
-    request(`/api/runs/${encodeURIComponent(runId)}/benchmarks`, z.array(benchmarkOverlaySchema), signal),
+  benchmarks: (runId: string, signal?: AbortSignal, benchmarkId?: string) =>
+    request(
+      `/api/runs/${encodeURIComponent(runId)}/benchmarks` +
+        (benchmarkId ? '?' + new URLSearchParams({ benchmark_id: benchmarkId }) : ''),
+      z.array(benchmarkOverlaySchema),
+      signal,
+    ),
   factorsForRun: (runId: string, signal?: AbortSignal) =>
     optionalRequest(`/api/runs/${encodeURIComponent(runId)}/factors`, factorRunSchema, signal),
   factorView: (
@@ -778,8 +783,12 @@ export function experimentResults(experimentId: string, variant?: string) {
         tradeReviewDiagnosticsSchema,
         signal,
       ),
-    benchmarks: (signal?: AbortSignal) =>
-      request(path('benchmarks'), z.array(benchmarkOverlaySchema), signal),
+    benchmarks: (signal?: AbortSignal, benchmarkId?: string) =>
+      request(
+        path('benchmarks', benchmarkId ? { benchmark_id: benchmarkId } : {}),
+        z.array(benchmarkOverlaySchema),
+        signal,
+      ),
     logs: (signal?: AbortSignal) =>
       request(
         path('logs'),

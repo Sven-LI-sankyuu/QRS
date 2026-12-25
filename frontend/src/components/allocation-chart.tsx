@@ -46,6 +46,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import {
   activeWeightThreshold,
   allocationBandAt,
+  allocationColor,
   allocationHistory,
   allocationSnapshot,
   prepareAllocation,
@@ -55,7 +56,6 @@ import {
   type ObservedAllocation,
 } from '@/lib/allocation'
 
-const colors = ['#5475a3', '#528a80', '#9b7a56', '#8271a4', '#5b8da2', '#a36e78', '#7b8c53', '#6879a3']
 const directionLabels: Record<string, string> = {
   get active() {
     return msg('review.bothSides')
@@ -153,7 +153,7 @@ function AssetLabel({
     >
       <span
         className="size-2 shrink-0 rounded-sm"
-        style={{ backgroundColor: focused ? '#f59e0b' : colors[index % colors.length] }}
+        style={{ backgroundColor: allocationColor(index, focused) }}
       />
       <span className="truncate">{symbol}</span>
     </Button>
@@ -372,8 +372,8 @@ export function AllocationChart({
       },
     })
     const bandColors = prepared.symbols.map((_, index) => ({
-      line: colors[index % colors.length],
-      area: `${colors[index % colors.length]}b8`,
+      line: allocationColor(index),
+      area: `${allocationColor(index)}b8`,
     }))
     const options = {
       colors: bandColors,
@@ -537,8 +537,8 @@ export function AllocationChart({
         focused < 0
           ? color
           : index === focused
-            ? { line: '#f59e0b', area: '#f59e0be6' }
-            : { line: colors[index % colors.length], area: `${colors[index % colors.length]}18` },
+            ? { line: allocationColor(index, true), area: `${allocationColor(index, true)}e6` }
+            : { line: color.line, area: `${color.line}18` },
       )
       positives.forEach((series) => series.applyOptions({ colors: assetColors }))
       negatives.forEach((series) => series.applyOptions({ colors: assetColors }))
@@ -591,6 +591,7 @@ export function AllocationChart({
       if (index !== null) setFocusSymbol(prepared.symbols[index])
     }
     chart.subscribeClick(handleClick)
+    if (chartOnly) chart.subscribeDblClick(handleClick)
     let cleaned = false
     const cleanup = () => {
       if (cleaned) return
@@ -599,6 +600,7 @@ export function AllocationChart({
       disconnectSync?.()
       tap.dispose()
       chart.unsubscribeClick(handleClick)
+      if (chartOnly) chart.unsubscribeDblClick(handleClick)
       highlightRef.current = null
       applyLayers.current = null
       for (const plotted of [...positives, ...negatives, ...netLines, ...positionLines]) {
@@ -610,6 +612,7 @@ export function AllocationChart({
     return cleanup
   }, [
     localeChoice,
+    chartOnly,
     chartHeight,
     prepared,
     resolvedTheme,

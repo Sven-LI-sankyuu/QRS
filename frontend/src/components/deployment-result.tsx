@@ -441,7 +441,8 @@ export const DeploymentResult = memo(function DeploymentResult({ view }: { view:
               showGross={false}
               toggleGross={() => {}}
               grossUnavailableReason={msg('deployment.incompleteFeeLedgerCannotReconstructReturnsBefore')}
-              loaded={loadBenchmarks}
+              catalogError={benchmarks.error}
+              retryCatalog={() => void benchmarks.refetch()}
               load={() => setLoadBenchmarks(true)}
               loading={benchmarks.isLoading}
               refreshing={query.isFetching}
@@ -512,7 +513,6 @@ export const DeploymentResult = memo(function DeploymentResult({ view }: { view:
         }}
       />
 
-      <QueryError error={benchmarks.error} />
     </div>
   )
 })

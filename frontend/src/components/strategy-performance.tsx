@@ -1,7 +1,7 @@
 import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { MetricStrip } from '@/components/domain'
 /** 回测与持续交易共用策略表现工作台：6 列核心指标与 3 行横纵对齐矩阵（市场、账户、实仓与对应分析表）。 */
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ActivityDetails } from '@/components/activity-review'
 
@@ -224,23 +224,33 @@ export function StrategyPerformance({
   const msg = useMessages()
   const [visibleTimeRange, setVisibleTimeRange] = useState<ChartTimeRange | null>(null)
   const [fitTrigger, setFitTrigger] = useState(0)
-  const [hoverDate, setHoverDate] = useState<string | null>(null)
+  const [hoverDate, setHoveredDate] = useState<string | null>(null)
   const [lockedDate, setLockedDate] = useState<string | null>(null)
   const [detailDay, setDetailDay] = useState<string | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [detailInstrument, setDetailInstrument] = useState('')
   const [showMarkers, setShowMarkers] = useState(true)
-  const hoveredDate = lockedDate ?? hoverDate
-  const setHoveredDate = useCallback(
-    (value: string | null) => {
-      if (!lockedDate) setHoverDate(value)
-    },
-    [lockedDate],
-  )
-  const selectDate = useCallback((value: string) => {
-    setLockedDate((previous) => (previous === value ? null : value))
-    setHoverDate(value)
+  // 鼠标所在时刻优先预览。移出图表后再回到单击选定的时刻，方便移到侧栏读数。
+  const hoveredDate = hoverDate ?? lockedDate
+  const lockDate = useCallback((value: string | null) => {
+    setLockedDate(value)
+    setHoveredDate(null)
   }, [])
+  const selectDate = useCallback((value: string) => {
+    setLockedDate((previous) => (previous && toEpochSec(previous) === toEpochSec(value) ? null : value))
+    setHoveredDate(value)
+  }, [])
+  useEffect(() => {
+    if (!lockedDate || detailsOpen) return
+    const release = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (document.querySelector('[role="dialog"],[role="listbox"],[role="menu"]')) return
+      event.preventDefault()
+      setLockedDate(null)
+    }
+    document.addEventListener('keydown', release, true)
+    return () => document.removeEventListener('keydown', release, true)
+  }, [lockedDate, detailsOpen])
   const [allocationToolbarEl, setAllocationToolbarEl] = useState<HTMLDivElement | null>(null)
   const [allocationSidebarEl, setAllocationSidebarEl] = useState<HTMLDivElement | null>(null)
   const [allocationFooterEl, setAllocationFooterEl] = useState<HTMLDivElement | null>(null)
@@ -333,16 +343,18 @@ export function StrategyPerformance({
   const changeWindow = useCallback((value: ChartWindow) => {
     setSelectedWindow(value)
     setVisibleTimeRange(null)
-    setHoverDate(null)
+    setHoveredDate(null)
     setLockedDate(null)
     setFitTrigger((count) => count + 1)
   }, [])
 
   const handleRangeChange = useCallback((range: ChartTimeRange | null) => {
+    if (!range) setLockedDate(null)
     setVisibleTimeRange(range)
   }, [])
 
   const handleResetZoom = useCallback(() => {
+    setLockedDate(null)
     setVisibleTimeRange(null)
     setFitTrigger((count) => count + 1)
   }, [])
@@ -668,12 +680,11 @@ export function StrategyPerformance({
             variant="ghost"
             size="sm"
             className="h-5 px-1 text-xs"
-            onClick={() => {
-              setLockedDate(null)
-              setHoverDate(null)
-            }}
+            aria-keyshortcuts="Escape"
+            onClick={() => lockDate(null)}
           >
             {msg('review.unlock', { v0: lockedDate.slice(0, 10) })}
+            <kbd className="text-[10px] text-muted-foreground">Esc</kbd>
           </Button>
         )}
       </div>
@@ -723,10 +734,10 @@ export function StrategyPerformance({
         visibleTimeRange={visibleTimeRange}
         onVisibleTimeRangeChange={handleRangeChange}
         hoveredDate={hoveredDate}
-        locked={Boolean(lockedDate)}
+        lockedDate={lockedDate}
         onHoverDate={setHoveredDate}
         onDateSelect={selectDate}
-        lockDate={setLockedDate}
+        lockDate={lockDate}
         fitTrigger={fitTrigger}
         showMarkers={showMarkers}
         toggleMarkers={() => setShowMarkers((value) => !value)}

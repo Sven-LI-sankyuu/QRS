@@ -5,7 +5,7 @@ from math import isfinite
 
 import pandas as pd
 
-# 限制全量色带的矩阵和每帧可见层数；明细始终按单个时点取。
+# 限制色带矩阵和随图提供的非零仓位。超出预算的明细按单个时点取。
 MAX_CELLS = 100_000
 MAX_BANDS = 500
 
@@ -36,6 +36,7 @@ def project_positions(
             "detail": sorted(detail, key=lambda w: (-abs(w["weight"]), w["symbol"]))
         }
     totals = defaultdict(float)
+    nonzero = 0
     valid = 0
     latest = {}
     for row in rows:
@@ -50,6 +51,7 @@ def project_positions(
             latest[symbol] = value
             if value:
                 totals[symbol] += value
+                nonzero += 1
     ranked = sorted(totals, key=lambda s: (-totals[s], s))
     count = len(ranked)
     blocked = count * len(rows) > MAX_CELLS or count > MAX_BANDS
@@ -62,10 +64,13 @@ def project_positions(
     if (len(keep) + 2) * len(rows) > 500_000:
         raise ValueError("仓位时间点过多，请缩短统计区间")
     include_flat = not summary and sum(len(row["weights"]) for row in rows) <= MAX_CELLS
+    # 汇总色带可以包含少量实际持仓。保留成员归属，表格可直接按同一颜色列出证券。
+    show_members = summary and nonzero <= MAX_CELLS
     output = []
     for row in rows:
         visible = []
         long = short = other_long = other_short = 0.0
+        members = {True: [], False: []}
         active = 0
         for w in row["weights"] if row["complete"] else []:
             value = w["weight"]
@@ -79,11 +84,20 @@ def project_positions(
             if w["symbol"] in keep:
                 visible.append(w)
             else:
+                if show_members:
+                    members[value > 0].append(w)
                 other_long += max(0, value)
                 other_short += min(0, value)
         for symbol, value in (("其他多头", other_long), ("其他空头", other_short)):
             if value:
-                visible.append(dict(symbol=symbol, weight=value))
+                band = dict(
+                    symbol=symbol,
+                    weight=value,
+                    group_side="long" if value > 0 else "short",
+                )
+                if show_members:
+                    band["members"] = members[value > 0]
+                visible.append(band)
         output.append(
             {**row, "weights": visible, "long": long, "short": short, "count": active}
         )

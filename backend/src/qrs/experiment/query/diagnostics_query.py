@@ -144,14 +144,14 @@ class DiagnosticsQuery(BenchmarkQuery, RunTableReader):
             }
         return value
 
-    def run_benchmarks(self, run_id: str):
+    def run_benchmarks(self, run_id: str, benchmark_ids: tuple[str, ...] | None = None):
         """有公共基准声明的运行按已核验权益范围读取基准。"""
         facts = self._backtest_facts(run_id)
         rows = facts["equity"]
         if not facts["catalog_benchmarks"] or not rows:
             return []
         days = [str(row["date"])[:10] for row in rows]
-        return self.benchmark_overlays(min(days), max(days))
+        return self.benchmark_overlays(min(days), max(days), benchmark_ids)
 
     def run_logs(self, run_id: str, limit: int = 100_000) -> dict[str, Any]:
         """按需读取有界执行日志，失败审计保留异常和调用阶段。"""

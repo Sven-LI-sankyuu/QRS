@@ -3,18 +3,18 @@ import { createChart } from '@/lib/lightweight-chart'
 import { ColorType, PriceScaleMode, type Time, type ISeriesApi, type IChartApi } from 'lightweight-charts'
 import { readMarketPalette } from './market-colors'
 import { localeTag } from './i18n'
-import { formatChartAxisTime, intradayTicks, UNIFIED_CHART_INTERACTION } from './chart-sync'
+import { formatChartAxisTime, intradayTicks, REVIEW_AXIS_WIDTH, UNIFIED_CHART_INTERACTION } from './chart-sync'
 export function candleCanvas(container: HTMLDivElement, review: boolean) {
   const chart = createChart(container, {
     ...UNIFIED_CHART_INTERACTION,
     autoSize: true,
     layout: { background: { type: ColorType.Solid, color: 'transparent' } },
     rightPriceScale: {
-      minimumWidth: review ? 84 : 70,
+      minimumWidth: review ? REVIEW_AXIS_WIDTH : 70,
       borderVisible: false,
       scaleMargins: { top: 0.18, bottom: 0.18 },
     },
-    leftPriceScale: { visible: review, minimumWidth: 58, borderVisible: false },
+    leftPriceScale: { visible: false },
     timeScale: { borderVisible: false, minBarSpacing: 0.001 },
   })
   return chart

@@ -42,7 +42,7 @@ flowchart LR
 ```
 
 1. **State an idea**: Share a quick hunch or exact parameters. For a brief idea, your agent applies disciplined out-of-sample splits and transaction costs; for strict specs, your agent follows your exact dates, filters, and position sizing.
-2. **Review in the web UI**: Open [Strategies](/strategies) or [Factors](/factors) to inspect TradingView Lightweight Charts K-lines, frozen indicator lines, trade markers, click-to-inspect decision rationales, drawdown intervals, and full ledgers.
+2. **Review your results** in [Strategies](/strategies) or [Factors](/factors). The strategy view shows candlesticks, saved indicators, fills, and the decisions behind them. Click to select a time, then move the crosshair to compare other dates. Move into the sidebar to see returns, drawdown, and holdings at the selected time. Right-click a chart to reset all three rows.
 3. **Iterate with side-by-side comparison**: Ask your agent for the next change. QRS freezes each experiment snapshot immutably so you can select multiple runs and compare return, drawdown, and turnover directly.
 4. **Move to paper observation**: Connect validated strategies to a local or broker paper account. New deployments start with order submission disabled by default until data sync, paper accounting, and alerts pass verification.
 

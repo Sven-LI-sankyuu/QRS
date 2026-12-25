@@ -1,8 +1,9 @@
 import { msg, useLocale } from '@/lib/i18n'
 /** 从完整账户快照定位证券，目标只在已知后展示，保留生效和失效边界。 */
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { formatPercent, formatNumber } from '@/lib/format'
+import { allocationColor, observedSymbols } from '@/lib/allocation'
 import { lastMatching } from '@/lib/chart-window'
 import type { MarketReviewSource, PositionResult, PositionRow, Target } from '@/lib/market-review'
 import { quantity, reviewTime } from '@/lib/review-comparison'
@@ -26,6 +27,7 @@ function validTargets(targets: Target[], at: string) {
 export function ReviewHoldings({
   source,
   data,
+  slots,
   row,
   date,
   zone,
@@ -37,6 +39,7 @@ export function ReviewHoldings({
 }: {
   source: MarketReviewSource
   data: PositionResult
+  slots: Map<string, number> | null
   row?: PositionRow
   date?: string
   zone: string
@@ -57,13 +60,23 @@ export function ReviewHoldings({
   })
   const readingCurrent = !!readAt && readAt === row?.at
   const exact = readingCurrent ? details.data : undefined
-  const list = exact?.detail ?? row?.weights ?? []
-  const visible = list.filter((w) => w.symbol.toLowerCase().includes(search.toLowerCase()))
+  const weights = row?.weights ?? []
+  const list = exact?.detail ?? weights.flatMap((w) => w.members ?? [w])
+  const bands = useMemo(
+    () => slots ?? new Map(observedSymbols(data.rows).map((symbol, index) => [symbol, index])),
+    [data.rows, slots],
+  )
+  const groups = new Map(weights.filter((w) => w.group_side).map((w) => [w.group_side, w.symbol]))
+  const needsDetail = weights.some((w) => w.group_side && !w.members)
+  const visible = list
+    .filter((w) => (w.weight || w.quantity) && w.symbol.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight) || a.symbol.localeCompare(b.symbol))
   const { current, pending } = validTargets(exact?.targets ?? data.targets ?? [], date ?? '')
   const cutoff = Date.parse(date ?? '')
-  const prior = !row?.complete && !hasPosition
-    ? lastMatching(data.rows, (r) => r.complete && Date.parse(r.at) <= cutoff)
-    : undefined
+  const prior =
+    !row?.complete && !hasPosition
+      ? lastMatching(data.rows, (r) => r.complete && Date.parse(r.at) <= cutoff)
+      : undefined
   const lastTrade = lastMatching(data.rows, (r) => !!r.turnover_ratio_percent && Date.parse(r.at) <= cutoff)
   return (
     <>
@@ -73,8 +86,6 @@ export function ReviewHoldings({
           {prior && msg('review.lastSnapshot') + reviewTime(prior.at, zone)}
         </div>
       )}
-      {data.blocked && <div>{msg('review.tooManyPointsSearchInstrumentsOrShorten')}</div>}
-      {data.grouped && <div>{msg('review.top15ByMeanAbsoluteWeightRemaining')}</div>}
       {!single && row?.complete && (
         <>
           <div className="flex flex-wrap justify-between gap-1">
@@ -92,18 +103,12 @@ export function ReviewHoldings({
             </span>
             <span>{msg('review.positions2', { v0: row.count })}</span>
           </div>
-          {(data.grouped || data.targets_on_demand) && !exact && (
-            <ChartChoice onClick={() => setReadAt(row.at)}>
-              {msg('review.loadAllPositionsAndTargets')}
-            </ChartChoice>
-          )}
-          {readingCurrent && details.error && <QueryError error={details.error} />}
           <div className="review-table">
             <input
               className="w-full border-b"
               value={search}
               onFocus={() => {
-                if (data.grouped) setReadAt(row.at)
+                if (needsDetail) setReadAt(row.at)
               }}
               onChange={(e) => setSearch(e.target.value)}
               aria-label={msg('review.searchActualPositions')}
@@ -112,23 +117,42 @@ export function ReviewHoldings({
             <span>{msg('common.weight')}</span>
             <span>{msg('review.marketValue')}</span>
           </div>
-          {visible.map((w) => (
-            <div key={w.symbol} className="review-table">
-              <button
-                className={highlight === w.symbol ? 'font-bold text-blue-500' : 'text-left'}
-                onClick={() => onFocus(highlight === w.symbol ? null : w.symbol)}
-              >
-                {w.symbol}
-              </button>
-              <span>{formatPercent(w.weight * 100)}</span>
-              <button
-                title={msg('review.netQuantity') + quantity(w.quantity) + msg('review.openCandles')}
-                onClick={() => enter(w.symbol)}
-              >
-                {formatNumber(w.market_value)}
-              </button>
-            </div>
-          ))}
+          {visible.map((w) => {
+            const band = bands.has(w.symbol) ? w.symbol : groups.get(w.weight > 0 ? 'long' : 'short')
+            const index = band == null ? undefined : bands.get(band)
+            return (
+              <div key={w.symbol} className="review-table">
+                <button
+                  className="flex min-w-0 items-center gap-1.5 aria-pressed:font-semibold"
+                  aria-pressed={highlight === w.symbol}
+                  onClick={() => onFocus(highlight === w.symbol ? null : w.symbol)}
+                >
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-sm"
+                    title={band === w.symbol ? undefined : band}
+                    style={{
+                      backgroundColor: index == null ? undefined : allocationColor(index, highlight === band),
+                    }}
+                  />
+                  {w.symbol}
+                </button>
+                <span>{formatPercent(w.weight * 100)}</span>
+                <button
+                  title={msg('review.netQuantity') + quantity(w.quantity) + msg('review.openCandles')}
+                  onClick={() => enter(w.symbol)}
+                >
+                  {formatNumber(w.market_value)}
+                </button>
+              </div>
+            )
+          })}
+          {(needsDetail || data.targets_on_demand) && !exact && (
+            <ChartChoice onClick={() => setReadAt(row.at)}>
+              {msg('review.loadAllPositionsAndTargets')}
+            </ChartChoice>
+          )}
+          {readingCurrent && details.error && <QueryError error={details.error} />}
           {highlight && (
             <ChartChoice onClick={() => enter(highlight)}>
               {msg('review.candles', { v0: highlight })}

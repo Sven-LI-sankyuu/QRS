@@ -179,16 +179,14 @@ def activity_response(
     )
 
     def account_marker(items):
-        """只用真实成交判定全账户方向。无方向证据的成交、双向或仅有动作均保持中性。"""
+        """汇总账户中有明确方向的成交。委托、决策和未知方向不推断买卖。"""
         sides = {row.side for row in items if row.kind == "fill"}
-        if sides == {"buy"}:
+        if "buy" in sides and "sell" in sides:
+            return "both"
+        if "buy" in sides:
             return "buy"
-        if sides == {"sell"}:
+        if "sell" in sides:
             return "sell"
-        if sides or any(
-            row.kind in {"decision", "order", "order_update"} for row in items
-        ):
-            return "neutral"
         return None
 
     grouped = defaultdict(list)

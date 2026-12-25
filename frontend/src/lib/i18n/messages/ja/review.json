@@ -1,4 +1,6 @@
 {
+  "review.accountFills": "口座の約定",
+  "review.accountFillLegend": "上段は売り、下段は買い。同日に売買があれば両方に表示します。",
   "review.strategyDecision": "戦略判断",
   "review.orderAction": "注文操作",
   "review.orderUpdate": "注文応答",

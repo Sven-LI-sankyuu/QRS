@@ -686,7 +686,7 @@
                 "enum": [
                   "buy",
                   "sell",
-                  "neutral"
+                  "both"
                 ],
                 "type": "string"
               },
@@ -1133,7 +1133,7 @@
                 "enum": [
                   "buy",
                   "sell",
-                  "neutral"
+                  "both"
                 ],
                 "type": "string"
               },
@@ -12606,6 +12606,22 @@
               ],
               "title": "Variant"
             }
+          },
+          {
+            "in": "query",
+            "name": "benchmark_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Benchmark Id"
+            }
           }
         ],
         "responses": {
@@ -15114,7 +15130,7 @@
     },
     "/api/runs/{run_id}/benchmarks": {
       "get": {
-        "description": "返回可选的平台基准累计收益和回撤时序。",
+        "description": "默认返回已审计基准目录，指定一项时计算该曲线。",
         "operationId": "run_benchmarks_api_runs__run_id__benchmarks_get",
         "parameters": [
           {
@@ -15124,6 +15140,22 @@
             "schema": {
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "benchmark_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Benchmark Id"
             }
           }
         ],

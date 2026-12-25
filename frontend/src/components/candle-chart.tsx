@@ -82,7 +82,6 @@ export function CandleChart({
     chartRef.current = chart
     candles.current = chart.addSeries(CandlestickSeries, { priceLineVisible: false })
     timelineRef.current = chart.addSeries(LineSeries, {
-      priceScaleId: 'left',
       lastValueVisible: false,
       priceLineVisible: false,
       crosshairMarkerVisible: false,
@@ -144,7 +143,7 @@ export function CandleChart({
                     : ('circle' as const),
               color: tradeColor(marker.kind, resolvedTheme === 'dark'),
               text: text ? marker.text : '',
-              size: text ? 0.7 : 0.3,
+              size: 0.7,
             }
           }),
       )
@@ -165,6 +164,7 @@ export function CandleChart({
       if (at && tap.isTap() && points.has(toEpochSec(at))) selectRef.current(at)
     }
     chart.subscribeClick(click)
+    chart.subscribeDblClick(click)
     updateMarkers()
     chart.timeScale().subscribeVisibleLogicalRangeChange(updateMarkers)
     const resize = new ResizeObserver(updateMarkers)
@@ -174,6 +174,7 @@ export function CandleChart({
       tap.dispose()
       resize.disconnect()
       chart.unsubscribeClick(click)
+      chart.unsubscribeDblClick(click)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(updateMarkers)
     }
   }, [

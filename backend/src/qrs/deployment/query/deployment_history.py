@@ -685,15 +685,7 @@ class DeploymentHistoryQuery:
 
         def aligned() -> dict[str, Any]:
             """仅对明确选择的基准执行共同区间重定基。"""
-            overlays = (
-                [
-                    item
-                    for item in self.benchmarks(deployment_id)
-                    if item["benchmark_id"] in selected
-                ]
-                if selected
-                else []
-            )
+            overlays = self.benchmarks(deployment_id, selected) if selected else []
             if len(overlays) != len(selected):
                 raise ValueError("基准标识不存在或没有适用的读取能力")
             overlays.sort(key=lambda item: selected.index(item["benchmark_id"]))
@@ -961,7 +953,9 @@ class DeploymentHistoryQuery:
             instance.calendar,
         )
 
-    def benchmarks(self, deployment_id: str) -> list[dict[str, Any]]:
+    def benchmarks(
+        self, deployment_id: str, benchmark_ids: tuple[str, ...] = ()
+    ) -> list[dict[str, Any]]:
         """复用正式基准库查询，基准首日收盘口径与账户真实期初分别注明。"""
         instance = self.registry.bounded(deployment_id)
         published = self.published(deployment_id)
@@ -972,7 +966,7 @@ class DeploymentHistoryQuery:
             published["account_summary"]["as_of"], instance.calendar, instance.timezone
         )
         reader = self._benchmarks or self._benchmark_query.benchmark_overlays
-        return reader(start, end)
+        return reader(start, end, benchmark_ids)
 
     def candidates(
         self, deployment_id: str, revision: str | int | None = None

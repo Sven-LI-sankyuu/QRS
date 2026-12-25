@@ -19,9 +19,10 @@ import { ActivitySnapshot } from '@/components/activity-review'
 import { EmptyState, QueryError } from '@/components/domain'
 import { ChartChoice } from '@/components/chart-choice'
 import { TradingChart, type ChartSeries } from '@/components/trading-chart'
-import { activityMarkers, tradeMarkers, type ActivityResponse } from '@/lib/activity'
+import { activityMarkers, tradeMarkers, type AccountFill, type ActivityResponse } from '@/lib/activity'
 import { toEpochSec, type ChartWindow, type TimeResolution, sliceAndRebaseSeries } from '@/lib/chart-window'
-import type { ChartTimeRange } from '@/lib/chart-sync'
+import { compactBands, positionBandRows } from '@/lib/allocation'
+import { REVIEW_AXIS_WIDTH, type ChartTimeRange } from '@/lib/chart-sync'
 import type { CandleRequest, MarketReviewSource, ReviewCapabilities } from '@/lib/market-review'
 import { formatNumber, formatPercent } from '@/lib/format'
 import type { MetricSummary } from '@/lib/schemas'
@@ -41,7 +42,7 @@ function useChartInputs(timeKey: string, markerKey: string) {
     const dates = new Map(timeKey.split('|').map((date) => [toEpochSec(date), date]))
     return [...dates.entries()].sort(([a], [b]) => a - b).map(([, date]) => date)
   }, [timeKey])
-  const markers = useMemo(() => JSON.parse(markerKey) as ReturnType<typeof activityMarkers>, [markerKey])
+  const markers = useMemo(() => JSON.parse(markerKey) as AccountFill[], [markerKey])
   return { timeline, markers }
 }
 
@@ -250,7 +251,7 @@ export function StrategyReview({
   visibleTimeRange,
   onVisibleTimeRangeChange,
   hoveredDate,
-  locked,
+  lockedDate,
   onHoverDate,
   onDateSelect,
   lockDate,
@@ -286,7 +287,7 @@ export function StrategyReview({
   visibleTimeRange: ChartTimeRange | null
   onVisibleTimeRangeChange: (range: ChartTimeRange | null) => void
   hoveredDate: string | null
-  locked: boolean
+  lockedDate: string | null
   onHoverDate: (date: string | null) => void
   onDateSelect: (date: string) => void
   lockDate: (date: string | null) => void
@@ -335,6 +336,7 @@ export function StrategyReview({
     capabilities.native_interval === '1d'
   const instrument = closeOnly ? null : single ? capabilities.instrument_id : focus
   const compare = !instrument
+  const locked = !!lockedDate && hoveredDate === lockedDate
   const [highlight, setHighlight] = useState<string | null>(null)
   const [basis, setBasis] = useState(deployment ? 'latest' : 'average')
   const [picked, setPicked] = useState<string[] | null>(null)
@@ -379,14 +381,32 @@ export function StrategyReview({
     interval: deployment ? interval : undefined,
     start: start?.slice(0, 10),
     end: end ? new Date(Date.parse(end) - 1).toISOString().slice(0, 10) : undefined,
-    focus: highlight ?? undefined,
   }
-  const positions = useQuery({
+  const basePositions = useQuery({
     queryKey: ['review-positions', source?.key, positionFilter],
     queryFn: ({ signal }) => source!.positions(positionFilter, signal),
     enabled: !!source && (deployment || loading || !!capabilities.calendar),
     staleTime: Infinity,
   })
+  // 图上已有的色带只需高亮。只有从汇总带中单独抽出证券时才请求新的投影。
+  const compact = useMemo(
+    () => (basePositions.data?.grouped ? compactBands(basePositions.data.rows) : null),
+    [basePositions.data],
+  )
+  const slots = mode === 'summary' ? null : compact
+  const expand = useMemo(() => {
+    if (slots || !highlight || !basePositions.data?.grouped) return undefined
+    const drawn = basePositions.data.rows.some((row) => row.weights.some((w) => w.symbol === highlight))
+    return drawn ? undefined : highlight
+  }, [highlight, basePositions.data, slots])
+  const focusedPositions = useQuery({
+    queryKey: ['review-positions', source?.key, positionFilter, expand],
+    queryFn: ({ signal }) => source!.positions({ ...positionFilter, focus: expand }, signal),
+    enabled: !!source && !!expand,
+    placeholderData: basePositions.data,
+    staleTime: Infinity,
+  })
+  const positions = expand ? focusedPositions : basePositions
   const defaults =
     symbols.length <= 5 && basis !== 'turnover'
       ? symbols
@@ -542,7 +562,7 @@ export function StrategyReview({
   function enter(symbol: string, date?: string) {
     if (closeOnly || !symbols.includes(symbol)) return
     if (compare)
-      saved.current = { range: visibleTimeRange, date: locked ? hoveredDate : null, period, highlight }
+      saved.current = { range: visibleTimeRange, date: lockedDate, period, highlight }
     if (!single)
       setOpened((prev) => [
         ...new Set([...(prev.length ? prev : selected.filter((s) => !hidden.includes(s))), symbol]),
@@ -913,6 +933,10 @@ export function StrategyReview({
     () => positions.data?.rows.map((r) => ({ ...r, date: daily ? r.date : r.at })) ?? [],
     [positions.data, daily],
   )
+  const bandRows = useMemo(
+    () => (slots ? positionBandRows(positionRows, slots, highlight) : positionRows),
+    [positionRows, slots, highlight],
+  )
   const positionByTime = useMemo(
     () => new Map(positionRows.map((r) => [toEpochSec(r.date), r])),
     [positionRows],
@@ -931,6 +955,7 @@ export function StrategyReview({
       line.data.filter((point) => !marketTimeline.length || point.close == null).map((point) => point.date),
     ),
     ...curve.flatMap((l) => l.data.map((p) => p.date)),
+    ...(drawdownVisible ? risk.flatMap((l) => l.data.map((p) => p.date)) : []),
     ...(single ? quantityLine : positionRows).map((p) => p.date),
     ...(candles.data?.pages ?? [])
       .flatMap((p) => p.gaps ?? [])
@@ -955,9 +980,7 @@ export function StrategyReview({
       ? activeDays.flatMap((event) => {
           const date = daily ? event.session_date : dayAnchors.get(event.session_date)
           if (!event.account_marker || !date || !accountDates.has(toEpochSec(date))) return []
-          return [
-            { date, text: '', kind: event.account_marker === 'neutral' ? 'portfolio' : event.account_marker },
-          ]
+          return [{ date, kind: event.account_marker }]
         })
       : [],
   )
@@ -967,14 +990,13 @@ export function StrategyReview({
     timezone: zone,
     showLegend: false,
     hideTimeScale: false,
-    rightPriceScaleWidth: 84,
-    syncLeftPriceScaleWidth: 58,
+    rightPriceScaleWidth: REVIEW_AXIS_WIDTH,
     syncTimeline: timeline,
     visibleTimeRange,
     onVisibleTimeRangeChange: changeRange,
     fitTrigger,
     hoveredDate,
-    onHoverDate: locked ? undefined : onHoverDate,
+    onHoverDate,
     onDateSelect,
     resolution,
     showScaleControl: false,
@@ -1257,33 +1279,7 @@ export function StrategyReview({
     </>
   )
   const snapshot = compare ? (
-    <>
-      <div className="text-[11px] text-muted-foreground">
-        {recorded
-          ? msg('review.recordedMarkets')
-          : picked
-            ? msg('review.manualSelection')
-            : basis === 'turnover'
-              ? msg('terms.tradedValue')
-              : symbols.length <= 5
-                ? msg('review.allTradedInstruments')
-                : basis === 'latest'
-                  ? msg('review.latestPositions')
-                  : deployment
-                    ? msg('review.meanAbsoluteWeightAcrossObservations')
-                    : msg('review.meanAbsoluteEndOfDayWeight')}
-        {msg('review.through', {
-          v0: ' ',
-          v1: reviewTime(positions.data?.latest_at, zone),
-          v2: label,
-          v3: ' ',
-        })}
-        {comparison.base
-          ? reviewTime(comparison.base, zone) + msg('review.rebased2')
-          : basisQuery.isFetching
-            ? msg('review.checkingBaseline')
-            : msg('review.noSharedBaseline')}
-      </div>
+    <div className="flex min-h-full flex-col gap-1 [&>*]:shrink-0">
       <div className="review-table">
         <span>{msg('terms.instrument')}</span>
         <span>{msg('common.periodChange')}</span>
@@ -1357,7 +1353,33 @@ export function StrategyReview({
         </ChartChoice>
       )}
       {activityError && <QueryError error={activityError} />}
-    </>
+      <div className="mt-auto pt-2 text-[11px] text-muted-foreground">
+        {recorded
+          ? msg('review.recordedMarkets')
+          : picked
+            ? msg('review.manualSelection')
+            : basis === 'turnover'
+              ? msg('terms.tradedValue')
+              : symbols.length <= 5
+                ? msg('review.allTradedInstruments')
+                : basis === 'latest'
+                  ? msg('review.latestPositions')
+                  : deployment
+                    ? msg('review.meanAbsoluteWeightAcrossObservations')
+                    : msg('review.meanAbsoluteEndOfDayWeight')}
+        {msg('review.through', {
+          v0: ' ',
+          v1: reviewTime(positions.data?.latest_at, zone),
+          v2: label,
+          v3: ' ',
+        })}
+        {comparison.base
+          ? reviewTime(comparison.base, zone) + msg('review.rebased2')
+          : basisQuery.isFetching
+            ? msg('review.checkingBaseline')
+            : msg('review.noSharedBaseline')}
+      </div>
+    </div>
   ) : (
     <>
       {candles.error && (
@@ -1465,7 +1487,7 @@ export function StrategyReview({
         reviewTime(capabilities.through ?? points.at(-1)?.at ?? selectedDate, zone) +
         ' ' +
         zone,
-      locked ? msg('review.locked') + reviewTime(hoveredDate, zone) : '',
+      lockedDate ? msg('review.locked') + reviewTime(lockedDate, zone) : '',
       !dailyReference && capabilities.reason,
       accountError?.message,
       positions.error?.message,
@@ -1560,7 +1582,7 @@ export function StrategyReview({
                   visibleTimeRange={visibleTimeRange}
                   onVisibleTimeRangeChange={changeRange}
                   hoveredDate={hoveredDate}
-                  onHoverDate={locked ? undefined : onHoverDate}
+                  onHoverDate={onHoverDate}
                   onDateSelect={onDateSelect}
                   fitTrigger={fitTrigger}
                   timezone={zone}
@@ -1621,9 +1643,9 @@ export function StrategyReview({
                   <ChartChoice
                     selected={showActivity}
                     onClick={() => setShowActivity(!showActivity)}
-                    title={msg('review.blueUpArrowsMarkBuysAmberDown')}
+                    title={msg('review.accountFillLegend')}
                   >
-                    {msg('common.tradingActivity')}
+                    {msg('review.accountFills')}
                   </ChartChoice>
                   <ChartChoice disabled={!previousDay} onClick={() => jumpDay(previousDay!.session_date)}>
                     {msg('review.previousActiveDay')}
@@ -1681,7 +1703,7 @@ export function StrategyReview({
                 minHeight={0}
                 hideTimeScale={drawdownVisible}
                 series={curve}
-                markers={markers}
+                accountFills={markers}
                 percentage={percentage && !equityOnly}
                 showVisibleEndLabel
               />
@@ -1767,13 +1789,13 @@ export function StrategyReview({
               positions.data && (
                 <>
                   <ChartChoice
-                    disabled={positions.data.blocked}
-                    selected={!positions.data.grouped}
-                    onClick={() => setMode('full')}
+                    disabled={positions.data.blocked && !compact}
+                    selected={!positions.data.grouped || !!slots}
+                    onClick={() => setMode(compact ? 'auto' : 'full')}
                   >
                     {msg('review.full')}
                   </ChartChoice>
-                  <ChartChoice selected={positions.data.grouped} onClick={() => setMode('summary')}>
+                  <ChartChoice selected={positions.data.grouped && !slots} onClick={() => setMode('summary')}>
                     {msg('review.summary')}
                   </ChartChoice>
                 </>
@@ -1810,9 +1832,9 @@ export function StrategyReview({
               {...shared}
               embedded
               chartOnly
-              highlight={highlight}
+              highlight={slots && highlight ? 'highlight' : highlight}
               toolbarHost={toolbar}
-              snapshots={positionRows}
+              snapshots={bandRows}
               scope="account"
               onPointSelect={onDateSelect}
             />
@@ -1858,6 +1880,7 @@ export function StrategyReview({
                 <ReviewHoldings
                   source={source}
                   data={positions.data}
+                  slots={slots}
                   row={holding}
                   date={holding?.at ?? asOf}
                   zone={zone}

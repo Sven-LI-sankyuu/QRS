@@ -1,4 +1,6 @@
 {
+  "review.accountFills": "账户成交",
+  "review.accountFillLegend": "上方标记卖出，下方标记买入。同日双向成交会同时标记。",
   "review.strategyDecision": "策略决策",
   "review.orderAction": "委托动作",
   "review.orderUpdate": "委托回报",
@@ -206,8 +208,6 @@
   "review.updatingPerformance": "更新绩效…",
   "review.noRecordedPositionAtThisTime": "该时点未记录实仓",
   "review.lastSnapshot": " · 最近快照 ",
-  "review.tooManyPointsSearchInstrumentsOrShorten": "完整绘制超过预算，可检索标的或缩短区间",
-  "review.top15ByMeanAbsoluteWeightRemaining": "区间平均绝对权重前 15 名 · 其余按多空汇总",
   "review.long3": "多 ",
   "review.short3": " / 空 ",
   "review.netExposure2": " / 净敞口 ",
@@ -359,7 +359,6 @@
   "review.marketComparison": "市场对比",
   "review.lockCandle": "锁定 K 线",
   "review.candleSnapshot": "K 线快照",
-  "review.blueUpArrowsMarkBuysAmberDown": "蓝色上箭头仅买，琥珀色下箭头仅卖，圆点表示双向成交或仅有决策、委托",
   "review.endOfDay": "日终",
   "review.intraday": "日内",
   "review.intradayEquityNotes": "日内权益说明",

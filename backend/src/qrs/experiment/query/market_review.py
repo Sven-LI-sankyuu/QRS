@@ -422,17 +422,31 @@ def _review_path(
 
 def run_review_positions(query, run_id, **filters):
     """逐日核对全部证券、市值和分母，仅给有时效依据的目标标注当前状态。"""
-    from qrs.strategy.query.review_positions import project_positions
+    from qrs.strategy.query.review_positions import MAX_CELLS, project_positions
 
     caps, _ = run_review_source(query, run_id, check_equity=False)
     facts = query._backtest_facts(run_id)
     native = verified_run_file(query, run_id, "positions.parquet")
     if not native or not caps.calendar:
         raise ValueError("缺少可核对的逐标的实仓与会话")
-    data = pd.read_parquet(native)
-    if data.duplicated(["date", "vt_symbol"]).any():
+    data = pd.read_parquet(
+        native, columns=["date", "vt_symbol", "position", "market_value"]
+    )
+    expected = set(caps.symbols)
+    identities = {
+        key: review_symbol(key, expected) for key in data["vt_symbol"].unique()
+    }
+    data["symbol"] = data["vt_symbol"].map(identities)
+    if data.duplicated(["date", "symbol"]).any():
         raise ValueError("实仓日期和证券身份重复")
+    # 必须先从全量事实验明每日覆盖与市值，才能省去大组合中空仓的展示对象。
     groups = {str(day)[:10]: group for day, group in data.groupby("date")}
+    sparse = len(data) > MAX_CELLS and len(expected) > 1 and not filters.get("at")
+    if sparse:
+        nonzero = data.loc[data["position"].ne(0) | data["market_value"].ne(0)]
+        active = {str(day)[:10]: group for day, group in nonzero.groupby("date")}
+    else:
+        active = groups
     rows = []
     for session, account in zip(
         _session_closes(caps, facts), facts["equity"], strict=True
@@ -440,24 +454,31 @@ def run_review_positions(query, run_id, **filters):
         date = session["session_date"]
         group = groups.get(date)
         equity = account["balance"]
-        weights = []
-        if group is not None and equity > 0:
-            for item in group.itertuples():
-                weights.append(
-                    dict(
-                        symbol=review_symbol(item.vt_symbol, caps.symbols),
-                        quantity=item.position,
-                        market_value=item.market_value,
-                        weight=item.market_value / equity,
-                    )
-                )
         complete = (
-            len(weights) == len(caps.symbols)
-            and {w["symbol"] for w in weights} == set(caps.symbols)
+            group is not None
+            and equity > 0
+            and len(group) == len(caps.symbols)
+            and set(group["symbol"]) == expected
             and account.get("market_value") is not None
-            and abs(sum(w["market_value"] for w in weights) - account["market_value"])
-            <= 1e-6
+            and abs(sum(group["market_value"]) - account["market_value"]) <= 1e-6
         )
+        weights = []
+        if complete and date in active:
+            positions = active[date]
+            weights = [
+                dict(
+                    symbol=symbol,
+                    quantity=quantity,
+                    market_value=value,
+                    weight=value / equity,
+                )
+                for symbol, quantity, value in zip(
+                    positions["symbol"],
+                    positions["position"],
+                    positions["market_value"],
+                    strict=True,
+                )
+            ]
         rows.append(
             dict(
                 date=date,
@@ -465,7 +486,7 @@ def run_review_positions(query, run_id, **filters):
                 complete=complete,
                 reason=None if complete else "日终实仓覆盖或估值不足",
                 turnover_ratio_percent=account.get("turnover_ratio_percent"),
-                weights=weights if complete else [],
+                weights=weights,
             )
         )
     result = project_positions(rows, **filters)
