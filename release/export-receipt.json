@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "manifest_sha256": "c460fa225cbd027c6b92a042d2cfc29e4c040584d9dc4f77acca3d9ffeff625c",
+  "manifest_sha256": "f1eb332ea801a2e35054a2d435f747232e31462ba364d779d0f01a07d0688dc2",
   "python_namespace": "qrs",
   "source_catalogs": {
     "worldquant_alpha101": 101,
@@ -2777,6 +2777,10 @@
       "sha256": "7b2769eb1c40ed531aee496e33571e26b4ac30c2cc75448534beb494ceb839c4"
     },
     {
+      "path": "backend/tests/support/trading_intents.py",
+      "sha256": "b13a0f8ed35bfdcdf37c2aea976d4f0d873646376f14132d563bc4a9e394f106"
+    },
+    {
       "path": "backend/tests/unit/analytics/test_account_returns.py",
       "sha256": "1decae2d30733a186568bdaf2d07bbe40f94a884eda4c76bfcab77a67de16480"
     },
@@ -3118,7 +3122,7 @@
     },
     {
       "path": "frontend/scripts/check-first-content.py",
-      "sha256": "ff9dfa82c7fcbe3dc49bbe447ce0619a79bda461a0b612eb0071ea538111ebbb"
+      "sha256": "92cf8c6ce1f054f6ca1a5b0ee9048651d4d9fc5f0ac6c7cdcf9525991775e62e"
     },
     {
       "path": "frontend/scripts/check-messages.mjs",
@@ -4538,7 +4542,7 @@
     },
     {
       "path": "release/public-manifest.yaml",
-      "sha256": "c460fa225cbd027c6b92a042d2cfc29e4c040584d9dc4f77acca3d9ffeff625c"
+      "sha256": "f1eb332ea801a2e35054a2d435f747232e31462ba364d779d0f01a07d0688dc2"
     },
     {
       "path": "release/rights-review.json",

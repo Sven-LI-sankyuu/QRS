@@ -90,8 +90,8 @@ def check(browser, port, samples, cold_entry=None):
         """缺样本、缺实质内容和超过预算都不能通过。"""
         try:
             elapsed = page.evaluate(MEASURE, [selector, href])
-        except Error:
-            elapsed = None
+        except Error as exc:
+            raise RuntimeError(f"{name} 浏览器测量失败，{type(exc).__name__}") from exc
         passed = elapsed is not None and elapsed <= BUDGET_MS
         print(
             "PASS" if passed else "FAIL",
@@ -110,6 +110,10 @@ def check(browser, port, samples, cold_entry=None):
         nonlocal first
         page = browser.new_page(viewport={"width": 1470, "height": 900})
         if first:
+            # 和首屏判定共用可见文本口径，避免缺字形时逐页等待超时。
+            page.set_content("<span>123</span>")
+            if page.locator("span").inner_text() != "123":
+                raise RuntimeError("浏览器无法渲染数字，请检查测试环境的字体配置")
             wait_ready(port)
             time.sleep(3)
             first = False

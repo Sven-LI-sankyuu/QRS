@@ -693,6 +693,7 @@
     "backend/tests/support/replay_fixtures.py",
     "backend/tests/support/simulated_orders.py",
     "backend/tests/support/strategy_cases.py",
+    "backend/tests/support/trading_intents.py",
     "backend/tests/unit/analytics/test_account_returns.py",
     "backend/tests/unit/analytics/test_observation_history.py",
     "backend/tests/unit/analytics/test_report_sampling.py",
