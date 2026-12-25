@@ -141,9 +141,14 @@ class BinanceBroker:
 
     def capabilities(self):
         """仅在测试网获准时声明限价能力，现货成交查询不覆盖充值提现。"""
+        return self.configured_capabilities(self.can_write)
+
+    @staticmethod
+    def configured_capabilities(can_write):
+        """发布预检和实际会话共用同一现货订单合同。"""
         return BrokerCapabilities(
             fractional=True,
-            order_types=("limit",) if self.can_write else (),
+            order_types=("limit",) if can_write else (),
             statements=True,
         )
 
@@ -261,8 +266,10 @@ class BinanceBroker:
             time_in_force="gtc",
             reduce_only=row["side"] == "SELL",
         )
-        if request is not None and request != parsed:
-            raise ValueError("Binance 原委托条款不符")
+        if request is not None:
+            if request.model_copy(update={"submit_before": None}) != parsed:
+                raise ValueError("Binance 原委托条款不符")
+            parsed = request
         filled = Decimal(row["executedQty"])
         if (
             not filled.is_finite()
@@ -292,10 +299,17 @@ class BinanceBroker:
 
     def submit_order(self, request):
         """发送一次已授权的测试网限价单，失败交由账户持久账本查原单。"""
+        return self.submit_checked(request, lambda: True)
+
+    def submit_checked(self, request, ready):
+        """交易所预检不授予发送权，正式委托前重读本机限制与提交期限。"""
         if not self.can_write or not self.connected:
             raise PermissionError("交易发送未授权")
         if (
-            request.time_in_force != "gtc"
+            request.order_type != "limit"
+            or request.condition is not None
+            or request.arca_session is not None
+            or request.time_in_force != "gtc"
             or request.reduce_only != (request.side == "sell")
             or request.position_id
             or request.replaces_order_id
@@ -325,6 +339,15 @@ class BinanceBroker:
         )
         if self._request("POST", "order/test", **terms) != {}:
             raise RuntimeError("测试网限价委托预检未确认")
+        if (
+            request.submit_before and datetime.now(UTC) >= request.submit_before
+        ) or not ready():
+            return BrokerOrderStatus(
+                order_id="retired:" + request.client_order_id,
+                request=request,
+                state="canceled",
+                broker_status="not_submitted",
+            )
         result = self._status(self._request("POST", "order", **terms), request)
         self.owned.add(result.order_id)
         return result

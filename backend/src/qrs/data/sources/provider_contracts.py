@@ -712,18 +712,20 @@ PROVIDER_CAPABILITIES: dict[str, dict[str, Any]] = {
         ),
     },
     "szse": {
-        "name": "深交所现行A股目录",
-        "description": (
-            "完整官方工作簿和目录元数据交叉核对；历史身份与状态仍需独立证据。"
-        ),
+        "name": "深交所证券目录与两融明细",
+        "description": ("现行目录和带日期的两融明细，融资余额按披露精度保留。"),
         "data_kind": "security_master",
-        "markets": ["cn_equity"],
-        "frequencies": ["snapshot"],
+        "data_kinds": ["security_master", "market_snapshot"],
+        "markets": ["cn_equity", "cn_market"],
+        "frequencies": ["snapshot", "1d"],
         "credential": None,
         "transport": "official_report",
         "research_ready": False,
         "supports_ingestion": False,
-        "update_description": "qrs data collect-listing szse --help",
+        "update_description": (
+            "qrs data collect-listing szse --help；"
+            "qrs data collect-margin --exchange szse --help"
+        ),
     },
     "csi": {
         "name": "中证中国价格指数日线",

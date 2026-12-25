@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from qrs.brokers.accounts import evidence
+from qrs.brokers.accounts.funding import PaymentDenied
 from qrs.brokers.contracts import (
     BrokerOrderRequest,
     BrokerOrderStatus,
@@ -17,6 +18,26 @@ from qrs.brokers.orders.identity import OrderBook
 from qrs.brokers.risk.limits import check_broker_order
 from qrs.brokers.risk.stop import _boundary
 from qrs.storage.locking import exclusive_lock
+
+
+def _payment_facts(snapshot, positions, orders):
+    """比较付款所依赖的身份、资金、仓位和余单，忽略纯查询时刻的变化。"""
+    return (
+        snapshot.account_id,
+        snapshot.currency,
+        dict(snapshot.cash_by_currency)
+        if snapshot.cash_by_currency is not None
+        else None,
+        dict(snapshot.settled_by_currency)
+        if snapshot.settled_by_currency is not None
+        else None,
+        snapshot.available_funds,
+        sorted((p.symbol, p.position_id, p.quantity) for p in positions),
+        sorted(
+            (o.order_id, o.request.model_dump_json(), o.filled_quantity, o.state)
+            for o in orders
+        ),
+    )
 
 
 class AccountOrderSession:
@@ -102,8 +123,24 @@ class AccountOrderSession:
         ):
             self.kill_switch.halt("max_account_drawdown", "max_drawdown")
 
+    def _record_check(self, client_id, request, receipt, blocked=None):
+        """风控依据和发送阶段同时提交，拒绝的原请求在同一事务内结束。"""
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "INSERT INTO broker_risk_receipts VALUES (?,?)",
+                (client_id, json.dumps(receipt)),
+            )
+            db.execute(
+                "INSERT INTO broker_submissions VALUES (?,?,?)",
+                (client_id, request, blocked.model_dump_json() if blocked else None),
+            )
+
     def submit_order(
-        self, request: BrokerOrderRequest, *, allow_halted_reduction=False
+        self,
+        request: BrokerOrderRequest,
+        *,
+        allow_halted_reduction=False,
+        withdrawn=None,
     ):
         """发送前再次读取账户、行情及锁；所有超限整单拒绝。"""
         revision = (self.kill_switch.epoch, self.kill_switch.sequence())
@@ -212,6 +249,7 @@ class AccountOrderSession:
                             )
             payment_inventory = None
             verify_payment = None
+            payment_facts = None
             if (
                 self.limits.checks_payment
                 and request.side == "buy"
@@ -224,21 +262,47 @@ class AccountOrderSession:
                     payment_inventory = (positions, orders)
                 else:
                     fresh = self.broker.account_snapshot()
+                    payment_inventory = (
+                        self.broker.positions(),
+                        self.broker.open_orders(),
+                    )
+                    payment_facts = _payment_facts(fresh, *payment_inventory)
+                if snapshot.account_id != fresh.account_id:
+                    raise ValueError("payment_account_changed")
                 if snapshot.currency != fresh.currency:
                     raise ValueError("payment_currency_changed")
                 snapshot = fresh
                 self.check_account_risk(snapshot)
                 now = self.clock.now()
-            risk_receipt = getattr(self, "check_order", check_broker_order)(
-                request,
-                broker=self.broker,
-                snapshot=snapshot,
-                limits=self.limits,
-                now=now,
-                clock=self.clock,
-                daily_buy_notional=daily_buy_notional,
-                payment_inventory=payment_inventory,
-            )
+            try:
+                risk_receipt = getattr(self, "check_order", check_broker_order)(
+                    request,
+                    broker=self.broker,
+                    snapshot=snapshot,
+                    limits=self.limits,
+                    now=now,
+                    clock=self.clock,
+                    daily_buy_notional=daily_buy_notional,
+                    payment_inventory=payment_inventory,
+                )
+            except PaymentDenied as error:
+                # 账户未交给券商的支付拒绝也有终态。迟到账不能使原身份再次参与发送。
+                blocked = BrokerOrderStatus(
+                    order_id="retired:" + request.client_order_id,
+                    request=request,
+                    state="canceled",
+                    broker_status="not_submitted",
+                )
+                denial = dict(
+                    accepted=False,
+                    reason=str(error),
+                    payment=error.plan,
+                    at=self.clock.now().isoformat(),
+                )
+                self._record_check(
+                    request.client_order_id, request_json, denial, blocked
+                )
+                raise
             if budget_proof:
                 risk_receipt["execution_evidence"] = {
                     "start": budget_proof[0].isoformat(),
@@ -252,15 +316,7 @@ class AccountOrderSession:
                 allow_halted_reduction and request.reduce_only
             ):
                 raise PermissionError("kill_switch_halted")
-            with closing(sqlite3.connect(self.database)) as db, db:
-                db.execute(
-                    "INSERT INTO broker_risk_receipts VALUES (?,?)",
-                    (request.client_order_id, json.dumps(risk_receipt)),
-                )
-                db.execute(
-                    "INSERT INTO broker_submissions VALUES (?,?,NULL)",
-                    (request.client_order_id, request_json),
-                )
+            self._record_check(request.client_order_id, request_json, risk_receipt)
             gate_failed = False
             gate_passed = False
 
@@ -268,9 +324,6 @@ class AccountOrderSession:
                 """在原生写入前最后确认，后到停止只处理在途责任。"""
                 nonlocal gate_failed, gate_passed
                 try:
-                    guard = getattr(self, "intervention_guard", None)
-                    if guard is not None:
-                        guard(request)
 
                     def permit():
                         """按原账户水位及控制版本确认最后可撤回点，包括已授权的减仓。"""
@@ -282,8 +335,20 @@ class AccountOrderSession:
                             revision,
                             reduction=allow_halted_reduction and request.reduce_only,
                         )
+                        if (
+                            payment_inventory is not None
+                            and not 0
+                            <= (now - snapshot.observed_at).total_seconds()
+                            <= self.limits.max_quote_age_seconds
+                        ):
+                            raise evidence.EvidenceChanged("currency_evidence_expired")
                         if verify_account:
                             verify_account()
+                        guard = getattr(self, "intervention_guard", None)
+                        if guard is not None:
+                            guard(request)
+                        if withdrawn is not None and withdrawn():
+                            raise evidence.EvidenceChanged("人工指令已中止")
 
                     evidence.cross_check(
                         self.database,
@@ -314,6 +379,18 @@ class AccountOrderSession:
                                 return False
                         if verify_payment:
                             verify_payment()
+                        elif payment_facts is not None:
+                            latest = self.broker.account_snapshot()
+                            if _payment_facts(
+                                latest,
+                                self.broker.positions(),
+                                self.broker.open_orders(),
+                            ) != payment_facts or not (
+                                snapshot.observed_at
+                                <= latest.observed_at
+                                <= self.clock.now()
+                            ):
+                                raise evidence.EvidenceChanged("payment_facts_changed")
                         halted = self.kill_switch.status().state == "halted"
                         instant = self.clock.now()
                         self.authorize(request, instant)

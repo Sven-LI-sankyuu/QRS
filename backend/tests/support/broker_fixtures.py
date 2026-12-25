@@ -21,12 +21,12 @@ def symbol_spec():
     )
 
 
-def registered_manifest(tmp_path):
+def registered_manifest(tmp_path, *, account_id=None):
     """只在临时存储创建可交易模拟部署，复用正式策略登记。"""
     settings = Settings(tmp_path / "backend", tmp_path / "storage")
     settings.backend_root.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC)
-    account_id = "stage4-" + tmp_path.name
+    account_id = account_id or "stage4-" + tmp_path.name
     digest = hashlib.sha256(account_id.encode()).hexdigest()[:20]
     deployment = Deployment(
         deployment_id="stage4-paper",

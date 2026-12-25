@@ -8,16 +8,16 @@ QRS 将用户策略与因子、外部数据源、回测引擎和通知渠道收�
 
 ### 1.1 标准 Python 插件包
 
-仓库在 `examples/` 中提供了两个最小可运行插件模板：
+仓库在 `workspaces/examples/` 中提供了两个最小可运行插件模板：
 
-- `examples/custom_strategy_plugin/`：演示如何通过标准包入口暴露自定义策略定义、参数 Pydantic 模型与元数据。
-- `examples/custom_factor_plugin/`：演示如何注册带 `available_at`（最早可用时间）和完整语义说明的自定义因子。
+- `workspaces/examples/custom_strategy_plugin/`：演示如何通过标准包入口暴露自定义策略定义、参数 Pydantic 模型与元数据。
+- `workspaces/examples/custom_factor_plugin/`：演示如何注册带 `available_at`（最早可用时间）和完整语义说明的自定义因子。
 
 插件随实验冻结代码摘要与依赖版本，安装后通过 `qrs.plugins` 机制被平台发现，无需修改核心仓库代码。
 
 ### 1.2 工作区源码与本地定制扩展
 
-日常研究中的策略与因子直接放在独立工作区 `workspace/` 内，通过 `qrs workspace register <kind> <name>` 显式登记，退役旧版本指针时使用 `qrs workspace retire <kind> <name> <version>`（已冻结历史快照与运行事实保持完整）。涉及本机专有协议、定制回测引擎或机构专属券商适配时，统一放入 `workspace/extensions/<用途>/`，经显式配置选择并随实验或发布版本冻结。
+日常研究中的策略与因子直接放在独立工作区 `workspaces/local/` 内，通过 `qrs workspace register <kind> <name>` 显式登记，退役旧版本指针时使用 `qrs workspace retire <kind> <name> <version>`（已冻结历史快照与运行事实保持完整）。涉及本机专有协议、定制回测引擎或机构专属券商适配时，统一放入 `workspaces/local/extensions/<用途>/`，经显式配置选择并随实验或发布版本冻结。
 
 ## 二、接入新数据源
 
@@ -55,7 +55,7 @@ QRS 将用户策略与因子、外部数据源、回测引擎和通知渠道收�
 
 1. **实现渠道适配器**：在 `notifications/adapters/` 下参考 `feishu.py` 与 `webhook.py` 实现新适配器，将统一内部事件合同（`contracts.py`）渲染为目标平台消息并返回真实投递回执。
 2. **遵循时区与故障展示规范**：按工作区配置时区格式化时间，以真实故障边沿时刻作为开始时间，将简明摘要与可折叠的原始技术报错分离。
-3. **注册路由并离线预览**：在 `notifications/router.py` 注册渠道路由，复用 `store.py` 既有的幂等键与防抖状态机；上线前先用 `qrs notifications preview --event-file EVENT.json --output OUTPUT` 与 `qrs notifications status` / `list` 核对渲染与队列状态。
+3. **注册路由并离线预览**：在 `notifications/router.py` 注册渠道路由，由 `incidents.py` 推进告警状态，复用 `store.py` 的投递去重键；上线前先用 `qrs notifications preview-routes` 核对收件范围，再用 `qrs notifications preview --event-file EVENT.json --output OUTPUT` 与 `qrs notifications status` / `list` 核对渲染与队列状态。
 
 ## 五、测试与验证纪律
 

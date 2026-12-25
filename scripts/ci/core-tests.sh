@@ -20,10 +20,10 @@ group() (
   fi
   if [[ "$name" == serial || "$name" == native ]]; then
     local start=$SECONDS
-    "$python" examples/classic_channel/run.py "$directory/native-channel" > "$directory/native.log" 2>&1
+    "$python" workspaces/examples/classic_channel/run.py "$directory/native-channel" > "$directory/native.log" 2>&1
     printf 'native\t%s\n' "$((SECONDS-start))" >> "$directory/durations.tsv"
     start=$SECONDS
-    "$python" examples/quickstart_showcase/run.py "$directory/showcase" > "$directory/showcase.log" 2>&1
+    "$python" workspaces/examples/quickstart_showcase/run.py "$directory/showcase" > "$directory/showcase.log" 2>&1
     printf 'showcase\t%s\n' "$((SECONDS-start))" >> "$directory/durations.tsv"
   fi
 )

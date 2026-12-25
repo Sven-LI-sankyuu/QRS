@@ -700,6 +700,26 @@ class PaperSimBroker:
                 for row in db.execute("SELECT body FROM paper_orders ORDER BY rowid")
             ]
 
+    def lookup_submission(self, request, start, end):
+        """按唯一客户号读取原生账本。同票修改保留初次提交时刻，仍须完整匹配新条款。"""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT body FROM paper_orders WHERE client_id=?",
+                (request.client_order_id,),
+            ).fetchone()
+        if not row:
+            return None
+        actual = BrokerOrderStatus.model_validate_json(row[0])
+        if actual.request != request or (
+            request.replaces_order_id and request.replaces_order_id != actual.order_id
+        ):
+            raise ValueError("paper_order_receipt_mismatch")
+        if not request.replaces_order_id and (
+            not actual.submitted_at or not start <= actual.submitted_at <= end
+        ):
+            return None
+        return actual
+
     def order_status(self, order_id, request):
         """按已持久化的原票返回完整终态，核对当前条款。"""
         matches = [row for row in self.order_history() if row.order_id == order_id]

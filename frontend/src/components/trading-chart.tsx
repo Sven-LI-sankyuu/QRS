@@ -746,8 +746,12 @@ export function TradingChart({
     }
     draw()
     scale.subscribeVisibleLogicalRangeChange(draw)
+    // 收益子图隐藏时间轴，宽度改变时轴未必发出尺寸事件。
+    const observer = new ResizeObserver(draw)
+    observer.observe(chart.chartElement())
     scale.subscribeSizeChange(draw)
     return () => {
+      observer.disconnect()
       scale.unsubscribeVisibleLogicalRangeChange(draw)
       scale.unsubscribeSizeChange(draw)
     }

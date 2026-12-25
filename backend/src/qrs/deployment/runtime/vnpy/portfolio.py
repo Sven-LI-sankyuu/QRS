@@ -192,9 +192,12 @@ class FrozenPortfolioEngine(StrategyEngine):
                 at=gateway.session.clock.now().isoformat(),
                 action=intent.model_dump(mode="json"),
             )
-            self.staged.append(
-                ("vnpy_action", record, "action:" + intent.client_order_id)
-            )
+            event = ("vnpy_action", record, "action:" + intent.client_order_id)
+            if getattr(gateway.session, "uses_account_service", False):
+                # 账户端须在撤保护前查到本次动作及其后续退出。
+                self.decision_store.append(*event)
+            else:
+                self.staged.append(event)
             gateway.action_decisions[intent.client_order_id] = record["decision_id"]
 
     def close(self):

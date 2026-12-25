@@ -53,7 +53,85 @@ const TUI_STEPS = [
 
 const TUI_REPLY = () => msg('brand.backtestSavedThreeYearAnnualizedReturn10')
 
-const DEPLOY_PROMPT = () => msg('brand.installHttpsGithubComSvenLiSankyuu')
+// 公开安装源和端到端验收就绪前，只在候选构建启用第二个入口。
+const pluginAvailable = import.meta.env.VITE_QRS_DSH === '1'
+
+function CopyPrompt({ prompt, label }: { prompt: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const request = useRef(0)
+  const timer = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => {
+    request.current++
+    window.clearTimeout(timer.current)
+  }, [])
+
+  async function copy() {
+    const id = ++request.current
+    window.clearTimeout(timer.current)
+    setCopied(false)
+    setError('')
+    try {
+      await navigator.clipboard.writeText(prompt)
+      if (id !== request.current) return
+      setCopied(true)
+      timer.current = window.setTimeout(() => setCopied(false), 1600)
+    } catch (cause) {
+      if (id !== request.current) return
+      setError(msg('common.copyFailed', { v0: cause instanceof Error ? cause.message : String(cause) }))
+    }
+  }
+
+  return (
+    <>
+      <p className="select-text break-words text-xs leading-6 text-foreground sm:text-sm">{prompt}</p>
+      <div className="mt-2 flex justify-end" aria-live="polite">
+        <Button variant="ghost" size="sm" onClick={copy}>
+          {copied ? <Check /> : <Copy />}
+          {copied ? msg('common.copied') : label}
+        </Button>
+      </div>
+      {error && <p role="alert" className="mt-2 break-words text-xs">{error}</p>}
+    </>
+  )
+}
+
+function InstallPrompt() {
+  const locale = useLocale()
+  const [plugin, setPlugin] = useState(false)
+  const prompt = plugin ? msg('brand.dshPrompt') : msg('brand.installHttpsGithubComSvenLiSankyuu')
+
+  return (
+    <div className="mt-9 w-full max-w-2xl rounded-xl border bg-card/95 p-4 text-left shadow-xs backdrop-blur-sm sm:px-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
+          START WITH YOUR AGENT
+        </span>
+        {pluginAvailable && (
+          <div role="group" aria-label={msg('brand.setupMethod')} className="flex flex-wrap rounded-lg bg-muted p-1">
+            {[false, true].map((value) => (
+              <Button
+                key={String(value)}
+                aria-pressed={plugin === value}
+                variant={plugin === value ? 'outline' : 'ghost'}
+                size="sm"
+                onClick={() => setPlugin(value)}
+              >
+                {value ? msg('brand.dshPlugin') : msg('brand.directInstall')}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+      <CopyPrompt
+        key={locale + String(plugin)}
+        prompt={prompt}
+        label={plugin ? msg('brand.copyDshPrompt') : msg('brand.copySetupPrompt')}
+      />
+    </div>
+  )
+}
 
 const SYSTEM_OBJECTS = [
   {
@@ -1293,8 +1371,6 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
   const localeChoice = useLocale()
   const router = useRouter()
   const [scrollProgress, setScrollProgress] = useState(0)
-  const [copiedDeploy, setCopiedDeploy] = useState(false)
-  const [copyError, setCopyError] = useState('')
 
   useEffect(() => {
     document.title = msg('brand.qrsQuantitativeResearchWorkspaceBuiltForCoding')
@@ -1326,18 +1402,6 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
       // 隐私模式下直接回到概览
     }
     void router.navigate({ to: '/' })
-  }
-
-  async function copyDeployPrompt() {
-    try {
-      await navigator.clipboard.writeText(DEPLOY_PROMPT())
-      setCopyError('')
-      setCopiedDeploy(true)
-      window.setTimeout(() => setCopiedDeploy(false), 1600)
-    } catch (error) {
-      setCopyError(msg('common.copyFailed', { v0: error instanceof Error ? error.message : String(error) }))
-      setCopiedDeploy(false)
-    }
   }
 
   return (
@@ -1463,29 +1527,7 @@ export function AboutView({ mode }: { mode: 'workspace' | 'static' }) {
             {msg('brand.researchApproach')}
           </p>
 
-          {/* 前置的本地部署对话条：首屏直接可复制发给 coding agent */}
-          <div className="mt-9 w-full max-w-2xl rounded-xl border bg-card/95 p-4 text-left shadow-xs backdrop-blur-sm sm:px-5 sm:py-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
-                START WITH YOUR AGENT
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={copyDeployPrompt}
-                aria-label={msg('brand.copySetupPrompt')}
-              >
-                {copiedDeploy ? <Check /> : <Copy />}
-                {copiedDeploy ? msg('common.copied') : msg('common.copy')}
-              </Button>
-            </div>
-            <p className="text-xs leading-6 text-foreground sm:text-sm">{DEPLOY_PROMPT()}</p>
-            {copyError && (
-              <p role="alert" className="mt-2 text-xs">
-                {copyError}
-              </p>
-            )}
-          </div>
+          <InstallPrompt />
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button size="sm" render={<Link to="/docs/$slug" params={{ slug: 'tldr' }} />}>

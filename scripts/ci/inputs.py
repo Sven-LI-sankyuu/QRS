@@ -51,6 +51,14 @@ def readme_targets(source: str) -> list[str]:
     return links.targets + re.findall(r"\]\(([^)]+)\)", source)
 
 
+def user_workspace(path: Path) -> bool:
+    """接收相对仓库的规范路径，工作区目录只公开官方案例。"""
+    return path.is_relative_to("workspace") or (
+        path.is_relative_to("workspaces")
+        and not path.is_relative_to("workspaces/examples")
+    )
+
+
 def manifest():
     """检查所有发行文件在目标索引中均为普通文件。"""
     entries = subprocess.check_output(["git", "ls-files", "--stage", "-z"], text=True)
@@ -58,6 +66,8 @@ def manifest():
         row.split("\t", 1)[1] for row in entries.split("\0") if row.startswith("100")
     }
     files = json.loads(Path("release/public-manifest.yaml").read_text())["files"]
+    if any(user_workspace(Path(path)) for path in files):
+        raise ValueError("发行清单含用户工作区")
     if any(path.lower().endswith((".mp4", ".webm")) for path in files):
         raise ValueError("视频请单独托管，公开源码仅保留预览和链接")
     if len(files) != len(set(files)) or set(files) - tracked:
@@ -78,10 +88,11 @@ def assets():
         slugs.add(slug)
         if not (manual / f"{slug}.md").is_file():
             raise ValueError(f"手册章节缺失 {slug}")
-        if "en-US" in chapter.get("translations", []):
-            text = (manual / "en" / f"{slug}.md").read_text()
-            if not re.search("^# .+", text, re.M):
-                raise ValueError(f"英文手册缺少标题 {slug}")
+        for locale in chapter.get("translations", []):
+            text = (manual / locale[:2] / f"{slug}.md").read_text()
+            title = re.match(r"^# (.+)", text)
+            if not title or title[1].strip() != chapter["titles"][locale]:
+                raise ValueError(f"手册译文与目录标题不符 {locale}/{slug}")
     names = {"docs/assets/preview-backtest.png"}
     root = Path.cwd()
     for name in READMES:

@@ -1,31 +1,45 @@
 import { msg, useLocale } from '@/lib/i18n'
 /** 三栏手册阅读器：目录检索、逐章正文、连续阅读及滚动跟随大纲。 */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useParams, useRouterState } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useRouterState } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, ArrowUp, List } from 'lucide-react'
 import { PageHeader } from '@/components/domain'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { DocsIndex } from '@/components/docs-index'
 import { MarkdownDoc } from '@/components/markdown-doc'
-import { chapters, chapterLanguage, chapterQuery, type ManualChapter } from '@/lib/docs-loader'
+import { chaptersFor, chapterLanguage, chapterQuery, type ManualChapter } from '@/lib/docs-loader'
 import { parseHeadings, type DocHeading } from '@/lib/docs-headings'
 import { cn } from '@/lib/utils'
 import { DocsModeContext, type DocsMode } from '@/lib/docs-mode'
 import { SiteFooter, StaticSiteHeader } from '@/components/site-chrome'
 
 /** 内容异步挂载后恢复片段位置；无片段的章节从正文顶部开始。 */
-function useDocAnchor(source: string | undefined, slug: string) {
+function useDocAnchor(source: string | undefined, slug: string, language: string) {
+  const navigate = useNavigate()
+  const last = useRef<{ slug: string; language: string; hash: string; source: string } | null>(null)
   const hash = useRouterState({ select: (state) => state.location.hash })
   useEffect(() => {
     if (source === undefined) return
+    const previous = last.current
+    last.current = { slug, language, hash, source }
+    // 译本用本地标题生成锚点。只有同章切换且原定位有效时才重写地址。
+    if (hash && previous?.slug === slug && previous.hash === hash && previous.language !== language) {
+      const index = parseHeadings(previous.source).findIndex((h) => h.id === decodeURIComponent(hash))
+      const next = parseHeadings(source)[index]
+      if (next && next.id !== decodeURIComponent(hash)) {
+        void navigate({ to: '/docs/$slug', params: { slug }, search: true, hash: next.id,
+          replace: true, resetScroll: false, hashScrollIntoView: false })
+        return
+      }
+    }
     const frame = requestAnimationFrame(() => {
       if (hash) document.getElementById(decodeURIComponent(hash))?.scrollIntoView({ behavior: 'smooth' })
       else window.scrollTo({ top: 0, behavior: 'instant' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [source, slug, hash])
+  }, [source, slug, hash, language, navigate])
 }
 
 /** 观察标题穿过顶栏下方的位置，选取当前阅读段落并随正文更换清理观察器。 */
@@ -138,6 +152,7 @@ export function StaticDocsPage() {
 /** 工作区与静态站共用正文、检索和大纲，外层导航按入口装配。 */
 export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
   const localeChoice = useLocale()
+  const chapters = chaptersFor(localeChoice)
   const chapterIndex = chapters.findIndex((chapter) => chapter.slug === slug)
   const chapter = chapters[chapterIndex]
   const language = chapterLanguage(slug, localeChoice)
@@ -147,7 +162,7 @@ export function DocsView({ slug, mode }: { slug: string; mode: DocsMode }) {
     [document.data],
   )
   const [drawer, setDrawer] = useState<'index' | 'outline' | null>(null)
-  useDocAnchor(document.data, slug)
+  useDocAnchor(document.data, slug, language)
   useEffect(() => {
     globalThis.document.title = msg('manual.qrsDocumentation', {
       v0: chapter?.title ?? msg('manual.chapterNotFound'),

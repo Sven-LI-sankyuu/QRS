@@ -44,6 +44,10 @@ def period_statistics(merged, visible, label_valid, horizon, config, output_key)
     labels = aligned[label].to_numpy(dtype=float).reshape(shape)
     seen = aligned._visible.fillna(False).to_numpy(dtype=bool).reshape(shape)
     label_ok = aligned._label_valid.fillna(False).to_numpy(dtype=bool).reshape(shape)
+    expected = (
+        aligned._eligible.fillna(False).to_numpy(dtype=bool).reshape(shape).sum(axis=1)
+    )
+    denominator = np.where(expected, expected, np.nan)
     eligible = seen & label_ok
     common = eligible.sum(axis=1)
     scores = np.where(eligible, values, np.nan)
@@ -85,19 +89,21 @@ def period_statistics(merged, visible, label_valid, horizon, config, output_key)
             "date": days,
             "output_key": output_key,
             "horizon": horizon,
-            "expected_asset_count": len(names),
+            "expected_asset_count": expected,
             "raw_valid_count": raw_counts,
             "label_valid_count": label_counts,
             "evaluable_count": common,
-            "raw_coverage": raw_counts / len(names),
-            "label_coverage": label_counts / len(names),
-            "evaluable_coverage": common / len(names),
+            "raw_coverage": raw_counts / denominator,
+            "label_coverage": label_counts / denominator,
+            "evaluable_coverage": common / denominator,
             "ic": ic,
             "rank_ic": rank_ic,
             "correlation_status": reason,
             "label_mature_at": pd.to_datetime(last_clock, unit="ns", utc=True),
         }
     )
+    # 无合格资产时只保留审计网格和质量计数，不能计算比例。
+    periods = periods.loc[expected > 0]
     defined_bins = (raw_counts >= config.quantiles) & (np.diff(edges, axis=1) > 0).all(
         axis=1
     )

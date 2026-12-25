@@ -249,3 +249,42 @@ def test_retired_observer_fails_before_control(tmp_path):
         launch_specs(s, [other, observer], "watch")
     assert launch_specs(s, [other, observer], "worker") == [other]
     assert not s.storage_root.exists()
+
+
+def test_confirmation_restart_and_late_sample(monkeypatch):
+    """观察中断和重启打断计时，迟到样本不得撤销已经确认的发生。"""
+    from qrs.notifications import incidents
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    state = {}
+
+    def step(second, failing, expected, edge=None):
+        """每次从持久化的事实继续。"""
+        nonlocal state
+        state, actual = incidents.advance_incident(
+            state, failing, start + timedelta(seconds=second)
+        )
+        assert (state["state"], actual) == (expected, edge)
+
+    step(0, True, "suspecting")
+    step(59, False, "healthy")
+    step(60, True, "suspecting")
+    step(119, None, "suspecting")
+    step(120, True, "suspecting")
+    step(180, True, "open", "open")
+    opened = state.copy()
+    step(179, False, "open")
+    assert state == opened
+    step(182, False, "recovering")
+    step(240, True, "flapping", "flapping")
+    step(241, False, "recovering")
+    step(360, None, "flapping")
+    step(361, False, "recovering")
+    monkeypatch.setattr(incidents, "PROCESS_ID", "new")
+    step(481, False, "recovering")
+    step(600, False, "recovering")
+    step(601, False, "healthy", "recovered")
+    assert state["incident_seq"] == opened["incident_seq"] == 1
+    step(2500, True, "suspecting")
+    step(2560, True, "open", "open")
+    assert state["incident_seq"] == 2

@@ -296,7 +296,12 @@ export function useChartSync(options: ChartSyncOptions) {
         gestureUntil = Date.now() + 1200
       }
       // 图表库处理本面板的横向平移和手动纵轴拖动。组内仅传播时间范围，允许首尾留白。
-      if (timelineKey) chart.applyOptions({ timeScale: { tickMarkMaxCharacterLength: 12 } })
+      // 尺寸变化也会触发区间回调。让图表库保留区间，避免把缩窄误传为横滑。
+      if (timelineKey) {
+        chart.applyOptions({
+          timeScale: { tickMarkMaxCharacterLength: 12, lockVisibleTimeRangeOnResize: true },
+        })
+      }
       const moveTogether = (from: number, to: number) => {
         for (const peer of group.charts.keys()) peer.timeScale().setVisibleLogicalRange({ from, to })
       }

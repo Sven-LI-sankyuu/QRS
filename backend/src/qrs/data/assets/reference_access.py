@@ -63,6 +63,7 @@ def declared_parents(manifest, *, settings=None):
     for field in (
         "price_feed",
         "financial_feed",
+        "margin_feed",
         "industry_feed",
         "security_master_feed",
         "macro_feed",

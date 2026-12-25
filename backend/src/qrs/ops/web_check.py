@@ -26,14 +26,26 @@ def _port():
         return sock.getsockname()[1]
 
 
-def _get(port, path, status=200, method="GET", headers=None):
+def _get(
+    port,
+    path,
+    status=200,
+    method="GET",
+    headers=None,
+    *,
+    expected_headers=None,
+    timeout=30,
+):
     """只访问候选进程，不跟随重定向或继承代理。"""
-    client = HTTPConnection("127.0.0.1", port, timeout=30)
+    client = HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         client.request(method, path, headers=headers or {})
         response = client.getresponse()
         if response.status != status:
             raise ValueError(f"候选网页核验失败，预期 {status}，实际 {response.status}")
+        for key, value in (expected_headers or {}).items():
+            if response.getheader(key) != value:
+                raise ValueError(f"本机网页实例不匹配（{key}）")
         return response.read()
     finally:
         client.close()

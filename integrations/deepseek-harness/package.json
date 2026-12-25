@@ -1,0 +1,12 @@
+{
+  "name": "dsh-qrs",
+  "version": "0.1.0",
+  "description": "QRS local research workspaces for DeepSeek Harness Web",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "files": ["index.mjs", "catalog.mjs", "bind.mjs", "cordis.patch.yml", "README.md"],
+  "engines": {"node": "^24.22.3 || >=26.13.1", "dsh": "0.3.0-rc.4"},
+  "peerDependencies": {"@deepseek-ai/dsh-skill-filesystem": "0.3.0-rc.4"},
+  "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}
+}

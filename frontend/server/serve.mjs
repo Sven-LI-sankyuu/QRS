@@ -350,6 +350,9 @@ function loginDestination(value) {
 
 const server = createServer((request, response) => {
   response.setHeader('X-QRS-Web-Build', version)
+  if (!publicTradingOnly && process.env.QRS_WEB_INSTANCE) {
+    response.setHeader('X-QRS-Web-Instance', process.env.QRS_WEB_INSTANCE)
+  }
   const start = performance.now()
   let route = 'other'
   response.once('close', () => {

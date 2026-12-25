@@ -4,17 +4,43 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** 小节顺序用于切换时重定位，跨章目标、表格和图示应随正文一起交付。 */
+function structure(source, folder) {
+  return JSON.stringify({
+    headings: [...source.matchAll(/^(#+) /gm)].map((m) => m[1]),
+    tables: [...source.matchAll(/(?:^\|.*(?:\n|$))+/gm)].map((m) => m[0].trim().split('\n').length),
+    diagrams: source.match(/^```mermaid/gm)?.length ?? 0,
+    links: [...source.matchAll(/\]\(([^)]+)\)/g)].map((m) => new URL(m[1], folder).href).sort(),
+  })
+}
+
+export function checkManual(manual) {
+  const base = 'https://github.com/Sven-LI-sankyuu/QRS/blob/main/docs/manual/'
+  for (const chapter of JSON.parse(readFileSync(join(manual, 'manifest.json'), 'utf8'))) {
+    const file = chapter.slug + '.md'
+    const source = readFileSync(join(manual, file), 'utf8')
+    if (!/^# .+/.test(source)) throw new Error('手册原文缺少标题 ' + file)
+    const expected = structure(source, base)
+    for (const locale of chapter.translations ?? []) {
+      const dir = locale.slice(0, 2)
+      const path = join(manual, dir, file)
+      const text = readFileSync(path, 'utf8')
+      const title = text.match(/^# (.+)/)?.[1].trim()
+      if (!title || title !== chapter.titles?.[locale] || text.trim() === source.trim()) {
+        throw new Error('手册译文为空、与原文重复或标题不符 ' + path)
+      }
+      if (expected !== structure(text, base + dir + '/')) {
+        throw new Error('手册小节、表格、图示或链接与原文不符 ' + path)
+      }
+    }
+  }
+}
+
 export function checkBuildInputs() {
   checkMessages()
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const configured = process.env.QRS_WORKSPACE && resolve(process.env.QRS_WORKSPACE)
-  const manual = join(root, 'docs/manual')
-  for (const chapter of JSON.parse(readFileSync(join(manual, 'manifest.json'), 'utf8'))) {
-    for (const locale of chapter.translations ?? []) {
-      const path = join(manual, locale.slice(0, 2), chapter.slug + '.md')
-      if (!readFileSync(path, 'utf8').trim()) throw new Error('手册译文为空 ' + path)
-    }
-  }
+  checkManual(join(root, 'docs/manual'))
   const inspected = new Set()
   function inspect(path) {
     const real = realpathSync(path)

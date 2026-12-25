@@ -130,7 +130,7 @@ minimal_wheel() {
   local python="$output/.venv/bin/python"
   run readme-venv "${launcher[@]}" uv venv --python 3.13 "$output/.venv"
   run readme-install "${launcher[@]}" uv pip install --python "$python" './backend[vnpy]'
-  run readme-example "$python" examples/classic_channel/run.py "$output/readme-workspace"
+  run readme-example "$python" workspaces/examples/classic_channel/run.py "$output/readme-workspace"
 }
 frontend() {
   command -v pnpm >/dev/null
@@ -139,7 +139,7 @@ frontend() {
   run install "${launcher[@]}" pnpm install --frozen-lockfile
   run typecheck pnpm exec tsc -b
   run lint pnpm lint
-  run frontend-tests node --test scripts/*.test.mjs
+  run frontend-tests node --test scripts/*.test.mjs ../integrations/deepseek-harness/catalog.test.mjs
   run build pnpm build
   run pages pnpm build:pages
   popd >/dev/null

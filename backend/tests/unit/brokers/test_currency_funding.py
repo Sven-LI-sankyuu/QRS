@@ -8,12 +8,13 @@ import pytest
 
 from qrs.brokers.accounts.funding import (
     CurrencyFunds,
+    cash_payment,
     latest_preparation,
-    payable,
     payment_plan,
     pending_cost,
 )
 from qrs.brokers.contracts import (
+    BrokerCurrencyQuote,
     BrokerOrderRequest,
     BrokerOrderStatus,
     BrokerQuote,
@@ -50,8 +51,17 @@ def plan(**overrides):
         keep=D(100),
         account="Margin",
         auto_eligible=True,
-        ask=D(8),
-        rate_at=NOW,
+        conversion="prefund",
+        expires_at=NOW + timedelta(minutes=1),
+        pending_releases=(),
+        quote=BrokerCurrencyQuote(
+            base="USD",
+            counter="HKD",
+            bid=7.99,
+            ask=8,
+            symbol="USD.HKD",
+            observed_at=overrides.pop("rate_at", NOW),
+        ),
         settlement_day=PAY,
         fee=D(16),
         cap=D(1000),
@@ -64,10 +74,13 @@ def plan(**overrides):
     "change,path",
     [
         ({}, "prefund"),
-        ({"account": "Cash"}, "broker_auto"),
-        ({"target": funds(amount=750), "ask": None}, "direct"),
+        ({"account": "Cash", "conversion": "broker_auto"}, "broker_auto"),
+        ({"target": funds(amount=750), "quote": None}, "direct"),
         ({"account": "unknown"}, "blocked"),
-        ({"account": "Cash", "auto_eligible": False}, "blocked"),
+        (
+            {"account": "Cash", "conversion": "broker_auto", "auto_eligible": False},
+            "blocked",
+        ),
         ({"source_reserved": {"order": D(8000)}}, "blocked"),
         ({"cap": D(549)}, "blocked"),
         ({"rate_at": NOW - timedelta(seconds=11)}, "blocked"),
@@ -122,7 +135,11 @@ def test_net_and_dates():
         ({"HKD": 8000}, {"USD": 40}),
     ]:
         with pytest.raises(ValueError):
-            payable(
+            cash_payment(
+                now=NOW,
+                observed_at=NOW,
+                expires_at=NOW + timedelta(seconds=1),
+                demand={"one": D(20)},
                 balances=balances,
                 settled=settled,
                 currency="USD",
@@ -162,6 +179,7 @@ def test_payment_final_check():
         open_orders=lambda: [pending],
     )
     snapshot = NS(
+        observed_at=NOW,
         cash=10000,
         available_funds=10000,
         equity=10000,
@@ -198,7 +216,9 @@ def test_payment_final_check():
     actual = check_broker_order(
         order, broker=broker, snapshot=snapshot, limits=currency, now=NOW
     )
-    assert actual["payment"] == dict(receipt["payment"], source="currency_cash")
+    assert actual["payment"] == dict(
+        receipt["payment"], source="currency_cash", balance="34", settled=None
+    )
 
 
 def test_history_two_legs_and_charge():
@@ -321,3 +341,55 @@ def test_preparation_reopen_after_unknown(tmp_path):
         with pytest.raises(ValueError, match="preparation_identity_conflict"):
             read()
         assert db.execute("select count(*) from broker_submissions").fetchone() == (1,)
+
+
+@pytest.mark.parametrize(
+    "amount,pending,expected",
+    [(1505, ("release",), 300), (1605, ("release",), 200), (1805, (), 0)],
+)
+def test_release_before_conversion(amount, pending, expected):
+    """卖一股只按实际到账增加一百，原单未清时不启用第二条路径。"""
+    result = plan(
+        target=funds(amount=amount),
+        demand={"A": D(1003), "B": D(802)},
+        reserved={},
+        pending_releases=pending,
+    )
+    assert D(result["deficit"]) == expected
+    assert result["path"] == ("await_release" if expected else "direct")
+    assert result["confirmed"] == (expected == 0)
+    assert "source_required" not in result
+
+
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ({"conversion": "none"}, "insufficient_currency_cash"),
+        ({"account": "Cash", "conversion": "none"}, "insufficient_currency_cash"),
+        ({"account": "Cash", "conversion": "prefund"}, "capability_unverified"),
+        ({"account": "Margin", "conversion": "broker_auto"}, "capability_unverified"),
+        ({"expires_at": NOW}, "intent_expired"),
+        (
+            {
+                "quote": dict(
+                    base="HKD",
+                    counter="USD",
+                    bid=".124",
+                    ask=".125",
+                    observed_at=NOW,
+                    symbol="HKD.USD",
+                )
+            },
+            "rate_unverified",
+        ),
+        ({"target": funds(payables={"one": (PAY, D(20))})}, "duplicate_commitment"),
+    ],
+)
+def test_denied_payment(change, reason):
+    """同名应付、方向相反、禁止兑换和过期信号在测算时拒绝。"""
+    result = plan(**change)
+    assert (
+        not result["confirmed"]
+        and result["path"] == "blocked"
+        and result["reason"] == reason
+    )

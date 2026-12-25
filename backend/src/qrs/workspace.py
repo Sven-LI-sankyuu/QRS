@@ -48,10 +48,23 @@ def initialize_workspace(
 ) -> dict:
     """拒绝覆盖非空目录，完整写出配置后再执行显式请求的演示发布。"""
     directory = directory.expanduser().resolve()
+    installed = get_settings(for_init=True)
+    samples = (
+        installed.backend_root / "examples"
+        if installed.backend_root.name == "_distribution"
+        else installed.backend_root.parent / "workspaces/examples"
+    )
+    if directory.is_relative_to(samples) or any(
+        parent.parts[-2:] == ("workspaces", "examples")
+        and (parent.parents[1] / "release/public-manifest.yaml").is_file()
+        for parent in (directory, *directory.parents)
+    ):
+        raise ValueError("请在公开案例目录之外初始化用户工作区")
     if directory.exists() and (not directory.is_dir() or any(directory.iterdir())):
         raise FileExistsError("初始化目标必须为空目录")
+    if not shutil.which("git"):
+        raise RuntimeError("初始化独立工作区需要 Git，请安装后重试")
     directory.mkdir(parents=True, exist_ok=True)
-    installed = get_settings(for_init=True)
     settings = Settings(
         installed.backend_root, directory / "storage", workspace_root=directory
     )
@@ -59,14 +72,16 @@ def initialize_workspace(
     write_json(
         directory / "qrs-workspace.json", {"schema_version": "1.0", "entries": {}}
     )
-    for name in (
+    directories = (
         "strategies",
         "factors",
         "experiments",
         "deployments",
         "data_sources",
+        "extensions",
         "configs/accounts",
-    ):
+    )
+    for name in directories:
         (directory / name).mkdir(parents=True)
     (directory / "pyproject.toml").write_text(
         """[project]
@@ -154,9 +169,6 @@ source = { virtual = "." }
             directory / "deployments/demo-paper/deployment.yaml", demo_manifest()
         )
     if with_examples:
-        source = installed.backend_root.parent / "examples"
-        if not source.is_dir():
-            source = installed.backend_root / "examples"
         copies = {
             "classic_channel/strategy.py": "strategies/channel/strategy.py",
             "custom_factor_plugin/src/qrs_example_factor/__init__.py": (
@@ -168,8 +180,8 @@ source = { virtual = "." }
         for template, relative in copies.items():
             dest = directory / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source / template, dest)
-        paper = read_yaml(source / "classic_channel/deployment.yaml")
+            shutil.copyfile(samples / template, dest)
+        paper = read_yaml(samples / "classic_channel/deployment.yaml")
         account = "channel-" + secrets.token_hex(12)
         paper["broker"]["parameters"]["account_id"] = account
         paper["account_digest"] = hashlib.sha256(account.encode()).hexdigest()[:20]
@@ -186,6 +198,11 @@ source = { virtual = "." }
                 },
             },
         )
+    # 占位符只属于用户仓，使本地 Git 检出首个提交后仍有完整的目录骨架。
+    for name in directories:
+        folder = directory / name
+        if not any(folder.iterdir()):
+            (folder / ".gitkeep").touch()
     result["git"] = initialize_git(directory)
     return result
 

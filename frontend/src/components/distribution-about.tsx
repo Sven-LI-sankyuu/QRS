@@ -69,7 +69,7 @@ export function DistributionAbout() {
               language,
               application: msg('common.partiallyTranslated'),
               website: language === 'English' ? msg('common.supported') : msg('common.partiallyTranslated'),
-              documentation: msg('common.originalInChinese'),
+              documentation: msg('common.supported'),
             })),
           ]}
         />

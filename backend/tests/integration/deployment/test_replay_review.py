@@ -631,3 +631,104 @@ def test_sparse_review_checks_flat_symbols_before_projection(tmp_path, monkeypat
     assert not load(["a", "b"], [19, 0])["complete"]
     with pytest.raises(ValueError, match="身份重复"):
         load(["a.SMART", "a"], [20, 0])
+
+
+@pytest.mark.parametrize("days,count", [(1, 500), (2000, 50)])
+def test_full_and_grouped_at_display_budget(days, count):
+    """高持仓和长历史分别在真实预算上限对照逐项、汇总和超限后的明细。"""
+    from datetime import date, timedelta
+
+    from qrs.strategy.query.review_positions import project_positions
+
+    weights = [dict(symbol=str(i), weight=0.8 / count) for i in range(count)]
+    rows = []
+    for index in range(days + 1):
+        day = (date(2010, 1, 1) + timedelta(days=index)).isoformat()
+        rows.append(
+            dict(date=day, at=day + "T16:00:00Z", complete=True, weights=weights)
+        )
+    full = project_positions(rows[:-1], mode="full")
+    grouped = project_positions(rows[:-1], mode="summary")
+    assert not full["grouped"] and grouped["grouped"]
+    for whole, summary in zip(full["rows"], grouped["rows"], strict=True):
+        assert whole["weights"] == weights
+        assert whole["count"] == summary["count"] == count
+        assert sum(w["weight"] for w in summary["weights"]) == pytest.approx(0.8)
+        assert len(summary["weights"][-1]["members"]) == count - 15
+    if days == 1:
+        rows[-1] = dict(rows[-1], weights=[*weights, dict(symbol="extra", weight=0.1)])
+    with pytest.raises(ValueError, match="超过绘制预算"):
+        project_positions(rows, mode="full")
+    assert project_positions(rows)["blocked"]
+    assert len(project_positions(rows, at=rows[0]["at"])["detail"]) == count
+
+
+def test_batch_fill_snapshot(monkeypatch):
+    """跨页、跨窗口、带路由的成交只解码一次，下一请求重新核验冲突。"""
+    from qrs.experiment.query import activity
+    from qrs.strategy.query.market_review import review_price_batch
+
+    calls = []
+
+    def fill(key, symbol, day, side):
+        """使用可独立验算的成交日和原始标的身份。"""
+        return dict(
+            event_id=str(key),
+            kind="fill",
+            session_date=day,
+            at=day + "T19:00:00Z",
+            instrument_id=symbol,
+            side=side,
+        )
+
+    first, last = "2024-01-10", "2024-01-11"
+    rows = [fill(i, "A.SMART", first, "buy") for i in range(501)]
+    rows.extend([rows[0], fill(502, "B", first, "buy"), fill(503, "B", last, "sell")])
+
+    def source(query, run_id, *, detail):
+        """记录一次请求内的解码次数。"""
+        calls.append((run_id, detail))
+        return dict(
+            scope="portfolio", evidence={"fills": {"state": "complete"}}, rows=rows
+        )
+
+    def closes(symbol, start, end):
+        """第二个标的只有后一天的价格。"""
+        days = [first, last] if symbol == "A" else [last]
+        return dict(
+            symbol=symbol,
+            currency="USD",
+            prices=[dict(date=day, at=day + "T21:00:00Z", close=10) for day in days],
+        )
+
+    def batch():
+        """每次新请求都创建独立的成交读取器。"""
+        return review_price_batch(
+            None,
+            dict(symbols=["A", "B"], read_closes=closes, price_adjustment="none"),
+            ["A", "B"],
+            "1d",
+            read_activity=activity.price_activity(None, "run"),
+        )
+
+    monkeypatch.setattr(activity, "_activity_source", source)
+    result = batch()
+    assert not result["errors"]
+    a, b = (result["paths"][key]["prices"] for key in ("A", "B"))
+    assert a[0]["buy_count"] == 501 and "buy_count" not in a[1]
+    assert b[0]["sell_count"] == 1 and b[0]["buy_count"] == 0
+    assert calls == [("run", False)]
+    rows.append(fill(503, "B", last, "buy"))
+    assert "冲突" in batch()["paths"]["B"]["trade_reason"]
+
+
+def test_review_exchange_segments():
+    """夏令时切换、缩短交易日和午休均按交易所会话还原。"""
+    from qrs.data.query.candles import session_segments
+
+    us = Object(calendar="XNYS")
+    fri, mon = session_segments(us, "2024-03-08", "2024-03-11")
+    assert (fri[1].hour, mon[1].hour) == (14, 13)
+    assert session_segments(us, "2024-11-29", "2024-11-29")[0][2].hour == 18
+    am, pm = session_segments(Object(calendar="XHKG"), "2024-03-11", "2024-03-11")
+    assert am[0] == pm[0] and (am[2].hour, pm[1].hour) == (4, 5)

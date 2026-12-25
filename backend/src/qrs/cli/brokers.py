@@ -81,7 +81,7 @@ def register_commands(app: typer.Typer) -> None:
         from qrs.brokers.accounts.control import serve
 
         def attach(control, header):
-            """只有明确开放本机模拟策略且实际接入时才导入部署模块。"""
+            """只有显式开放模拟策略且实际接入时才导入部署模块。"""
             from qrs.deployment.runtime.attached import attach as attach_release
 
             return attach_release(control, header)

@@ -11,7 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from inputs import SECRET_PATTERN
+from inputs import SECRET_PATTERN, user_workspace
 
 ZERO = "0" * 40
 
@@ -33,7 +33,8 @@ def check_path(mode, path):
     name = Path(path).name
     if (
         mode == "160000"
-        or path.startswith("workspace/")
+        or user_workspace(Path(path))
+        or (mode == "120000" and path.startswith("workspaces/"))
         or name == "qrs-workspace.json"
     ):
         raise ValueError(f"平台边界冲突 {path}")
@@ -73,8 +74,8 @@ def tree(sha):
                 (root / path).symlink_to(target)
             for path in links:
                 actual = (root / path).resolve()
-                if not actual.is_relative_to(root) or actual.is_relative_to(
-                    root / "workspace"
+                if not actual.is_relative_to(root) or user_workspace(
+                    actual.relative_to(root)
                 ):
                     raise ValueError(f"平台链接越界 {path}")
     return files

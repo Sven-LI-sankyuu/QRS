@@ -11,7 +11,7 @@ from qrs.deployment.controls.kill_switch import deployment_kill_switch
 from qrs.deployment.definition.deployment_registry import Deployment, Deployments
 from qrs.io import read_json, write_json, write_yaml
 
-EXAMPLES = BACKEND_ROOT.parent / "examples"
+EXAMPLES = BACKEND_ROOT.parent / "workspaces/examples"
 
 
 def example(name, file="run"):

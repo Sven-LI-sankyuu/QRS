@@ -18,6 +18,7 @@
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>공식 사이트</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>문서</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>데이터 소스</strong></a> ·
+  <a href="https://raw.githubusercontent.com/Sven-LI-sankyuu/QRS/main/docs/assets/qrs-teaser-en-20s.webp"><strong>20초 데모</strong></a> ·
   🤝 <a href="../../CONTRIBUTING.md"><strong>기여 가이드</strong></a>
 </p>
 
@@ -39,6 +40,8 @@ https://github.com/Sven-LI-sankyuu/QRS 를 로컬에 배포하고,
 내장 오프라인 합성 예제는 API 키나 브로커 인증 정보 없이 팩터 평가, VN.py 백테스트, 로컬 모의 배포까지 전체 흐름을 실행합니다. 전략 코드, 보유 데이터, 브로커 키는 모두 로컬 독립 작업 공간에만 보관됩니다.
 
 > **궁금한 점은 AI에게 바로 물어보세요**: 공식 사이트 `https://qrs.sven-li.com` 또는 저장소 `https://github.com/Sven-LI-sankyuu/QRS`를 ChatGPT, Claude, DeepSeek, WorkBuddy에 그대로 넣고 질문하세요.
+
+[DeepSeek Harness 연구 플러그인](../../integrations/deepseek-harness/README.md)을 사용할 때는 설치 경로 밖에 작업 공간을 만들고 업데이트 후에도 그대로 사용하세요.
 
 ---
 
@@ -159,25 +162,25 @@ uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python './backend[vnpy]'
 
 # 2. 오프라인 합성 예제 전체 실행
-.venv/bin/python examples/classic_channel/run.py ./workspace
-export QRS_WORKSPACE="$PWD/workspace"
+.venv/bin/python workspaces/examples/classic_channel/run.py ./workspaces/local
+export QRS_WORKSPACE="$PWD/workspaces/local"
 
 # 3. 웹 인터페이스 빌드 및 실행(기본 http://127.0.0.1:16888)
 (cd frontend && pnpm install --frozen-lockfile && pnpm build)
 .venv/bin/qrs api serve        # 터미널 1(동일한 QRS_WORKSPACE 설정)
 
 # 터미널 2(동일한 QRS_WORKSPACE 설정)
-export QRS_WORKSPACE="$PWD/workspace"
+export QRS_WORKSPACE="$PWD/workspaces/local"
 cd frontend
 pnpm start
 ```
 
-빠른 확인에는 위의 10거래일 예제를 사용하세요. [오프라인 종합 예제](../../examples/quickstart_showcase/README.md)는 1년간의 비교 백테스트, 두 팩터 분석, 14종목 순환 매매와 일시 정지 상태로 끝나는 모의 거래를 실행합니다. 수 분 이상 걸릴 수 있습니다. 새 빈 디렉터리를 지정하고 두 서버에 같은 작업 공간을 설정한 뒤 `showcase/result.json`의 링크를 확인하세요.
+빠른 확인에는 위의 10거래일 예제를 사용하세요. [오프라인 종합 예제](../../workspaces/examples/quickstart_showcase/README.md)는 1년간의 비교 백테스트, 두 팩터 분석, 14종목 순환 매매와 일시 정지 상태로 끝나는 모의 거래를 실행합니다. 수 분 이상 걸릴 수 있습니다. 새 빈 디렉터리를 지정하고 두 서버에 같은 작업 공간을 설정한 뒤 `workspaces/showcase/result.json`의 링크를 확인하세요.
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
-.venv/bin/python examples/quickstart_showcase/run.py ./showcase
-export QRS_WORKSPACE="$PWD/showcase"
+.venv/bin/python workspaces/examples/quickstart_showcase/run.py ./workspaces/showcase
+export QRS_WORKSPACE="$PWD/workspaces/showcase"
 export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```

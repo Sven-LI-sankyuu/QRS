@@ -92,6 +92,7 @@ class AlpacaBroker:
         )
         if self.overnight and environment != "paper":
             raise ValueError("夜间适配仅开放独立模拟账户")
+        self.environment = environment
         self.require_open_session = False
         self.allow_orders = allow_orders is True
         self.session = build_http_session("alpaca", settings)
@@ -326,6 +327,8 @@ class AlpacaBroker:
         """只恢复本地时效和触发证据，核对券商持有的全部经济条款。"""
         result = self._order(row)
         expected = request.model_copy(update=dict(condition=None, submit_before=None))
+        if self._local_exit(request):
+            expected = expected.model_copy(update={"reduce_only": False})
         if result.request != expected or row.get("extended_hours", False) != bool(
             self.overnight
         ):
@@ -336,6 +339,22 @@ class AlpacaBroker:
             raise ValueError("Alpaca 成交数量不符")
         return result.model_copy(update={"request": request})
 
+    def lookup_submission(self, request, start, end):
+        """按原客户引用只读查单。无匹配不推定拒绝，也不重投。"""
+        if not self.connected or request.replaces_order_id:
+            raise PermissionError("Alpaca 原单查询范围无效")
+        row = self._request(
+            "GET",
+            "/v2/orders:by_client_order_id",
+            params={"client_order_id": request.client_order_id},
+        )
+        if not row or not row.get("submitted_at"):
+            return None
+        at = datetime.fromisoformat(row["submitted_at"])
+        if not start <= at < end:
+            return None
+        return self._verified(row, request).model_copy(update={"submitted_at": at})
+
     def order_status(self, ticket, request):
         """按原券商编号核查实时状态，不能用挂单消失推断成交。"""
         row = self._request("GET", "/v2/orders/" + quote(ticket, safe=""))
@@ -343,8 +362,24 @@ class AlpacaBroker:
             raise ValueError("Alpaca 原票编号不符")
         return self._verified(row, request)
 
+    def _local_exit(self, request):
+        """只有受管模拟会话可用本地净多头核验。交易所不提供原子只减仓。"""
+        return (
+            self.require_open_session
+            and self.environment == "paper"
+            and request.reduce_only
+            and request.side == "sell"
+            and request.order_type == "limit"
+            and request.time_in_force == "day"
+            and request.submit_before is not None
+            and request.position_id is None
+            and request.condition is None
+        )
+
     def submit_order(self, request):
         """仅普通委托可直接走适配器。夜盘强制经过账户会话的最终检查。"""
+        if request.reduce_only:
+            raise ValueError("Alpaca 未提供原子 reduce_only")
         if self.overnight:
             raise PermissionError("夜间仅支持受管模拟会话")
         return self.submit_checked(request, lambda: True)
@@ -358,7 +393,11 @@ class AlpacaBroker:
         if not self.connected:
             raise RuntimeError("Alpaca 未连接")
         validate_order(request, self.symbol_spec(request.symbol))
-        if request.reduce_only or request.position_id is not None:
+        if (
+            request.reduce_only
+            and not self._local_exit(request)
+            or request.position_id is not None
+        ):
             raise ValueError("Alpaca 未提供原子 reduce_only 或独立仓位订单")
         body = request.model_dump(
             mode="json",
@@ -413,6 +452,14 @@ class AlpacaBroker:
         elif self.require_open_session:
             if not self._request("GET", "/v2/clock")["is_open"]:
                 raise PermissionError("当前常规时段已关闭")
+        if self._local_exit(request):
+            held = [p for p in self.positions() if p.symbol == request.symbol]
+            if (
+                len(held) != 1
+                or held[0].quantity < request.quantity
+                or self.open_orders()
+            ):
+                raise PermissionError("模拟账户可卖余量或在途委托变化")
         if not ok or not ready():
             return BrokerOrderStatus(
                 order_id="retired:" + request.client_order_id,

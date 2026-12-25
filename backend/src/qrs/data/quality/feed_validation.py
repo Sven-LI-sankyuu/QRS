@@ -317,6 +317,9 @@ def _validate_calendar(
             )
         if observed - set(expected):
             raise ValueError(f"FEED_INVALID_CALENDAR：{symbol} 含非交易日")
+        # 单日报告只承诺所取业务日的完整明细，标的可在两份报告间调出。
+        if coverage_windows is None and _independent_report(definition):
+            continue
         if definition.frequency == "1d" and set(expected) - observed:
             missing = sorted(str(day.date()) for day in set(expected) - observed)
             if not preserve_daily_gaps:
@@ -448,6 +451,14 @@ def partition_ranges(definition: DataFeedDefinition, frame: pd.DataFrame) -> dic
     return result
 
 
+def _independent_report(definition: DataFeedDefinition) -> bool:
+    """按日取得的独立快照不承担跨日行情连续性。"""
+    return (
+        definition.data_kind == "market_snapshot"
+        and definition.time_basis == "report_date"
+    )
+
+
 def validate_partition_boundaries(
     definition: DataFeedDefinition,
     entries: list[dict],
@@ -490,6 +501,8 @@ def validate_partition_boundaries(
                 after["timezone"],
             ):
                 raise ValueError("FEED_CONTRACT_MISMATCH：证券日历或时区身份变化")
+            if _independent_report(definition):
+                continue
             if before["calendar"] == "24/7":
                 expected = pd.date_range(before["last"], after["first"], freq="D")
             else:

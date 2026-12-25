@@ -888,3 +888,25 @@ def test_cn_execution_rejected_before_experiment_is_registered(tmp_path, monkeyp
     with pytest.raises(ValueError, match="仅实现美股总回报日线"):
         service.register_experiment(settings, Registry(settings), path)
     assert not list(settings.experiments_root.glob("*/experiment.yaml"))
+
+
+def test_independent_margin_days_do_not_license_continuous_study(tmp_path):
+    """离散日报可以合并，冻结为连续窗口时必须拒绝漏报。"""
+    settings = settings_at(tmp_path)
+    feed = get_feed("sse.cn_margin.1d.report", settings)
+    table = rows("600001.SSE", ("2026-12-01", "2026-12-03"))
+    table["timestamp"] = pd.to_datetime(["2026-12-01", "2026-12-03"]).tz_localize(
+        "Asia/Shanghai"
+    )
+    result = merge_feed(settings, feed.feed_id, table, feed.contract())
+    with pytest.raises(ValueError, match="未完整覆盖"):
+        read_feed_frame(
+            DataIndex(settings),
+            feed.feed_id,
+            result["revision"],
+            symbols=["600001.SSE"],
+            start="2026-12-01",
+            end_exclusive="2026-12-04",
+        )
+    with pytest.raises(ValueError, match="MISSING_SESSIONS"):
+        publish(settings, rows(days=("2026-12-01", "2026-12-03")))

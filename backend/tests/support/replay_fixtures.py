@@ -160,6 +160,47 @@ class ManagedCore:
         ]
 
 
+def _require_isolation(root, settings, manifest, ledger, gateway):
+    """创建任何目录、锁或数据库前，用实际解析器核对回放的所有写入位置。"""
+    from types import SimpleNamespace
+
+    from qrs.brokers.accounts.ownership import owner_file
+    from qrs.config import get_settings
+    from qrs.deployment.observation.broker_observation import account_database
+
+    root = root.resolve(strict=True)
+    current = get_settings(read_only=True)
+    owner = owner_file(SimpleNamespace(settings=settings, manifest=manifest))
+    state = account_database(settings, manifest)
+    paths = [
+        current.storage_root,
+        current.runtime_root,
+        settings.backend_root,
+        settings.storage_root,
+        settings.runtime_root,
+        owner,
+        owner.with_suffix(".lock"),
+        ledger,
+        state,
+        state.with_suffix(".writer.lock"),
+    ]
+    if current.workspace_root is not None:
+        paths.append(current.workspace_root)
+    if gateway is not None:
+        from qrs.brokers.adapters.ibkr.ibkr_session import gateway_directory
+
+        directory = gateway_directory(gateway)
+        paths.extend(
+            directory / f"market-subscription-quota.{ext}" for ext in ("json", "lock")
+        )
+        paths.append(directory / f"client-{gateway.client_id}.lock")
+    for path in paths:
+        if not path.resolve().is_relative_to(root) or (
+            path.is_file() and path.stat().st_nlink > 1
+        ):
+            raise ValueError(f"回放写入路径未隔离：{path}")
+
+
 def runtime_factory(tmp_path, replay_strategy):
     """每次调用生成独立的正式模拟部署与 TradingStateStore。"""
 
@@ -167,6 +208,7 @@ def runtime_factory(tmp_path, replay_strategy):
         core,
         *,
         name="paper",
+        gateway=None,
         symbols=None,
         cash="1000",
         strategy_id="multifactor_portfolio_core",
@@ -175,8 +217,6 @@ def runtime_factory(tmp_path, replay_strategy):
         """装配共享时钟、账户、门禁和纯策略。"""
         clock = SimulationClock(AT)
         settings = Settings(tmp_path / name / "backend", tmp_path / name / "storage")
-        settings.backend_root.mkdir(parents=True)
-        settings.ensure_directories()
         account_id = f"{tmp_path.name}-{name}"
         digest = hashlib.sha256(account_id.encode()).hexdigest()[:20]
         deployment = Deployment(
@@ -188,18 +228,6 @@ def runtime_factory(tmp_path, replay_strategy):
             currency="USD",
             started_at=AT,
             baseline_at=AT,
-        )
-        registry = Deployments(settings)
-        registry.create(deployment)
-        registry.transition(name, "active", "隔离验收")
-        symbols = symbols or {"A": spec(), "B": spec("B")}
-        broker = PaperSimBroker(
-            tmp_path / name / "paper.db",
-            symbols,
-            initial_cash=cash,
-            account_id=account_id,
-            clock=clock,
-            **parameters,
         )
         manifest = DeploymentManifest(
             deployment_id=name,
@@ -216,6 +244,22 @@ def runtime_factory(tmp_path, replay_strategy):
             },
             observation_only=False,
             execution_policy={"allow_order_submission": True},
+        )
+        ledger = tmp_path / name / "paper.db"
+        _require_isolation(tmp_path, settings, manifest, ledger, gateway)
+        settings.backend_root.mkdir(parents=True)
+        settings.ensure_directories()
+        registry = Deployments(settings)
+        registry.create(deployment)
+        registry.transition(name, "active", "隔离验收")
+        symbols = symbols or {"A": spec(), "B": spec("B")}
+        broker = PaperSimBroker(
+            ledger,
+            symbols,
+            initial_cash=cash,
+            account_id=account_id,
+            clock=clock,
+            **parameters,
         )
         session = BrokerDeploymentSession(settings, manifest, broker, clock=clock)
         session.connect()

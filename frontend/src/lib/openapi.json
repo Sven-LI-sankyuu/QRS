@@ -9528,7 +9528,7 @@
   "info": {
     "description": "QRS 只读查询接口，以及冷态确定性回测的受限恢复入口。",
     "title": "QRS Read API",
-    "version": "0.2.1"
+    "version": "0.2.2"
   },
   "openapi": "3.1.0",
   "paths": {

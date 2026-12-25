@@ -23,6 +23,51 @@ ROOT = Path(__file__).resolve().parents[2]
 class Validation(unittest.TestCase):
     """公开仓只需要自身文件和现有开发环境。"""
 
+    def test_gateway_entry(self):
+        """新打包的启动代码和构建入口不得依赖过渡脚本。"""
+        previous = "scripts/" + "start-ibkr-gateway.sh"
+        for folder in ("backend/src", "scripts/operations", "backend/configs"):
+            for path in (ROOT / folder).rglob("*"):
+                if path.suffix in {".py", ".sh", ".yaml", ".json"}:
+                    self.assertNotIn(previous, path.read_text(), path)
+        for name in (
+            "Dockerfile",
+            "docker-compose.yml",
+            "release/public-manifest.yaml",
+        ):
+            if (ROOT / name).exists():
+                self.assertNotIn(previous, (ROOT / name).read_text(), name)
+
+    def test_readme_animation(self):
+        """四语首页保留内嵌动图和直达入口，防止同名静态预览通过检查。"""
+        for name in inputs.READMES:
+            with self.subTest(name=name):
+                path = ROOT / name
+                filename = (
+                    "qrs-teaser-20s.webp"
+                    if name == "README.md"
+                    else "qrs-teaser-en-20s.webp"
+                )
+                preview = ROOT / "docs/assets" / filename
+                html = path.read_text()
+                self.assertIn(
+                    f'<img src="{os.path.relpath(preview, path.parent)}"', html
+                )
+                self.assertIn(f"/main/docs/assets/{filename}", html)
+                data = preview.read_bytes()
+                self.assertEqual(data[:4], b"RIFF")
+                self.assertEqual(int.from_bytes(data[4:8], "little") + 8, len(data))
+                self.assertEqual(data[8:12], b"WEBP")
+                chunks = []
+                offset = 12
+                while offset < len(data):
+                    chunks.append(data[offset : offset + 4])
+                    size = int.from_bytes(data[offset + 4 : offset + 8], "little")
+                    offset += 8 + size + size % 2
+                self.assertEqual(offset, len(data))
+                self.assertIn(b"ANIM", chunks)
+                self.assertGreater(chunks.count(b"ANMF"), 1)
+
     def test_readme_links(self):
         """四语导航彼此可达，图片与文档按各自文件位置解析。"""
         readmes = {ROOT / name for name in inputs.READMES}
@@ -86,6 +131,9 @@ E   assert 'fixtures/private/hidden.csv' == 'token=example'
         """用户配置、缓存和常用凭据不进平台，普通示例不受影响。"""
         for path in (
             "workspace/rule.py",
+            "workspaces/local/rule.py",
+            "workspaces/lab/rule.py",
+            "workspaces/examples-copy/rule.py",
             "tmp/qrs-workspace.json",
             ".env.local",
             "frontend/.eslintcache",
@@ -95,6 +143,9 @@ E   assert 'fixtures/private/hidden.csv' == 'token=example'
         ):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 pre_push.check_path("100644", path)
+        pre_push.check_path("100644", "workspaces/examples/classic_channel/run.py")
+        with self.assertRaises(ValueError):
+            pre_push.check_path("120000", "workspaces/examples/link")
         pre_push.check_path("100644", "backend/.env.example")
         with self.assertRaises(ValueError):
             pre_push.check_path("160000", "module")

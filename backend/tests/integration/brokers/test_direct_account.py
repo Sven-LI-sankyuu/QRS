@@ -20,11 +20,12 @@ def control(tmp_path):
         contract_size=1, volume_min=1, volume_step=1, price_tick=".01", currency="USD"
     )
     symbols = {k: dict(spec, symbol=k) for k in "ABC"}
+    account_id = "fixture-" + hashlib.sha256(str(tmp_path).encode()).hexdigest()[:12]
     account = DirectAccount(
         Settings(tmp_path / "backend", tmp_path / "storage"),
         AccountProfile(
             environment="paper",
-            account_digest=hashlib.sha256(b"account").hexdigest()[:20],
+            account_digest=hashlib.sha256(account_id.encode()).hexdigest()[:20],
             operator="test",
             writable=True,
             history_start=now - timedelta(minutes=1),
@@ -37,7 +38,7 @@ def control(tmp_path):
                 parameters=dict(
                     database=str(tmp_path / "paper.db"),
                     symbols=symbols,
-                    account_id="account",
+                    account_id=account_id,
                 ),
             ),
         ),
@@ -504,3 +505,289 @@ def test_statement_revision_at_native_write(control, monkeypatch, timing):
     else:
         assert account.submit_order(req) == account.submit_order(req)
         assert api.client.placeOrder.call_count == 1
+
+
+def test_receipt_while_ledger_busy(control):
+    """写锁未释放时，热入口可查受理和限制，券商调用必须等持久化。"""
+    import sqlite3
+    from contextlib import closing
+    from unittest.mock import patch
+
+    account = control.account
+    cmd = command("busy-limit", "buy", symbol="A", quantity=1, price=100)
+    acknowledged, final = Event(), []
+    with (
+        closing(sqlite3.connect(account.database)) as db,
+        patch.object(
+            account.broker, "submit_order", wraps=account.broker.submit_order
+        ) as send,
+    ):
+        db.execute("BEGIN IMMEDIATE")
+        worker = Thread(
+            target=lambda: final.append(
+                control.execute(cmd, lambda _: acknowledged.set())
+            )
+        )
+        worker.start()
+        try:
+            assert acknowledged.wait(1)
+            first = control.receipt(cmd.id)
+            assert (
+                first["state"] == "accepted"
+                and first["pending_persistence"]
+                and not first["halted"]
+            )
+            assert control.execute(cmd) == first
+            with pytest.raises(ValueError, match="冲突"):
+                control.execute(cmd.model_copy(update={"symbol": "B"}))
+            assert not send.called
+        finally:
+            db.rollback()
+            worker.join(5)
+        assert len(final) == 1 and send.call_count == 1
+        assert control.receipt(cmd.id) == final[0]
+        assert (
+            final[0]["state"] == "filled"
+            and final[0]["persisted_ns"] >= first["received_ns"]
+        )
+
+
+def test_continue_requires_verified_reduction(control):
+    """部分减仓仍有在途时禁止单独继续，持仓和账本核实后才能恢复。"""
+    c = control
+    b = c.account.broker
+    c.execute(command("b", "buy", symbol="A", quantity=9, price=100))
+    c.execute(command("p", "pause"))
+    b.process_quote(
+        BrokerQuote(
+            symbol="A",
+            bid=99,
+            ask=100,
+            available_volume=1,
+            observed_at=datetime.now(UTC),
+        )
+    )
+    result = c.execute(command("t", "trim", fraction=".5", prices={"A": 99}))
+    assert result["initial"] == {"A": "9"} and result["targets"] == {"A": "5"}
+    assert c.paused and c.account.reconcile()["positions"] == {"A": "8"}
+    with pytest.raises(PermissionError):
+        c.execute(command("premature", "continue", sequence=c.revision))
+    assert c.paused
+    b.process_quote(
+        BrokerQuote(
+            symbol="A",
+            bid=99,
+            ask=100,
+            available_volume=3,
+            observed_at=datetime.now(UTC),
+        )
+    )
+    c.refresh()
+    assert c.receipt("t")["state"] == "completed" and c.paused
+    c.execute(command("done", "continue", sequence=c.revision))
+    assert not c.paused and c.account.reconcile()["positions"] == {"A": "5"}
+
+
+def test_halt_invalidates_paused_revision(control):
+    """即使人工重新启用账户，停单前生成的继续请求也不能恢复策略。"""
+    pause = control.execute(command("p", "pause"))
+    stopped = control.execute(command("stop", "halt"))
+    control.execute(command("enable", "enable", sequence=stopped["sequence"]))
+    with pytest.raises(PermissionError):
+        control.execute(command("old", "continue", sequence=pause["revision"]))
+    assert control.paused
+
+
+def test_abort_before_manual_handoff(control, monkeypatch):
+    """受理后读取风险证据时中止，末次检查必须在交给客户端之前生效。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic, sleep
+
+    account = control.account
+    broker = account.broker
+    started, release = Event(), Event()
+    read = broker.account_snapshot
+
+    def slow():
+        """单次阻塞，给中止指令留下可复现的执行窗口。"""
+        started.set()
+        assert release.wait(4)
+        return read()
+
+    monkeypatch.setattr(broker, "account_snapshot", slow)
+    buy = command("before", "buy", symbol="A", quantity=2, price=100)
+    abort = command("stop-buy", "abort", target=buy.id)
+    with ThreadPoolExecutor(2) as pool:
+        sent = pool.submit(control.execute, buy)
+        try:
+            assert started.wait(2)
+            stop = pool.submit(control.execute, abort)
+            end = monotonic() + 2
+            while buy.id not in control.aborted and monotonic() < end:
+                sleep(0.002)
+            assert buy.id in control.aborted
+        finally:
+            release.set()
+        assert sent.result(3)["state"] == "aborted"
+        assert stop.result(3)["state"] == "aborted"
+    assert not broker.order_history() and not broker.positions()
+    assert account.armed and not control.state()["halted"]
+    assert control.execute(buy)["state"] == "aborted"
+    assert control.execute(abort)["state"] == "aborted"
+    assert (
+        control.execute(command("next", "buy", symbol="A", quantity=1, price=100))[
+            "state"
+        ]
+        == "filled"
+    )
+
+
+def test_abort_partial_basket_preserves_fills(control):
+    """只中止剩余减仓，已成交一股必须对上原件，不能自动补回或恢复策略。"""
+    account = control.account
+    b = account.broker
+    control.execute(command("start", "buy", symbol="A", quantity=8, price=100))
+    trim = command("reduce", "trim", prices={"A": 100}, fraction=".5", resume=True)
+    original = control.execute(trim)
+    assert original["state"] == "pending" and original["targets"] == {"A": "4"}
+    b.process_quote(
+        BrokerQuote(
+            symbol="A",
+            bid=100,
+            ask=101,
+            available_volume=1,
+            observed_at=datetime.now(UTC),
+        )
+    )
+    result = control.execute(command("stop", "abort", target=trim.id))
+    assert (
+        result["orders"][0]["state"] == "canceled"
+        and result["orders"][0]["filled_quantity"] == "1"
+    )
+    control.refresh()
+    assert not b.open_orders() and account.reconcile()["positions"] == {"A": "7"}
+    prior = control.execute(trim)
+    assert (
+        prior["state"] == "aborted"
+        and not prior["unreconciled"]
+        and not prior.get("resumed")
+    )
+    assert control.paused
+    control.execute(command("go", "continue", sequence=control.revision))
+    assert not control.paused and len(b.order_history()) == 2
+
+
+@pytest.mark.parametrize(
+    "action", ["buy", "sell", "replace", "cancel", "trim", "flatten"]
+)
+def test_lost_reply_by_original_client(control, monkeypatch, action):
+    """模拟券商已受理、原回执丢失。只读核清原票不会重复执行或恢复授权。"""
+    c = control
+    a = c.account
+    broker = a.broker
+    qty = 4
+    if action in {"sell", "trim", "flatten"}:
+        c.execute(command("held", "buy", symbol="A", price=100, quantity=qty))
+    if action in {"cancel", "replace"}:
+        earlier = c.execute(command("rest", "buy", symbol="A", price=95, quantity=qty))
+        target = earlier["current_client"]
+        args = (
+            dict(target=target, price=100)
+            if action == "replace"
+            else dict(target=target)
+        )
+    elif action in {"trim", "flatten"}:
+        args = dict(prices={"A": 99})
+        if action == "trim":
+            args.update(fraction=".5", resume=True)
+    else:
+        args = dict(symbol="A", quantity=qty, price=100 if action == "buy" else 99)
+    b = command("lost", action, **args)
+    method = "cancel_order" if action == "cancel" else "submit_order"
+    send = getattr(broker, method)
+    sent = []
+
+    def lost(request):
+        """先完成对端写入，故意不返回。"""
+        sent.append(send(request))
+        raise TimeoutError("lost response")
+
+    monkeypatch.setattr(broker, method, lost)
+    with pytest.raises(TimeoutError):
+        c.execute(b)
+    assert not a.armed and c.state()["halted"]
+    with pytest.raises(PermissionError, match="unknown"):
+        a.require_known_outcomes()
+    raw = c.receipt(b.id)
+    assert raw["state"] == "incomplete" and raw["current_client"]
+    client = raw["current_client"]
+    if action == "buy":
+        with monkeypatch.context() as missing:
+            missing.setattr(broker, "lookup_submission", lambda *args: None)
+            with pytest.raises(ValueError, match="仍未知"):
+                c.status(client)
+        with pytest.raises(PermissionError, match="unknown"):
+            a.require_known_outcomes()
+    fact = c.status(client)
+    assert fact.state == ("canceled" if action == "cancel" else "filled")
+    assert c.status(client) == fact
+    assert len(sent) == 1 and not broker.open_orders()
+    a.require_known_outcomes()
+    c.refresh()
+    after = c.receipt(b.id)
+    assert (
+        not after.get("unreconciled")
+        and after["orders"][0]["order_id"] == fact.order_id
+    )
+    assert after["state"] == (
+        "completed" if action in {"trim", "flatten"} else fact.state
+    )
+    assert not after.get("resumed") and c.state()["halted"]
+    assert c.execute(b) == after and len(sent) == 1
+
+
+@pytest.mark.parametrize("change", ["cash", "order", "stale"])
+def test_payment_change_before_write(control, monkeypatch, change):
+    """用客户端就绪回调前的余额、订单或时间变化检验最后一次付款复核。"""
+    from qrs.brokers.accounts.evidence import EvidenceChanged
+    from qrs.brokers.contracts import BrokerOrderRequest
+
+    broker = control.account.broker
+    snapshot = broker.account_snapshot
+    submit = broker.submit_order
+
+    def guarded(request, ready):
+        """原币风控完成后、模拟券商接收前插入一条相反事实。"""
+        if change == "order":
+            submit(
+                BrokerOrderRequest(
+                    client_order_id="other",
+                    symbol="B",
+                    side="buy",
+                    quantity=1,
+                    order_type="limit",
+                    limit_price=90,
+                )
+            )
+        else:
+            observed = snapshot()
+            delta = (
+                {"cash_by_currency": {"USD": 0}}
+                if change == "cash"
+                else {"observed_at": observed.observed_at - timedelta(minutes=2)}
+            )
+            monkeypatch.setattr(
+                broker, "account_snapshot", lambda: observed.model_copy(update=delta)
+            )
+        if ready():
+            return submit(request)
+        pytest.fail("应明确拒绝已变化的付款证据")
+
+    monkeypatch.setattr(broker, "submit_checked", guarded, raising=False)
+    with pytest.raises(EvidenceChanged, match="payment_facts_changed"):
+        control.execute(command("changed", "buy", symbol="A", price=100, quantity=1))
+    client = control.receipt("changed")["current_client"]
+    assert control.account.submission_phase(client) == "retired_before_send"
+    assert [o.request.client_order_id for o in broker.order_history()] == (
+        ["other"] if change == "order" else []
+    )

@@ -235,3 +235,46 @@ def test_security_master_declares_revision_limit_and_true_discovery_time(
     assert members_as_of(universe, "2024-02-01") == []
     assert members_as_of(universe, "2024-03-04") == ["REAL"]
     assert universe.members.delisting_return.isna().all()
+
+
+def test_suspension_and_reuse_preserve_comparison_scope(tmp_path):
+    """停牌仍在比较全集，退出日后复用同码须有独立主体。"""
+    from qrs.config import Settings
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    rows = []
+    for start, end, status, entity in [
+        ("2026-12-18", "2026-12-21", "active", "A"),
+        ("2026-12-21", "2026-12-22", "suspended", "A"),
+        ("2026-12-22", "2026-12-23", "delisted", "A"),
+        ("2026-12-24", None, "active", "B"),
+    ]:
+        rows.append(
+            dict(
+                symbol="600001.SSE",
+                entity_id=entity,
+                effective_from=start,
+                effective_to=end,
+                status=status,
+                delisted_at=end if status == "delisted" else None,
+                delisting_return=None,
+                source_revision="synthetic",
+                available_at=start + "T01:00Z",
+            )
+        )
+    frame = pd.DataFrame(rows)
+    _, manifest = build_pit_universe_from_table(settings, "cn", frame)
+    universe = load_universe(settings, "cn", manifest["revision"])
+    dates = [f"2026-12-{v}" for v in [18, 21, 22, 23, 24]]
+    assert membership_mask(universe, dates).iloc[:, 0].tolist() == [
+        True,
+        False,
+        True,
+        False,
+        True,
+    ]
+    assert membership_mask(universe, dates, include_suspended=True).iloc[
+        :, 0
+    ].tolist() == [True, True, True, False, True]
+    with pytest.raises(ValueError, match="缺少明确退市日"):
+        build_pit_universe_from_table(settings, "bad", frame.assign(delisted_at=None))

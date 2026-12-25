@@ -13,6 +13,15 @@ class MarketInputResources:
         """限制为已冻结标的，所需能力缺失时在绑定阶段明确失败。"""
         self._broker, self.symbols = broker, tuple(symbols)
 
+    def latest_quote(self, symbol):
+        """用账户原连接轮询已冻结标的，禁止以其他标的报价替代。"""
+        if symbol not in self.symbols:
+            raise PermissionError("行情标的越出发布范围")
+        quote = self._broker.latest_quote(symbol)
+        if quote.symbol != symbol:
+            raise ValueError("行情返回标的与请求不符")
+        return quote
+
     def instruments(self):
         """返回券商公开合同核验的完整证券映射。"""
         if not callable(getattr(self._broker, "subscription_instruments", None)):

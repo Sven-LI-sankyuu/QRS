@@ -11,6 +11,8 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from qrs.brokers.accounts.evidence import EvidenceChanged
+from qrs.brokers.accounts.funding import PaymentDenied
 from qrs.brokers.contracts import BrokerOrderRequest
 
 from .identity import OrderBook
@@ -58,6 +60,7 @@ class ManualControl:
         self.control_lock = threading.RLock()
         self.paused = False
         self.pending_stop = {}
+        self.pending_orders = {}
         self.review_error = None
         self.review_stop_pending = False
         self.revision = 0
@@ -144,6 +147,7 @@ class ManualControl:
             sequence=sw.sequence(),
             armed=self.account.armed,
             pending_persistence=bool(self.pending_stop) or self.review_stop_pending,
+            manual_pending=bool(self.pending_orders),
             review_error=self.review_error,
             halted=sw.blocked or sw.status().state == "halted",
             paused=self.paused,
@@ -153,6 +157,8 @@ class ManualControl:
     def receipt(self, identity):
         """持久化等待期间可查本机否决，进程重启后只返回持久事实。"""
         with self.control_lock:
+            if identity in self.pending_orders:
+                return dict(self.pending_orders[identity][1])
             if identity in self.pending_stop:
                 return dict(self.pending_stop[identity][1])
         with closing(sqlite3.connect(self.account.database)) as db:
@@ -181,6 +187,7 @@ class ManualControl:
             or not account.writer_held
             or (
                 not account.armed
+                and cmd.id not in self.known
                 and cmd.action not in {"halt", "pause", "abort", "cancel"}
             )
         ):
@@ -197,8 +204,13 @@ class ManualControl:
             targets={},
         )
         # 同一身份只允许一次本机否决。取回执不等待正在持锁的报表事务。
-        local = None
+        local = ordinary = None
         with self.control_lock:
+            if cmd.id in self.pending_orders:
+                original, stage = self.pending_orders[cmd.id]
+                if terms != original:
+                    raise ValueError("指令身份与原条款冲突")
+                return dict(stage)
             if cmd.id in self.pending_stop:
                 original, stage = self.pending_stop[cmd.id]
                 if terms != original:
@@ -220,10 +232,26 @@ class ManualControl:
                         revision=self.revision,
                     )
                     self.pending_stop[cmd.id] = (terms, local)
+                elif cmd.action in {"buy", "sell", "replace", "cancel"}:
+                    ordinary = dict(
+                        receipt,
+                        pending_persistence=True,
+                        paused=self.paused,
+                        revision=self.revision,
+                        halted=True if account.kill_switch.blocked else None,
+                    )
+                    self.pending_orders[cmd.id] = (terms, ordinary)
         if local and accepted:
             accepted(dict(local))
             accepted = None
         try:
+            if ordinary and accepted:
+                # 磁盘忙时也能按原号查受理。未知停单状态不得报告为可交易。
+                state = self.state()
+                with self.control_lock:
+                    ordinary.update(state, pending_persistence=True)
+                accepted(dict(ordinary))
+                accepted = None
             with closing(sqlite3.connect(account.database)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 prior = db.execute(
@@ -233,6 +261,9 @@ class ManualControl:
                 if prior:
                     if prior[:2] != (profile.operator, terms):
                         raise ValueError("指令身份与原条款冲突")
+                    if ordinary:
+                        with self.control_lock:
+                            self.pending_orders.pop(cmd.id, None)
                     return json.loads(prior[2])
                 if not local and account.clock.now() >= cmd.deadline:
                     raise ValueError("指令已过期")
@@ -243,13 +274,23 @@ class ManualControl:
                     (cmd.id, profile.operator, terms, json.dumps(receipt)),
                 )
         except Exception:
-            if local:
+            if local or ordinary:
                 with self.control_lock:
-                    local.update(state="persistence_failed")
+                    (local or ordinary).update(state="persistence_failed")
             raise
+        receipt["persisted_ns"] = monotonic_ns()
+        if ordinary:
+            with self.control_lock:
+                ordinary.update(
+                    pending_persistence=False, persisted_ns=receipt["persisted_ns"]
+                )
         try:
-            must_pause = cmd.action in {"pause", "flatten"} or (
-                cmd.action == "trim" and cmd.resume
+            must_pause = (
+                cmd.action in {"pause", "flatten"}
+                or cmd.action == "trim"
+                and cmd.resume
+                or cmd.action in {"sell", "trim"}
+                and getattr(self, "link", None) is not None
             )
             if must_pause:
                 receipt["was_paused"] = self.paused
@@ -279,7 +320,11 @@ class ManualControl:
                 else:
                     receipt["cancel_pending"] = True
             elif cmd.action == "abort":
-                if not cmd.target:
+                if (
+                    not cmd.target
+                    or cmd.target == cmd.id
+                    or cmd.target not in self.known
+                ):
                     raise ValueError("缺少中止目标")
                 self.aborted.add(cmd.target)
                 with self.mutex:
@@ -287,11 +332,21 @@ class ManualControl:
                     receipt["state"] = "aborted"
             else:
                 with self.mutex:
+                    if ordinary:
+                        with self.control_lock:
+                            self.pending_orders.pop(cmd.id, None)
                     self._perform(cmd, receipt)
+                    receipt["returned_ns"] = monotonic_ns()
+                    return self._save(receipt)
         except Exception as exc:
+            if ordinary:
+                with self.control_lock:
+                    self.pending_orders.pop(cmd.id, None)
             if local:
                 with self.control_lock:
                     local.update(state="persistence_failed")
+            if isinstance(exc, PaymentDenied):
+                receipt["payment"] = exc.plan
             receipt.update(
                 returned_ns=monotonic_ns(),
                 state="incomplete",
@@ -414,7 +469,7 @@ class ManualControl:
                             unresolved.append(client)
                 receipt["orders"] = statuses
                 receipt["unreconciled"] = unresolved
-                if receipt["state"] == "incomplete":
+                if receipt["state"] in {"incomplete", "aborted"}:
                     self._save(receipt)
                     continue
                 if unresolved:
@@ -428,6 +483,8 @@ class ManualControl:
     def _cancel_command(self, target, receipt):
         """停止目标余量，已成交部分不逆转。"""
         previous = self.receipt(target)
+        if previous["action"] not in {"buy", "sell", "replace", "trim", "flatten"}:
+            raise ValueError("只能中止原人工委托或组合操作")
         if previous["state"] in {"accepted", "incomplete"} and previous.get(
             "current_client"
         ):
@@ -445,15 +502,94 @@ class ManualControl:
             receipt["orders"].append(status.model_dump(mode="json"))
             if status.state in {"open", "partially_filled"}:
                 raise ValueError("撤单仍待核对")
+        if previous["state"] in {
+            "pending",
+            "partially_filled",
+            "open",
+            "awaiting_statements",
+        }:
+            previous.update(
+                state="aborted",
+                orders=receipt["orders"],
+                unreconciled=[
+                    o["request"]["client_order_id"]
+                    for o in receipt["orders"]
+                    if Decimal(o["filled_quantity"])
+                ],
+            )
+            self._save(previous)
+            self.refresh()
+        receipt["target_state"] = self.receipt(target)["state"]
 
     def status(self, client):
-        """当前版本与客户原单一一对应。"""
-        with closing(sqlite3.connect(self.account.database)) as db:
+        """原号只读查询可核销已发未回的委托和撤单。未证实的结果继续占用。"""
+        account = self.account
+        phase = account.submission_phase(client)
+        if phase == "retired_before_send":
+            return account.recorded_submission(client)
+        if phase == "unknown":
+            account.inventory()
+            account.reconcile_submission(client)
+        with closing(sqlite3.connect(account.database)) as db:
             book = OrderBook(db)
             if client not in book.roots:
                 raise ValueError("未核单请先按原身份核对")
-            order = book.current[book.roots[client]]
-        return self.account.order_status(order.order_id, order.request)
+            root = book.roots[client]
+            order = book.current[root]
+            key, _ = book.cancellation(db, root)
+            cancel = db.execute(
+                "SELECT 1 FROM broker_cancellations WHERE order_id=? "
+                "AND result IS NULL",
+                (key,),
+            ).fetchone()
+            waiting = [
+                json.loads(row[0])
+                for row in db.execute(
+                    "SELECT receipt FROM broker_commands WHERE "
+                    "json_extract(receipt,'$.current_client')=? "
+                    "AND json_extract(receipt,'$.state') IN ('incomplete','accepted')",
+                    (client,),
+                )
+            ]
+        if cancel:
+            account.inventory()
+            status = account.reconcile_cancellation(order.order_id, client_id=client)
+        else:
+            status = account.order_status(order.order_id, order.request)
+        for out in waiting:
+            if out["action"] == "cancel" and status.state not in {"filled", "canceled"}:
+                continue
+            if out["action"] != "cancel" and status.request.client_order_id != client:
+                continue
+            if not any(
+                o["request"]["client_order_id"] == status.request.client_order_id
+                for o in out["orders"]
+            ):
+                out["orders"].append(status.model_dump(mode="json"))
+            out["phase"] = "reconciled"
+            out["state"] = "pending" if out.get("basket") else status.state
+            if status.filled_quantity:
+                out.setdefault("unreconciled", []).append(client)
+            self._save(out)
+        return status
+
+    def _require_settled(self, identity):
+        """恢复前从券商原票核对人工指令、成交和组合目标，禁止跳过未决责任。"""
+        self.refresh()
+        self.account.require_known_outcomes()
+        with self.control_lock:
+            if self.pending_orders or self.pending_stop:
+                raise PermissionError("仍有等待落账的指令")
+        with closing(sqlite3.connect(self.account.database)) as db:
+            if db.execute(
+                "SELECT 1 FROM broker_commands WHERE id!=? AND ("
+                "json_extract(receipt,'$.state') IN "
+                "('accepted','open','partially_filled','pending',"
+                "'awaiting_statements') "
+                "OR json_array_length(receipt,'$.unreconciled')>0) LIMIT 1",
+                (identity,),
+            ).fetchone():
+                raise PermissionError("仍有未核实指令或成交流水")
 
     def _perform(self, cmd, out):
         """仅按冻结时点和即时签收的原始授权办理。"""
@@ -466,28 +602,28 @@ class ManualControl:
                 raise PermissionError("账户复核故障或正在停止")
             if self.pending_stop:
                 raise PermissionError("停止请求尚未持久化")
-            self.refresh()
-            with closing(sqlite3.connect(account.database)) as db:
-                if db.execute(
-                    "SELECT 1 FROM broker_commands WHERE id!=? AND "
-                    "json_extract(receipt,'$.state') IN "
-                    "('accepted','open','partially_filled',"
-                    "'pending','awaiting_statements') LIMIT 1",
-                    (cmd.id,),
-                ).fetchone():
-                    raise PermissionError("仍有未核实指令或成交流水")
+            self._require_settled(cmd.id)
+            if self.paused:
+                self._change(True)
             account.enable(cmd.sequence, expected_epoch=expected_epoch)
             out.update(state="enabled", **self.state())
             return
         if cmd.action in {"pause", "continue"}:
             if cmd.action == "continue" and (
-                cmd.sequence != self.revision or self.state()["halted"]
+                not self.paused
+                or cmd.sequence != self.revision
+                or self.state()["halted"]
             ):
                 raise PermissionError("自动意图恢复依据已失效")
             if cmd.action == "pause":
                 out["uncontrolled"] = self._cancel_ordinary(only_strategy=True)
             else:
-                account.require_known_outcomes()
+                self._require_settled(cmd.id)
+                account.verified_protection()
+                if self.state()["halted"] or account.clock.now() >= min(
+                    cmd.deadline, account.manifest.expires_at
+                ):
+                    raise PermissionError("核对期间账户停单或授权到期")
                 self._change(False, cmd.sequence)
             out.update(state="controlled", **self.state())
             return
@@ -495,6 +631,8 @@ class ManualControl:
             original = self.status(cmd.target)
             req = original.request
             if cmd.action == "cancel":
+                out["current_client"] = cmd.target
+                self._save(out)
                 account.cancel_order(original.order_id, request=req)
                 status = self.status(cmd.target)
                 out.update(state=status.state, orders=[status.model_dump(mode="json")])
@@ -528,8 +666,11 @@ class ManualControl:
     def _submit(self, cmd, out, symbol, side, qty, price, original=None):
         """原单在客户端调用前落盘。部分成交、撤中成交均按回执核实。"""
         a = self.account
-        if cmd.id in self.aborted or a.clock.now() >= cmd.deadline:
-            raise PermissionError("指令已中止或过期")
+        if cmd.id in self.aborted:
+            out["state"] = "aborted"
+            return
+        if a.clock.now() >= cmd.deadline:
+            raise PermissionError("指令已过期")
         ref = (
             "manual-"
             + hashlib.sha256(
@@ -553,7 +694,6 @@ class ManualControl:
                 or a.manifest.environment != "paper"
             ):
                 raise PermissionError("当前账户不能验证可卖余量")
-            reduce = False
         req = BrokerOrderRequest(
             client_order_id=ref,
             symbol=symbol,
@@ -580,7 +720,20 @@ class ManualControl:
                 "UPDATE broker_commands SET receipt=? WHERE id=?",
                 (json.dumps(out), cmd.id),
             )
-        status = a.submit_order(req, allow_halted_reduction=reduce)
+        try:
+            status = a.submit_order(
+                req,
+                allow_halted_reduction=reduce,
+                withdrawn=lambda: cmd.id in self.aborted,
+            )
+        except EvidenceChanged:
+            if (
+                cmd.id not in self.aborted
+                or a.submission_phase(ref) != "retired_before_send"
+            ):
+                raise
+            out.update(state="aborted", phase="retired_before_send")
+            return
         out["orders"].append(status.model_dump(mode="json"))
         out.update(state=status.state)
         if status.filled_quantity:

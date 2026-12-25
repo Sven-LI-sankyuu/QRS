@@ -166,3 +166,28 @@ def test_date_report_zero_repeat_and_safe_resume(tmp_path, monkeypatch, interrup
     assert frame.source_quantity.tolist() == [1234567] * 3
     assert frame.source_amount.tolist() == [9876543.0] * 3
     assert set(frame.security_type) == {"unverified"}
+
+
+def test_package_read_scope_excludes_other_markets_and_raw_paths(tmp_path, monkeypatch):
+    """全包采集后缩小读权，默认预览只返回获准证券且不泄漏原件路径。"""
+    from qrs.data.query.data_feeds import DataFeedQuery
+    from qrs.io import write_yaml
+
+    settings = Settings(tmp_path, tmp_path / "storage", tmp_path)
+    settings.ensure_directories()
+    client = Client(package(), False)
+    monkeypatch.setattr(tdx, "build_http_session", lambda *args: client)
+    for module in (snapshot_collection, tdx):
+        monkeypatch.setattr(module, "datetime", FixedDatetime)
+    tdx.collect_package(settings, "2026-12-01")
+    write_yaml(
+        settings.config_root / "data/access.yaml",
+        dict(feeds={tdx.FEED_ID: dict(symbols=["sh600000"])}),
+    )
+    view = DataFeedQuery(settings, DataIndex(settings)).detail(tdx.FEED_ID)
+    assert view["subjects"]["items"] == ["sh600000"]
+    assert view["sample"][0]["symbol"] == "sh600000"
+    for hidden in ("sz000001", "bj920001", "raw_path", "source_evidence/"):
+        assert hidden not in str(view)
+    with pytest.raises(PermissionError):
+        tdx.collect_package(settings, "2026-12-01")

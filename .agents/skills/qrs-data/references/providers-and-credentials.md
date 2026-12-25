@@ -6,19 +6,20 @@
 
 | 用户目标 | 首选来源 | 门槛与凭据 | Agent 动作 |
 | --- | --- | --- | --- |
-| 首次跑通流程 / 离线自检 | `qrs demo seed` 或 `examples/classic_channel/run.py` | 零网络、零密钥 | 全自动完成，无需向用户索要任何凭据 |
+| 首次跑通流程 / 离线自检 | `qrs demo seed` 或 `workspaces/examples/classic_channel/run.py` | 零网络、零密钥 | 全自动完成，无需向用户索要任何凭据 |
 | 美股与 ETF 日线 | Yahoo Finance | 免密钥，OpenBB 路径另需 data 扩展 | 审计交易日和复权口径。Stooq 仅作显式展示备用，东方财富用于 A 股核心看盘 |
 | 沪深300、中证500价格指数 | 中证 `csi.cn_index.1d.price` | 免密钥，手动按需 | `qrs data collect-csi --help`。历史发布时间未知时仅供探索，`source_peg` 定义与量额单位待核验，不计算正式估值分位 |
 | 当天盘后涨跌家数观察 | 腾讯 `tencent.cn_breadth.snapshot` | 免密钥，完整分页 | `qrs data collect-breadth --help`。上游无历史日期和固定快照令牌，分页、统计必需字段或范围核验失败即拒发。状态查询不联网 |
 | 沪深交易所现行证券目录 | 上交所、深交所 | 免密钥，深交所需 data 扩展的 openpyxl | `qrs data collect-listing {sse,szse} --help`。只获取现行观察，完整名录不能倒填历史成员；科创板保留来源产品分类边界 |
 | 沪深京按日期整包观察 | 通达信 `tdx.cn_daily_package.snapshot` | 免密钥，按交易日手动取整包 | `qrs data collect-tdx --help`。核对六个文件和目录映射，含非股票及零值记录；量额单位、币种和日线研究资格仍待逐产品验证 |
 | 上交所两融单日报告 | `sse.cn_margin.1d.report` | 免密钥，完整分页，业务日由响应证明 | `qrs data collect-margin --help`。融资金额以元计，融券数量单位依证券类型；缺失金额留空，历史公开时刻未知，只供取得后的探索 |
-| 历史A股股票池、公司行动与两融因子 | 尚无通过本项目完整验收的默认来源 | 先查成员生效、披露时刻与历史修订证据 | 通达信与上交所明细已支持探索采集；BaoStock 的截断响应和历史完整性仍待解决。禁止用当前名单替代历史成员，或将交易所明细合计当作汇总总额 |
+| 深交所两融单日报告 | `szse.cn_margin.1d.report` | 免密钥，手动整批获取，每页须有同一业务日 | `qrs data collect-margin 2026-12-22 --exchange szse`。核对响应 `metadata.subname`、页次和列单位。融资余额按百万元精度折算至元，显示零不能证明精确为零。保留实际收件时间，限探索 |
+| 历史A股股票池、公司行动与两融因子 | 尚无通过本项目完整验收的默认来源 | 先查成员生效、披露时刻与历史修订证据 | 通达信与沪深两融明细已支持探索采集。BaoStock 目录须保留原始报文并核对末页，日线和交易所终止上市目录只做交叉核验，未证明全历史完整性。禁止用当前名单替代历史成员，或将交易所明细合计当作汇总总额 |
 | 加密现货与 USDT 永续历史 | Binance 归档 | 无需密钥 | 区分成交、标记价与结算费率事件，核对覆盖 |
 | 比特币反向期权 | Deribit 当前链 | 无需密钥 | 只做单点核验，禁止充当历史回测输入 |
 | 用户自有表格或行情 | CSV / Parquet（Excel 先转格式） | 无需外部密钥 | 对齐合同和 `available_at`，通过 `qrs data merge` 发布 |
 | 美股财报与行业分类 | SEC EDGAR | 通用 `SEC_USER_AGENT` | 核对应用与邮箱，官方财务与行业请求还要求 `contact_email` |
-| 宏观经济指标（利率/CPI 等） | FRED | 官网免费注册领 `FRED_API_KEY` | 先用 `qrs data doctor --json` 检查状态；缺失时给出申请页并指导写入 `workspace/.env` |
+| 宏观经济指标（利率/CPI 等） | FRED | 官网免费注册领 `FRED_API_KEY` | 先用 `qrs data doctor --json` 检查状态；缺失时给出申请页并指导写入 `workspaces/local/.env` |
 | 美股历史、目录与实时 | Alpaca | 仅模拟账户可用邮箱注册 | 历史需 `ALPACA_API_KEY` 和 `ALPACA_API_SECRET`，资产目录另校验官方 `ALPACA_API_ENDPOINT`。实时流读进程密钥对，分别确认 IEX、SIP 和交易授权 |
 | 美股高精度分钟线 / 历史时点证券主档 | Massive（原 Polygon.io） | 官网注册（含免费档与付费档），填 `MASSIVE_API_KEY` | 缺失时给出申请页并说明免费/付费档速率与按月续传策略 |
 | 终端测试和逐笔导出 | MT5 | 模拟条件按经纪商决定 | 已有标准包交给 `$qrs-backtest-ingest`，无需登录凭据。仅桥接服务进程配置 `QRS_MT5_BRIDGE_TOKEN` |

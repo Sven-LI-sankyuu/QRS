@@ -90,12 +90,11 @@ def _exchange_segments(name, first, last):
     """同一市场和日期范围的多个标的共享不可变会话分段，不缓存行情或校验结果。"""
     calendar = _year_calendar(name, str(first)[:4], str(last)[:4])
     rows = []
-    for day in calendar.sessions_in_range(first, last):
-        opened, closed = calendar.session_open(day), calendar.session_close(day)
-        break_start, break_end = (
-            calendar.session_break_start(day),
-            calendar.session_break_end(day),
-        )
+    sessions = calendar.sessions_in_range(first, last)
+    schedule = calendar.schedule.loc[
+        sessions, ["open", "break_start", "break_end", "close"]
+    ]
+    for day, opened, break_start, break_end, closed in schedule.itertuples(name=None):
         parts = (
             [(opened, break_start), (break_end, closed)]
             if pd.notna(break_start)
@@ -746,22 +745,24 @@ def feed_candles(
         for day, segment_start, segment_end in session_segments(
             contract, local_first, local_last
         ):
-            if interval == "1d" and day in gap_days:
-                continue
-            gap_days.add(day)
-            for point in pd.date_range(
-                segment_start,
-                segment_end,
-                freq=pd.Timedelta(seconds=duration),
-                inclusive="left",
-            ):
+            if interval == "1d":
+                # 一个交易日只有一个开盘点，午休和夏令时切换都不增加日线桶。
+                if day in gap_days:
+                    continue
+                gap_days.add(day)
+                points = (segment_start,)
+            else:
+                points = pd.date_range(
+                    segment_start,
+                    segment_end,
+                    freq=pd.Timedelta(seconds=duration),
+                    inclusive="left",
+                )
+            for point in points:
                 if first_at <= point <= last_at and point not in known:
                     gaps.append(point.isoformat())
                     if len(gaps) > 10000:
                         raise ValueError("窗口内缺失行情超过一万根，请缩小查询窗口")
-        # 日线跨午休仍只对应同一个交易日。
-        if interval == "1d":
-            gaps = list(dict.fromkeys(gaps))
     return dict(
         source_id=source["source_id"],
         revision=source["revision"],

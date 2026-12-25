@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import date, time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -111,6 +112,47 @@ workspace_app = typer.Typer(help="显式登记用户工作区入口")
 app.add_typer(workspace_app, name="workspace")
 
 
+@workspace_app.command("resolve")
+def workspace_resolve() -> None:
+    """只读核对本次命令实际选择的工作区和本地目录，不读取凭据。"""
+    settings = get_settings(read_only=True)
+    _print(
+        {
+            "environment": str(Path(sys.prefix).resolve()),
+            "workspace": str(settings.workspace_root)
+            if settings.workspace_root
+            else None,
+            "storage": str(settings.storage_root.resolve()),
+            "runtime": str(settings.runtime_root.resolve()),
+        }
+    )
+
+
+web_app = typer.Typer(help="本机研究网页")
+app.add_typer(web_app, name="web")
+
+
+@web_app.command("open")
+def web_open(
+    run: str = typer.Option(..., "--run"),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """核对本机网页与运行归属，返回复盘或执行记录链接。"""
+    from qrs.ops.research_web import open_run
+
+    try:
+        result = open_run(get_settings(read_only=True), run)
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        _print({"run_id": run, "error": str(error)})
+        raise typer.Exit(1) from None
+    if json_output:
+        _print(result)
+    else:
+        if result.get("reason"):
+            typer.echo(result["reason"], err=True)
+        typer.echo(result["url"])
+
+
 @workspace_app.command("register")
 def register_workspace_entry(kind: str, name: str):
     """登记或刷新单个策略、因子、数据合同或部署钩子，保留已有版本。"""
@@ -143,17 +185,21 @@ def workspace_init(
     ),
     with_demo: bool = typer.Option(False, "--with-demo", help="发布离线合成演示"),
 ) -> None:
-    """初始化独立配置、私有入口凭据与可选的工程模拟部署清单。"""
+    """在空目录生成工作区和独立本地 Git，已有工作区用 workspace resolve 核对。"""
     from qrs.config import default_workspace_path
     from qrs.workspace import initialize_workspace
 
-    _print(
-        initialize_workspace(
-            directory or default_workspace_path(),
-            with_demo=with_demo,
-            with_examples=with_examples,
+    target = directory or default_workspace_path()
+    try:
+        result = initialize_workspace(
+            target, with_demo=with_demo, with_examples=with_examples
         )
-    )
+    except FileExistsError as error:
+        raise typer.BadParameter(
+            f"{target} 已有内容。已有工作区请用 qrs workspace resolve 核对，"
+            "新工作区请用 --dir 指定空目录。"
+        ) from error
+    _print(result)
 
 
 def _load_ingest_request(config: Path, symbols_file: Path | None = None) -> Any:

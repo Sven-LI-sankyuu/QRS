@@ -2,7 +2,14 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    StringConstraints,
+    model_validator,
+)
 
 
 class AccountRiskLimits(BaseModel):
@@ -14,6 +21,34 @@ class AccountRiskLimits(BaseModel):
         description="股票买入必须由实际计价币余额覆盖，不使用折算购买力。",
     )
     require_settled_cash: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_conversion(cls, data):
+        """原币发送合同不承接单独测算或其他风控入口的兑换权限。"""
+        if (
+            isinstance(data, dict)
+            and {"funding_policy", "conversion", "max_auto_fx_notional"} & data.keys()
+        ):
+            raise ValueError("账户支付仅支持原币或已结算原币，不能指定换汇或融资路径")
+        return data
+
+    def require_payment_support(self, broker):
+        """在连接或冻结之前排除确定不提供相关原币事实的内置配置。"""
+        if not self.checks_payment:
+            if self.payment_fee_buffer:
+                raise ValueError("费用预留须启用原币支付检查")
+            return
+        if broker.kind in {"binance", "mt5"} or (
+            broker.kind == "paper_sim"
+            and (
+                broker.parameters.get("account_type", "equity_cash") != "equity_cash"
+                or "account_type" in broker.environment_variables
+            )
+        ):
+            raise ValueError("当前账户配置不提供原币支付余额")
+        if broker.kind == "alpaca" and self.require_settled_cash:
+            raise ValueError("当前 Alpaca 接入不提供已结算原币余额")
 
     @property
     def checks_payment(self):
@@ -79,7 +114,7 @@ def check_broker_order(
     """通用发送前检查：报价、在途占用、多空授权、净敞口和保证金同路径裁决。"""
     from decimal import Decimal
 
-    from qrs.brokers.accounts.funding import currency_need, payable, pending_cost
+    from qrs.brokers.accounts.funding import PaymentDenied, cash_payment, pending_cost
     from qrs.brokers.contracts import validate_order
 
     spec = broker.symbol_spec(request.symbol)
@@ -215,6 +250,7 @@ def check_broker_order(
         Decimal(0),
     )
     cash_reservations = {}
+    pending_sales = []
     buffer = Decimal(str(limits.payment_fee_buffer))
     for order in orders:
         pending = order.request
@@ -231,6 +267,13 @@ def check_broker_order(
             and request.side == "buy"
             and pending_spec.currency == spec.currency
         ):
+            if (
+                pending.side == "sell"
+                and pending.reduce_only
+                and pending.order_type == "limit"
+                and remaining > 0
+            ):
+                pending_sales.append(pending.client_order_id)
             pending_cost(
                 cash_reservations,
                 order,
@@ -316,27 +359,30 @@ def check_broker_order(
         ):
             raise ValueError("max_daily_buy_equity_fraction")
     payment = None
-    if limits.checks_payment and request.side == "buy" and not reduction:
-        available = payable(
+    if limits.checks_payment and request.side == "buy" and not request.reduce_only:
+        payment = cash_payment(
             balances=snapshot.cash_by_currency,
             settled=snapshot.settled_by_currency,
             currency=spec.currency,
             reservations=cash_reservations,
             require_settled=limits.require_settled_cash,
+            demand={request.client_order_id: quote_amount + buffer},
+            observed_at=snapshot.observed_at,
+            now=clock.now() if clock else now,
+            expires_at=request.submit_before,
+            pending_releases=tuple(pending_sales),
+            max_age=limits.max_quote_age_seconds,
         )
-        if currency_need(available, quote_amount + buffer):
-            raise ValueError(
+        payment["fee_buffer"] = str(buffer)
+        if not payment["confirmed"]:
+            reason = (
                 "insufficient_settled_currency"
                 if limits.require_settled_cash
                 else "insufficient_currency_cash"
             )
-        payment = dict(
-            currency=spec.currency,
-            available=str(available),
-            required=str(quote_amount + buffer),
-            reserved=str(sum(cash_reservations.values())),
-            source="settled_cash" if limits.require_settled_cash else "currency_cash",
-        )
+            if payment.get("reason") == "intent_expired":
+                reason = "intent_expired"
+            raise PaymentDenied(reason, payment)
     required_margin = Decimal(0)
     if not reduction:
         if (

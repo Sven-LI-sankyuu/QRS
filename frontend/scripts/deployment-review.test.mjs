@@ -41,3 +41,28 @@ test('复盘只在主动刷新、部署重置或重新进入时取新观察', as
     client.clear()
   }
 })
+
+test('复位恢复全部图层的纵轴，联动组接管时服从公共时间范围', async () => {
+  const { resetChartView, resetPriceScales } = await import('../src/lib/chart-view.ts')
+  const host = new EventTarget()
+  const events = []
+  const pane = {
+    getSeries: () => ['left', 'right', 'right'].map(priceScaleId => ({ options: () => ({ priceScaleId }) })),
+    priceScale: id => ({ applyOptions: options => events.push([id, options.autoScale]) }),
+  }
+  const chart = {
+    chartElement: () => host,
+    panes: () => [pane],
+    timeScale: () => ({ fitContent: () => events.push('fit') }),
+  }
+  resetChartView(chart)
+  assert.deepEqual(events, [['left', true], ['right', true], 'fit'])
+  events.length = 0
+  host.addEventListener('qrs-chart-reset', event => {
+    event.preventDefault()
+    resetPriceScales(chart)
+    events.push('group')
+  })
+  resetChartView(chart)
+  assert.deepEqual(events, [['left', true], ['right', true], 'group'])
+})

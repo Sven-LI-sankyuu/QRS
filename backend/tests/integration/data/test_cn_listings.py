@@ -211,3 +211,133 @@ def test_szse_workbook_is_complete_and_same_edition(tmp_path, monkeypatch, mode)
         with pytest.raises(ValueError, match="research"):
             frozen_feed_contract(settings, szse.FEED_ID + "@" + result["revision"])
     assert len(client.calls) == 3
+
+
+def test_baostock_requires_the_terminal_page_and_bound_date():
+    """重现续页超时仍留下四千行，协议成功码不能代替末页。"""
+    from zlib import crc32
+
+    from qrs.data.sources.cn.baostock.members import END, normalize_members
+
+    def page(number, count=2000, day="2026-12-22"):
+        """合成与消息长度和校验和一致的匿名目录报文。"""
+        rows = [
+            [f"sh.{600000 + (number - 1) * 2000 + i}", "1", "合成"]
+            for i in range(count)
+        ]
+        message = "\x01".join(
+            [
+                "0",
+                "success",
+                "query_all_stock",
+                "anonymous",
+                str(number),
+                "2000",
+                json.dumps({"record": rows}, ensure_ascii=False),
+                day,
+                "code,tradeStatus,code_name",
+            ]
+        )
+        body = (f"00.9.10\x0136\x01{len(message):010d}" + message).encode()
+        return body + b"\x01" + str(crc32(body)).encode() + END
+
+    day = "2026-12-22"
+    pages = [page(1), page(2)]
+    for wrong in [
+        [],
+        pages,
+        [*pages, page(2, 1)],
+        [*pages, page(3, 1, "2026-12-21")],
+        [*pages, page(3, 1)[:-1]],
+        [*pages, page(3, 1).replace(b"604000", b"604001")],
+    ]:
+        with pytest.raises(ValueError, match="BAO_"):
+            normalize_members(wrong, day)
+    assert len(normalize_members([*pages, page(3, 1)], day)) == 4001
+
+
+def test_terminated_directories_require_full_counts_and_valid_intervals():
+    """退市目录独立验证两市总数，不将当日活跃名单用于补缺。"""
+    item = dict(
+        STOCK_TYPE="1",
+        STATE_CODE="3",
+        NUM="1",
+        A_STOCK_CODE="600001",
+        COMPANY_ABBR="合成",
+        LIST_DATE="20000104",
+        DELIST_DATE="20170214",
+    )
+    payload = dict(pageHelp=dict(total=1, pageNo=1, pageCount=1), result=[item])
+    assert sse.normalize_delisted(payload, "1").delisted_at.tolist() == ["2017-02-14"]
+    with pytest.raises(ValueError, match="SSE_EXIT"):
+        sse.normalize_delisted(payload, "8")
+    item["DELIST_DATE"] = item["LIST_DATE"]
+    with pytest.raises(ValueError, match="INTERVAL"):
+        sse.normalize_delisted(payload, "1")
+    meta = dict(
+        catalogid="1793_ssgs",
+        name="终止上市",
+        tabkey="tab2",
+        pageno=1,
+        pagecount=1,
+        recordcount=1,
+        pagesize=20,
+    )
+    report = dict(
+        metadata=meta,
+        data=[dict(zqdm="000001", zqjc="合成", ssrq="2000-01-04", zzrq="2017-02-14")],
+    )
+    assert szse.normalize_delisted([[report]]).symbol.tolist() == ["000001.SZSE"]
+    meta["recordcount"] = 2
+    with pytest.raises(ValueError, match="SZSE_EXIT"):
+        szse.normalize_delisted([[report]])
+
+
+def test_baostock_raw_bars_require_original_date_and_suspension_evidence():
+    """验证原价和收盘估值分离，停牌成交、截断、错日和复权混批均拒绝。"""
+    import zlib
+
+    from qrs.data.sources.cn.baostock.daily import normalize_daily
+    from qrs.data.sources.cn.baostock.members import END
+
+    day = "2026-12-22"
+    columns = "date,code,open,high,low,close,volume,amount,adjustflag,tradestatus,isST"
+    rows = [
+        [day, "sh.600001", "10", "11", "9", "10", "100", "1000", "3", "1", "0"],
+        [day, "sz.000001", "9", "9", "9", "9", "", "", "3", "0", "1"],
+    ]
+
+    def packet():
+        """独立生成单日协议报文。"""
+        data = "\x01".join(
+            [
+                "0",
+                "success",
+                "query_daily_history_k_AStock",
+                "anonymous",
+                json.dumps({"record": rows}),
+                columns,
+            ]
+        )
+        blob = zlib.compress(data.encode())
+        return (
+            b"00.9.10\x0199\x01"
+            + f"{len(blob):010}".encode()
+            + blob
+            + b"\x01123\n"
+            + END
+        )
+
+    table = normalize_daily(packet(), day)
+    assert table.trade_close.isna().tolist() == [False, True]
+    assert table.iloc[1].close == 9 and table.iloc[0].volume == 100
+    with pytest.raises(ValueError, match="BAO_DAILY_FRAME"):
+        normalize_daily(packet()[:-1], day)
+    with pytest.raises(ValueError, match="BAO_DAILY_IDENTITY"):
+        normalize_daily(packet(), "2026-12-23")
+    rows[1][6] = "100"
+    with pytest.raises(ValueError, match="BAO_DAILY_VALUES"):
+        normalize_daily(packet(), day)
+    rows[0][8] = "2"
+    with pytest.raises(ValueError, match="BAO_DAILY_IDENTITY"):
+        normalize_daily(packet(), day)

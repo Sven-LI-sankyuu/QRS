@@ -1,59 +1,167 @@
 [
   {
     "slug": "tldr",
-    "translations": ["en-US"],
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
     "title": "快速上手",
-    "volume": null
+    "volume": null,
+    "titles": {
+      "en-US": "Quick Start",
+      "ja-JP": "クイックスタート",
+      "ko-KR": "빠른 시작"
+    }
   },
   {
     "slug": "philosophy",
     "title": "设计理念",
-    "volume": "卷一：核心概念"
+    "volume": "卷一：核心概念",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Design Philosophy",
+      "ja-JP": "設計思想",
+      "ko-KR": "설계 철학"
+    }
   },
   {
     "slug": "domain-model",
     "title": "四个核心概念",
-    "volume": "卷一：核心概念"
+    "volume": "卷一：核心概念",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Four Core Concepts",
+      "ja-JP": "四つの基本概念",
+      "ko-KR": "네 가지 핵심 개념"
+    }
   },
   {
     "slug": "data-and-storage",
     "title": "数据管理",
-    "volume": "卷一：核心概念"
+    "volume": "卷一：核心概念",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Data Management",
+      "ja-JP": "データ管理",
+      "ko-KR": "데이터 관리"
+    }
   },
   {
     "slug": "data-sources",
-    "translations": ["en-US"],
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
     "title": "数据源与接入",
-    "volume": "卷一：核心概念"
+    "volume": "卷一：核心概念",
+    "titles": {
+      "en-US": "Data Sources and Setup",
+      "ja-JP": "データ源と接続手順",
+      "ko-KR": "데이터 출처 및 연결 안내"
+    }
   },
   {
     "slug": "strategy-research",
     "title": "策略研究",
-    "volume": "卷二：研究实践"
+    "volume": "卷二：研究实践",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Strategy Research",
+      "ja-JP": "戦略研究",
+      "ko-KR": "전략 연구"
+    }
   },
   {
     "slug": "factor-research",
     "title": "因子研究",
-    "volume": "卷二：研究实践"
+    "volume": "卷二：研究实践",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Factor Research",
+      "ja-JP": "因子研究",
+      "ko-KR": "팩터 연구"
+    }
   },
   {
     "slug": "deployments-and-ops",
     "title": "策略部署",
-    "volume": "卷二：研究实践"
+    "volume": "卷二：研究实践",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Strategy Deployment",
+      "ja-JP": "戦略の運用",
+      "ko-KR": "전략 배포"
+    }
   },
   {
     "slug": "system-architecture",
     "title": "系统架构",
-    "volume": "卷三：架构与开发"
+    "volume": "卷三：架构与开发",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "System Architecture",
+      "ja-JP": "システム構成",
+      "ko-KR": "시스템 구조"
+    }
   },
   {
     "slug": "extending-qrs",
     "title": "扩展开发",
-    "volume": "卷三：架构与开发"
+    "volume": "卷三：架构与开发",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Extending QRS",
+      "ja-JP": "拡張開発",
+      "ko-KR": "확장 개발"
+    }
   },
   {
     "slug": "frontend-and-skills",
     "title": "开发规范",
-    "volume": "卷三：架构与开发"
+    "volume": "卷三：架构与开发",
+    "translations": [
+      "en-US",
+      "ja-JP",
+      "ko-KR"
+    ],
+    "titles": {
+      "en-US": "Development Guidelines",
+      "ja-JP": "開発規約",
+      "ko-KR": "개발 지침"
+    }
   }
 ]

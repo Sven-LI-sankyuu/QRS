@@ -76,33 +76,10 @@ def recorded_metrics(diagnostic, instrument, columns=None):
     return result
 
 
-def activity_response(
-    source_id,
-    revision,
-    scope,
-    evidence,
-    rows,
-    *,
-    start=None,
-    end=None,
-    day=None,
-    instrument_id=None,
-    review_symbols=(),
-    cursor=0,
-    limit=100,
-    detail=False,
-    fills_only=False,
-    observations=None,
-    diagnostics=None,
+def select_activity(
+    rows, *, start=None, end=None, day=None, instrument_id=None, review_symbols=()
 ):
-    """窗口计数仅含期内事件，引用的原决策允许位于窗口之外。"""
-    if cursor < 0 or not 1 <= limit <= 500:
-        raise ValueError("复盘分页超出范围")
-    for value in (start, end, day):
-        if value:
-            date.fromisoformat(value)
-    if start and end and start > end:
-        raise ValueError("复盘起始日不能晚于结束日")
+    """先核验全量事件身份和决策时序，再按窗口筛选并稳定排序。"""
     unique = {}
     for raw in rows:
         row = ActivityItem.model_validate(raw)
@@ -176,6 +153,45 @@ def activity_response(
             row.kind,
             row.event_id,
         )
+    )
+
+    return selected, unique, decisions
+
+
+def activity_response(
+    source_id,
+    revision,
+    scope,
+    evidence,
+    rows,
+    *,
+    start=None,
+    end=None,
+    day=None,
+    instrument_id=None,
+    review_symbols=(),
+    cursor=0,
+    limit=100,
+    detail=False,
+    fills_only=False,
+    observations=None,
+    diagnostics=None,
+):
+    """窗口计数仅含期内事件，引用的原决策允许位于窗口之外。"""
+    if cursor < 0 or not 1 <= limit <= 500:
+        raise ValueError("复盘分页超出范围")
+    for value in (start, end, day):
+        if value:
+            date.fromisoformat(value)
+    if start and end and start > end:
+        raise ValueError("复盘起始日不能晚于结束日")
+    selected, unique, decisions = select_activity(
+        rows,
+        start=start,
+        end=end,
+        day=day,
+        instrument_id=instrument_id,
+        review_symbols=review_symbols,
     )
 
     def account_marker(items):

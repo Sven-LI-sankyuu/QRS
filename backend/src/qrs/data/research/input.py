@@ -8,14 +8,9 @@ from qrs.data.assets.index import ReadonlyDataIndex
 
 def research_calendar(name, start, end):
     """覆盖请求边界两侧的完整会话，允许研究区间在休市日开始或结束。"""
-    import exchange_calendars as xcals
-    import pandas as pd
+    from qrs.data.instruments.calendar import calendar_for_range
 
-    return xcals.get_calendar(
-        name,
-        start=pd.Timestamp(start) - pd.Timedelta(days=7),
-        end=pd.Timestamp(end) + pd.Timedelta(days=7),
-    )
+    return calendar_for_range(name, start, end)
 
 
 @read_operation
@@ -147,6 +142,8 @@ def prepare_research_input(settings, data, request=None):
     }:
         raise ValueError("固定范围须区分固定研究选择与当前成分回看")
     _ = panel.prices
+    if request.margin_feed:
+        _ = panel.margin
     return panel
 
 

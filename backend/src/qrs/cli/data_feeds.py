@@ -19,10 +19,15 @@ def register_commands(app: typer.Typer) -> None:
 
     @app.command("collect-margin")
     def collect_margin(
-        business_date: str, refresh_reason: Annotated[str | None, typer.Option()] = None
+        business_date: str,
+        refresh_reason: Annotated[str | None, typer.Option()] = None,
+        exchange: Annotated[Literal["sse", "szse"], typer.Option()] = "sse",
     ) -> None:
-        """按业务日获取上交所全部两融明细，缺失金额保持为空。"""
-        from qrs.data.sources.cn.sse.margin import collect_margin as collect
+        """按业务日获取单所全部两融明细，深市金额保留披露精度。"""
+        if exchange == "szse":
+            from qrs.data.sources.cn.szse.margin import collect_margin as collect
+        else:
+            from qrs.data.sources.cn.sse.margin import collect_margin as collect
 
         result = collect(get_settings(), business_date, refresh_reason=refresh_reason)
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))

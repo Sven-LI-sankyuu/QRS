@@ -330,16 +330,11 @@ def run_events(
     if continuous and hook is None:
         raise ValueError("连续运行需要已冻结的 poll_inputs 输入适配器")
     if account_release:
-        from .attached import AttachedSession
+        from .attached import AttachedSession, require_account_input
 
-        if (
-            continuous
-            or switch_from
-            or repair_shutdown
-            or not confirm
-            or manifest.broker.kind != "paper_sim"
-        ):
-            raise PermissionError("独立账户接入只支持本机模拟的同版显式输入")
+        if switch_from or repair_shutdown or not confirm:
+            raise PermissionError("独立账户接入只接受已授权的同版输入")
+        require_account_input(manifest, continuous=continuous)
         session = AttachedSession(settings, manifest, *account_release)
     else:
         session = BrokerDeploymentSession(settings, manifest)
@@ -656,12 +651,11 @@ def run_events(
             if proof is not None:
                 check_input(proof, cursor, payload)
             store.append("deployment_input", payload, "input:" + key)
-            paused = account_release and session.status().paused
-            if account_release and not paused:
-                session.begin_input()
+            skip_reason = session.begin_input() if account_release else None
             for quote in event.quotes:
-                if not account_release and not isinstance(
-                    session.broker, PaperSimBroker
+                if manifest.broker.kind != "paper_sim" or (
+                    not account_release
+                    and not isinstance(session.broker, PaperSimBroker)
                 ):
                     raise ValueError("外部券商会话只使用已授权的实时报价")
                 if (
@@ -670,11 +664,11 @@ def run_events(
                 ):
                     raise ValueError("报价标的或可知时间无效")
                 session.broker.process_quote(quote)
-            if paused:
+            if skip_reason:
                 session.observe()
                 store.append(
                     "deployment_complete",
-                    dict(event_id=key, paused=True, reason="manual_pause"),
+                    dict(event_id=key, paused=True, reason=skip_reason),
                     "complete:" + key,
                 )
                 continue

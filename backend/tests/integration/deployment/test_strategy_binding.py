@@ -147,3 +147,85 @@ def test_placeholder_execution_fails_before_broker(registered_observer, tmp_path
     assert not (tmp_path / "release").exists()
     broker.connect.assert_not_called()
     broker.place_order.assert_not_called()
+
+
+def test_paper_observer_after_strategy_archive(registered_observer, tmp_path):
+    """原策略归档后按原登记冻结无策略输入的只读包，走子进程回读，不能切换到发送。"""
+    import json
+    import sqlite3
+    import subprocess
+    import sys
+    from contextlib import closing
+
+    from qrs.deployment.observation.broker_observation import account_database
+    from qrs.deployment.observation.observation_duty import frozen_observer
+    from qrs.deployment.releases.releases import prepare_release, start_release
+
+    settings, _ = registered_observer
+    local, manifest = registered_manifest(tmp_path / "paper")
+    deployment = (
+        Deployments(local)
+        .get(manifest.deployment_id)
+        .model_copy(update={"strategy_id": "example_channel"})
+    )
+    registry = Deployments(settings)
+    registry.create(deployment)
+    data = manifest.model_dump(mode="json")
+    data.update(
+        strategy_id=deployment.strategy_id,
+        observation_only=True,
+        execution_policy={"allow_order_submission": False},
+    )
+    plan = tmp_path / "observe.yaml"
+    write_yaml(plan, data)
+    (settings.workspace_root / "strategies/channel").rename(tmp_path / "archived")
+    folder = registry.directory(deployment.deployment_id)
+    target = folder / "frozen" / manifest.release_id
+    receipt = prepare_release(settings, plan, target)
+    assert not (target / "backend/src/qrs/_frozen_plugins").exists()
+    assert (
+        frozen_observer(settings, deployment, manifest.release_id) == receipt["sha256"]
+    )
+    with pytest.raises(PermissionError, match="release_order_submission_disabled"):
+        start_release(settings, target, receipt["sha256"], execute=True)
+    assert not account_database(settings, deployment).exists()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qrs.cli.app",
+            "deployment",
+            "observe-release",
+            str(target),
+            receipt["sha256"],
+            "--once",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr
+    with closing(
+        sqlite3.connect(
+            account_database(settings, deployment).as_uri() + "?mode=ro", uri=True
+        )
+    ) as db:
+        rows = [
+            json.loads(body)
+            for (body,) in db.execute("select body from broker_observations")
+        ]
+        # 连接核对和本次轮询各有一条观察，模拟券商只声明自身管理的范围。
+        assert len(rows) == 2
+        for snapshot in rows:
+            assert snapshot["positions_complete"] is False
+            assert snapshot["observer_pid"] and snapshot["account"]["cash"] == "1000"
+            assert not snapshot["open_orders"] and not snapshot["positions"]
+            assert snapshot["release_id"] == manifest.release_id
+        assert not db.execute("select 1 from active_sender").fetchall()
+        assert not db.execute("select 1 from broker_submissions").fetchall()
+    write_yaml(
+        plan, dict(data, strategy_parameters={"capital": 1000}, release_id="with-rules")
+    )
+    with pytest.raises(ValueError, match="源码或资源缺失"):
+        prepare_release(settings, plan, folder / "frozen/with-rules")

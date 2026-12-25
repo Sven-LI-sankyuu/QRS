@@ -18,6 +18,7 @@
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>Website</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>Docs</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>Data Sources</strong></a> ·
+  <a href="https://raw.githubusercontent.com/Sven-LI-sankyuu/QRS/main/docs/assets/qrs-teaser-en-20s.webp"><strong>20-second demo</strong></a> ·
   🤝 <a href="../../CONTRIBUTING.md"><strong>Contributing</strong></a>
 </p>
 
@@ -39,6 +40,8 @@ example end to end, start the web interface, and confirm I can view the results.
 The built-in synthetic example runs offline with zero API keys or broker credentials, covering factor evaluation, a VN.py backtest, and local paper simulation. Your strategies, datasets, and broker keys stay inside your own local workspace.
 
 > **Ask any AI directly about QRS**: Drop `https://qrs.sven-li.com/en/` or `https://github.com/Sven-LI-sankyuu/QRS` into ChatGPT, Claude, DeepSeek, or WorkBuddy and ask in plain language.
+
+For the [DeepSeek Harness research plugin](../../integrations/deepseek-harness/README.md), keep your workspace outside the installation directory and reuse it across upgrades.
 
 ---
 
@@ -160,25 +163,25 @@ uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python './backend[vnpy]'
 
 # 2. Run the offline synthetic example (factor study + VN.py backtest + paper sim)
-.venv/bin/python examples/classic_channel/run.py ./workspace
-export QRS_WORKSPACE="$PWD/workspace"
+.venv/bin/python workspaces/examples/classic_channel/run.py ./workspaces/local
+export QRS_WORKSPACE="$PWD/workspaces/local"
 
 # 3. Build and start the web interface (default http://127.0.0.1:16888)
 (cd frontend && pnpm install --frozen-lockfile && pnpm build)
 .venv/bin/qrs api serve        # Terminal 1 (with QRS_WORKSPACE set)
 
 # Terminal 2 (with the same QRS_WORKSPACE)
-export QRS_WORKSPACE="$PWD/workspace"
+export QRS_WORKSPACE="$PWD/workspaces/local"
 cd frontend
 pnpm start
 ```
 
-Use the ten-session example above for a quick check. The optional [offline showcase](../../examples/quickstart_showcase/README.md) runs a year of paired backtests, a two-factor study, a 14-asset rotation and a finite paper replay that ends paused. Allow several minutes or more. Use a new empty directory, point both web processes at it and open the paths in `showcase/result.json`.
+Use the ten-session example above for a quick check. The optional [offline showcase](../../workspaces/examples/quickstart_showcase/README.md) runs a year of paired backtests, a two-factor study, a 14-asset rotation and a finite paper replay that ends paused. Allow several minutes or more. Use a new empty directory, point both web processes at it and open the paths in `workspaces/showcase/result.json`.
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
-.venv/bin/python examples/quickstart_showcase/run.py ./showcase
-export QRS_WORKSPACE="$PWD/showcase"
+.venv/bin/python workspaces/examples/quickstart_showcase/run.py ./workspaces/showcase
+export QRS_WORKSPACE="$PWD/workspaces/showcase"
 export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```

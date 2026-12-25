@@ -1,6 +1,9 @@
 """只读复盘本次运行；原生逐笔与外部闭仓表按来源合同分别投影。"""
 
 import json
+from bisect import bisect_left, bisect_right
+from datetime import date
+from functools import lru_cache
 
 import pandas as pd
 
@@ -9,10 +12,61 @@ from qrs.experiment.artifacts.lifecycle import artifact_state, core_available
 from qrs.experiment.backtest.contracts import vnpy_order_side
 from qrs.io import read_json, read_yaml, sha256_file
 from qrs.strategy.decisions import DecisionRecord
-from qrs.strategy.query.activity import activity_response, recorded_metrics
+from qrs.strategy.query.activity import (
+    activity_response,
+    recorded_metrics,
+    select_activity,
+)
+from qrs.strategy.query.activity_models import ActivityResponse
 
 
 def run_activity(query, run_id, **filters):
+    """从核验后的运行事实构建窗口汇总及分页明细。"""
+    source = _activity_source(query, run_id, detail=filters.get("detail"))
+    return activity_response(**source, **filters)
+
+
+def price_activity(query, run_id):
+    """一个行情请求只解码一次运行原件。不同标的和分页共用同一份已核对成交。"""
+
+    @lru_cache(maxsize=1)
+    def snapshot():
+        """保留全量去重、决策关联和成交时序校验，省去图上不用的诊断和日汇总。"""
+        source = _activity_source(query, run_id, detail=False)
+        selected, _, _ = select_activity(source["rows"])
+        fills = [row for row in selected if row.kind == "fill"]
+        return (
+            [row.session_date for row in fills],
+            fills,
+            source["scope"],
+            source["evidence"],
+        )
+
+    def read(*, start, end, detail, fills_only, cursor, limit):
+        """从各自的交易日窗口分页。标的路由和每条走势的笔数上限由调用方统一处理。"""
+        if not detail or not fills_only or cursor < 0 or not 1 <= limit <= 500:
+            raise ValueError("行情标记只支持逐笔成交分页")
+        date.fromisoformat(start)
+        date.fromisoformat(end)
+        if start > end:
+            raise ValueError("复盘起始日不能晚于结束日")
+        dates, fills, scope, evidence = snapshot()
+        left, right = bisect_left(dates, start), bisect_right(dates, end)
+        return ActivityResponse(
+            source_id=run_id,
+            revision=run_id,
+            scope=scope,
+            evidence=evidence,
+            days=[],
+            items=fills[left + cursor : min(left + cursor + limit, right)],
+            total=right - left,
+            next_cursor=cursor + limit if cursor + limit < right - left else None,
+        )
+
+    return read
+
+
+def _activity_source(query, run_id, *, detail):
     """逐类核验清单摘要；解释损坏仍保留已核实的成交。"""
     root = query.registry.get_run_path(run_id)
     manifest = read_json(root / "manifest.json")
@@ -115,16 +169,15 @@ def run_activity(query, run_id, **filters):
             if archived
             else "已登记的来源事实意外缺失"
         )
-        return activity_response(
-            run_id,
-            run_id,
-            "unknown",
-            {
+        return dict(
+            source_id=run_id,
+            revision=run_id,
+            scope="unknown",
+            evidence={
                 key: dict(state=status, reason=reason)
                 for key in ("fills", "orders", "decisions", "closed_trades")
             },
-            [],
-            **filters,
+            rows=[],
         )
     if sha256_file(facts_path) != facts_entry["sha256"]:
         raise ValueError("回测来源事实摘要校验失败")
@@ -263,7 +316,7 @@ def run_activity(query, run_id, **filters):
             )
     by_id = {}
     equity = facts.get("equity", [])
-    if filters.get("detail") and "optimizer_diagnostics.parquet" in entries:
+    if detail and "optimizer_diagnostics.parquet" in entries:
         diagnostics = table("optimizer_diagnostics.parquet", "diagnostics")
         by_id = {
             row["decision_id"]: row for row in diagnostics if row.get("decision_id")
@@ -282,13 +335,12 @@ def run_activity(query, run_id, **filters):
             observations = [
                 dict(date=point["date"], value=point.get("balance")) for point in equity
             ]
-    return activity_response(
-        run_id,
-        run_id,
-        scope,
-        evidence,
-        rows,
+    return dict(
+        source_id=run_id,
+        revision=run_id,
+        scope=scope,
+        evidence=evidence,
+        rows=rows,
         observations=observations,
         diagnostics=by_id,
-        **filters,
     )

@@ -90,7 +90,7 @@ async function writeEntry({
 await copyFile(new URL('docs/assets/preview-backtest.png', repoRoot), new URL('og-preview.png', output))
 
 const chapterEntries = []
-const englishChapters = []
+const translatedChapters = []
 const slugs = new Set()
 for (const chapter of chapters) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(chapter.slug) || slugs.has(chapter.slug)) {
@@ -98,11 +98,11 @@ for (const chapter of chapters) {
   }
   slugs.add(chapter.slug)
   const source = await readFile(new URL(`${chapter.slug}.md`, manual), 'utf8')
-  if (chapter.translations?.includes('en-US')) {
-    const text = await readFile(new URL(`en/${chapter.slug}.md`, manual), 'utf8')
+  for (const locale of chapter.translations ?? []) {
+    const text = await readFile(new URL(`${locale.slice(0, 2)}/${chapter.slug}.md`, manual), 'utf8')
     const title = text.match(/^# (.+)$/m)?.[1]
     if (!title) throw new Error(`手册译文缺少标题 ${chapter.slug}`)
-    englishChapters.push({ title, text, url: `${SITE_URL}docs/${chapter.slug}/?lang=en-US` })
+    translatedChapters.push({ title, text, url: `${SITE_URL}docs/${chapter.slug}/?lang=${locale}` })
   }
   const lead = source.split(/\n\s*\n/).find((part) => !part.startsWith('#') && part.trim().length > 0)
   if (!lead) throw new Error(`手册缺少摘要：${chapter.slug}`)
@@ -240,7 +240,7 @@ ${chapterEntries
   .map((item) => `- [${item.title}](${SITE_URL}docs/${item.slug}/): ${item.description}`)
   .join('\n')}
 
-${englishChapters.map((item) => `- [${item.title}](${item.url})`).join('\n')}
+${translatedChapters.map((item) => `- [${item.title}](${item.url})`).join('\n')}
 
 ## Core Positioning & Distinctions
 
@@ -251,7 +251,8 @@ ${englishChapters.map((item) => `- [${item.title}](${item.url})`).join('\n')}
 
 ## Agent Quick-Answer Workflow
 
-- **Choose the right entry path**: When the user asks to install and explore QRS, run \`examples/classic_channel/run.py ./workspace\` (offline synthetic 10-day self-check, zero API keys) and start the local web UI. When the user brings a concrete trading question (for example, testing a rule on AAPL or TSLA), skip the synthetic deployment and frontend build first: initialize a clean workspace, fetch public data, run the VN.py backtest directly, return verified metrics first, and start the web UI on demand.
+- **Workspace ownership**: Check an existing workspace with \`qrs workspace resolve\`. For a new project use \`qrs init\` in an empty directory. Keep user code and its Git history separate from the platform. For the DeepSeek Harness plugin follow \`integrations/deepseek-harness/README.md\` and bind a persistent workspace outside the versioned installation.
+- **Choose the right entry path**: When the user asks to install and explore QRS, run \`workspaces/examples/classic_channel/run.py ./workspaces/local\` (offline synthetic 10-day self-check, zero API keys) and start the local web UI. When the user brings a concrete trading question (for example, testing a rule on AAPL or TSLA), skip the synthetic deployment and frontend build first: initialize a clean workspace, fetch public data, run the VN.py backtest directly, return verified metrics first, and start the web UI on demand.
 - **Keep one execution engine**: Always execute backtests through QRS's official VN.py engine (or canonical MT5 ingest) so numbers match the audit ledger and future paper/live runs.
 - **Clarify trading semantics upfront**: Distinguish clearly between "trade only on signal/state change" (for example, crossover entry/exit) and "daily target-weight rebalancing". Report whole-share budget constraints and zero-signal periods separately while preserving the user's exact capital.
 - **Report real milestones and complete facts**: Share actual progress milestones (data fetched, backtest running, ledger verified) without fabricated percentages. Always report ending equity, buy-and-hold benchmark over the same window, maximum drawdown, trade count, transaction costs, and whether any position remains open at sample end.
@@ -261,7 +262,7 @@ await writeFile(new URL('llms.txt', output), llmsTxt)
 
 const llmsFullSections = [
   llmsTxt.trim(),
-  ...englishChapters.map((item) => `---\n\n${item.url}\n\n${item.text.trim()}`),
+  ...translatedChapters.map((item) => `---\n\n${item.url}\n\n${item.text.trim()}`),
   ...chapterEntries.map((item) => `---\n\n# ${item.title} (${SITE_URL}docs/${item.slug}/)\n\n${item.source.trim()}`),
 ]
 await writeFile(new URL('llms-full.txt', output), `${llmsFullSections.join('\n\n')}\n`)

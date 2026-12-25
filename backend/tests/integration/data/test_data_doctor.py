@@ -180,3 +180,89 @@ def test_published_day_does_not_hide_a_later_failed_update(tmp_path):
     assert store.run("bad")["state"] == "superseded"
     assert data_doctor(cfg, now=now)["status"] == "ok"
     assert not _data_alerts(query.jobs(sessions=sessions, now=now), sessions)
+
+
+def test_heartbeat_is_judged_after_read_unless_replaying(tmp_path, monkeypatch):
+    """体检期间续跳应健康，显式回放、未来、过期、缺失与身份冲突仍拒绝。"""
+    import os
+    from datetime import UTC, datetime, timedelta
+
+    from qrs.data.pipelines import doctor
+    from qrs.data.pipelines.ops_store import DataOpsStore
+    from qrs.data.query import data_operations
+
+    cfg = Settings(tmp_path, tmp_path / "storage", tmp_path / "workspace")
+    store = DataOpsStore(cfg)
+    store.configure(
+        dict(
+            pipeline_id="cn",
+            label="看盘",
+            dataset_key="benchmark_library:cn-market-watch-1d",
+            kind="market_watch",
+            calendar="XSHG",
+            source_id="eastmoney",
+            schedule_rule="daily_post_close:XSHG:30",
+            enabled=True,
+        )
+    )
+    start = datetime(2026, 12, 18, 11, 12, 21, tzinfo=UTC)
+    end = start + timedelta(seconds=7)
+
+    class Clock(datetime):
+        """分别固定体检开始与查询读完心跳的时刻。"""
+
+        current = start
+
+        @classmethod
+        def now(cls, tz=None):
+            """返回测试为此阶段设置的绝对时刻。"""
+            return cls.current.astimezone(tz)
+
+    monkeypatch.setattr(doctor, "datetime", Clock)
+    monkeypatch.setattr(data_operations, "datetime", Clock)
+    original = data_operations.DataOperationsQuery.pipelines
+    beat = None
+    mismatch = False
+
+    def during(self, **kwargs):
+        """在开始检查后、读取运维表前续跳。"""
+        if beat is not None:
+            store.heartbeat(os.getpid(), start.isoformat())
+            with store.connect() as db:
+                db.execute(
+                    "UPDATE scheduler_heartbeats SET heartbeat_at=?",
+                    (beat.isoformat(),),
+                )
+                if mismatch:
+                    db.execute(
+                        "UPDATE scheduler_heartbeats SET process_instance='other'"
+                    )
+        Clock.current = end
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(data_operations.DataOperationsQuery, "pipelines", during)
+
+    def check(expected, now=None):
+        """同时检查状态与专属告警，其他未发布来源不影响结论。"""
+        Clock.current = start
+        result = data_doctor(cfg, now=now)
+        assert result["scheduler"]["healthy"] is expected
+        assert (
+            any(i["code"] == "SCHEDULER_HEARTBEAT_STALE" for i in result["issues"])
+            is not expected
+        )
+
+    check(False)
+    beat = start + timedelta(seconds=2)
+    check(True)
+    check(False, now=start)
+    check(True, now=end)
+    beat = end - timedelta(seconds=90)
+    check(False)
+    beat = end - timedelta(seconds=89)
+    check(True)
+    beat = end + timedelta(seconds=1)
+    check(False)
+    beat = end
+    mismatch = True
+    check(False)

@@ -19,8 +19,40 @@ from qrs.storage.event_journal import EventJournal
 from .account_link import StrategyLink
 
 
+def require_account_input(manifest, *, continuous):
+    """本机模拟接受显式输入。外部模拟只接受限时授权的冻结行情入口。"""
+    policy = manifest.execution_policy
+    if manifest.broker.kind == "alpaca" and manifest.risk_limits.allow_equity_short:
+        raise PermissionError("Alpaca 账户接入只允许核验净多头的模拟发布")
+    local = manifest.broker.kind == "paper_sim"
+    external = manifest.broker.kind in {"ibkr", "alpaca"}
+    if (
+        manifest.environment != "paper"
+        or not manifest.strategy_id
+        or manifest.native_model_sha256
+        or manifest.fixed_replay_run_id
+        or manifest.observation_only
+        or not policy.allow_order_submission
+        or policy.session_scoped
+        or not manifest.symbols
+        or not (
+            local
+            and not continuous
+            and not manifest.deployment_hook
+            or external
+            and continuous
+            and manifest.deployment_hook
+            and policy.require_human_arm
+            and policy.authorization_expires_at
+        )
+    ):
+        raise PermissionError(
+            "账户接入需要本机模拟显式输入，或已冻结并限时授权的外部模拟连续输入"
+        )
+
+
 def attach(control, header):
-    """仅接受已登记的冻结包。当前只开放标准输入驱动的本机模拟引擎。"""
+    """仅接受已登记的冻结包。外部报价由唯一持有者提供。"""
     if set(header) != {"action", "directory", "sha256"}:
         raise PermissionError("策略接入参数无效")
     directory = Path(header["directory"]).resolve(strict=True)
@@ -32,20 +64,16 @@ def attach(control, header):
     dep, release = manifest.deployment_id, manifest.release_id
     base = registry.directory(dep)
     registered = read_json(base / "releases" / (release + ".json"))
-    if (
-        verified.get("sender_protocol") != 2
-        or (registered["deployment_id"], registered["release_id"], registered["sha256"])
-        != (dep, release, code)
-        or manifest.environment != "paper"
-        or manifest.broker.kind != "paper_sim"
-        or manifest.native_model_sha256
-        or manifest.deployment_hook
-        or manifest.fixed_replay_run_id
-        or not manifest.strategy_id
-        or manifest.observation_only
-        or not manifest.execution_policy.allow_order_submission
-    ):
-        raise PermissionError("账户接入需要已登记的本地模拟策略发布")
+    if verified.get("sender_protocol") != 2 or (
+        registered["deployment_id"],
+        registered["release_id"],
+        registered["sha256"],
+    ) != (dep, release, code):
+        raise PermissionError("账户接入需要已登记的模拟策略发布")
+    require_account_input(manifest, continuous=bool(manifest.deployment_hook))
+    expires = manifest.execution_policy.authorization_expires_at
+    if expires and not owner.clock.now() < expires <= owner.manifest.expires_at:
+        raise PermissionError("策略期限超出账户授权")
     identity = JournalIdentity(
         deployment_id=dep,
         release_id=release,
@@ -63,8 +91,6 @@ def attach(control, header):
         if any(p.parent != folder for p in folder.parent.glob("*/events.sqlite3")):
             raise PermissionError("原日志需要正式移交")
         owner.require_known_outcomes()
-        if owner.inventory()[2]:
-            raise PermissionError("仍有活动委托，须先完成交接核对")
         journal = EventJournal(identity, folder)
         link = StrategyLink(control, manifest, journal)
 
@@ -86,9 +112,39 @@ def attach(control, header):
                 ] != status.request.model_dump(mode="json"):
                     raise PermissionError("原单与已记录策略请求不符")
                 link.members.add(client)
+            _verify_working(link, journal.latest_payload("vnpy_checkpoint") or {})
 
         link.activate(recover=verify_checkpoint)
         return link
+
+
+def _verify_working(link, checkpoint):
+    """按原始引用、同票修改链、独立回读和整户净量验证仍在生效的保护。"""
+    expected = {}
+    if checkpoint and checkpoint["release"] != link.session.manifest.release_id:
+        raise PermissionError("检查点发布与账户不符")
+    for ticket, raw in checkpoint.get("tickets", {}).items():
+        prior = facts.BrokerOrderStatus.model_validate(raw)
+        if prior.request.persistent_protection and prior.state in {
+            "open",
+            "partially_filled",
+        }:
+            expected[ticket] = prior
+    for ticket, (root, verified) in link.account.verified_protection(
+        allow_manual=True
+    ).items():
+        prior = expected.pop(ticket, None)
+        if (
+            root not in link.members
+            or verified.request.client_order_id not in link.members
+            or not prior
+            or prior.request != verified.request
+            or prior.order_id != ticket
+            or prior.filled_quantity != verified.filled_quantity
+        ):
+            raise PermissionError("仍有未核实的活动委托或保护变化")
+    if expected:
+        raise PermissionError("原保护已经变化，须核对成交和持仓")
 
 
 def query(link, row):
@@ -106,6 +162,13 @@ def query(link, row):
             return True
         if action == "capabilities":
             return broker.capabilities().model_dump(mode="json")
+        if action == "portfolio":
+            snapshot, positions, orders = link.account.inventory()
+            return dict(
+                account=snapshot.model_dump(mode="json"),
+                positions=[p.model_dump(mode="json") for p in positions],
+                orders=[o.model_dump(mode="json") for o in orders],
+            )
         if action == "equity":
             return broker.account_snapshot().model_dump(mode="json")
         if action == "positions":
@@ -137,6 +200,17 @@ def query(link, row):
                 if action == "spec"
                 else broker.latest_quote(symbol)
             )
+            if (
+                action == "quote"
+                and broker.adapter_id != "paper_sim"
+                and (
+                    value.symbol != symbol
+                    or not 0
+                    <= (link.account.clock.now() - value.observed_at).total_seconds()
+                    <= link.account.limits.max_quote_age_seconds
+                )
+            ):
+                raise ValueError("stale_quote")
             return value.model_dump(mode="json")
         if action in {"status", "cancel", "recorded", "phase"}:
             client = row["client"]
@@ -152,6 +226,8 @@ def query(link, row):
             if row["ticket"] != prior.order_id:
                 raise ValueError("原票不匹配")
             if action == "cancel":
+                if prior.request.persistent_protection:
+                    link.require_protected_exit(prior, row.get("token"))
                 link.session.cancel_order(prior.order_id, request=prior.request)
             return link.session.order_status(prior.order_id, prior.request).model_dump(
                 mode="json"
@@ -234,7 +310,9 @@ class AttachedSession:
 
     def begin_input(self):
         """在生成决策之前绑定干预代。不把旧信号重新授权。"""
-        self.token = self.ask("snapshot")["token"]
+        reply = self.ask("snapshot")
+        self.token = reply["token"]
+        return reply["reason"] if self.token is None else None
 
     def submit_order(self, request, *, allow_halted_reduction=False):
         """只引用刚落账的策略决策，新的账户干预立即使余下意图失效。"""
@@ -254,7 +332,9 @@ class AttachedSession:
         """撤单必须带原始客户身份。"""
         if request is None:
             raise PermissionError("撤单缺少原始客户身份")
-        return self.ask("cancel", ticket=ticket, client=request.client_order_id)
+        return self.ask(
+            "cancel", ticket=ticket, client=request.client_order_id, token=self.token
+        )
 
     def submission_phase(self, client):
         """核查自动指令持久阶段。"""
@@ -287,11 +367,19 @@ class AttachedSession:
 class AccountFacts:
     """原生组合所需的只读券商事实与本地模拟行情。"""
 
-    adapter_id = "paper_sim"
-
     def __init__(self, session):
         """沿用策略专用通道。"""
         self.session = session
+        self.adapter_id = session.manifest.broker.kind
+
+    def portfolio_snapshot(self):
+        """账户端核验身份后一次返回资金、持仓和在途占用。"""
+        row = self.session.ask("portfolio")
+        return (
+            facts.BrokerAccountSnapshot.model_validate(row["account"]),
+            [facts.BrokerPosition.model_validate(p) for p in row["positions"]],
+            [facts.BrokerOrderStatus.model_validate(o) for o in row["orders"]],
+        )
 
     def capabilities(self):
         """按实际券商能力装配。"""

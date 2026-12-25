@@ -1346,6 +1346,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         base: str | None = None,
     ):
         """按所选标的读取收盘价，可按同一版本附带实际成交方向与笔数。"""
+        from qrs.experiment.query.activity import price_activity
         from qrs.experiment.query.market_review import run_review_source
         from qrs.strategy.query.market_review import review_prices
 
@@ -1353,7 +1354,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             """解析一次变体，行情与成交共用同一运行。"""
             run_id = experiment_run(experiment_id, variant)
             _, source = run_review_source(query_service, run_id, check_equity=False)
-            activity = partial(query_service.run_activity, run_id) if trades else None
+            activity = price_activity(query_service, run_id) if trades else None
             return review_prices(
                 active_settings,
                 source,
@@ -1381,6 +1382,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """按同一窗口分批读取收盘价及成交，保留各标的独立起点。"""
         import json
 
+        from qrs.experiment.query.activity import price_activity
         from qrs.experiment.query.market_review import run_review_source
         from qrs.strategy.query.market_review import review_price_batch
 
@@ -1388,7 +1390,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             """解析一次变体，行情与成交共用同一运行。"""
             run_id = experiment_run(experiment_id, variant)
             _, source = run_review_source(query_service, run_id, check_equity=False)
-            activity = partial(query_service.run_activity, run_id) if trades else None
+            activity = price_activity(query_service, run_id) if trades else None
             return review_price_batch(
                 active_settings,
                 source,

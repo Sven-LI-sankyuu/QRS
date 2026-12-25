@@ -623,3 +623,82 @@ def test_frozen_observer_exec_identity(tmp_path):
         assert _observation_launcher(tmp_path, encode(args), spec) == encode(args)
     (tmp_path / "cwd").unlink()
     assert _observation_launcher(tmp_path, encode(actual), spec) == encode(actual)
+
+
+def test_two_targets_across_sender_restart(tmp_path):
+    """跨重启保留每个目标的真实尝试次数，租约过期与回包丢失都不能重发。"""
+    path = tmp_path / "box.db"
+    box = NotificationStore(path)
+    now = datetime.now(UTC)
+    names = ["alpha", "beta"]
+    attempts = []
+
+    def send(item):
+        """第一个目标依次出现限流、拒绝、断连与响应丢失。"""
+        attempts.append(item.event_id)
+        if item.event_id == "lost":
+            raise ConnectionError
+        result = {
+            "busy": "retryable_error" if attempts.count("busy") == 1 else "sent",
+            "deny": "permanent_error",
+            "timeout": "unknown_timeout",
+        }
+        return SendResult(state=result[item.event_id])
+
+    def restart():
+        """第二个目标始终接收成功，每次按同一路径重建真实发送器。"""
+        return NotificationWorker(
+            NotificationStore(path),
+            [channel(k) for k in names],
+            dict(
+                alpha=SimpleNamespace(send=send),
+                beta=SimpleNamespace(send=lambda _: SendResult(state="sent")),
+            ),
+            clock=lambda: now,
+        )
+
+    for key in ["crash", "busy", "deny", "lost", "timeout", "expired"]:
+        sample = event(key)
+        if key == "expired":
+            sample = sample.model_copy(
+                update={"expires_at": now + timedelta(seconds=5)}
+            )
+        box.emit_event(sample, names)
+        box.emit_event(sample, names)
+    now += timedelta(seconds=1)
+    claimed = box.claim_due("alpha", 0, now=now)
+    assert claimed["event_id"] == "crash"
+
+    def states(name):
+        """从原件取状态、尝试次数与失败原因。"""
+        with box.connect(readonly=True) as db:
+            return {
+                key: (state, count, json.loads(error)["code"] if error else None)
+                for key, state, count, error in db.execute(
+                    "SELECT event_id,state,attempt_count,last_error FROM deliveries "
+                    "WHERE channel_id=?",
+                    (name,),
+                )
+            }
+
+    assert len(restart().tick()) == 6
+    assert set(states("beta").values()) == {("sent", 1, None)}
+    assert states("alpha")["crash"] == ("sending", 1, None)
+    now += timedelta(seconds=31)
+    box.expire(now)
+    with pytest.raises(ValueError, match="租约"):
+        box.finish(claimed, SendResult(state="sent"), now=now)
+    restart().tick()
+    assert states("alpha")["busy"] == ("pending", 1, "retryable_error")
+    now += timedelta(seconds=3)
+    restart().tick()
+    assert states("alpha") == {
+        "crash": ("unknown", 1, "lease_expired"),
+        "busy": ("sent", 2, None),
+        "deny": ("failed", 1, "permanent_error"),
+        "lost": ("unknown", 1, "unknown_timeout"),
+        "timeout": ("unknown", 1, "unknown_timeout"),
+        "expired": ("failed", 0, "expired"),
+    }
+    assert attempts == ["busy", "deny", "lost", "timeout", "busy"]
+    assert restart().tick() == []

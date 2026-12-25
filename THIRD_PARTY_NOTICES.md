@@ -6,6 +6,8 @@ QRS 的研究、数据处理、交易接入和网页能力建立在下列项目�
 
 ## 核对范围
 
+可选的本机研究插件使用 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web 及宿主提供的 `@deepseek-ai/dsh-skill-filesystem` 0.3.0-rc.4（MIT）。QRS 仅提供适配源码，宿主及其依赖由使用者单独安装，不随插件打包。
+
 本版核对日期为 2026-12-09，依据后端依赖声明与 `uv.lock`、前端 `package.json` 与 `pnpm-lock.yaml`、对应安装包元数据、仓库内保留的许可文件及因子来源目录编写。下列版本为核对时的版本，最终交付以该批次锁文件为准。已核对的前端直接依赖安装版本与锁文件一致。
 
 锁文件中的直接、传递、开发及可选依赖详见 [软件物料清单](release/sbom.json)，随附证据逐项记录包版本、来源、原许可文件及摘要；来源处理范围见 [分发来源核验](release/rights-review.json)。可以在 [Python 许可汇编](release/licenses/python.txt) 和 [前端许可汇编](release/licenses/node.txt) 中搜索包名和版本，也可以在“设置 → 关于”检索原文件名。每段正文上方列出所有使用相同原文的来源，版权行不同的文件分别保留。项目自身的代码许可不能覆盖或取消第三方原许可，外部运行时和供应商数据不随本次公开源码及基础 wheel 分发。

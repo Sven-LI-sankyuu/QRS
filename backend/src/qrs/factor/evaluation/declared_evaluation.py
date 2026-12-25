@@ -201,7 +201,7 @@ def _visible(values: pd.DataFrame, grid: pd.DataFrame) -> pd.DataFrame:
     merged = grid.merge(
         values, on=["date", "instrument_id"], how="left", validate="one_to_one"
     )
-    eligible = merged["status"].isin(["valid", "confirmed_no_event"])
+    eligible = merged._eligible & merged["status"].isin(["valid", "confirmed_no_event"])
     eligible &= merged["value"].notna()
     eligible &= pd.to_datetime(merged["available_at"], utc=True) <= pd.to_datetime(
         merged["decision_at"], utc=True
@@ -254,6 +254,9 @@ def _predict(
     )
     previous = {}
     for (segment, day), group in selected.groupby(["segment", "date"], sort=True):
+        group = group.loc[group._eligible]
+        if group.empty:
+            continue
         signal = group.dropna(subset=["value"])
         valid = signal.dropna(subset=["label_value", "label_mature_at"])
         reason = (
@@ -527,7 +530,9 @@ def evaluate_declared(
     if (specification.screening_cost_bps_grid is None) != (screened is None):
         raise ValueError("候选筛选只接受冻结时点面板生成的完整逐期统计")
     result = DeclaredEvaluationResult()
-    grid = _grid(frames, data)
+    from .scope import with_membership
+
+    grid = with_membership(_grid(frames, data), frames)
     states = specification.market_states
     if set(states) - set(grid.date):
         raise ValueError("市场状态超出冻结网格")
@@ -538,15 +543,22 @@ def evaluate_declared(
         outputs[(str(output), str(stage))] = frame
         for (segment, day), cells in frame.groupby(["segment", "date"], sort=True):
             count = int(cells["value"].notna().sum())
+            total = int(cells._eligible.sum())
             result.quality_series.append(
                 {
                     "output_key": str(output),
                     "stage": str(stage),
                     "segment": str(segment),
                     "date": str(day),
-                    "value_coverage": count / len(cells),
+                    "member_count": int(cells._member.sum()),
+                    "suspended_count": int((cells._member & ~cells._eligible).sum()),
+                    **(
+                        {"value_coverage": count / total}
+                        if total
+                        else {"reason": "no_eligible_assets"}
+                    ),
                     "valid_count": count,
-                    "sample_total": len(cells),
+                    "sample_total": total,
                 }
             )
         for segment, selected in frame.groupby("segment", sort=True):
@@ -586,6 +598,7 @@ def evaluate_declared(
                             mean=float(corr.mean()) if corr.count() else None,
                         )
                     )
+            total = int(selected._eligible.sum())
             count = int(selected["value"].notna().sum())
             numeric = selected["value"].dropna()
             result.quality.append(
@@ -593,7 +606,7 @@ def evaluate_declared(
                     "output_key": str(output),
                     "stage": str(stage),
                     "segment": str(segment),
-                    "sample_total": len(selected),
+                    "sample_total": total,
                     "valid_count": count,
                     "status_counts": {
                         str(key): int(value)
@@ -620,11 +633,12 @@ def evaluate_declared(
                 segment=segment,
                 method="numeric_quality",
                 metric="value_coverage",
-                value=count / len(selected),
+                value=count / total if total else None,
                 unit="ratio",
-                status="defined",
+                status="defined" if total else "undefined",
+                reason=None if total else "no_eligible_assets",
                 sample_count=count,
-                sample_total=len(selected),
+                sample_total=total,
                 sample_unit="asset_time_cells",
             )
     labels = {item.label_key: item for item in specification.labels}
@@ -683,7 +697,9 @@ def evaluate_declared(
                         timely = pd.to_datetime(
                             merged["decision_at"], utc=True
                         ) < pd.to_datetime(merged["label_entry_at"], utc=True)
-                        merged["value"] = merged["value"].where(timely)
+                        merged["value"] = merged["value"].where(
+                            timely | merged.label_entry_at.isna()
+                        )
                         result.exclusions.append(
                             {
                                 "output_key": output,
@@ -941,8 +957,11 @@ def _common_comparison(
             )
             own["segment"] = _segments(own, evaluation)
             own["value"] = own["value"].where(
-                pd.to_datetime(own["decision_at"], utc=True)
-                < pd.to_datetime(own["label_entry_at"], utc=True)
+                own.label_entry_at.isna()
+                | (
+                    pd.to_datetime(own["decision_at"], utc=True)
+                    < pd.to_datetime(own["label_entry_at"], utc=True)
+                )
             )
             declaration = CrossSectionalAnalysis(
                 kind="cross_sectional",

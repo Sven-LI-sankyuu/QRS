@@ -454,6 +454,7 @@ def review_prices(
     return _price_trades(_check_base(path, base), source, read_activity, bars, quotes)
 
 
+@read_operation
 def review_price_batch(
     settings,
     source,

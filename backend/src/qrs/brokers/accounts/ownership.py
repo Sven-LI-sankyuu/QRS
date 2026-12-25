@@ -125,6 +125,14 @@ def transfer(
     session, action, ticket: Path | None, *, verify, recipient: str | None = None
 ):
     """第一次认领、原所有者交出、接收同一账本均要求已连接且已对账。"""
+    with writer_lock(session, manage=True):
+        return _transfer_locked(
+            session, action, ticket, verify=verify, recipient=recipient
+        )
+
+
+def _transfer_locked(session, action, ticket, *, verify, recipient=None):
+    """调用者持有主机和账本写锁，认领成功后可以原地继续持锁。"""
     if recipient is not None and (
         action != "release" or not re.fullmatch("[a-f0-9]{64}", recipient)
     ):
@@ -132,7 +140,6 @@ def transfer(
     destination = recipient or recipient_id()
     file = owner_file(session)
     with (
-        writer_lock(session, manage=True),
         closing(sqlite3.connect(session.database)) as db,
         db,
     ):

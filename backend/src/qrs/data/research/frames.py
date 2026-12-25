@@ -98,6 +98,12 @@ def panel_frames(
         result["vwap"] = prices.vwap * ratio
     elif "amt" in prices:
         result["vwap"] = prices.amt / prices.volume.where(prices.volume > 0) * ratio
+    if panel.universe is not None or panel.contract.topic == "cn_equity":
+        _session_membership(panel, result)
+    if panel.contract.topic == "cn_equity" and panel.frequency == "1d":
+        _china_session_prices(result)
+    if panel.request.margin_feed:
+        result = result.join(panel.margin)
     if panel.request.financial_feed:
         fundamentals = panel.fundamentals()
         result = result.join(fundamentals)
@@ -154,3 +160,25 @@ def panel_frames(
             "decision_at; conservative upper bound for combined PIT dependencies"
         )
     return frames
+
+
+def _session_membership(panel, result):
+    """沿决策网格保留比较全集与已知停牌，覆盖率不依赖因子输出。"""
+    active = panel.universe_mask.stack().reindex(result.index)
+    member = panel.comparison_mask.stack().reindex(result.index)
+    if active.isna().any() or member.isna().any():
+        raise ValueError("交易状态网格不完整")
+    result["in_comparison"] = member
+    result["suspended"] = member & ~active
+
+
+def _china_session_prices(result):
+    """保留原始估值，阻止停牌或不在池内的开收盘价参与成交标签。"""
+    active = result.in_comparison & ~result.suspended
+    prices = ["open", "high", "low", "close"]
+    tradable = result.loc[active, [*prices, "raw_volume"]]
+    if not np.isfinite(tradable).all().all() or tradable.le(0).any().any():
+        raise ValueError("中国股票可交易场次缺少有效行情")
+    if result.loc[result.suspended, "raw_volume"].fillna(0).ne(0).any():
+        raise ValueError("中国股票停牌状态与成交量冲突")
+    result.loc[~active, prices] = np.nan

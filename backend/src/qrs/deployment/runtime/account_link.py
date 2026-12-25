@@ -48,9 +48,11 @@ class StrategyLink:
         self.session.kill_switch = account.kill_switch
         self.session.shared_owner = account
         self.session.authorize = self._authorize
+        self.session.check_order = self._check_order
         self.session.intervention_guard = self._current
         self.token = None
         self.authority = None
+        self.input = self.first_input = None
         self.members = set()
 
     def activate(self, *, recover=None, switch_from=None):
@@ -67,7 +69,7 @@ class StrategyLink:
             self.session.arm(confirm=True, recover=recover, switch_from=switch_from)
             self.control.link = self
 
-    def _stamp(self):
+    def _stamp(self, *, allow_skip=False):
         """账户停单、手工干预和部署生命周期均使旧输入失效。"""
         state = self.control.state()
         lifecycle = self.session.registry.control(self.session.manifest.deployment_id)
@@ -76,22 +78,41 @@ class StrategyLink:
             or self.account.closing
             or self.control.link is not self
             or not self.account.writer_held
-            or state["paused"]
-            or state["halted"]
             or lifecycle["state"] != "active"
         ):
             raise PermissionError("自动交易未启用")
+        if (
+            state["manual_pending"]
+            or state["pending_persistence"]
+            or state["paused"]
+            or state["halted"]
+        ):
+            if allow_skip:
+                return None
+            raise PermissionError("自动交易未启用")
         return state["revision"], state["sequence"], lifecycle["revision"]
 
-    def snapshot(self):
+    def snapshot(self, *, allow_skip=False):
         """发放一次性输入身份。确认期间有控制变更则丢弃整份输入。"""
         with self.control.mutex:
-            before = self._stamp()
+            self.token = None
+            before = self._stamp(allow_skip=allow_skip)
+            if before is None:
+                return dict(
+                    token=None,
+                    reason="manual_pause"
+                    if self.control.paused
+                    else "manual_intervention",
+                )
             facts = self.account.reconcile()
-            if before != self._stamp():
+            if before != self._stamp(allow_skip=allow_skip):
+                if allow_skip:
+                    return dict(token=None, reason="manual_intervention")
                 raise PermissionError("账户控制已变化")
-            self.authority = before
             self.input = self.journal.latest_event("deployment_input")
+            if self.authority != before or self.first_input is None:
+                self.first_input = self.input
+            self.authority = before
             self.token = secrets.token_hex(20)
             return dict(token=self.token, account=facts)
 
@@ -101,10 +122,23 @@ class StrategyLink:
             if (
                 self.control.link is not self
                 or self.control.paused
+                or self.control.pending_orders
                 or not self.authority
                 or self.control.revision != self.authority[0]
             ):
                 raise PermissionError("自动决策已被干预撤回")
+
+    def _check_order(self, request, **kwargs):
+        """自动操作核对最后一次余额快照的实际账户，并始终执行完整的自动风控。"""
+        from qrs.brokers.accounts.direct import verified_identity
+        from qrs.brokers.risk.limits import check_broker_order
+
+        verified_identity(
+            self.account.broker,
+            kwargs["snapshot"],
+            self.account.manifest.account_digest,
+        )
+        return check_broker_order(request, **kwargs)
 
     def _authorize(self, request, now):
         """授权只对自动调用有效，不接受用户身份字段和旧代计划。"""
@@ -170,26 +204,127 @@ class StrategyLink:
                 if not req.reduce_only and req.order_type != "stop":
                     self.account.cancel_order(order.order_id, request=req)
 
+    def require_protected_exit(self, prior, token):
+        """只允许本次有效决策中有后续退出安排的保护撤销。过期连接不能撤动原保护。"""
+        from qrs.brokers.orders.intent import OrderIntent
+
+        if (
+            not token
+            or token != self.token
+            or not self.first_input
+            or not self.input
+            or self.authority != self._stamp()
+            or self.journal.latest_event("deployment_input") != self.input
+            or self.journal.event("complete:" + self.input.payload["event_id"])
+        ):
+            raise PermissionError("缺少本次撤保护的授权")
+        original = prior.request
+        now = self.account.clock.now()
+        actions = []
+        for event in self.journal.iter_kind_events(
+            {"vnpy_action"}, after_sequence=self.first_input.sequence
+        ):
+            item = event.payload
+            if item["action"]["symbol"] != original.symbol:
+                continue
+            intent = OrderIntent.model_validate(item["action"])
+            if not (
+                intent.reduce_only
+                and intent.side == original.side
+                and intent.effective_at <= now < intent.expires_at
+            ):
+                continue
+            decision = self.journal.event("decision:" + item["decision_id"])
+            if (
+                not decision
+                or not self.first_input.sequence < decision.sequence < event.sequence
+                or decision.payload.get("release_id")
+                != self.session.manifest.release_id
+            ):
+                raise PermissionError("撤保护缺少有效决策")
+            actions.append(intent)
+        cancels = {
+            a.client_order_id
+            for a in actions
+            if a.action == "cancel"
+            and a.target_client_order_id == original.client_order_id
+        }
+        exits = [
+            a
+            for a in actions
+            if a.action == "submit"
+            and a.order_type in {"market", "limit"}
+            and not a.condition
+            and cancels.intersection(a.after_client_order_ids)
+        ]
+        if len(cancels) != 1 or len(exits) != 1:
+            raise PermissionError("保护单须有明确撤销决策与对应退出")
+        current = self.account.verified_protection(allow_manual=True).get(
+            prior.order_id
+        )
+        if (
+            not current
+            or current[1].request != original
+            or exits[0].quantity != original.quantity - current[1].filled_quantity
+        ):
+            raise PermissionError("保护余量已经变化")
+        at = self.account.clock.now()
+        expires = self.session.manifest.execution_policy.authorization_expires_at
+        if expires and at >= expires:
+            raise PermissionError("撤保护授权已过期")
+        self._authorize(exits[0].to_broker_request(at), at)
+
+    def _verify_deferred(self, decision, request):
+        """跨批动作仅可兑现本连接、同一干预代内已经冻结的原始指令。"""
+        from qrs.brokers.orders.intent import OrderIntent
+
+        action = self.journal.event("action:" + request.client_order_id)
+        if (
+            not action
+            or action.kind != "vnpy_action"
+            or not decision.sequence < action.sequence < self.input.sequence
+            or "decision:" + str(action.payload["decision_id"]) != decision.event_id
+        ):
+            raise PermissionError("缺少原决策的跨批动作")
+        intent = OrderIntent.model_validate(action.payload["action"])
+        expected = intent.to_broker_request(self.account.clock.now())
+        if intent.action == "replace":
+            client = intent.target_client_order_id
+            prior = self.session.recorded_submission(client)
+            if client not in self.members or not prior:
+                raise PermissionError("跨批修改缺少本代原单")
+            expected = expected.model_copy(
+                update={
+                    "replaces_order_id": prior.order_id,
+                    "original_client_id": prior.request.original_client_id or client,
+                }
+            )
+        if intent.action == "cancel" or expected != request:
+            raise PermissionError("跨批动作与原始指令不符")
+
     def _intent(self, row):
         """每张票都须有本代决策和新输入凭据，批内只转交同一代的下一张凭据。"""
         with self.control.mutex:
-            entry = self.journal.latest_payload("vnpy_submission") or {}
+            submission = self.journal.latest_event("vnpy_submission")
+            entry = submission.payload if submission else {}
             decision = entry.get("decision_id")
             event = self.journal.event("decision:" + str(decision))
             if (
                 not event
                 or not self.input
-                or event.sequence <= self.input.sequence
+                or not submission
+                or not self.first_input
+                or event.sequence <= self.first_input.sequence
+                or submission.sequence <= max(event.sequence, self.input.sequence)
                 or self.journal.latest_event("deployment_input") != self.input
                 or self.journal.event("complete:" + self.input.payload["event_id"])
                 or event.payload.get("release_id") != self.session.manifest.release_id
             ):
                 raise PermissionError("缺少本发布决策原件")
-            order = self.submit(
-                row["token"],
-                decision,
-                BrokerOrderRequest.model_validate(row["request"]),
-            )
+            request = BrokerOrderRequest.model_validate(row["request"])
+            if event.sequence < self.input.sequence:
+                self._verify_deferred(event, request)
+            order = self.submit(row["token"], decision, request)
             self.token = secrets.token_hex(20)
             return dict(token=self.token, order=order.model_dump(mode="json"))
 
@@ -208,7 +343,7 @@ class StrategyLink:
                     row = json.loads(raw)
                     try:
                         if row == {"action": "snapshot"}:
-                            result = self.snapshot()
+                            result = self.snapshot(allow_skip=attached)
                         elif (
                             attached
                             and row.get("action") == "intent"

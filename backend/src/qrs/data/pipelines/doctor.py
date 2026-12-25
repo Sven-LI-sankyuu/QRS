@@ -140,7 +140,10 @@ def data_doctor(
     if pipelines:
         try:
             view = DataOperationsQuery(settings, ReadonlyDataIndex(settings)).pipelines(
-                sessions=sessions, now=clock, versions=verified
+                # 仅回放传入固定时钟，实时查询在读到最新心跳后取时。
+                sessions=sessions,
+                now=now,
+                versions=verified,
             )
             heartbeat_ok = view["scheduler"]["status"] == "running"
             heartbeat_at = view["scheduler"]["heartbeat_at"]

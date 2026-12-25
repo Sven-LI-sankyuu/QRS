@@ -371,7 +371,12 @@ def evaluate_factor(
         how="left",
         validate="one_to_one",
     )
-    expected_grid_count = len(merged)
+    from .scope import with_membership
+
+    merged = with_membership(merged, frames)
+    expected_grid_count = int(merged._eligible.sum())
+    if not expected_grid_count:
+        raise ValueError("评价区间无合格证券")
     visible = (
         merged["status"]
         .astype(str)
@@ -381,6 +386,7 @@ def evaluate_factor(
     visible &= pd.to_datetime(merged["available_at"], utc=True) <= pd.to_datetime(
         merged["decision_at"], utc=True
     )
+    visible &= merged._eligible
     raw_valid_count = int(visible.sum())
     status_counts = {
         str(key): int(value)
@@ -397,7 +403,9 @@ def evaluate_factor(
     for horizon in parsed.horizons:
         label = f"forward_return_{horizon}"
         label_available = f"label_available_at_{horizon}"
-        label_valid_mask = merged[label].notna() & merged[label_available].notna()
+        label_valid_mask = (
+            merged._eligible & merged[label].notna() & merged[label_available].notna()
+        )
         evaluable_mask = visible & label_valid_mask
         from .dense_evaluation import period_statistics
 

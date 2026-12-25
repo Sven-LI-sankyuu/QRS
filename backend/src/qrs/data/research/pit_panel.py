@@ -46,6 +46,7 @@ class PITPanelRequest(BaseModel):
     start: str
     end_exclusive: str
     financial_feed: str | None = None
+    margin_feed: str | None = None
     industry_feed: str | None = None
     security_master_feed: str | None = None
     macro_feed: str | None = None
@@ -69,6 +70,7 @@ class PITPanelRequest(BaseModel):
             "price_feed",
             "universe",
             "financial_feed",
+            "margin_feed",
             "industry_feed",
             "security_master_feed",
             "macro_feed",
@@ -207,9 +209,19 @@ class PITDataPanel:
                     raise ValueError("全天决策不能早于行情收盘")
             elif at.tz_convert(definition.timezone).date().isoformat() != expected_day:
                 raise ValueError("决策时刻必须属于对应交易日期")
+        if self.universe is not None:
+            members = self.universe.members
+            window = members.loc[
+                members.effective_from.lt(request.end_exclusive)
+                & members.effective_to.fillna("9999-12-31").gt(request.start)
+            ]
+            if window.groupby("symbol").entity_id.nunique().gt(1).any():
+                raise ValueError("研究窗口存在代码复用，须按证券身份拆分行情")
         self._cache = {}
+        # 窗口内一直停牌的成员仍须保留，避免同日切片随查询长度变化。
         mask = self.universe_mask
-        self.symbols = list(mask.columns[mask.any(axis=0)])
+        comparison = self.comparison_mask
+        self.symbols = list(comparison.columns[comparison.any(axis=0)])
         if not self.symbols:
             raise ValueError("请求区间没有决策时可知的有效成员")
         self._cache[("universe_mask",)] = mask[self.symbols]
@@ -233,18 +245,29 @@ class PITDataPanel:
         _, current_manifest = frozen_feed_contract(
             self.settings, ref, require_research=False
         )
+        is_margin = ref == self.request.margin_feed
+        first = current_manifest["start"] if observations else self.request.start
+        end = (
+            current_manifest["end_exclusive"]
+            if observations
+            else self.request.end_exclusive
+        )
+        if is_margin:
+            from .margin import report_calendar
+
+            calendar = report_calendar(self.decisions)
+            first = calendar.session_offset(min(self.decisions), -2).date().isoformat()
+            end = max(self.decisions)
         check_feed_access(
             self.settings,
             ref.split("@")[0],
             "derive",
             manifest=current_manifest,
             symbols=self._selection_symbols
-            if ref == self.request.price_feed
+            if ref == self.request.price_feed or is_margin
             else current_manifest["symbols"],
-            start=current_manifest["start"] if observations else self.request.start,
-            end_exclusive=current_manifest["end_exclusive"]
-            if observations
-            else self.request.end_exclusive,
+            start=first,
+            end_exclusive=end,
             history=True,
         )
         if key in self._cache:
@@ -255,7 +278,7 @@ class PITDataPanel:
 
         manifest = feed_manifest(row)
         symbols = manifest["symbols"]
-        if ref == self.request.price_feed:
+        if ref == self.request.price_feed or is_margin:
             symbols = self.symbols
         frame = read_feed_frame(
             self.registry,
@@ -264,13 +287,14 @@ class PITDataPanel:
             symbols=symbols,
             fixed_membership=ref == self.request.price_feed
             and self.request.symbols is not None,
-            start=row["start"] if observations else self.request.start,
-            end_exclusive=row["end_exclusive"]
-            if observations
-            else self.request.end_exclusive,
+            start=first,
+            end_exclusive=end,
+            allow_missing_symbols=is_margin,
             require_research=True,
             include_history=True,
         )
+        if is_margin and frame.empty:
+            raise ValueError("两融报告与研究范围没有交集")
         if "available_at" not in frame or frame.available_at.isna().any():
             raise ValueError("PIT 输入缺少可核验的 available_at")
         frame["available_at"] = pd.to_datetime(frame.available_at, utc=True)
@@ -348,6 +372,31 @@ class PITDataPanel:
         return (
             _research_values(selected).set_index(["date", "symbol"]).sort_index().copy()
         )
+
+    @property
+    @read_operation
+    def margin(self):
+        """只接受同市场的完整日度两融报告，热读也复查父版本权限。"""
+        from .margin import financing_history
+
+        ref = self.request.margin_feed
+        if not ref:
+            raise ValueError("请求未声明 margin_feed")
+        contract = self._contract(ref)
+        if (
+            self.frequency != "1d"
+            or self.contract.calendar != "XSHG"
+            or self.timezone != "Asia/Shanghai"
+            or contract.calendar != self.contract.calendar
+            or contract.timezone != self.timezone
+            or contract.frequency != "1d"
+            or contract.topic != "cn_margin"
+            or contract.time_basis != "report_date"
+            or (contract.field_units or {}).get("financing_balance") != "CNY"
+        ):
+            raise ValueError("两融明细要求中国日频、报告日期及人民币金额合同")
+        frame = self._load(ref, observations=True)
+        return financing_history(frame, self.decisions, self.symbols)
 
     def _sec_issuers(self, ref: str, decision):
         """沿精确父版本链读取已审计的 SEC 发行人关系，禁止当前映射回填历史。"""
@@ -713,6 +762,22 @@ class PITDataPanel:
 
     @property
     @read_operation
+    def comparison_mask(self):
+        """重建当时可知的比较全集，保留停牌成员和未入选证券。"""
+        if self.universe is None:
+            return self.universe_mask
+        return membership_mask(
+            self.universe,
+            list(self.decisions),
+            self._selection_symbols,
+            decision_at=self.decisions,
+            bar_timestamps=self.frequency != "1d",
+            timezone=self.timezone,
+            include_suspended=True,
+        )
+
+    @property
+    @read_operation
     def delisting_returns(self):
         """退市日补偿事件，未知收益保持空值。"""
         if self.universe is None:
@@ -729,6 +794,7 @@ class PITDataPanel:
                 "price_feed",
                 "universe",
                 "financial_feed",
+                "margin_feed",
                 "industry_feed",
                 "security_master_feed",
                 "macro_feed",

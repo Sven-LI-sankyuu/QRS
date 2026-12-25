@@ -633,7 +633,7 @@ def register_commands(app: typer.Typer) -> None:
         via_account: bool = False,
         wait_for_authorization: bool = False,
     ) -> None:
-        """从标准输入逐行读取事件，显式启用冻结策略及账户下单门禁。"""
+        """从标准输入或冻结行情入口运行策略，显式启用账户下单门禁。"""
         from qrs.deployment.releases.releases import start_release
 
         if not confirm:

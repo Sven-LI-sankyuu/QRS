@@ -44,7 +44,7 @@ flowchart LR
 1. **State an idea**: Share a quick hunch or exact parameters. For a brief idea, your agent applies disciplined out-of-sample splits and transaction costs; for strict specs, your agent follows your exact dates, filters, and position sizing.
 2. **Review your results** in [Strategies](/strategies) or [Factors](/factors). The strategy view shows candlesticks, saved indicators, fills, and the decisions behind them. Click to select a time, then move the crosshair to compare other dates. Move into the sidebar to see returns, drawdown, and holdings at the selected time. Right-click a chart to reset all three rows.
 3. **Iterate with side-by-side comparison**: Ask your agent for the next change. QRS freezes each experiment snapshot immutably so you can select multiple runs and compare return, drawdown, and turnover directly.
-4. **Move to paper observation**: Connect validated strategies to a local or broker paper account. New deployments start with order submission disabled by default until data sync, paper accounting, and alerts pass verification.
+4. **Move to paper observation**: Connect validated strategies to a local or broker paper account. New deployments start with order submission disabled. Verify synchronization, paper accounting and alerts before deciding whether to authorize orders.
 
 ## 4. Web Navigation
 
@@ -54,7 +54,7 @@ The left sidebar organizes the workspace into five fixed sections:
 | --- | --- | --- |
 | **Overview** | [Overview](/) | Workspace summary, active deployments, and operational alerts |
 | **Strategy Research** | [Strategies](/strategies) · [Backtests](/experiments?mode=backtest) | Browse strategy rules, compare backtests side by side, and replay trades |
-| **Factor Research** | [Factors](/factors) · [Factor Experiments](/experiments?mode=research) | Inspect reusable features, 369 public formulas, and IC/quantile diagnostics |
+| **Factor Research** | [Factors](/factors) · [Factor Experiments](/experiments?mode=research) | Inspect reusable features, public formula catalogs, and IC/quantile diagnostics |
 | **Deployments** | [Paper](/deployments?env=paper) · [Live](/deployments?env=live) | Monitor equity, holdings, fill reconciliation, order gates, and health |
 | **Infrastructure** | [Data](/data) · [Market Watch](/market-watch) | Check data coverage, refresh status, and cross-market benchmarks |
 
@@ -63,8 +63,7 @@ The left sidebar organizes the workspace into five fixed sections:
 ### 5.1 Test a popular indicator or simple rule
 
 ```text
-Convert TradingView's SuperTrend and Squeeze Momentum into leakage-safe Python factors,
-and test them out of sample on US stocks with commission and slippage included.
+Test a dual moving-average strategy on SPY daily bars. Report overall results and the main drawdowns.
 ```
 
 ### 5.2 Run a controlled out-of-sample comparison

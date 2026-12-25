@@ -808,3 +808,149 @@ def test_overnight_unknown_cancel(carry, monkeypatch):
         )
     finally:
         session.disconnect()
+
+
+def test_identical_feedback_each_callback(template, runtime_factory, tmp_path):
+    """固定同一笔原单及两次部分回报，逐次比对原生历史和部署回调，不运行第二次撮合。"""
+    from support.replay_fixtures import ManagedCore
+    from vnpy.trader.constant import Direction, Exchange, Status
+    from vnpy.trader.object import OrderData, TradeData
+
+    from qrs.brokers.contracts import BrokerOrderStatus, BrokerStatementEntry
+    from qrs.deployment.runtime.vnpy.portfolio import NativePortfolio
+    from qrs.experiment.backtest.engines.vnpy.signals import SignalBacktestingEngine
+    from qrs.strategy.definition.core import StrategyContext
+
+    template.rule_factory = staticmethod(ManagedCore)
+    template.required_order_types = ("limit", "market", "stop")
+    template.requires_order_modification = True
+    fixture = runtime_factory(ManagedCore(), commission_bps="10")
+    session = fixture.session
+    session.manifest = session.manifest.model_copy(update={"symbols": ("A",)})
+    host = NativePortfolio(template, session, fixture.store)
+    history = SignalBacktestingEngine(exchange="SMART", currency="USD")
+    history.vt_symbols = ["A.SMART"]
+    history.rates = {"A.SMART": 0.001}
+    history.add_strategy(template, {})
+    trace = []
+
+    def compare(name, qty, reports):
+        """仓位、规则、动作和决策内容逐次相等。决策编号包含各自运行身份。"""
+
+        def snapshot(strategy):
+            """只移除与本次策略实例绑定的决策编号。"""
+            return dict(
+                position=dict(strategy.pos_data),
+                rule=strategy.rule_state,
+                work=strategy.strategy_engine.working.snapshot(),
+                decisions=[
+                    {k: v for k, v in r.items() if k != "decision_id"}
+                    for r in strategy.decision_records
+                ],
+            )
+
+        row = snapshot(history.strategy)
+        assert row == snapshot(host.strategy), name
+        assert row["position"].get("A.SMART", 0) == row["rule"]["quantity"] == qty
+        assert row["rule"]["order_reports"] == reports
+        trace.append(dict(event=name, **row))
+
+    def decision(at, kind, quantity, cash):
+        """固定同一份已知资金、净量和报价。"""
+        history.datetime = at
+        fixture.clock.advance(at)
+        context = StrategyContext(
+            decision_at=at,
+            available_at=at,
+            input_version=kind,
+            portfolio=dict(
+                cash=cash,
+                equity=Decimal(cash) + quantity * 100,
+                available_funds=cash,
+                quantities={"A": quantity} if quantity else {},
+                currency="USD",
+            ),
+            quotes={"A": quote("A", at=at)},
+            features=dict(kind=kind),
+        )
+        history.strategy.on_market_input(context)
+        host.events.call(host.strategy.on_market_input, context)
+
+    try:
+        decision(FIRST, "buy", 0, "1000")
+        compare("start", 0, 0)
+        start = FIRST + timedelta(seconds=1)
+        request = history.working.intents["buy"].to_broker_request(start)
+        assert request.quantity == 4 and request.limit_price == 100
+        for i, (volume, qty) in enumerate([(1, 1), (3, 4)], 1):
+            at = FIRST + timedelta(seconds=i)
+            history.datetime = at
+            fixture.clock.advance(at)
+            common = dict(
+                symbol="A",
+                exchange=Exchange.SMART,
+                orderid="42",
+                gateway_name="QRS",
+                price=100,
+                direction=Direction.LONG,
+            )
+            order = OrderData(
+                **common,
+                datetime=start,
+                volume=4,
+                traded=qty,
+                status=Status.PARTTRADED if qty == 1 else Status.ALLTRADED,
+            )
+            history.port.requests[order.vt_orderid] = request
+            order.extra = dict(
+                at=at,
+                fact=BrokerOrderStatus(
+                    order_id="QRS.42",
+                    request=request,
+                    state="partially_filled" if qty == 1 else "filled",
+                    filled_quantity=qty,
+                    submitted_at=start,
+                ),
+            )
+            assert history.order_fact(order) == (order.extra["fact"], at)
+            history.strategy.update_order(order)
+            host.events.call(host.strategy.update_order, order)
+            compare(f"order-{i}", qty - volume, i)
+            trade = TradeData(**common, datetime=at, tradeid=f"t{i}", volume=volume)
+            fee = Decimal("0.1") * volume
+            trade.extra = dict(
+                at=at,
+                fact=BrokerStatementEntry(
+                    entry_id=f"QRS.t{i}",
+                    occurred_at=at,
+                    kind="fill",
+                    currency="USD",
+                    cash_amount=-volume * 100 - fee,
+                    symbol="A",
+                    quantity=volume,
+                    price=100,
+                    commission=fee,
+                    source="vnpy",
+                    client_order_id="buy",
+                    order_id="QRS.42",
+                ),
+            )
+            assert history.trade_fact(trade) == (trade.extra["fact"], at)
+            history.strategy.update_trade(trade)
+            host.events.call(host.strategy.update_trade, trade)
+            compare(f"fill-{i}", qty, i)
+            stop = history.working.intents[f"stop-{i}"]
+            assert stop.quantity == qty and stop.persistent_protection
+            if i == 2:
+                assert (
+                    stop.action == "replace" and stop.target_client_order_id == "stop-1"
+                )
+        decision(FIRST + timedelta(seconds=3), "trim", 4, "599.6")
+        compare("reduce", 4, 2)
+        assert history.working.intents["trim-stop"].quantity == 2
+        assert history.working.intents["trim"].after_client_order_ids == ("trim-stop",)
+        assert not session.broker.open_orders() and not session.broker.positions()
+        (tmp_path / "feedback.json").write_text(json.dumps(trace, ensure_ascii=False))
+    finally:
+        host.release_resources()
+        session.disconnect()

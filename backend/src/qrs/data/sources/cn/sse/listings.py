@@ -143,3 +143,54 @@ def collect_listing(settings, session_date, *, refresh_reason=None):
     return collect_snapshot(
         settings, FEED_ID, session_date, fetch, refresh_reason=refresh_reason
     )
+
+
+def normalize_delisted(payload, stock_type):
+    """核对终止上市单板目录，保留交易所简称和日期，不回填历史可知时刻。"""
+    records = payload["result"]
+    meta = payload["pageHelp"]
+    if (
+        not records
+        or stock_type not in {"1", "8"}
+        or meta["total"] != len(records)
+        or meta["pageNo"] != 1
+        or meta["pageCount"] != 1
+        or payload.get("actionErrors")
+        or payload.get("fieldErrors")
+    ):
+        raise ValueError("SSE_EXIT_COVERAGE：退市目录不完整")
+    rows = []
+    for number, item in enumerate(records, 1):
+        code = item["A_STOCK_CODE"]
+        name = item["COMPANY_ABBR"]
+        if (
+            item["STOCK_TYPE"] != stock_type
+            or item["STATE_CODE"] != "3"
+            or str(item["NUM"]) != str(number)
+            or not isinstance(code, str)
+            or not code.isascii()
+            or not code.isdigit()
+            or len(code) != 6
+            or not isinstance(name, str)
+            or name.strip() in {"", "-"}
+        ):
+            raise ValueError("SSE_EXIT_IDENTITY：证券身份或终止状态不符")
+        start, end = (
+            datetime.strptime(item[field], "%Y%m%d").date()
+            for field in ("LIST_DATE", "DELIST_DATE")
+        )
+        if start >= end:
+            raise ValueError("SSE_EXIT_INTERVAL：退市区间无效")
+        rows.append(
+            dict(
+                symbol=code + ".SSE",
+                source_name=name,
+                source_listing_type=stock_type,
+                listing_date=start.isoformat(),
+                delisted_at=end.isoformat(),
+            )
+        )
+    frame = pd.DataFrame(rows)
+    if frame.symbol.duplicated().any():
+        raise ValueError("SSE_EXIT_IDENTITY：重复代码需核对主体")
+    return frame

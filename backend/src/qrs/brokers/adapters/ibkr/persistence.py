@@ -79,7 +79,7 @@ def gateway_directory(config: IbkrConnectionConfig) -> Path:
 
     identity = f"{config.environment.value}:loopback:{config.port}"
     digest = hashlib.sha256(identity.encode()).hexdigest()[:20]
-    return get_settings().storage_root / "trading_gateways" / digest
+    return get_settings(read_only=True).storage_root / "trading_gateways" / digest
 
 
 @contextmanager

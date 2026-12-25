@@ -103,6 +103,27 @@ def _definition(feed_id: str, name: str, provider: str, topic: str, **values):
 
 DEFINITIONS = (
     _definition(
+        "szse.cn_margin.1d.report",
+        "深交所 · 融资融券每日明细（披露精度）",
+        "szse",
+        "cn_margin",
+        data_kind="market_snapshot",
+        time_basis="report_date",
+        currency="CNY",
+        calendar="XSHG",
+        timezone="Asia/Shanghai",
+        security_type="unclassified_margin_eligible_products",
+        field_units={
+            "financing_balance": "CNY",
+            "financing_purchase_amount": "CNY",
+            "securities_lending_balance_amount": "CNY",
+            "margin_balance": "CNY",
+            "source_securities_lending_quantity": "shares_or_units",
+            "source_securities_lending_sold_quantity": "shares_or_units",
+            "financing_balance_resolution": "CNY",
+        },
+    ),
+    _definition(
         "sse.cn_margin.1d.report",
         "上交所 · 融资融券每日明细",
         "sse",

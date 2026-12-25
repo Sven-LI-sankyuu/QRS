@@ -44,7 +44,7 @@ def _check_order_capabilities(settings, manifest):
         manifest.observation_only
         or manifest.native_model_sha256
         or not manifest.strategy_id
-        or manifest.broker.kind not in {"ibkr", "paper_sim", "alpaca"}
+        or manifest.broker.kind not in {"ibkr", "paper_sim", "alpaca", "mt5", "binance"}
     ):
         return
     from qrs.config import settings_scope
@@ -52,9 +52,46 @@ def _check_order_capabilities(settings, manifest):
 
     with settings_scope(settings):
         _, implementation, parameters = get_strategy(manifest.strategy_id)
-        parameters.model_validate(manifest.strategy_parameters)
+        validated = parameters.model_validate(manifest.strategy_parameters)
         factory = getattr(implementation, "vnpy_template", None)
         template = factory() if factory else implementation
+    if manifest.broker.kind == "mt5":
+        from qrs.brokers.contracts import BrokerCapabilities
+
+        BrokerCapabilities(positions_scoped=True, fractional=True).require_portfolio(
+            template
+        )
+        raise ValueError(
+            "MT5 桥接仅核验指定标识，缺少原生组合所需的整户范围和按票终态接口"
+        )
+    if manifest.broker.kind == "binance":
+        from qrs.brokers.adapters.binance.adapter import BinanceBroker
+        from qrs.data.instruments.binance import BinanceInstrument
+        from qrs.strategy.implementations.multi_factor_rank import SpotRankParameters
+
+        params = manifest.broker.parameters
+        can_write = (
+            manifest.environment == "paper"
+            and params.get("testnet_authorized") is True
+            and params.get("product") == "spot"
+        )
+        if not can_write:
+            raise PermissionError("Binance 下单缺少独立测试网授权或现货产品")
+        BinanceBroker.configured_capabilities(can_write).require_portfolio(template)
+        rules = [
+            BinanceInstrument.model_validate(row)
+            for row in params.get("instruments", ())
+        ]
+        if (
+            not isinstance(validated, SpotRankParameters)
+            or not rules
+            or len(rules) != len(manifest.symbols)
+            or set(manifest.symbols) != {r.identity for r in rules}
+            or any(r.product != "spot" for r in rules)
+            or set(rules) != set(validated.instruments)
+        ):
+            raise ValueError("现货标的或规格与原生组合不符")
+        return
     if manifest.broker.kind == "alpaca":
         from qrs.brokers.adapters.alpaca.adapter import OvernightPaper
         from qrs.brokers.contracts import BrokerCapabilities
@@ -148,10 +185,23 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
                 from qrs.strategy.definition.mt5 import freeze_native_model
 
                 freeze_native_model(settings, manifest, stage)
+            # 无策略输入的模拟账户观察保留已核验的登记归属，运行只需要券商事实适配。
+            references = plugin_references(manifest.model_dump())
+            if (
+                manifest.environment == "paper"
+                and manifest.observation_only
+                and not manifest.execution_policy.allow_order_submission
+                and not manifest.strategy_parameters
+                and not manifest.deployment_hook
+                and not manifest.native_model_sha256
+                and not manifest.reference_run_id
+                and not manifest.fixed_replay_run_id
+            ):
+                references.discard(("qrs.strategy_plugins", manifest.strategy_id))
             plugins = freeze_plugins(
                 settings,
                 deployment_hook=manifest.deployment_hook,
-                identities=plugin_references(manifest.model_dump()),
+                identities=references,
             )
             if plugins:
                 checksum = plugins["sha256"]
@@ -254,7 +304,7 @@ def start_release(
     import sys
 
     directory = directory.resolve()
-    if via_account and (not execute or repair_shutdown or switch_from or continuous):
+    if via_account and (not execute or repair_shutdown or switch_from):
         raise ValueError("独立账户接入只接受已授权的同版标准输入")
     if repair_shutdown and (
         not execute or continuous or switch_from or wait_for_authorization
@@ -266,6 +316,10 @@ def start_release(
     registry = Deployments(settings)
     deployment = registry.get(recorded["deployment_id"])
     manifest = load_deployment_manifest(directory / "deployment.yaml")
+    if via_account:
+        from qrs.deployment.runtime.attached import require_account_input
+
+        require_account_input(manifest, continuous=continuous)
     preview = (
         continuous
         and manifest.execution_policy.session_scoped

@@ -18,6 +18,7 @@
   🌐 <a href="https://qrs.sven-li.com/"><strong>官网</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr"><strong>在线手册</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/"><strong>数据源指南</strong></a> ·
+  <a href="https://raw.githubusercontent.com/Sven-LI-sankyuu/QRS/main/docs/assets/qrs-teaser-20s.webp"><strong>20 秒演示</strong></a> ·
   🤝 <a href="CONTRIBUTING.md"><strong>贡献指南</strong></a>
 </p>
 
@@ -39,6 +40,8 @@
 自带的离线合成案例零密钥即可走通因子检验、VN.py 回测与本地模拟运行；你的策略代码、自有数据和券商凭据全部留在本地独立工作区。
 
 > **有疑问直接让 AI 帮你读项目**：把官网 `https://qrs.sven-li.com` 或仓库地址 `https://github.com/Sven-LI-sankyuu/QRS` 发给 ChatGPT、Claude、DeepSeek 或 WorkBuddy，用大白话直接提问即可。
+
+使用 [DeepSeek Harness 研究插件](integrations/deepseek-harness/README.md) 时，将独立工作区放在版本安装目录之外，升级后沿用原工作区。
 
 ---
 
@@ -159,24 +162,24 @@ cd QRS
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python './backend[vnpy]'
 # 2. 跑通自带零密钥合成案例（因子检验 + VN.py 回测 + 本地模拟部署）
-.venv/bin/python examples/classic_channel/run.py ./workspace
-export QRS_WORKSPACE="$PWD/workspace"
+.venv/bin/python workspaces/examples/classic_channel/run.py ./workspaces/local
+export QRS_WORKSPACE="$PWD/workspaces/local"
 # 3. 构建并启动网页（默认访问 http://127.0.0.1:16888）
 (cd frontend && pnpm install --frozen-lockfile && pnpm build)
 .venv/bin/qrs api serve        # 终端一（继承同一 QRS_WORKSPACE）
 
 # 终端二（继承同一 QRS_WORKSPACE）
-export QRS_WORKSPACE="$PWD/workspace"
+export QRS_WORKSPACE="$PWD/workspaces/local"
 cd frontend
 pnpm start
 ```
 
-默认先跑上面的十日经典回归。需要全年策略对照、双因子研究、14 标的轮动和已暂停的本地模拟时，另选空目录运行[离线首秀](examples/quickstart_showcase/README.md)。它需要数分钟或更长时间。前后端都绑定下方工作区，按 `showcase/result.json` 中的链接核验结果。
+默认先跑上面的十日经典回归。需要全年策略对照、双因子研究、14 标的轮动和已暂停的本地模拟时，另选空目录运行[离线首秀](workspaces/examples/quickstart_showcase/README.md)。它需要数分钟或更长时间。前后端都绑定下方工作区，按 `workspaces/showcase/result.json` 中的链接核验结果。
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
-.venv/bin/python examples/quickstart_showcase/run.py ./showcase
-export QRS_WORKSPACE="$PWD/showcase"
+.venv/bin/python workspaces/examples/quickstart_showcase/run.py ./workspaces/showcase
+export QRS_WORKSPACE="$PWD/workspaces/showcase"
 export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```
@@ -193,10 +196,10 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 
 进阶公开示例与数据入口：
 - 拉数前先用 `qrs data status --json` 查看本地版本与异常，用 `qrs data status --symbol AAPL --json` 精确反查标的覆盖，结束日不含当天。
-- 公开因子输入复用，先运行 `uv pip install --python .venv/bin/python './backend[research]'`，再运行 `.venv/bin/python examples/factor_research/run.py --workspace /absolute/empty/workspace`
-- 两只匿名资产定时轮换，安装 `./backend[vnpy]` 后运行 `.venv/bin/python examples/timed_rotation/run.py /absolute/empty/rotation`，核对分次成交、保护改单、重启恢复、反向退出和到期未成交。使用本地模拟与合成数据。
+- 公开因子输入复用，先运行 `uv pip install --python .venv/bin/python './backend[research]'`，再运行 `.venv/bin/python workspaces/examples/factor_research/run.py --workspace /absolute/empty/workspace`
+- 两只匿名资产定时轮换，安装 `./backend[vnpy]` 后运行 `.venv/bin/python workspaces/examples/timed_rotation/run.py /absolute/empty/rotation`，核对分次成交、保护改单、重启恢复、反向退出和到期未成交。使用本地模拟与合成数据。
 
-- 双因子到本地模拟，先运行 `uv pip install --python .venv/bin/python './backend[vnpy,research]'`，再运行 `.venv/bin/python examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
+- 双因子到本地模拟，先运行 `uv pip install --python .venv/bin/python './backend[vnpy,research]'`，再运行 `.venv/bin/python workspaces/examples/factor_to_deployment/run.py /absolute/empty/workspace`（`--synthetic` 切换工程夹具）
 - Binance 公开数据：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`
 - 中证价格指数按需准备：`qrs data collect-csi --symbol 000300.SSE --symbol 000905.SSE --start 2026-12-01 --end-exclusive 2026-12-23`；当前保留探索资格，估值定义与历史发布时间仍待核验。
 - 独立目录看盘：`qrs market-watch view --session 2026-12-23 --dataset DATASET --source csi`；目录须先登记中证价格指数，可读版本直接复用，不改变默认看盘源。

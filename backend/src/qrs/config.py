@@ -112,7 +112,7 @@ def default_workspace_path() -> Path:
         Path(project).expanduser().resolve() if project else development_root.parent
     )
     return (
-        (repository / "workspace")
+        (repository / "workspaces/local").resolve()
         if not installed or project
         else (
             Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
@@ -121,7 +121,7 @@ def default_workspace_path() -> Path:
     )
 
 
-def get_settings(*, for_init: bool = False) -> Settings:
+def get_settings(*, for_init: bool = False, read_only: bool = False) -> Settings:
     """从固定默认值和环境变量构造路径配置。"""
     if not for_init and (active := _active_settings.get()) is not None:
         return active
@@ -151,16 +151,22 @@ def get_settings(*, for_init: bool = False) -> Settings:
             import json
 
             marker = workspace_root / "qrs-workspace.json"
+            metadata = json.loads(marker.read_text()) if marker.is_file() else None
             if (
-                not marker.is_file()
-                or json.loads(marker.read_text()).get("schema_version") != "1.0"
+                not isinstance(metadata, dict)
+                or metadata.get("schema_version") != "1.0"
             ):
                 raise ValueError(f"工作区尚未初始化或格式无效：{workspace_root}")
             mapping = workspace_root / ".qrs/paths.json"
             if mapping.is_file():
                 local_paths = json.loads(mapping.read_text())
-                if set(local_paths) - {"storage", "runtime"} or any(
-                    not Path(v).is_absolute() for v in local_paths.values()
+                if (
+                    not isinstance(local_paths, dict)
+                    or set(local_paths) - {"storage", "runtime"}
+                    or any(
+                        not isinstance(v, str) or not Path(v).is_absolute()
+                        for v in local_paths.values()
+                    )
                 ):
                     raise ValueError("本地存储映射必须是明确的绝对路径")
     configured_storage = configured_storage or local_paths.get("storage")
@@ -182,6 +188,6 @@ def get_settings(*, for_init: bool = False) -> Settings:
         workspace_root=workspace_root,
         runtime_override=Path(runtime).expanduser().resolve() if runtime else None,
     )
-    if not for_init:
+    if not for_init and not read_only:
         settings.ensure_directories()
     return settings

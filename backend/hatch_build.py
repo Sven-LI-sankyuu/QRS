@@ -29,6 +29,10 @@ def check_path(path):
     for tested in {path.absolute(), path.resolve()}:
         if (
             any(tested.is_relative_to(root) for root in roots)
+            or (
+                tested.is_relative_to(PLATFORM / "workspaces")
+                and not tested.is_relative_to(PLATFORM / "workspaces/examples")
+            )
             or tested.name == "qrs-workspace.json"
             or marked(tested)
         ):
@@ -46,6 +50,10 @@ def check_index():
             if mode.startswith(b"160000 "):
                 raise ValueError(f"平台仓库禁止嵌套 Git 引用：{os.fsdecode(raw)}")
             path = PLATFORM / os.fsdecode(raw)
+            if path.is_relative_to(PLATFORM / "workspaces") and not mode.startswith(
+                b"100"
+            ):
+                raise ValueError(f"公开案例仅允许普通文件：{path}")
             check_path(path)
             if mode.startswith(b"120000 "):
                 blob = mode.split()[1]
@@ -59,7 +67,7 @@ def check_sources():
     """包源码和公开示例只接受普通文件，拒绝链接及嵌套工作区。"""
     configured = os.environ.get("QRS_WORKSPACE")
     actual = Path(configured).expanduser().resolve() if configured else None
-    for source in (BACKEND / "src", PLATFORM / "examples"):
+    for source in (BACKEND / "src", PLATFORM / "workspaces/examples"):
         if actual and actual.is_relative_to(source):
             raise ValueError("构建目录包含指定工作区")
         check_path(source)
@@ -90,7 +98,7 @@ def docker_rules():
             (
                 "backend/",
                 "frontend/",
-                "examples/",
+                "workspaces/examples/",
                 "docs/",
                 "release/",
                 ".agents/skills/qrs-backtest-ingest/scripts/",
@@ -103,6 +111,7 @@ def docker_rules():
         }:
             if (
                 not name.startswith("backend/tests/")
+                and not name.startswith("release/tools/")
                 and name != "frontend/vendor/README.md"
             ):
                 check_path(PLATFORM / name)
@@ -146,7 +155,7 @@ else:
                     raise ValueError(f"发行许可文件缺失或含链接：{relative}")
                 target = packaged if self.target_name == "wheel" else relative
                 build_data["force_include"][str(source)] = target
-            examples = PLATFORM / "examples"
+            examples = PLATFORM / "workspaces/examples"
             if not examples.is_dir():
                 examples = BACKEND / "examples"
             for relative in (

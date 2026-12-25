@@ -5,14 +5,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
-import { chapters, chapterQuery } from '@/lib/docs-loader'
+import { chaptersFor, chapterQuery } from '@/lib/docs-loader'
 import { parseSections } from '@/lib/docs-headings'
 import { cn } from '@/lib/utils'
 
-const volumes = [...new Set(chapters.map((chapter) => chapter.volume))]
-
 export function DocsIndex({ slug, onSelect }: { slug: string; onSelect?: () => void }) {
   const locale = useLocale()
+  const chapters = chaptersFor(locale)
+  const volumes = [...new Set(chapters.map((chapter) => chapter.volume))]
   const [search, setSearch] = useState('')
   const client = useQueryClient()
   const keyword = search.trim().toLocaleLowerCase()

@@ -18,6 +18,7 @@
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>公式サイト</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>ドキュメント</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>データソース</strong></a> ·
+  <a href="https://raw.githubusercontent.com/Sven-LI-sankyuu/QRS/main/docs/assets/qrs-teaser-en-20s.webp"><strong>20 秒デモ</strong></a> ·
   🤝 <a href="../../CONTRIBUTING.md"><strong>貢献ガイド</strong></a>
 </p>
 
@@ -39,6 +40,8 @@ https://github.com/Sven-LI-sankyuu/QRS をローカル環境にセットアッ�
 同梱のオフライン合成サンプルは API キーやブローカー認証情報なしで因子評価・VN.py バックテスト・ローカル模擬運用まで動作します。戦略コード、独自データ、口座認証情報はすべて手元の独立ワークスペースに留まります。
 
 > **分からない点はそのまま AI に質問**：公式サイト `https://qrs.sven-li.com` またはリポジトリ `https://github.com/Sven-LI-sankyuu/QRS` を ChatGPT、Claude、DeepSeek、WorkBuddy に渡して質問できます。
+
+[DeepSeek Harness 研究プラグイン](../../integrations/deepseek-harness/README.md) では、インストール先の外に作業ディレクトリを用意し、更新後も同じディレクトリを使います。
 
 ---
 
@@ -159,25 +162,25 @@ uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python './backend[vnpy]'
 
 # 2. オフライン合成サンプルを一括実行
-.venv/bin/python examples/classic_channel/run.py ./workspace
-export QRS_WORKSPACE="$PWD/workspace"
+.venv/bin/python workspaces/examples/classic_channel/run.py ./workspaces/local
+export QRS_WORKSPACE="$PWD/workspaces/local"
 
 # 3. Web 画面のビルドと起動（既定 http://127.0.0.1:16888）
 (cd frontend && pnpm install --frozen-lockfile && pnpm build)
 .venv/bin/qrs api serve        # ターミナル 1（同じ QRS_WORKSPACE を指定）
 
 # ターミナル 2（同じ QRS_WORKSPACE を指定）
-export QRS_WORKSPACE="$PWD/workspace"
+export QRS_WORKSPACE="$PWD/workspaces/local"
 cd frontend
 pnpm start
 ```
 
-最初の動作確認には上記の10営業日の例を使います。[オフラインの詳細例](../../examples/quickstart_showcase/README.md) では、1年分の比較バックテスト、2因子の検証、14銘柄の入れ替え、一時停止で終了する模擬取引を実行します。数分以上かかります。新しい空のディレクトリを指定し、両サーバーで同じ設定を使って `showcase/result.json` の各リンクを確認してください。
+最初の動作確認には上記の10営業日の例を使います。[オフラインの詳細例](../../workspaces/examples/quickstart_showcase/README.md) では、1年分の比較バックテスト、2因子の検証、14銘柄の入れ替え、一時停止で終了する模擬取引を実行します。数分以上かかります。新しい空のディレクトリを指定し、両サーバーで同じ設定を使って `workspaces/showcase/result.json` の各リンクを確認してください。
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
-.venv/bin/python examples/quickstart_showcase/run.py ./showcase
-export QRS_WORKSPACE="$PWD/showcase"
+.venv/bin/python workspaces/examples/quickstart_showcase/run.py ./workspaces/showcase
+export QRS_WORKSPACE="$PWD/workspaces/showcase"
 export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```

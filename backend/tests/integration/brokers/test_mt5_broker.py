@@ -253,3 +253,97 @@ def test_bridge_history_gap_is_not_a_generic_bad_request(bridge):
         with pytest.raises(requests.HTTPError):
             read(right, left)
     assert not fake.sent
+
+
+def test_netting_foreign_orders_and_unsupported_exit(bridge):
+    """其他标识的同品种挂单足以阻止净额写入，止损和原子替换始终在桥前拒绝。"""
+    broker, fake, _, _ = bridge
+    fake.positions.clear()
+    fake.mode = 0
+    assert not broker.positions()
+    assert len(broker.open_orders()) == 1 and len(fake.orders) == 2
+    with pytest.raises(requests.HTTPError):
+        broker.submit_order(order())
+    for change in (
+        dict(order_type="stop", stop_price=Decimal("95")),
+        dict(replaces_order_id="11"),
+    ):
+        with pytest.raises(ValueError, match="unsupported_order_capability"):
+            broker.submit_order(order().model_copy(update=change))
+    assert not fake.sent
+
+
+def test_bridge_average_cross_and_ticket(bridge, monkeypatch):
+    """两个和三个收盘价的均线上穿买入、下穿平原票，完整走本地 HTTP。"""
+    broker, fake, _, _ = bridge
+    fake.positions.clear()
+    fake.orders.clear()
+    fake.deals.clear()
+    spec = broker.symbol_spec("TEST")
+    assert (spec.volume_min, spec.volume_step, spec.contract_size) == (
+        Decimal(".1"),
+        Decimal(".1"),
+        100,
+    )
+    closes = [103, 102, 100, 105, 104, 97]
+    previous = None
+    total = Decimal(0)
+    for index in range(2, len(closes)):
+        delta = 3 * sum(closes[index - 1 : index + 1]) - 2 * sum(
+            closes[index - 2 : index + 1]
+        )
+        if previous is not None and (previous <= 0 < delta or previous >= 0 > delta):
+            closing = delta < 0
+            price = closes[index]
+            monkeypatch.setattr(
+                fake,
+                "symbol_info_tick",
+                lambda symbol, price=price: dict(
+                    bid=price, ask=price + 0.01, time_msc=fake.now_ms
+                ),
+            )
+            request = BrokerOrderRequest(
+                client_order_id=f"cross-{index}",
+                symbol="TEST",
+                side="sell" if closing else "buy",
+                quantity=".1",
+                order_type="market",
+                reduce_only=closing,
+                position_id="73" if closing else None,
+            )
+            result = broker.submit_order(request)
+            assert result.state == "filled" and result.filled_quantity == Decimal(".1")
+            native = fake.sent[-1]
+            assert (
+                native["type"] == int(closing)
+                and native["volume"] == 0.1
+                and native["magic"] == 71
+            )
+            if closing:
+                assert native["position"] == 73
+                fake.positions.clear()
+            else:
+                assert "position" not in native
+                fake.positions.append(
+                    dict(
+                        ticket=73,
+                        identifier=73,
+                        magic=71,
+                        symbol="TEST",
+                        type=0,
+                        volume=0.1,
+                        price_open=105.01,
+                        profit=0,
+                    )
+                )
+            assert result.average_price == Decimal(
+                str(price if closing else price + 0.01)
+            )
+            total += (
+                result.average_price
+                * result.filled_quantity
+                * spec.contract_size
+                * (1 if closing else -1)
+            )
+        previous = delta
+    assert len(fake.sent) == 2 and not broker.positions() and total == Decimal("-80.1")

@@ -110,6 +110,8 @@ class DeploymentManifest(BaseModel):
         if self.deployment_id in {".", ".."}:
             raise ValueError("部署身份无效")
         self.broker.validate_environment(self.environment)
+        if not self.observation_only:
+            self.risk_limits.require_payment_support(self.broker)
         return self
 
     def create_broker(self, settings: Settings, **injected):

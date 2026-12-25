@@ -210,3 +210,43 @@ def test_display_reuses_only_verified_physical_rows(tmp_path, monkeypatch):
     path.write_bytes(b"modified")
     with pytest.raises(DatasetIntegrityError):
         display()
+
+
+def test_china_margin_one_symbol_decodes_one_row(tmp_path, monkeypatch):
+    """不同报告日与同日其他证券均不增加单证券单日报告的解码行数。"""
+    import pandas as pd
+
+    from qrs.data.assets import feed_read
+
+    settings = settings_at(tmp_path)
+    feed = get_feed("szse.cn_margin.1d.report", settings)
+    for day in ("2026-12-21", "2026-12-22"):
+        stamp = pd.Timestamp(day, tz="Asia/Shanghai")
+        table = pd.DataFrame(
+            dict(
+                symbol=[f"{v:06}.SZSE" for v in range(100)],
+                timestamp=stamp,
+                available_at=stamp + pd.Timedelta(hours=17),
+                financing_balance=range(100),
+            )
+        )
+        result = merge_feed(settings, feed.feed_id, table, feed.contract())
+    calls = []
+    original = feed_read.read_partition
+
+    def counted(*args, **kwargs):
+        """记录真正返回的行数。"""
+        data = original(*args, **kwargs)
+        calls.append(len(data))
+        return data
+
+    monkeypatch.setattr(feed_read, "read_partition", counted)
+    data = feed_read.read_feed_frame(
+        ReadonlyDataIndex(settings),
+        feed.feed_id,
+        result["revision"],
+        symbols=["000042.SZSE"],
+        start="2026-12-22",
+        end_exclusive="2026-12-23",
+    )
+    assert calls == [1] and data.financing_balance.tolist() == [42]

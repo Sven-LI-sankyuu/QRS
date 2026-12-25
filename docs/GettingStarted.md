@@ -27,39 +27,60 @@ uv pip install --python .venv/bin/python './backend[vnpy]'
 
 安装分发名为 `qrs-sven`，命令与 Python 导入名为 `qrs`。当前按仓库或本地构建包安装；不假定包已经发布到 PyPI。缺少可选能力时按错误指引补充所选依赖，不自动改用其他引擎或计算后端。
 
+## 工作区的创建与接续
+
+平台 Git 跟踪 `workspaces/examples/` 里的官方原件。用户工作区拥有独立的本地 Git。源码运行默认用仓库根下的 `workspaces/local/`，独立安装默认用用户数据目录。前后端和 Agent 使用同一份 `QRS_WORKSPACE` 绝对路径。上面的 `uv pip install` 安装的是 Python 包，首次使用仓库内的默认位置时先执行 `export QRS_WORKSPACE="$PWD/workspaces/local"`。
+
+| 当前需求 | 从仓库根运行 |
+| --- | --- |
+| 从零开始研究 | `.venv/bin/qrs init` |
+| 复制可编辑的策略、因子和本地模拟配置 | `.venv/bin/qrs init --with-examples` |
+| 新建另一个工作区 | `.venv/bin/qrs init --dir ./workspaces/lab`，随后设置 `export QRS_WORKSPACE="$PWD/workspaces/lab"` |
+| 已有研究或正在运行的账户 | 直接设置 `QRS_WORKSPACE` 指向原目录并执行 `.venv/bin/qrs workspace resolve` |
+| 首次跑通合成案例 | 直接运行[通道案例](#跑通公开合成案例)，脚本在空目录调用同一个生成器 |
+| DeepSeek Harness 插件 | 按[绑定指南](../integrations/deepseek-harness/README.md)在版本安装目录之外创建或选择工作区 |
+
+每个新目录只初始化一次。生成器创建 `qrs-workspace.json`、依赖清单与锁文件、配置示例、`.gitignore` 和业务目录。策略放在 `strategies/`，因子放在 `factors/`，实验方案放在 `experiments/`，部署放在 `deployments/`，专属适配放在 `extensions/`。初始空目录的 `.gitkeep` 仅进入用户仓库。凭据、`storage/`、`.runtime/` 和本机路径映射不进入提交。
+
+完成后用 `.venv/bin/qrs workspace resolve` 核对工作区、存储和运行目录。将返回的工作区绝对路径记为 `WS`，用 `git -C "$WS" status -sb` 检查用户仓。默认无远端。有 Git 身份时生成首个提交，缺少身份时回执中 `git.commit` 为空，骨架已暂存。按用户自己的身份配置后再提交，不代填身份。重要更新或大规模实验前按需提交，冻结仍记录实际参与运行的文件。
+
+已有工作区原地接续。例如在仓库根执行 `export QRS_WORKSPACE="$(realpath ./workspace)"` 继续使用原目录。前后端和研究命令沿用相同配置，避免移动在用账户目录或重新初始化。
+
+## 进阶研究案例
+
 两个进阶示例使用不同的空工作区。在仓库根目录按任务选择一组命令，安装和运行使用同一解释器。
 
 ```bash
 uv pip install --python .venv/bin/python './backend[research]'
-.venv/bin/python examples/factor_research/run.py --workspace ./research-demo
+.venv/bin/python workspaces/examples/factor_research/run.py --workspace ./workspaces/research-demo
 
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
-.venv/bin/python examples/factor_to_deployment/run.py ./rank-demo
+.venv/bin/python workspaces/examples/factor_to_deployment/run.py ./workspaces/rank-demo
 ```
 
-缺少依赖时按提示补装。已登记的失败运行保留在原工作区，按运行编号、失败阶段和日志路径查因，重跑完整示例另选空目录。模拟退出核查见[双因子示例](../examples/factor_to_deployment/README.md)。
+缺少依赖时按提示补装。已登记的失败运行保留在原工作区，按运行编号、失败阶段和日志路径查因，重跑完整示例另选空目录。模拟退出核查见[双因子示例](../workspaces/examples/factor_to_deployment/README.md)。
 
 ## 跑通公开合成案例
 
 首次验证选择新的空工作区，在仓库根目录执行：
 
 ```bash
-.venv/bin/python examples/classic_channel/run.py ./workspace
-export QRS_WORKSPACE="$PWD/workspace"
+.venv/bin/python workspaces/examples/classic_channel/run.py ./workspaces/local
+export QRS_WORKSPACE="$PWD/workspaces/local"
 ```
 
 案例会初始化独立工作区，复制并登记公开策略与因子，使用十个交易日的合成价格完成因子检验、VN.py 回测和本地模拟部署，并核对中途重启及重复输入。它不连接真实券商，不需要供应商密钥。已有同名工作区或案例结果时选择其他空目录，并相应修改 `QRS_WORKSPACE`。
 
-检查 `workspace/storage/classic-channel/result.json` 中的实验、运行和部署身份。核对买入和卖出各 41 股、期末现金与权益均为 836 美元；该固定样本用于验证计算与运行行为。核对实际账本和输出，不能仅凭命令退出码声明完成。
+检查 `workspaces/local/storage/classic-channel/result.json` 中的实验、运行和部署身份。核对买入和卖出各 41 股、期末现金与权益均为 836 美元；该固定样本用于验证计算与运行行为。核对实际账本和输出，不能仅凭命令退出码声明完成。
 
-只需空工作区时使用 `.venv/bin/qrs init --dir workspace`；要复制可编辑案例可加 `--with-examples`。源码仓库根与 `backend/` 下默认工作区都位于仓库根的 `workspace/`；独立安装默认使用用户数据目录，也可显式指定路径。
+只做因子和回测时，另选空目录执行 `.venv/bin/python workspaces/examples/classic_channel/run.py ./workspaces/channel-research --research-only`，再设 `export QRS_WORKSPACE="$(realpath ./workspaces/channel-research)"`。此模式跳过模拟部署、展示发布和通知。中断后先用 `.venv/bin/qrs experiment list` 核对已有登记，再检查对应的运行记录。已有工作区不会被此命令重新初始化。
 
-经典案例是默认安装检查。想在同一个工作区浏览全年两档仓位对照、动量与低波动研究、14 标的组合和已暂停的模拟账户时，另选空目录运行[离线首秀](../examples/quickstart_showcase/README.md)。安装后可断网执行，完整计算需要数分钟或更长时间。核对 `showcase/result.json` 中的实验、运行、部署与路径，再检查 `showcase/cleanup.json`。启动网页时，两个终端都保留下方三个绝对路径，将下节示例的工作区改为 `showcase`。
+经典案例是默认安装检查。想在同一个工作区浏览全年两档仓位对照、动量与低波动研究、14 标的组合和已暂停的模拟账户时，另选空目录运行[离线首秀](../workspaces/examples/quickstart_showcase/README.md)。安装后可断网执行，完整计算需要数分钟或更长时间。核对 `workspaces/showcase/result.json` 中的实验、运行、部署与路径，再检查 `workspaces/showcase/cleanup.json`。启动网页时，两个终端都保留下方三个绝对路径，将下节示例的工作区改为 `workspaces/showcase`。
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
-.venv/bin/python examples/quickstart_showcase/run.py ./showcase
-export QRS_WORKSPACE="$PWD/showcase"
+.venv/bin/python workspaces/examples/quickstart_showcase/run.py ./workspaces/showcase
+export QRS_WORKSPACE="$PWD/workspaces/showcase"
 export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```
@@ -74,17 +95,27 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-在两个终端中分别启动后端与前端，并显式指向同一工作区。启动前确认默认端口（前端 `16888`、后端 `18999`）未被其他旧实例占用：
+同机复盘已有运行时，Linux 用户可以在构建后回到仓库根目录，保留当前工作区的绝对路径并执行以下命令。将 `RUN_ID` 换成案例结果或执行记录中的运行编号。若 Python 环境不在仓库根目录的 `.venv`，请显式指定 `QRS_PROJECT_ROOT` 为同版源码根目录。
+
+```bash
+cd ..
+.venv/bin/qrs workspace resolve
+.venv/bin/qrs web open --run RUN_ID --json
+```
+
+核对首条命令返回的工作区、存储和运行目录。第二条命令复用已核实归属的本机服务，或在空闲回环端口启动查询服务和前端。手工启动的服务保持原状。浏览器须在同一台机器上打开返回的 `url`。`kind=experiment` 指向该方案的当前结果，`kind=run` 指向执行记录并附原因。网页失败时保留运行编号，修复后只重试打开。
+
+需要自行管理固定端口时，在两个终端中分别启动后端与前端，并显式指向同一工作区。启动前确认默认端口（前端 `16888`、后端 `18999`）未被其他旧实例占用：
 
 ```bash
 # 终端一（仓库根目录）
-export QRS_WORKSPACE="$PWD/workspace"
+export QRS_WORKSPACE="$PWD/workspaces/local"
 .venv/bin/qrs api serve
 ```
 
 ```bash
 # 终端二（frontend 目录）
-export QRS_WORKSPACE="$(cd .. && pwd)/workspace"
+export QRS_WORKSPACE="$(cd .. && pwd)/workspaces/local"
 pnpm start
 ```
 
@@ -109,7 +140,7 @@ QRS_PAGES_BASE=/QRS/ pnpm preview:pages
 
 ## 开始自己的研究
 
-策略、因子和部署方案进入工作区，平台仓库默认忽略根目录的 `workspace/`。工作区初始化自己的 Git，默认没有远端；重要修改或大规模实验前适时提交。实验与部署以实际冻结内容为准，日常切换源码不自动改变正在运行的发布。
+工作区登记与版本管理见[工作区的创建与接续](#工作区的创建与接续)。实验与部署以实际冻结内容为准，日常切换源码不自动改变正在运行的发布。
 
 真实数据按需配置，初始化生成的 `.env.example` 提供凭据引用与申请入口。沿 [数据接入设计](design/DataFeed.md) 使用统一数据池，自有 CSV／Parquet 也通过正式数据入口导入。因子来源库、计算后端和评价口径见 [因子研究设计](design/FactorResearch.md)。
 

@@ -4,21 +4,21 @@
 
 ## 一、总体分层与数据流
 
-QRS 由 Python 后端领域层、只读 HTTP API、React 前端与轻量进程托管器四部分组成。全部状态变更经 CLI（Command-Line Interface，命令行界面）驱动并落盘为不可变磁盘工件；SQLite 仅保存可重建查询索引；网页端只消费后端统一投影后的只读结果，以及冷温态确定性回测的受限恢复接口。
+QRS 由 Python 后端领域层、只读 HTTP API、React 前端与轻量进程托管器四部分组成。CLI（Command-Line Interface，命令行界面）负责登记和交易控制，运行服务持续记录事实。实验索引可从冻结工件重建。部署的 `events.sqlite3` 保存原始事件，须保留账本和审计链。网页读取后端投影，本地还支持保存看盘布局和受限恢复可复算的回测明细。
 
 ```mermaid
 flowchart TB
-    CLI["CLI 控制面（qrs）<br/>唯一写入入口 · 结构化 JSON 输出"] --> SVC["领域服务层<br/>strategy · factor · experiment · deployment · data · brokers"]
-    SVC --> DISK["磁盘不可变工件（唯一事实来源）<br/>DataFeed 分区 · Experiment 工件 · Deployment events.sqlite3"]
+    CLI["CLI 控制面（qrs）<br/>登记与控制 · 结构化 JSON 输出"] --> SVC["领域服务层<br/>strategy · factor · experiment · deployment · data · brokers"]
+    SVC --> DISK["持久记录<br/>DataFeed 分区 · Experiment 工件 · Deployment events.sqlite3"]
     DISK --> REG["SQLite Registry（可重建索引）"]
     DISK --> QS["QueryService（统一只读查询与状态投影）"]
     REG --> QS
     QS --> CLI
     QS --> API["FastAPI 只读接口（默认 18999）<br/>外加受限 rehydrate 恢复端点"]
     API --> WEB["React + TanStack 前端（默认 16888）<br/>单一应用构建：本地工作区 / 公网只读登录"]
-    OPS["qrs ops supervise（单一进程托管器）<br/>services.yaml + ops.db"] -.->|"声明式托管与分级保活"| API
-    OPS -.->|"声明式托管与分级保活"| WEB
-    OPS -.->|"声明式托管与分级保活"| WORKERS["maintenance · deployment_runtime · gateway · notifications"]
+    OPS["qrs ops supervise（单一进程托管器）<br/>services.yaml + ops.db"] -.->|"分级托管"| API
+    OPS -.->|"分级托管"| WEB
+    OPS -.->|"分级托管"| WORKERS["maintenance · deployment_runtime · gateway · notifications"]
 ```
 
 ## 二、后端四领域与核心模块
@@ -32,7 +32,7 @@ flowchart TB
 | `data/` | `assets/` 管理不可变版本，`sources/` 接入公开与外部数据源，`pipelines/` 负责合并与看盘调度，`quality/` 负责审计诊断，`research/` 提供 `PITDataPanel` 时点无泄漏读取 |
 | `strategy/` | 策略定义、注册、组合、原生薄模板及统一决策核心适配器 |
 | `factor/` | 因子定义、内置经典因子、公开来源目录（`library/catalogs/`）、计算引擎（含 Polars / 可选 PyTorch CUDA GPU）与统计评价（`evaluation/`） |
-| `experiment/` | `definition/` 负责不可变实验登记与索引，`runs/` 管理执行状态，`backtest/engines/` 适配 VN.py、MT5 与 `qrs_parity`，`artifacts/` 完成标准回测包验账与热温冷存储管理 |
+| `experiment/` | `definition/` 负责不可变实验登记与索引，`runs/` 管理执行状态，`backtest/engines/` 适配 VN.py 与 MT5，`artifacts/` 完成标准回测包验账与热温冷存储管理 |
 | `deployment/`、`brokers/` | 持续运行、不可变 Release、检查点与恢复归属 `deployment/`；账户合同、本地模拟账户（`simulated`）、盈透证券（`ibkr`）、Alpaca、MT5 协议与对账归属 `brokers/` |
 | `analytics/`、`api/`、`cli/` | 统一绩效与交易归因计算、FastAPI 只读查询接口（共享 `QueryService`）及 Typer 命令行控制面 |
 | `notifications/` | SQLite Outbox 发件箱、事件合同、工作区配置驱动路由、飞书/Webhook 适配器与独立投递工作进程 |
@@ -55,11 +55,11 @@ VN.py 是 QRS 的主交易框架，交易策略优先复用其原生策略模板
 
 ### 3.3 平台核心与独立工作区隔离
 
-策略、因子、实验方案、账户配置及机构专属适配保存在独立工作区 `workspace/`（拥有独立本地 Git），用户定制引擎与专属扩展位于 `workspace/extensions/<用途>/`。平台核心与公共回归测试始终不导入用户工作区，工作区通过正式命令和公开合同调用平台能力。
+策略、因子、实验方案、账户配置及机构专属适配保存在独立工作区 `workspaces/local/`（拥有独立本地 Git），用户定制引擎与专属扩展位于 `workspaces/local/extensions/<用途>/`。平台核心与公共回归测试始终不导入用户工作区，工作区通过正式命令和公开合同调用平台能力。
 
 ## 四、CLI 控制面与可选依赖
 
-### 4.1 完整命令族地图
+### 4.1 常用命令族
 
 命令行入口为 `qrs`（源码位于 `backend/src/qrs/cli/app.py`），具体参数以 `qrs <子命令> --help` 为准：
 
@@ -77,7 +77,7 @@ VN.py 是 QRS 的主交易框架，交易策略优先复用其原生策略模板
 
 ### 4.2 安装分发与可选依赖
 
-Python 分发包名为 `qrs-sven`（命令与导入名均为 `qrs`），基础包覆盖数据治理、离线因子研究与本地模拟账户。重型依赖通过 optional extras 按需安装：`vnpy`（VN.py 原生回测与部署）、`ibkr`（含 `vnpy` 与 IBKR 网关）、`data`（OpenBB 可选源）、`research`（因子分析工具与 Polars）、`ml`（LightGBM 与 scikit-learn）、`gpu`（PyTorch CUDA）及 `full`。缺失可选能力时系统直接抛出清晰指引，不静默替换计算后端。
+Python 分发包名为 `qrs-sven`（命令与导入名均为 `qrs`），基础包覆盖数据治理、离线因子研究与本地模拟账户。重型依赖通过 optional extras 按需安装：`vnpy`（VN.py 原生回测与部署）、`ibkr`（含 `vnpy` 与 IBKR 网关）、`data`（OpenBB 可选源）、`research`（因子分析工具与 Polars）、`ml`（LightGBM 与 scikit-learn）、`gpu`（PyTorch CUDA）及 `full`（含 data、research、ibkr 和 ml，GPU 需另装）。缺失可选能力时系统直接抛出清晰指引，不静默替换计算后端。
 
 ## 五、常驻进程托管与通知解耦
 

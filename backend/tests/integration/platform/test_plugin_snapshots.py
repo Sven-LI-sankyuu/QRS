@@ -5,6 +5,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
+from importlib.metadata import EntryPoint
 
 import pytest
 from support.paths import BACKEND_ROOT
@@ -14,6 +16,20 @@ from qrs.plugins import _discover, plugin_entries
 from qrs.storage.plugin_snapshots import freeze_plugins, verify_plugin_snapshot
 
 
+def test_example_strategy_entry(monkeypatch):
+    """从公开模板声明的包入口加载策略，核对实际默认参数和执行实现。"""
+    root = BACKEND_ROOT.parent / "workspaces/examples/custom_strategy_plugin"
+    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    group = "qrs.strategy_plugins"
+    ((name, value),) = project["entry-points"][group].items()
+    monkeypatch.syspath_prepend(str(root / "src"))
+    definition, implementation, model = EntryPoint(name, value, group).load()()
+    assert definition.strategy_id == name
+    params = model(**definition.default_parameters, capital=10000, gross_exposure=1)
+    assert (params.top_n, params.rank_buffer) == (5, 1)
+    assert implementation.requires_canonical_bundle
+
+
 def test_plugin_snapshot_survives_removed_installation(tmp_path, monkeypatch):
     """移除原安装与资源后，独立子进程只读取冻结内容并拒绝被篡改源码。"""
     backend = BACKEND_ROOT
@@ -21,7 +37,9 @@ def test_plugin_snapshot_survives_removed_installation(tmp_path, monkeypatch):
     original.mkdir()
     package = original / "qrs_example_factor"
     shutil.copytree(
-        backend.parent / "examples/custom_factor_plugin/src/qrs_example_factor",
+        backend.parent
+        / "workspaces/examples/custom_factor_plugin"
+        / "src/qrs_example_factor",
         package,
     )
     (package / "resource.json").write_text('{"scale": 3}')

@@ -97,6 +97,8 @@ def _normalize(frame: pd.DataFrame) -> pd.DataFrame:
         )
     ).any():
         raise ValueError("退市收益必须有限且不小于 -1")
+    if (result.status.eq("delisted") & result.delisted_at.isna()).any():
+        raise ValueError("终止上市状态缺少明确退市日")
     if (known & result.delisted_at.isna()).any():
         raise ValueError("退市收益必须绑定明确退市日")
     if (
@@ -307,6 +309,7 @@ def membership_mask(
     decision_at=None,
     bar_timestamps: bool = False,
     timezone: str = "UTC",
+    include_suspended: bool = False,
 ) -> pd.DataFrame:
     """按区间向量化成员可见性，日内键保留完整时间，日频保持旧合同。"""
     import numpy as np
@@ -350,7 +353,9 @@ def membership_mask(
     result = np.zeros((len(index), len(symbols)), dtype=bool)
     positions = {symbol: i for i, symbol in enumerate(symbols)}
     for row in universe.members.itertuples():
-        if row.symbol not in positions or row.status == "suspended":
+        if row.symbol not in positions or (
+            row.status == "suspended" and not include_suspended
+        ):
             continue
         selected = (days >= row.effective_from) & (
             days < (row.effective_to if pd.notna(row.effective_to) else "9999-12-31")

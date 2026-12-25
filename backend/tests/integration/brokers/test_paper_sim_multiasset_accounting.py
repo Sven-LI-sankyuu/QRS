@@ -340,3 +340,108 @@ def test_average_cost_fragments_reconcile_daily_cash(tmp_path):
 
 
 pytestmark = pytest.mark.usefixtures("replay_strategy")
+
+
+def test_release_and_two_assets_after_restart(tmp_path):
+    """一股一份、同币种、零佣金，留五美元支付缓冲。预期现金和有效订单余量独立手算。"""
+    from qrs.brokers.contracts import BrokerOrderRequest
+
+    clock = SimulationClock(AT)
+
+    def reopen():
+        """只凭同一账本重开，不能靠进程记忆恢复原票。"""
+        broker = PaperSimBroker(
+            tmp_path / "cash.db",
+            {k: spec(k) for k in "ABR"},
+            initial_cash=1805,
+            clock=clock,
+        )
+        broker.connect()
+        return broker
+
+    def read(cash, net, working):
+        """在途数量按原票列示，已有卖出占用从可卖量扣除。"""
+        snapshot = broker.account_snapshot()
+        assert snapshot.cash == cash and snapshot.equity == 1805
+        assert {p.symbol: p.quantity for p in broker.positions()} == net
+        orders = broker.open_orders()
+        assert {
+            o.request.client_order_id: o.request.quantity - o.filled_quantity
+            for o in orders
+        } == working
+        return {
+            k: qty
+            - sum(
+                o.request.quantity - o.filled_quantity
+                for o in orders
+                if o.request.symbol == k and o.request.side == "sell"
+            )
+            for k, qty in net.items()
+        }
+
+    def submit(ref, symbol, qty, side="buy", stop=False, **fields):
+        """全部按确定价格委托，卖单仅减仓。"""
+        return broker.submit_order(
+            BrokerOrderRequest(
+                client_order_id=ref,
+                symbol=symbol,
+                side=side,
+                quantity=qty,
+                order_type="stop" if stop else "limit",
+                reduce_only=side == "sell",
+                time_in_force="gtc",
+                stop_price=95 if stop else None,
+                limit_price=None if stop else 100,
+                **fields,
+            )
+        )
+
+    broker = reopen()
+    for key in "ABR":
+        broker.process_quote(quote(key, volume=3 if key == "B" else 10))
+    read(1805, {}, {})
+    submit("base", "R", 3)
+    read(1505, {"R": 3}, {})
+    clock.advance(AT + timedelta(seconds=1))
+    broker.process_quote(quote("R", at=clock.now(), volume=1))
+    sale = submit("release", "R", 3, "sell")
+    assert sale.filled_quantity == 1
+    assert read(1605, {"R": 2}, {"release": 2}) == {"R": 0}
+    broker.disconnect()
+    broker = reopen()
+    assert read(1605, {"R": 2}, {"release": 2}) == {"R": 0}
+    clock.advance(AT + timedelta(seconds=2))
+    broker.process_quote(quote("R", at=clock.now(), volume=2))
+    read(1805, {}, {})
+    submit("first", "A", 10)
+    submit("protect-a", "A", 10, "sell", True)
+    submit("second", "B", 8)
+    old = submit("protect-b", "B", 3, "sell", True)
+    assert read(
+        505, {"A": 10, "B": 3}, {"protect-a": 10, "protect-b": 3, "second": 5}
+    ) == {"A": 0, "B": 0}
+    broker.disconnect()
+    clock.advance(AT + timedelta(days=1))
+    broker = reopen()
+    broker.process_quote(quote("B", at=clock.now(), volume=5))
+    assert read(5, {"A": 10, "B": 8}, {"protect-a": 10, "protect-b": 3}) == {
+        "A": 0,
+        "B": 5,
+    }
+    amended = submit(
+        "protected",
+        "B",
+        8,
+        "sell",
+        True,
+        replaces_order_id=old.order_id,
+        original_client_id="protect-b",
+    )
+    assert amended.order_id == old.order_id
+    assert read(5, {"A": 10, "B": 8}, {"protect-a": 10, "protected": 8}) == {
+        "A": 0,
+        "B": 0,
+    }
+    entries = broker.fetch_statement_entries(AT, clock.now() + timedelta(seconds=1))
+    assert [v.cash_amount for v in entries] == [-300, 100, 200, -1000, -300, -500]
+    broker.disconnect()
