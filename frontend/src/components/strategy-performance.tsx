@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ActivityDetails } from '@/components/activity-review'
 
+import { useAfterFirstPaint } from '@/lib/page-queries'
 import { StrategyReview } from '@/components/strategy-review'
 import type { MarketReviewSource } from '@/lib/market-review'
 import { type ActivitySource } from '@/lib/activity'
@@ -181,6 +182,7 @@ export function StrategyPerformance({
   returnPercentage: fullReturnPercentage = true,
   returnLabel: fullReturnLabel = msg('terms.cumulativeReturn2'),
 
+  rangeStatus,
   rangeContext = 'research',
   rangeMode = 'data_anchored',
   resolution: declaredResolution,
@@ -210,6 +212,7 @@ export function StrategyPerformance({
   returnPercentage?: boolean
   returnLabel?: string
   drawdownLabel?: string
+  rangeStatus?: ReactNode
   rangeContext?: RangeContext
   rangeMode?: RangeMode
   resolution?: TimeResolution
@@ -452,10 +455,11 @@ export function StrategyPerformance({
     [kpis],
   )
 
+  const painted = useAfterFirstPaint()
   const reviewQuery = useQuery({
     queryKey: ['market-review-capabilities', marketReview?.key],
     queryFn: ({ signal }) => marketReview!.capabilities(signal),
-    enabled: Boolean(marketReview),
+    enabled: painted && Boolean(marketReview),
     staleTime: Infinity,
   })
   const [focusRequest, setFocusRequest] = useState<{ symbol: string; date: string } | null>(null)
@@ -470,7 +474,7 @@ export function StrategyPerformance({
         signal,
       ),
     // 初次载入尚未确定统计窗口，避免先读取全量摘要再重复读取同一期间。
-    enabled: Boolean(activity) && (!returnsLoading || window !== null),
+    enabled: painted && Boolean(activity) && (!returnsLoading || window !== null),
     staleTime: Infinity,
   })
   const buildPerformanceRows = useCallback((): Array<[string, ReactNode]> => {
@@ -649,7 +653,7 @@ export function StrategyPerformance({
         onResetView={handleResetZoom}
       />
       <div
-        className="flex h-5 items-center justify-between text-xs font-mono text-muted-foreground"
+        className="flex min-h-5 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-mono text-muted-foreground"
         data-testid="fixed-statistical-range"
       >
         {dates.length || metrics?.start_date
@@ -658,6 +662,7 @@ export function StrategyPerformance({
               v1: metrics?.end_date ?? dates.at(-1)?.slice(0, 10),
             })
           : msg('review.noCompleteClosesYet')}
+        {rangeStatus}
         {lockedDate && (
           <Button
             variant="ghost"

@@ -299,6 +299,7 @@
   "review.quoteRevisionOrIntervalChangedRefreshThe": "行情观察版本或周期已变化，请刷新页面",
   "review.accountReturn": "账户收益",
   "review.barInterval": "行情周期",
+  "review.marketDaily": "市场日线 · {{v0}}",
   "review.rawPrice": "原价",
   "review.splitAdjusted": "拆股复权",
   "review.instruments": "标的 {{v0}}/{{v1}}",

@@ -79,6 +79,8 @@
   "deployment.senderUpdatedBeijing": "发送更新时间（北京）",
   "deployment.pendingDelivery": "当前待发",
   "deployment.failedUnknown": "当前失败 / 未知",
+  "deployment.expiredDelivery": "到期漏投",
+  "deployment.cancelledDelivery": "用户取消 / 生命周期取消",
   "deployment.pastUnknownReceipts": "历史未知回执",
   "deployment.unmatchedChannels": "未匹配渠道",
   "deployment.workspaceSummary": "工作区摘要",

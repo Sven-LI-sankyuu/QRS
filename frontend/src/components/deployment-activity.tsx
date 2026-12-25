@@ -457,6 +457,14 @@ export function Reports({ view }: { view: BrokerView }) {
                 `${pipeline.current_counts?.failed ?? 0} / ${pipeline.current_counts?.unknown ?? 0}`,
               ],
               [
+                msg('deployment.expiredDelivery'),
+                formatNumber(pipeline.current_counts?.expired ?? 0, 0),
+              ],
+              [
+                msg('deployment.cancelledDelivery'),
+                `${pipeline.current_counts?.cancelled ?? 0} / ${pipeline.current_counts?.lifecycle_cancelled ?? 0}`,
+              ],
+              [
                 msg('deployment.pastUnknownReceipts'),
                 formatNumber(pipeline.historical_counts?.unknown ?? 0, 0),
               ],

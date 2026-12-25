@@ -1,4 +1,4 @@
-"""按中立事件渲染四类标准飞书卡片，手机主视图与折叠技术事实分层。"""
+"""按中立事件渲染四类标准飞书卡片，只发送公开字段。"""
 
 import json
 import re
@@ -59,7 +59,12 @@ def chart_spec(chart: dict) -> dict:
     if chart["kind"] == "pie":
         return dict(
             type="pie",
-            data=dict(values=chart["values"]),
+            data=dict(
+                values=[
+                    dict(label=visible(row["label"]), value=float(row["value"]))
+                    for row in chart["values"]
+                ]
+            ),
             valueField="value",
             categoryField="label",
         )
@@ -113,7 +118,7 @@ def chart_spec(chart: dict) -> dict:
                 endSymbol=dict(visible=False),
                 label=dict(
                     visible=bool(row["label"]),
-                    text=row["label"],
+                    text=visible(row["label"]),
                     position=("insideStartTop", "insideStartBottom")[index % 2],
                 ),
                 line=dict(style=dict(lineDash=[4, 4])),
@@ -384,7 +389,12 @@ def content(event: NotificationEvent) -> tuple[str, str, str, list[dict]]:
         if event.environment != "platform" and event.category != "health_alert"
         else ""
     )
-    return f"[{action}] {name}{suffix}", color, visible(summary), metrics[:6]
+    return (
+        visible(f"[{action}] {name}{suffix}"),
+        color,
+        visible(summary)[:1500],
+        metrics[:6],
+    )
 
 
 def _render_pages(
@@ -421,7 +431,8 @@ def _render_pages(
                 ],
             )
         )
-    for table in [] if event.category == "order" else event.payload.tables[:1]:
+    reports = event.category in {"market_watch", "periodic_report"}
+    for table in event.payload.tables[:1] if reports else []:
         columns, rows = (table["columns"], table["rows"])
         if any(len(row) != len(columns) for row in rows):
             raise ValueError("通知表格行列数量不一致")
@@ -447,17 +458,7 @@ def _render_pages(
     elements.extend(
         dict(tag="chart", chart_spec=chart_spec(chart))
         for chart in event.payload.charts[:1]
-    )
-    technical = json.dumps(
-        event.payload.model_dump(mode="json", exclude={"charts"}),
-        ensure_ascii=False,
-        indent=2,
-    )
-    folded = dict(
-        tag="collapsible_panel",
-        expanded=False,
-        header=dict(title=dict(tag="plain_text", content="技术明细与数据口径")),
-        elements=[markdown("```\n" + technical + "\n```")],
+        if reports
     )
     footer = markdown(
         f"<font color='grey'>{beijing(event.created_at)} · "
@@ -479,6 +480,10 @@ def _render_pages(
             behaviors=[dict(type="open_url", default_url=event.details_url)],
         )
         if event.details_url
+        and re.fullmatch(
+            r"https?://[A-Za-z0-9.-]+(?::[0-9]+)?/(?:data|deployments/[A-Za-z0-9_.-]+|market-watch\?market=[a-z_]+)?",
+            event.details_url,
+        )
         else None
     )
     coverage = (
@@ -488,9 +493,7 @@ def _render_pages(
     )
     if coverage:
         elements.append(markdown("卡片展示部分明细，完整内容请打开详情。"))
-    body = [*elements, folded, *([button] if button else []), footer]
-    if event.category == "custom" and not event.payload.metadata:
-        body.remove(folded)
+    body = [*elements, *([button] if button else []), footer]
     message = dict(
         msg_type="interactive",
         card=dict(
@@ -499,15 +502,9 @@ def _render_pages(
             body=dict(elements=body),
         ),
     )
-    if encoded_size(message) > 19400:
-        if not event.details_url:
-            raise ValueError("超长通知必须提供完整事实链接")
-        folded["elements"] = [
-            markdown(event.payload.summary + "\n其余技术明细超出容量，请打开详情。")
-        ]
     removable = [item for item in body if item["tag"] in {"chart", "table"}]
     while encoded_size(message) > 19400:
-        if not removable or not event.details_url:
+        if not removable or not button:
             raise ValueError("核心通知内容超过单卡容量")
         body.remove(removable.pop())
         if not coverage:

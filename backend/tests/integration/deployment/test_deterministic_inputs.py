@@ -403,3 +403,66 @@ def test_collection_seals_before_account_returns(complete):
     assert drive(h, when) == (KEYS if complete else KEYS[:-1])
     assert h.state["minute"]["ready_at"] == now.isoformat()
     assert h.state["minute"]["delivered_at"] == when.isoformat()
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_rotation_retains_current_batch(missing):
+    """目标发生变化时先保留本分钟原请求，下一批不得把已轮出的旧席再锁一分钟。"""
+    h = sample()
+    old, new = KEYS[-1], "NEW.TEST"
+    h.instruments[new] = NS(symbol="NEW")
+    h.state["continuous"][-1] = new
+    h.provider.subscription_diagnostics.return_value = [
+        dict(
+            kind="five_second_bar", instrument_id=k, request=v, sent_at=OPEN.isoformat()
+        )
+        for k, v in h.live_bars.items()
+    ]
+    h._apply(OPEN + timedelta(seconds=30))
+    sent = h.provider.advance_subscriptions.call_args.args[0]
+    assert (
+        len(sent) == 40
+        and h.instruments[old] in sent
+        and h.instruments[new] not in sent
+    )
+    for key in KEYS[:-1] if missing else KEYS:
+        h.inbox.put_nowait(("bar", bar(key, 1)))
+    assert not h._minute(END)
+    now = END + timedelta(seconds=8 if missing else 1)
+    assert drive(h, now) == (KEYS[:-1] if missing else KEYS)
+    assert h.state["minute"]["timed_out"] == ([old] if missing else [])
+    assert h.state["minute"]["effective_from"] == OPEN.isoformat()
+    assert h.state["minute"]["symbols"] == {k: k.split(".")[0] for k in KEYS}
+    h._apply(now)
+    sent = h.provider.advance_subscriptions.call_args.args[0]
+    assert (
+        len(sent) == 40
+        and h.instruments[new] in sent
+        and h.instruments[old] not in sent
+    )
+    assert h.state["expected"][(END + timedelta(minutes=1)).isoformat()] == KEYS[:-1]
+
+
+def test_execution_priority_during_slow_observation():
+    """整户查询多次让出控制时，先处理新成交，完成前不发普通决策。"""
+    h = sample()
+    now = END + timedelta(seconds=2)
+    h.inbox.clock = NS(now=lambda: now)
+    log = []
+
+    def collect():
+        """第二轮查询前插入成交提醒。"""
+        log.append("observe")
+        if len(log) == 1:
+            h.inbox.wake(account=True, reason="fill")
+            return False
+        return True
+
+    stream = continuous_events(
+        h,
+        session_at(h.inbox.clock),
+        observations=[collect],
+        protect=lambda: log.append("protect"),
+    )
+    assert next(stream).event_id.startswith("account-")
+    assert log == ["observe", "protect", "observe"]

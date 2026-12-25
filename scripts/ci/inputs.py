@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 SECRET_PATTERN = re.compile(
@@ -11,6 +12,43 @@ SECRET_PATTERN = re.compile(
     r"https://open.feishu.cn/open-apis/bot/v2/hook/[0-9a-f-]{30,}|"
     r"-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)"
 )
+
+
+READMES = (
+    "README.md",
+    "docs/readme/README.en.md",
+    "docs/readme/README.ja.md",
+    "docs/readme/README.ko.md",
+)
+
+
+class ReadmeLinks(HTMLParser):
+    """读取 README 的 HTML 链接和不同主题、分辨率的候选图片。"""
+
+    def __init__(self):
+        """使用标准 HTML 解析器读取图片地址。"""
+        super().__init__()
+        self.targets = []
+
+    def handle_starttag(self, tag, attrs):
+        """提取导航、图片和候选资源，外部链接由调用方过滤。"""
+        attributes = dict(attrs)
+        if tag == "a" and (target := attributes.get("href")):
+            self.targets.append(target)
+        if tag in {"img", "source"}:
+            if target := attributes.get("src"):
+                self.targets.append(target)
+            for candidate in (attributes.get("srcset") or "").split(","):
+                if candidate.strip():
+                    self.targets.append(candidate.split()[0])
+
+
+def readme_targets(source: str) -> list[str]:
+    """合并 Markdown 与 HTML 目标，供本地检查和发行树审计共用。"""
+    links = ReadmeLinks()
+    links.feed(source)
+    links.close()
+    return links.targets + re.findall(r"\]\(([^)]+)\)", source)
 
 
 def manifest():
@@ -31,7 +69,6 @@ def assets():
     for name in ("LICENSE", "COMMERCIAL.md", "THIRD_PARTY_NOTICES.md"):
         if not Path(name).read_text().strip():
             raise ValueError(f"前端引用的发行文件为空 {name}")
-    sources = [*Path(".").glob("README*.md"), *Path("docs/manual").glob("*.md")]
     manual = Path("docs/manual")
     slugs = set()
     for chapter in json.loads((manual / "manifest.json").read_text()):
@@ -46,7 +83,19 @@ def assets():
             if not re.search("^# .+", text, re.M):
                 raise ValueError(f"英文手册缺少标题 {slug}")
     names = {"docs/assets/preview-backtest.png"}
-    for path in sources:
+    root = Path.cwd()
+    for name in READMES:
+        path = root / name
+        for target in readme_targets(path.read_text()):
+            target = target.strip("<>").split("#")[0]
+            if not target or re.match(r"\w+://|mailto:", target):
+                continue
+            resolved = (path.parent / target).resolve()
+            if not resolved.is_relative_to(root) or not resolved.exists():
+                raise ValueError(f"{name} 引用了不可达的仓库路径 {target}")
+            if resolved.is_relative_to(root / "docs/assets"):
+                names.add(resolved.relative_to(root).as_posix())
+    for path in manual.glob("*.md"):
         names.update(re.findall(r"docs/assets/[\w.-]+", path.read_text()))
     entries = subprocess.check_output(
         ["git", "ls-files", "--stage", "-z", "--", "docs/assets"], text=True

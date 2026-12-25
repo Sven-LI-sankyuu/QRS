@@ -35,14 +35,14 @@ git config core.hooksPath .githooks
 ### 2.2 共用作业
 
 ```bash
-bash scripts/check-ci.sh python-style
-bash scripts/check-ci.sh core-tests
-bash scripts/check-ci.sh minimal-wheel
-bash scripts/check-ci.sh frontend
-bash scripts/check-ci.sh all
+bash scripts/ci/check-ci.sh python-style
+bash scripts/ci/check-ci.sh core-tests
+bash scripts/ci/check-ci.sh minimal-wheel
+bash scripts/ci/check-ci.sh frontend
+bash scripts/ci/check-ci.sh all
 ```
 
-脚本与 `.github/workflows/ci.yml` 共用同一命令。Python 使用锁定依赖与独立环境 `temp/ci-environments/`；核心测试安装 `ibkr`、`ml`、`research` 扩展和摘要固定的官方 `ibapi==10.50.2`，缺失依赖直接失败。收集时工作区尚未初始化，执行时每个测试有独立存储和主机状态。完整测试在执行前记录带参数的用例标识，优先检查可选依赖边界。默认并行运行原生示例、端到端测试和其余测试。端到端目录同时包含多个测试模块时，因子筛选与消融案例独立运行，滚动研究与组合案例仍共用同一份样本。各组使用独立的工作区与存储，全部结束后汇总结果。用 `QRS_CI_TEST_MODE=serial bash scripts/check-ci.sh core-tests` 可在内存受限时串行执行相同检查。作业在 `report/` 交付阶段摘要、收集清单、实际结果、含耗时和跳过原因的 JUnit 测试报告及必要的 wheel 包。远端摘要标识提交、事件、运行及重跑批次。筛选、消融、共享研究样本和原生示例按实际执行情况单独计时。原始堆栈、测试存储与虚拟环境留在本地。
+脚本与 `.github/workflows/ci.yml` 共用同一命令。Python 使用锁定依赖与独立环境 `temp/ci-environments/`；核心测试安装 `ibkr`、`ml`、`research` 扩展和摘要固定的官方 `ibapi==10.50.2`，缺失依赖直接失败。收集时工作区尚未初始化，执行时每个测试有独立存储和主机状态。完整测试在执行前记录带参数的用例标识，优先检查可选依赖边界。默认并行运行原生示例、端到端测试和其余测试。端到端目录同时包含多个测试模块时，因子筛选与消融案例独立运行，滚动研究与组合案例仍共用同一份样本。各组使用独立的工作区与存储，全部结束后汇总结果。用 `QRS_CI_TEST_MODE=serial bash scripts/ci/check-ci.sh core-tests` 可在内存受限时串行执行相同检查。作业在 `report/` 交付阶段摘要、收集清单、实际结果、含耗时和跳过原因的 JUnit 测试报告及必要的 wheel 包。远端摘要标识提交、事件、运行及重跑批次。筛选、消融、共享研究样本和原生示例按实际执行情况单独计时。原始堆栈、测试存储与虚拟环境留在本地。
 
 每次作业创建新的 `temp/ci-*/`；可用绝对路径 `QRS_CI_OUTPUT` 指定证据目录，目录须为本次新建。`QRS_CI_ENV_ROOT` 可指定依赖环境根目录。依赖下载可用 `QRS_DOWNLOAD_LAUNCHER` 或本仓 Git 配置 `qrs.downloadLauncher` 指定下载启动器；未配置时使用运行器网络。本机 Docker 构建默认关闭网络，需要预备基础镜像和依赖层缓存。需要安装锁定依赖时，可显式设置 `QRS_CI_DOCKER_NETWORK=host` 或 `default`，并按本机下载约定启动 Docker／BuildKit 的下载进程；该值不会改变宿主机代理。`DOCKER_HOST`、`DOCKER_CONFIG` 与 `BUILDX_BUILDER` 沿用 Docker 的正式配置，可选择已有或临时的构建器。缺 Docker、依赖安装失败或任一检查错误均返回非零退出码。
 

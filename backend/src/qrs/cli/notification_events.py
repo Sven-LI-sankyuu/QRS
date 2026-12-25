@@ -5,7 +5,8 @@ import logging
 import os
 import signal
 import time
-from contextlib import closing, nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -28,7 +29,17 @@ from qrs.storage.locking import exclusive_lock
 
 
 def register_commands(app: typer.Typer) -> None:
-    """提供与历史服务并存的独立命令，默认测试只入库不发送。"""
+    """注册通知管理命令，测试默认只预览。"""
+
+    @app.command("preview-routes")
+    def preview_config(config_directory: Path | None = None):
+        """离线预览代表事件和旧队列的收件范围。"""
+        from .notification_preview import preview
+
+        result = preview(get_settings(), config_directory)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        if not result["valid"]:
+            raise typer.Exit(1)
 
     @app.command("emit-test")
     def emit_test(
@@ -36,7 +47,7 @@ def register_commands(app: typer.Typer) -> None:
         send: bool = False,
         config_directory: Path | None = None,
     ) -> None:
-        """创建明确标识的测试事件，--send才在本轮实际投递。"""
+        """预览测试事件，--send 才入库并实际投递。"""
         settings = get_settings()
         event = (
             NotificationEvent.model_validate_json(event_file.read_text())
@@ -57,24 +68,42 @@ def register_commands(app: typer.Typer) -> None:
                 ),
             )
         )
-        lock = (
-            exclusive_lock(settings.runtime_root / "services/notification-worker.lock")
-            if send
-            else nullcontext()
-        )
-        with lock:
-            if send:
-                page = NotificationQuery(settings).page(
-                    source="current", health_only=True
-                )
-                if page["counts"].get("pending") or page["counts"].get("sending"):
-                    raise typer.BadParameter(
-                        "已有待发通知，请由常驻发送器处理；测试可使用隔离存储"
+        if not send:
+            from qrs.notifications.router import load_routes, route_event
+
+            directory = config_directory or settings.config_root / "notifications"
+            config = load_settings(directory)
+            channels = (
+                route_event(event, load_routes(directory)[1])
+                if config.enabled_for(event)
+                else []
+            )
+            typer.echo(
+                json.dumps(
+                    dict(
+                        event_id=event.event_id,
+                        targets=channels,
+                        physical_send_requested=False,
+                        deliveries=[],
                     )
+                )
+            )
+            return
+        with (
+            exclusive_lock(settings.runtime_root / "services/notification-worker.lock"),
+            exclusive_lock(settings.storage_root / "health_probes/service.lock"),
+        ):
+            page = NotificationQuery(settings).page(source="current", health_only=True)
+            if page["counts"].get("pending") or page["counts"].get("sending"):
+                raise typer.BadParameter("已有待发通知，请由常驻发送器处理")
             identities = emit_notification(
                 event, settings=settings, config_directory=config_directory
             )
-            result = build_worker(settings, config_directory).tick() if send else []
+            from qrs.deployment.observation.observation_duty import still_expected
+
+            worker = build_worker(settings, config_directory)
+            worker.still_expected = lambda event: still_expected(settings, event)
+            result = worker.tick()
         typer.echo(
             json.dumps(
                 {
@@ -113,7 +142,10 @@ def register_commands(app: typer.Typer) -> None:
             """维护停机等待当前请求结束，不中断已经开始的物理发送。"""
             stopping.set()
 
-        with exclusive_lock(root / "notification-worker.lock"):
+        with (
+            exclusive_lock(root / "notification-worker.lock"),
+            ThreadPoolExecutor(max_workers=16, thread_name_prefix="channel") as pool,
+        ):
             from qrs.ops.query import process_identity
 
             identity_at_start = process_identity(os.getpid())
@@ -126,29 +158,60 @@ def register_commands(app: typer.Typer) -> None:
                 worker = None
                 config_identity = None
                 while not stopping.is_set():
-                    identity = tuple(
-                        file_identity(directory / name)
-                        if (directory / name).is_file()
-                        else None
-                        for name in ("settings.yaml", "channels.yaml", "routes.yaml")
-                    )
-                    if identity != config_identity:
-                        worker = build_worker(settings, config_directory)
-                        from qrs.deployment.observation.observation_duty import (
-                            still_expected,
+                    try:
+                        identity = tuple(
+                            file_identity(directory / name)
+                            if (directory / name).is_file()
+                            else None
+                            for name in (
+                                "settings.yaml",
+                                "channels.yaml",
+                                "routes.yaml",
+                                settings.env_path,
+                            )
                         )
+                        switching = identity != config_identity
+                        if switching and (worker is None or not worker.running):
+                            worker = build_worker(settings, config_directory)
+                            from qrs.deployment.observation.observation_duty import (
+                                still_expected,
+                            )
 
-                        worker.still_expected = lambda event: still_expected(
-                            settings, event
+                            worker.still_expected = lambda event: still_expected(
+                                settings, event
+                            )
+                            config_identity = identity
+                            switching = False
+                        enabled = load_settings(directory).enabled
+                    except Exception as error:
+                        if once:
+                            raise
+                        if worker is not None:
+                            worker.poll(pool, drain=True)
+                        atomic_json(
+                            root / "notification-worker.json",
+                            dict(
+                                state="failed",
+                                updated_at=datetime.now(UTC).isoformat(),
+                                pid=os.getpid(),
+                                process_instance=identity_at_start,
+                                error_type=type(error).__name__,
+                                message="通知配置或发件箱不可用，已暂停领取",
+                            ),
                         )
-                        config_identity = identity
-                    enabled = load_settings(directory).enabled
+                        stopping.wait(1)
+                        continue
                     if not enabled:
                         worker.store.suppress_pending(
                             "workspace_notifications_disabled"
                         )
                     cycle_started = time.monotonic()
-                    results = worker.tick()
+                    results = (
+                        worker.tick()
+                        if once
+                        else worker.poll(pool, drain=switching or not enabled)
+                    )
+                    errors = worker.configuration_errors | worker.failures
                     tick_seconds = time.monotonic() - cycle_started
                     heartbeat_started = time.monotonic()
                     atomic_json(
@@ -157,9 +220,10 @@ def register_commands(app: typer.Typer) -> None:
                             "state": "disabled"
                             if not enabled
                             else "degraded"
-                            if worker.configuration_errors
+                            if errors
                             else "healthy",
-                            "configuration_errors": worker.configuration_errors,
+                            "configuration_errors": errors,
+                            "channels": worker.progress,
                             "updated_at": datetime.now(UTC).isoformat(),
                             "pid": os.getpid(),
                             "process_instance": identity_at_start,
@@ -225,6 +289,21 @@ def register_commands(app: typer.Typer) -> None:
         if result["state"] != "healthy":
             raise typer.Exit(1)
 
+    @app.command("sources")
+    def sources() -> None:
+        """独立消费账户、共享服务与数据的已提交事实。"""
+        from qrs.ops.notification_maintenance import run_sources
+
+        stop = Event()
+
+        def finish(*_):
+            """让已开始的来源轮次正常收尾。"""
+            stop.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, finish)
+        run_sources(get_settings(), stop)
+
     @app.command("health-probe")
     def health_probe(once: bool = False) -> None:
         """独立巡检全部登记部署，新部署无需通知范围配置。"""
@@ -247,8 +326,9 @@ def register_commands(app: typer.Typer) -> None:
         from qrs.notifications.migration import migrate_store as migrate
 
         settings = get_settings()
-        with exclusive_lock(
-            settings.runtime_root / "services/notification-worker.lock"
+        with (
+            exclusive_lock(settings.storage_root / "health_probes/service.lock"),
+            exclusive_lock(settings.runtime_root / "services/notification-worker.lock"),
         ):
             typer.echo(
                 json.dumps(
@@ -296,6 +376,59 @@ def register_commands(app: typer.Typer) -> None:
         )
 
         typer.echo(json.dumps(index(get_settings()), ensure_ascii=False, indent=2))
+
+    @app.command("alerts")
+    def alerts(deployment_id: str | None = None, market: str | None = None):
+        """复用网页只读问题投影，保留完整批次身份及核验状态。"""
+        from qrs.api.queries import QueryService
+        from qrs.experiment.definition.index import Registry
+
+        settings = get_settings()
+        query = QueryService(settings, Registry(settings))
+        if deployment_id:
+            rows = query.deployment_status(deployment_id)["alerts"]
+        elif market:
+            rows = query.data_alerts(market)
+        else:
+            result = query.overview()
+            if result["errors"]:
+                typer.echo(json.dumps(result["errors"], ensure_ascii=False), err=True)
+            rows = result["alerts"]
+        typer.echo(json.dumps(rows, ensure_ascii=False, indent=2))
+
+    @app.command("misses")
+    def list_misses(deployment_id: str | None = None):
+        """列出未送达的原件、批次摘要与复核结论，不确认收件。"""
+        from qrs.notifications.query.misses import misses
+
+        typer.echo(
+            json.dumps(
+                misses(get_settings(), deployment_id), ensure_ascii=False, indent=2
+            )
+        )
+
+    @app.command("review-misses")
+    def review(
+        occurrence: str,
+        operator: str = typer.Option(...),
+        impact: str = typer.Option(...),
+        evidence: str = typer.Option(...),
+        limitations: str = typer.Option(...),
+        prevention: str = typer.Option(...),
+    ):
+        """按精确发生批次复核影响，保留未送达事实和原始回执。"""
+        from qrs.notifications.query.misses import review_misses
+
+        result = review_misses(
+            get_settings(),
+            occurrence,
+            operator=operator,
+            impact=impact,
+            evidence=evidence,
+            limitations=limitations,
+            prevention=prevention,
+        )
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
 
     @app.command("status")
     def status(deployment_id: str | None = None) -> None:

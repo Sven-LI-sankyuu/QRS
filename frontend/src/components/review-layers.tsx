@@ -23,6 +23,7 @@ export function useReviewLayers(
   active: CandleBar | undefined,
   zone: string,
   ready = true,
+  strategySource = true,
 ) {
   const [added, setAdded] = useState<string[]>([])
   const [hidden, setHidden] = useState<string[]>([])
@@ -31,7 +32,7 @@ export function useReviewLayers(
   const [kind, setKind] = useState('MA')
   const start = bars[0]?.open_at,
     end = bars.at(-1)?.close_at
-  const types = ['strategy', ...added]
+  const types = strategySource ? ['strategy', ...added] : added
   const results = useQueries({
     queries: types.map((type) => {
       const [kind, period] = type.split(':')
@@ -80,7 +81,9 @@ export function useReviewLayers(
         className="max-h-[min(26rem,var(--available-height))] w-[min(19rem,90vw)] overflow-y-auto p-3 text-xs"
       >
         <div className="flex items-center justify-between">
-          <PopoverTitle>{msg('review.usedByStrategy')}</PopoverTitle>
+          <PopoverTitle>
+            {strategySource ? msg('review.usedByStrategy') : msg('review.referenceIndicator')}
+          </PopoverTitle>
           <Label className="gap-1.5 text-xs">
             <Checkbox checked={panes} onCheckedChange={setPanes} />
             {msg('review.showSubplot')}
@@ -88,7 +91,7 @@ export function useReviewLayers(
         </div>
         {types.map((t, i) => (
           <div key={t} className="space-y-1.5">
-            {i > 0 && (
+            {t !== 'strategy' && (
               <div className="flex items-center justify-between border-t pt-1 font-medium">
                 {msg('review.temporaryReference', { v0: t.replace(':', ' ') })}
                 <Button
@@ -105,7 +108,9 @@ export function useReviewLayers(
             {results[i]?.isFetching && <div role="status">{msg('review.loading')}</div>}
             {results[i]?.data?.lines.length === 0 && (
               <div className="text-muted-foreground">
-                {i ? msg('review.noReadingsForThisWindow') : msg('review.noFrozenIndicatorsInThisWindow')}
+                {t !== 'strategy'
+                  ? msg('review.noReadingsForThisWindow')
+                  : msg('review.noFrozenIndicatorsInThisWindow')}
               </div>
             )}
             {results[i]?.error && <div role="status">{results[i].error.message}</div>}

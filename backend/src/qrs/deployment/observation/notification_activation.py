@@ -12,7 +12,7 @@ def activation_boundary(
 ) -> datetime:
     """首次启用明确落盘，重启保持边界，重新启用跳过关闭期间的历史提醒。"""
     path = settings.storage_root / "health_probes/activation.json"
-    with exclusive_lock(path.with_suffix(".lock")):
+    with exclusive_lock(path.with_suffix(".lock"), wait=True):
         state = read_json(path) if path.is_file() else None
         if state is None or bool(state["enabled"]) != enabled:
             at = configured_at or now

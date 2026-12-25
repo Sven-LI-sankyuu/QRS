@@ -9,7 +9,13 @@ from qrs.brokers.accounts.account_snapshots import (
     snapshot_available,
     unique_account_snapshots,
 )
-from qrs.data.query.candles import feed_candles
+from qrs.data.instruments.calendar import session_dates
+from qrs.data.query.candles import (
+    INTERVALS,
+    feed_candles,
+    interval_seconds,
+    session_segments,
+)
 from qrs.strategy.query.market_review import (
     candle_activity,
     select_instrument,
@@ -20,13 +26,13 @@ from qrs.strategy.query.review_models import (
     ReviewEquityPoint,
 )
 
+from .review_index import indexed_review_source, review_observation
+
 
 def deployment_review_source(query, deployment_id, revision=None):
     """从固定观察的已发布索引读取来源，浏览请求不回放分钟日志。"""
-    from .review_index import indexed_review_source
-
     return indexed_review_source(
-        query, deployment_id, query.published(deployment_id, revision)
+        query, deployment_id, review_observation(query, deployment_id, revision)
     )
 
 
@@ -38,12 +44,19 @@ def deployment_review_candles(query, deployment_id, revision=None, **filters):
     if source is None:
         raise ValueError(capabilities.reason)
     source = select_instrument(source, filters.pop("instrument_id", None))
-    source = source["read_price_source"](source["instrument_id"])
+    source = source["read_price_source"](source["instrument_id"], filters["interval"])
     result = ReviewCandles.model_validate(
         feed_candles(query.settings, source, **filters)
     )
+    # 在关联全部决策与成交之后、分页之前选中标的，避免逐页重读整账户。
     result.activity = candle_activity(
-        partial(query.activity, deployment_id, revision=published["revision"]),
+        partial(
+            query.activity,
+            deployment_id,
+            revision=published["revision"],
+            instrument_id=source["instrument_id"],
+            review_symbols=frozenset(capabilities.symbols),
+        ),
         result.bars,
         deployment_id,
         str(published["revision"]),
@@ -99,6 +112,38 @@ def _review_sample(points, daily, limit):
     return [points[index] for index in sorted(selected)]
 
 
+def _period_ends(timestamps, instance, interval):
+    """返回各周期最后一个实际快照的下标。会话内沿用行情分段，场外独立分桶。"""
+    if interval not in INTERVALS:
+        raise ValueError("账户复盘周期无效")
+    if not timestamps:
+        return []
+    days = session_dates(timestamps, instance.calendar, instance.timezone)
+    if interval == "1d":
+        return list({day: index for index, day in enumerate(days)}.values())
+    times = pd.to_datetime(timestamps, format="mixed", utc=True)
+    step = pd.Timedelta(seconds=interval_seconds(interval))
+    # 段边界单独切开，避免盘后更新覆盖收盘点，或将午休前后放进同一根柱。
+    ends = []
+
+    def collect(left, right, anchor):
+        """右闭周期仅取末次观测，保留原时刻和缺测状态。"""
+        if left >= right:
+            return
+        slots = (times[left:right] - anchor).ceil(step)
+        ends.extend(left + np.flatnonzero(~slots.duplicated(keep="last")))
+
+    cursor = 0
+    midnight = times[0].normalize()
+    for _, opened, closed in session_segments(instance, days[0], days[-1]):
+        left, right = times.searchsorted([opened, closed], side="right")
+        collect(cursor, left, midnight)
+        collect(left, right, opened)
+        cursor = right
+    collect(cursor, len(times), midnight)
+    return ends
+
+
 def deployment_review_equity(
     query,
     deployment_id,
@@ -107,13 +152,16 @@ def deployment_review_equity(
     start=None,
     end=None,
     limit=5000,
+    interval=None,
 ):
     """在原资金流核验后的完整路径上统计，再保留真实观测，账户金额不充当收益。"""
     if resolution not in {"day", "intraday"} or not 4 <= limit <= 10000:
         raise ValueError("权益粒度或返回上限无效")
+    if interval and (interval == "1d") != (resolution == "day"):
+        raise ValueError("账户复盘周期与权益粒度不一致")
     if any(value and pd.Timestamp(value).tzinfo is None for value in (start, end)):
         raise ValueError("权益窗口须包含时区")
-    published = query.published(deployment_id, revision)
+    published = review_observation(query, deployment_id, revision)
     symbols = published.get("review_symbols", [])
     instrument = (
         symbols[0]
@@ -139,7 +187,8 @@ def deployment_review_equity(
         include_allocations=False,
         include_estimate=False,
         include_estimated_allocations=False,
-        include_observation_points=True,
+        # 日终端点已经在绩效结果内，复用同一代的完整核算，不再构造全部日内点。
+        include_observation_points=resolution == "intraday",
     )
     raw = result["daily_points"] if resolution == "day" else result["points"]
     selected = [
@@ -253,7 +302,23 @@ def deployment_review_equity(
     ):
         raise ValueError("同范围盘中回撤小于日终回撤，账户观测不一致")
     observed = sum(point.equity is not None for point in points)
-    sampled = _review_sample(points, daily if resolution == "intraday" else [], limit)
+    display = points
+    if interval and resolution == "intraday":
+        offset = int(bool(prior))
+        indices = _period_ends([p.at for p in points[offset:]], instance, interval)
+        display = points[:offset]
+        previous = 0 if prior else None
+        for index in indices:
+            current = int(index) + offset
+            point = points[current]
+            before = selected[previous].get("pnl") if previous is not None else None
+            after = selected[current].get("pnl")
+            point.pnl = (
+                after - before if after is not None and before is not None else None
+            )
+            display.append(point)
+            previous = current
+    sampled = _review_sample(display, daily if resolution == "intraday" else [], limit)
     reason = (
         (None if covered else "该窗口日终端点覆盖未完整核验，分别报告已观测回撤")
         if result["return_verified"]
@@ -274,13 +339,14 @@ def deployment_review_equity(
     )
 
 
-def deployment_review_positions(query, deployment_id, revision=None, **filters):
+def deployment_review_positions(
+    query, deployment_id, revision=None, interval=None, **filters
+):
     """读取已发布且在截止前获知的逐时完整实仓，沿用账户风险权重。"""
     from qrs.brokers.accounts.futures_economics import position_risk_weight
-    from qrs.data.instruments.calendar import session_dates
     from qrs.strategy.query.review_positions import project_positions
 
-    published = query.published(deployment_id, revision)
+    published = review_observation(query, deployment_id, revision)
     instance = query.registry.bounded(deployment_id)
     cutoff = pd.Timestamp(published["generated_at"])
     if instance.end_exclusive:
@@ -295,6 +361,10 @@ def deployment_review_positions(query, deployment_id, revision=None, **filters):
             and snapshot_available(r, cutoff.to_pydatetime())
         ]
     )
+    # 明细始终按原时刻回查。绘图先选端点，避免为被舍去的数万条记录展开逐标的权重。
+    if interval and not filters.get("at"):
+        indices = _period_ends([row["at"] for row in snapshots], instance, interval)
+        snapshots = [snapshots[i] for i in indices]
     rows = []
     days = session_dates(
         [row["at"] for row in snapshots], instance.calendar, instance.timezone
@@ -378,5 +448,11 @@ def deployment_review_indicators(query, deployment_id, revision, **filters):
         instrument = select_instrument(source, filters.get("instrument_id"))[
             "instrument_id"
         ]
-        source = source["read_price_source"](instrument)
+        source = source["read_price_source"](instrument, filters["interval"])
+        if (
+            filters["interval"] == "1d"
+            and caps.daily_reference
+            and filters["kind"] == "strategy"
+        ):
+            raise ValueError("市场日线不属于策略当时消费的行情，无法叠加策略指标")
     return review_indicators(query.settings, source, read_frozen=frozen, **filters)

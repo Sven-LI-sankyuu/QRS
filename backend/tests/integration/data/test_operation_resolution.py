@@ -183,7 +183,8 @@ def test_audited_restriction_does_not_grant_research(store):
 @pytest.mark.parametrize("first_fixed", ["2026-12-17", "2026-12-18"])
 def test_overlapping_failures_keep_identity_until_resolved(store, first_fixed):
     """用真实结案行恢复同一事件。扩大范围、结清后复发更新身份，缩小不变。"""
-    from qrs.api.queries.overview_query import _data_alerts, _identify
+    from qrs.api.queries.alerts import identify
+    from qrs.api.queries.overview_query import _data_alerts
 
     days = ["2026-12-17", "2026-12-18"]
     job = dict(
@@ -215,7 +216,7 @@ def test_overlapping_failures_keep_identity_until_resolved(store, first_fixed):
         job["failures"] = rows
         result = _data_alerts([job], {FEED: session}, store)
         for alert in result:
-            _identify(alert)
+            identify(alert)
             assert [d for d in days if d in alert["title"]] == missing
         return [(a["issue_id"], a["occurrence"]) for a in result]
 

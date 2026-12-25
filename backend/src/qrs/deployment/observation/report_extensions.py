@@ -1,5 +1,10 @@
 """从正式登记的只读快照运行账户报告摘要；扩展只追加内容，不修改资金事实。"""
 
+import json
+import subprocess
+import sys
+from dataclasses import asdict
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from qrs.plugins import RegisteredEntry
@@ -20,10 +25,22 @@ def append_extension(settings, report, name: str | None, state: dict) -> None:
         return
     try:
         row = records(settings, "qrs.report_extensions")[name]
-        renderer = RegisteredEntry(settings, row).load()()
-        fragment = ReportFragment.model_validate(
-            renderer(report.model_dump(mode="json"))
+        result = subprocess.run(
+            [sys.executable, "-m", __name__],
+            input=json.dumps(
+                dict(
+                    settings=asdict(settings),
+                    row=row,
+                    report=report.model_dump(mode="json"),
+                ),
+                default=str,
+            ),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
         )
+        fragment = ReportFragment.model_validate_json(result.stdout)
         if fragment.summary:
             report.summary += " 工作区摘要：" + fragment.summary
         report.tables.extend(
@@ -44,3 +61,21 @@ def append_extension(settings, report, name: str | None, state: dict) -> None:
             state="failed", name=name, error_type=type(exc).__name__, message=str(exc)
         )
         report.source_refs.append(dict(scope="report_extension", **state["extension"]))
+
+
+def main():
+    """在限时子进程内加载冻结扩展，只有有效的摘要可以返回。"""
+    from pathlib import Path
+
+    from qrs.config import Settings
+
+    args = json.load(sys.stdin)
+    settings = Settings(
+        **{k: Path(v) if v else None for k, v in args["settings"].items()}
+    )
+    renderer = RegisteredEntry(settings, args["row"]).load()()
+    print(ReportFragment.model_validate(renderer(args["report"])).model_dump_json())
+
+
+if __name__ == "__main__":
+    main()

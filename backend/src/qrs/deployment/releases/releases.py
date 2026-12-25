@@ -266,9 +266,16 @@ def start_release(
     registry = Deployments(settings)
     deployment = registry.get(recorded["deployment_id"])
     manifest = load_deployment_manifest(directory / "deployment.yaml")
+    preview = (
+        continuous
+        and manifest.execution_policy.session_scoped
+        and manifest.deployment_hook
+        and not switch_from
+        and not via_account
+    )
     if execute and (
         manifest.observation_only
-        or not manifest.execution_policy.allow_order_submission
+        or not (manifest.execution_policy.allow_order_submission or preview)
         or manifest.strategy_id is None
     ):
         raise PermissionError("release_order_submission_disabled")

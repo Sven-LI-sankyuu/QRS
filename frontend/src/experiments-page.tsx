@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
+import { experimentsQuery } from '@/lib/page-queries'
 import {
   formatComparisonTerms,
   formatDate,
@@ -628,10 +629,8 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
     filters[filterNames[filter.id]] = (filter.value as string[]).join(',')
   })
   const query = useQuery({
-    queryKey: ['experiments', mode, filters],
-    queryFn: ({ signal }) => api.experiments(signal, mode, filters),
+    ...experimentsQuery(mode, filters),
     placeholderData: keepPreviousData,
-    staleTime: 60_000,
   })
   const rows = query.data?.items ?? []
   const resetPage = () => setPagination((current) => ({ ...current, pageIndex: 0 }))

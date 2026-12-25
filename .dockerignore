@@ -26,6 +26,7 @@
 !backend/src/qrs/api/distribution.py
 !backend/src/qrs/api/public_view.py
 !backend/src/qrs/api/queries/__init__.py
+!backend/src/qrs/api/queries/alerts.py
 !backend/src/qrs/api/queries/catalog_identity.py
 !backend/src/qrs/api/queries/overview_models.py
 !backend/src/qrs/api/queries/overview_query.py
@@ -39,6 +40,7 @@
 !backend/src/qrs/brokers/accounts/control.py
 !backend/src/qrs/brokers/accounts/direct.py
 !backend/src/qrs/brokers/accounts/environment.py
+!backend/src/qrs/brokers/accounts/evidence.py
 !backend/src/qrs/brokers/accounts/funding.py
 !backend/src/qrs/brokers/accounts/futures_account_facts.py
 !backend/src/qrs/brokers/accounts/futures_economics.py
@@ -55,6 +57,7 @@
 !backend/src/qrs/brokers/adapters/ibkr/broker.py
 !backend/src/qrs/brokers/adapters/ibkr/connection_profiles.py
 !backend/src/qrs/brokers/adapters/ibkr/currency_execution.py
+!backend/src/qrs/brokers/adapters/ibkr/execution_evidence.py
 !backend/src/qrs/brokers/adapters/ibkr/execution_history.py
 !backend/src/qrs/brokers/adapters/ibkr/flex_account.py
 !backend/src/qrs/brokers/adapters/ibkr/gateway_login.py
@@ -113,6 +116,7 @@
 !backend/src/qrs/cli/market_watch.py
 !backend/src/qrs/cli/network.py
 !backend/src/qrs/cli/notification_events.py
+!backend/src/qrs/cli/notification_preview.py
 !backend/src/qrs/cli/notifications.py
 !backend/src/qrs/cli/ops.py
 !backend/src/qrs/cli/output.py
@@ -170,6 +174,7 @@
 !backend/src/qrs/data/pipelines/market_notification.py
 !backend/src/qrs/data/pipelines/market_watch.py
 !backend/src/qrs/data/pipelines/market_watch_maintenance.py
+!backend/src/qrs/data/pipelines/notifications.py
 !backend/src/qrs/data/pipelines/ops_migration.py
 !backend/src/qrs/data/pipelines/ops_store.py
 !backend/src/qrs/data/pipelines/pipeline_catalog.py
@@ -263,7 +268,9 @@
 !backend/src/qrs/deployment/controls/controls.py
 !backend/src/qrs/deployment/controls/execution_policy.py
 !backend/src/qrs/deployment/controls/kill_switch.py
+!backend/src/qrs/deployment/controls/protected_handoff.py
 !backend/src/qrs/deployment/controls/release_handoff.py
+!backend/src/qrs/deployment/controls/session_inputs.py
 !backend/src/qrs/deployment/definition/deployment_registry.py
 !backend/src/qrs/deployment/definition/deployments.py
 !backend/src/qrs/deployment/definition/manifest.py
@@ -279,6 +286,7 @@
 !backend/src/qrs/deployment/observation/deployment_performance.py
 !backend/src/qrs/deployment/observation/deployment_reports.py
 !backend/src/qrs/deployment/observation/event_reports.py
+!backend/src/qrs/deployment/observation/execution_reconciliation.py
 !backend/src/qrs/deployment/observation/futures_observer.py
 !backend/src/qrs/deployment/observation/health_probe.py
 !backend/src/qrs/deployment/observation/market_closure.py
@@ -453,6 +461,7 @@
 !backend/src/qrs/notifications/incidents.py
 !backend/src/qrs/notifications/migration.py
 !backend/src/qrs/notifications/policy.py
+!backend/src/qrs/notifications/query/misses.py
 !backend/src/qrs/notifications/query/notifications.py
 !backend/src/qrs/notifications/query/status.py
 !backend/src/qrs/notifications/reports.py
@@ -554,6 +563,9 @@
 !docs/manual/strategy-research.md
 !docs/manual/system-architecture.md
 !docs/manual/tldr.md
+!docs/readme/README.en.md
+!docs/readme/README.ja.md
+!docs/readme/README.ko.md
 !examples/classic_channel/deployment.yaml
 !examples/classic_channel/prices.csv
 !examples/classic_channel/run.py
@@ -588,6 +600,7 @@
 !frontend/pages.html
 !frontend/pnpm-lock.yaml
 !frontend/public/favicon.svg
+!frontend/scripts/check-first-content.py
 !frontend/scripts/check-messages.mjs
 !frontend/scripts/check-messages.test.mjs
 !frontend/scripts/deployment-review.test.mjs
@@ -720,6 +733,7 @@
 !frontend/src/factors-page.tsx
 !frontend/src/hooks/use-mobile.tsx
 !frontend/src/lib/activity.ts
+!frontend/src/lib/alerts.tsx
 !frontend/src/lib/allocation.ts
 !frontend/src/lib/api-types.generated.ts
 !frontend/src/lib/api.ts
@@ -802,6 +816,7 @@
 !frontend/src/lib/market-watch-schemas.ts
 !frontend/src/lib/mermaid-engine.ts
 !frontend/src/lib/openapi.json
+!frontend/src/lib/page-queries.ts
 !frontend/src/lib/public-return.ts
 !frontend/src/lib/research-output-keys.ts
 !frontend/src/lib/review-comparison.ts

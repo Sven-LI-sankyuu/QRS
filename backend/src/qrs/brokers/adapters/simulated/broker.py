@@ -53,6 +53,7 @@ class PaperSimBroker:
         financing_rate: Decimal | str = "0",
         margin_schedule: dict[str, list[dict]] | None = None,
         commission_schedule: list[dict] | None = None,
+        slippage_per_unit: Decimal | str = "0",
     ):
         """只初始化模拟账户；配置变化不能静默改变已存在账户。"""
         self.clock = clock or SystemClock()
@@ -150,6 +151,13 @@ class PaperSimBroker:
         self.commission_bps, self.slippage_bps = map(
             lambda value: Decimal(str(value)), (commission_bps, slippage_bps)
         )
+        self.slippage_per_unit = Decimal(str(slippage_per_unit))
+        if (
+            not self.slippage_per_unit.is_finite()
+            or self.slippage_per_unit < 0
+            or (self.slippage_per_unit and self.slippage_bps)
+        ):
+            raise ValueError("每单位固定滑点必须非负，且不得与比例滑点并用")
         cash = Decimal(str(initial_cash))
         self.session_timezone = ZoneInfo(session_timezone)
         if (
@@ -211,6 +219,11 @@ class PaperSimBroker:
                     session_timezone=session_timezone,
                     commission_bps=str(self.commission_bps),
                     slippage_bps=str(self.slippage_bps),
+                    **(
+                        {"slippage_per_unit": str(self.slippage_per_unit)}
+                        if self.slippage_per_unit
+                        else {}
+                    ),
                     symbols={
                         k: v.model_dump(mode="json") for k, v in self.symbols.items()
                     },
@@ -505,6 +518,9 @@ class PaperSimBroker:
         price = (quote.ask if buy else quote.bid) * (
             1 + self.slippage_bps / 10000 * (1 if buy else -1)
         )
+        price += self.slippage_per_unit if buy else -self.slippage_per_unit
+        if price <= 0:
+            raise ValueError("滑点超过成交价格")
         if request.limit_price is not None and (
             (buy and price > request.limit_price)
             or (not buy and price < request.limit_price)
@@ -619,7 +635,7 @@ class PaperSimBroker:
             commission=fee,
             realized_pnl=realized,
             source="paper_sim",
-            client_order_id=request.client_order_id,
+            client_order_id=request.original_client_id or request.client_order_id,
             order_id=order.order_id,
         )
         db.execute(

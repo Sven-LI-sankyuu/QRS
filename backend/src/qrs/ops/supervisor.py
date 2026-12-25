@@ -74,13 +74,12 @@ class Supervisor:
         specs: list[ServiceSpec],
         database: Path,
         runtime: Path,
-        on_edge: Any = None,
     ) -> None:
-        """绑定清单和运行目录，通知回调由外部装配。"""
+        """绑定清单和运行目录。"""
         self.specs = {spec.service_id: spec for spec in specs}
         if len(self.specs) != len(specs):
             raise ValueError("服务标识重复")
-        self.store, self.runtime, self.on_edge = OpsStore(database), runtime, on_edge
+        self.store, self.runtime = OpsStore(database), runtime
         self.rows: dict[str, ServiceRuntimeRow] = {}
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.failures: dict[str, list[float]] = {}
@@ -90,7 +89,7 @@ class Supervisor:
     def save(
         self, row: ServiceRuntimeRow, state: str | None = None, error: str | None = None
     ) -> None:
-        """原子保存状态，并只在故障与恢复边沿通知。"""
+        """只提交进程状态及变化事实。"""
         previous = row.actual_state
         row.actual_state = state or previous
         row.last_error_summary = error
@@ -108,18 +107,6 @@ class Supervisor:
             self.specs[row.service_id].healthcheck.interval_seconds
         )
         self.store.write(row)
-        fault = {"circuit_open", "crashed_locked"}
-        if (
-            self.on_edge
-            and row.desired_state != "stopped"
-            and row.last_exit_code != 0
-            and previous != row.actual_state
-            and (
-                row.actual_state in fault
-                or (previous in fault and row.actual_state == "running")
-            )
-        ):
-            self.on_edge(row)
 
     async def terminate(self, process: asyncio.subprocess.Process) -> None:
         """先发 TERM，十五秒后强制回收整个子进程组。"""
@@ -191,6 +178,21 @@ class Supervisor:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                 )
+                # env 在同一进程内替换为实际命令，身份只在替换完成后冻结。
+                if spec.command[0] == "/usr/bin/env":
+                    from .query import process_identity
+
+                    executable = Path(f"/proc/{process.pid}/exe")
+                    deadline = time.monotonic() + max(
+                        1, spec.healthcheck.startup_seconds
+                    )
+                    while process.returncode is None and (
+                        executable.resolve() == Path(spec.command[0]).resolve()
+                        or not process_identity(process.pid, parent=os.getpid())
+                    ):
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("服务启动包装器未执行目标命令")
+                        await asyncio.sleep(0.01)
                 row.pid = process.pid
                 log = RotatingLog(
                     self.runtime / "logs" / f"{spec.service_id}.log",
@@ -227,7 +229,9 @@ class Supervisor:
                     await asyncio.sleep(0.05)
                 row.last_exit_code = process.returncode
                 if (
-                    process.returncode == 0 and not spec.observation_release
+                    process.returncode == 0
+                    and not spec.observation_release
+                    and spec.tier != "infra"
                 ) or row.desired_state == "stopped":
                     if spec.tier == "trading_stateful":
                         await self.disarm(spec, environment)
@@ -327,6 +331,12 @@ class Supervisor:
                     row.tier = spec.tier
                     self.rows[identity] = row
                     locked = row.actual_state in {"circuit_open", "crashed_locked"}
+                    if (
+                        row.desired_state == "stopped"
+                        and identity in old
+                        and not locked
+                    ):
+                        continue
                     if locked or (
                         spec.tier == "trading_stateful" and not confirm_disarmed
                     ):
@@ -341,14 +351,7 @@ class Supervisor:
                     elif identity not in old or row.desired_state == "running":
                         row.desired_state = "running"
                         self.tasks[identity] = asyncio.create_task(self.watch(spec))
-                while not self.stopping.is_set():
-                    if self.on_edge:
-                        for row in self.rows.values():
-                            self.on_edge(row)
-                    try:
-                        await asyncio.wait_for(self.stopping.wait(), 5)
-                    except TimeoutError:
-                        continue
+                await self.stopping.wait()
             finally:
                 server.close()
                 await server.wait_closed()

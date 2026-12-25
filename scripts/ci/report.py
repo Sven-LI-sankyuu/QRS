@@ -69,7 +69,7 @@ def publish(root, job, status):
     """保留测试身份、耗时、跳过原因、构建包和白名单阶段记录。"""
     dest = root / "report"
     dest.mkdir()
-    summary = [f"{job} exit={status}", f"bash scripts/check-ci.sh {job}"]
+    summary = [f"{job} exit={status}", f"bash scripts/ci/check-ci.sh {job}"]
     if os.getenv("GITHUB_ACTIONS") == "true":
         summary.append(
             f"commit={os.environ['GITHUB_SHA']} run={os.environ['GITHUB_RUN_ID']} "

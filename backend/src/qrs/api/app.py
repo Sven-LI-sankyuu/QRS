@@ -34,7 +34,7 @@ from starlette.requests import Request
 
 from qrs import __version__
 from qrs.api.queries import QueryService
-from qrs.api.queries.overview_models import OverviewSummary
+from qrs.api.queries.overview_models import OverviewAlert, OverviewSummary
 from qrs.config import Settings, get_settings
 from qrs.data.assets.market_watch import MarketWatchSnapshot, WatchMarket
 from qrs.data.query.access import AccessGuide, access_guide
@@ -137,14 +137,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         import exchange_calendars as xcals
 
         from qrs.deployment.definition.deployment_registry import Deployments
+        from qrs.deployment.query.readiness import warm_scheduled_feeds
 
-        for instance in Deployments(active_settings).all():
-            xcals.get_calendar(instance.calendar)
         if query_service.registry._rows("SELECT feed_id FROM data_feeds LIMIT 1"):
             from qrs.data.query.data_feeds import DataFeedQuery
 
             # 已登记标准源在就绪前核对索引并预热只读日期缓存，首个目录请求不承担冷读。
             DataFeedQuery(active_settings, query_service.registry).list()
+        # 复用已核验的研究索引和定义。保留局部错误的独立展示，不在启动时扫描账户历史。
+        summary = query_service.overview(summary_only=True)
+        if summary["errors"]:
+            logging.getLogger("uvicorn.error").warning(
+                "概览摘要预读未完成，受影响区域 %s", list(summary["errors"])
+            )
+        # 数据目录读取会按区间构建交易所日历，在它之后准备当前市场的默认范围。
+        instances = Deployments(active_settings).all()
+        for instance in instances:
+            xcals.get_calendar(instance.calendar)
+        # 仅处理声明了时段的本地数据依赖，不阻塞服务就绪，不读取账户或连接供应商。
+        if instances:
+            Thread(
+                target=warm_scheduled_feeds,
+                args=(active_settings, instances),
+                name="warm-scheduled-feeds",
+                daemon=True,
+            ).start()
         Thread(
             target=resume_rehydrations,
             args=(active_settings, query_service.registry),
@@ -317,6 +334,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return PublicDataStatus(access=access_guide())
         return observe_read(lambda: data_status(active_settings, symbol))
 
+    @application.get("/api/data-alerts", response_model=list[OverviewAlert])
+    def data_alerts(
+        request: Request, market: Literal["cn", "us", "commodities"] | None = None
+    ):
+        """按市场或完整数据页返回本机问题，发布目录不返回运行事实。"""
+        if public_readonly(request) and not application.state.full_workspace:
+            return []
+        return observe_read(lambda: query_service.data_alerts(market))
+
     @application.get("/api/data-health")
     def read_data_health() -> Any:
         """复用离线诊断，公开摘要不返回本机路径与账户配置。"""
@@ -374,9 +400,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     def deployment_status(deployment_id: str) -> Any:
         """高频只读状态，与账户历史和收益计算分开。"""
-        return observe_read(
-            lambda: query_service.deployment_query.status(deployment_id)
-        )
+        return observe_read(lambda: query_service.deployment_status(deployment_id))
 
     @application.get(
         "/api/deployments/{deployment_id}", response_model=DeploymentReadView
@@ -573,6 +597,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         deployment_id: str,
         revision: int | None = Query(None, ge=1),
         mode: str = "auto",
+        interval: str | None = None,
         start: str | None = None,
         end: str | None = None,
         at: str | None = None,
@@ -588,6 +613,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 deployment_id,
                 revision,
                 mode=mode,
+                interval=interval,
                 start=start,
                 end=end,
                 at=at,
@@ -659,6 +685,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         deployment_id: str,
         revision: int | None = Query(None, ge=1),
         resolution: str = "intraday",
+        interval: str | None = None,
         start: str | None = None,
         end: str | None = None,
         limit: int = Query(5000, ge=4, le=10000),
@@ -669,6 +696,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 deployment_id,
                 revision,
                 resolution=resolution,
+                interval=interval,
                 start=start,
                 end=end,
                 limit=limit,
@@ -759,7 +787,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @application.get("/health")
-    def health(response: Response) -> dict[str, str]:
+    async def health(response: Response) -> dict[str, str]:
         """返回查询进程存活状态，业务归属由目录与详情接口校验。"""
         response.headers["X-QRS-Health"] = "api"
         response.headers["X-QRS-API-Build"] = version
@@ -778,10 +806,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return ops_status(active_settings)
 
     @application.get("/api/overview", response_model=OverviewSummary)
-    def overview(request: Request) -> dict[str, object]:
-        """一次读取首页研究摘要、部署状态及基础设施异常。"""
+    def overview(request: Request, summary_only: bool = False) -> dict[str, object]:
+        """首屏可单独读取研究与登记摘要，运行健康及告警以完整查询为准。"""
         result = observe_read(
-            lambda: query_service.overview(local=not public_readonly(request))
+            lambda: query_service.overview(
+                local=not public_readonly(request), summary_only=summary_only
+            )
         )
         if public_readonly(request):
             result = {

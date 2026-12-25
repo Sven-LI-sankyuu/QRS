@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ from qrs.brokers.accounts.futures_economics import (
     execution_notional,
 )
 from qrs.brokers.accounts.statement_facts import StatementExecution
+from qrs.brokers.adapters.ibkr.execution_evidence import same_fee
 from qrs.deployment.definition.deployment_registry import Deployment
 
 
@@ -175,7 +177,12 @@ def reconciled_executions(
             side=fill.side,
         )
         if previous:
-            if any(previous[key] != value for key, value in core.items()):
+            if (
+                Decimal(str(previous["quantity"])) != fill.quantity
+                or Decimal(str(previous["price"])) != fill.price
+                or previous["side"] != fill.side
+                or previous["currency"] != fill.currency
+            ):
                 raise ValueError("官方与实时成交的同一执行身份存在经济字段冲突")
             if previous.get("native_contract") and fill.native_contract:
                 matches = previous["native_contract"] == fill.native_contract
@@ -199,7 +206,15 @@ def reconciled_executions(
         pending = fees.get(identity)
         if pending and (
             pending["currency"] != official_fee["currency"]
-            or round(pending["commission"], 2) != round(official_fee["commission"], 2)
+            or not (
+                same_fee(
+                    Decimal(str(pending["commission"])),
+                    fill.commission,
+                    fill.fee_currency,
+                )
+                if instance.metadata.get("broker_kind") == "ibkr"
+                else Decimal(str(pending["commission"])) == fill.commission
+            )
         ):
             raise ValueError("官方与实时成交费用冲突")
         fees[identity] = official_fee

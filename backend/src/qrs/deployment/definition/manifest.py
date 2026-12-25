@@ -68,6 +68,18 @@ class DeploymentManifest(BaseModel):
             )
         ):
             raise ValueError("Binance 实盘只允许关闭发送的观察部署")
+        if self.execution_policy.session_scoped and (
+            self.environment != "paper"
+            or self.broker.kind != "paper_sim"
+            or self.observation_only
+            or self.fixed_replay_run_id
+            or not (
+                self.execution_policy.allow_order_submission or self.deployment_hook
+            )
+            or not self.execution_policy.require_human_arm
+            or self.execution_policy.authorization_expires_at is None
+        ):
+            raise ValueError("按时段运行仅开放给有明确授权上界的本地模拟事件流")
         if self.reference_run_id and self.fixed_replay_run_id:
             raise ValueError("参考回测与固定回放只能选择一种用途")
         if self.reference_differences and (

@@ -39,6 +39,7 @@ class TriggerOrder:
     order: OrderData
     trigger_price: float
     reason: str
+    triggered: bool = False
 
 
 @dataclass
@@ -468,8 +469,13 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
                 continue
             if not self._entry_fill_allowed(order, bar.open_price):
                 continue
-            self.scheduled_market_orders.pop(vt_orderid, None)
-            self._fill(order, bar.open_price, scheduled.reason)
+            self._match_market(scheduled, bar)
+            if order.status == Status.ALLTRADED:
+                self.scheduled_market_orders.pop(vt_orderid, None)
+
+    def _match_market(self, scheduled, bar):
+        """分钟假设按计划允许的第一根实有开盘价成交。"""
+        self._fill(scheduled.order, bar.open_price, scheduled.reason)
 
     def _cross_protective_stops(self, bars: dict[str, BarData]) -> None:
         """用真实 Bar 触发多头止损，向下跳空按开盘价成交。"""
@@ -477,11 +483,19 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
             order = trigger.order
             self._notify_pending(order)
             bar = bars.get(order.vt_symbol)
-            if bar is None or bar.low_price > trigger.trigger_price:
-                continue
-            self.protective_stops.pop(vt_orderid, None)
-            price = min(trigger.trigger_price, bar.open_price)
-            self._fill(order, price, trigger.reason)
+            if bar is not None:
+                self._match_protection(trigger, bar)
+                if order.status == Status.ALLTRADED:
+                    self.protective_stops.pop(vt_orderid, None)
+
+    def _match_protection(self, trigger, bar):
+        """分钟假设只使用本根价格范围，跳空取开盘价。"""
+        if bar.low_price <= trigger.trigger_price:
+            self._fill(
+                trigger.order,
+                min(trigger.trigger_price, bar.open_price),
+                trigger.reason,
+            )
 
     def _cross_entry_stops(self, bars: dict[str, BarData]) -> None:
         """用真实Bar撮合买入触发单，向上跳空时按开盘价成交。"""

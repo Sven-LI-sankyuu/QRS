@@ -12,6 +12,12 @@ QRS 支持按风险由低到高渐进推进策略部署：
 
 同一策略可以在多个账户上建立独立的 **Deployment（部署）**，同一未结束的真实账户在同一时间绑定唯一活跃部署。每次上线或调整账户参数时，系统会生成一份不可变发布版本留痕，核心交易规则与回测保持同源，而账户资金上限、单笔仓位和风控阈值可以按账户独立配置。
 
+本地模拟要带持仓跨日时，可对纽约交易所的显式事件流或冻结的持续输入入口设置 `execution_policy.session_scoped`，同时指定人工启用和授权截止。先冻结同一份发布。在部署目录的 `session-inputs` 中用 `qrs deployment publish-inputs` 发布当日日包，`publish_before` 等于交易所实际开盘时间。提交凭证必须早于开盘。
+
+用 `qrs deployment authorize-paper-session 发布目录 发布摘要 YYYY-MM-DD 日包摘要 --confirm` 绑定一个交易日。该命令只签发时段许可。执行仍需独占账户、有效生命周期与人工启用。持续输入须随发布登记 `deployment_hook`。启动命令为 `qrs deployment run-release 发布目录 发布摘要 --continuous --confirm`。显式输入不加 `--continuous`。如需无发送演练，冻结时设置 `allow_order_submission: false`，使用持续入口、支持预览的规则和独立空模拟账本。仍须核对生命周期及当日许可，检查预览记录、空成交和空发送者。
+
+收盘停止普通指令。持续输入留出一分钟接收当日收盘事实，缺失时查看 `session_pending`。核对账户记录 `session_reconciled`，需要收盘决策的策略还须核对 `session_closed`。若出现 `session_restricted`，核实所缺日期和保护余量，保持新风险阻断。次日核对原票后沿用原发布，单独提交新日包和许可。页面核验采用 `configs/deployments/<部署身份>.yaml` 中的 `input_directory: session-inputs` 和部署目录 `release_bundles/<发布身份>`。
+
 准备开启模拟观察时，可以直接用日常语言交代边界：
 
 ```text

@@ -208,6 +208,29 @@ const overviewExperimentSchema = z.object({
   guide_example: z.boolean(),
 })
 
+export const alertsSchema = z.array(
+    z.object({
+      severity: z.enum(['error', 'warning']),
+      source: z.string(),
+      title: z.string(),
+      detail: z.string(),
+      target_path: z.string(),
+      code: z.string().nullish(),
+      pending_count: z.number().int().nonnegative().nullish(),
+      issue_id: z.string(),
+      occurrence: z.string(),
+      phase: z.enum(['current', 'review', 'history']),
+      condition: z.string(),
+      evidence: z.array(z.string()),
+      members: z.array(z.string()),
+      started_at: z.string().nullable(),
+      checked_at: z.string().nullable(),
+      ended_at: z.string().nullable(),
+      action: z.string().nullable(),
+      related_path: z.string().nullable(),
+    }),
+  )
+
 export const overviewSchema = z.object({
   strategy_count: z.number().nullable(),
   experiment_count: z.number().nullable(),
@@ -231,20 +254,7 @@ export const overviewSchema = z.object({
     audited_datasets: z.number().nullable(),
   }),
   errors: z.record(z.string(), z.string()),
-  alerts: z.array(
-    z.object({
-      severity: z.enum(['error', 'warning']),
-      source: z.string(),
-      title: z.string(),
-      detail: z.string(),
-      target_path: z.string(),
-      code: z.string().nullish(),
-      pending_count: z.number().int().nonnegative().nullish(),
-      issue_id: z.string(),
-      occurrence: z.string(),
-      related_path: z.string().nullable(),
-    }),
-  ),
+  alerts: alertsSchema,
   deployments: z.array(
     z.object({
       deployment_id: z.string(),

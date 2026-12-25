@@ -51,6 +51,11 @@ def market_status(row, now):
         and (not opened <= minute_at <= now or (now - minute_at).total_seconds() > 68)
     )
     uncovered = set(row["continuous"]) - set(expected) if minute else set()
+    uncovered.update(minute.get("not_subscribed", []))
+    uncovered.update(minute.get("partial_start", []))
+    uncovered.update(
+        set(row["continuous"]) - set(row.get("effective_continuous", row["continuous"]))
+    )
     if late:
         uncovered.update(row["continuous"])
     if "received" in minute:
@@ -106,6 +111,19 @@ def market_status(row, now):
         ("errors", "行情错误码", ", ".join(errors) or "—"),
         ("updated", "行情核验时间", row["at"]),
     ]
+    if "targets" in minute:
+        fields.extend(
+            [
+                (
+                    "minute_targets",
+                    "起点有效 / 目标",
+                    f"{len(minute['active'])} / {len(minute['targets'])}",
+                ),
+                ("minute_unserved", "未订阅", len(minute["not_subscribed"])),
+                ("minute_partial", "未满整分钟", len(minute["partial_start"])),
+                ("minute_timeout", "截止缺报", len(minute["timed_out"])),
+            ]
+        )
     if "queue_age_seconds" in row:
         fields.append(
             ("queue", "最早排队时长（毫秒）", round(row["queue_age_seconds"] * 1000, 1))

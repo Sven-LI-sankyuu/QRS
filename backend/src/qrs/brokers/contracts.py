@@ -522,3 +522,7 @@ def validate_interval(start: datetime, end: datetime) -> None:
     """拒绝无时区或倒序的对账边界。"""
     if start.utcoffset() is None or end.utcoffset() is None or start >= end:
         raise ValueError("对账区间须包含时区且 start < end_exclusive")
+
+
+class AccountSnapshotChanged(RuntimeError):
+    """同一会话仍可用，但采集期间事实变化。不可据此放行新增风险。"""

@@ -166,3 +166,43 @@ def test_freeze_must_verify_protection_before_first_order(tmp_path, monkeypatch)
             not (tmp_path / "frozen").exists()
             and not (tmp_path / "paper.sqlite3").exists()
         )
+
+
+def test_authorized_observation_shares_status_commit(runtime_factory, monkeypatch):
+    """注入独立状态写入阻塞。已持锁账户仍须同步更新观察、运行状态并执行风险检查。"""
+    import json
+    import sqlite3
+    from contextlib import closing
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    fixture = runtime_factory(object())
+    session = fixture.session
+    try:
+        fixture.clock.advance(fixture.clock.now() + timedelta(seconds=1))
+        risk = Mock(wraps=session.check_account_risk)
+        monkeypatch.setattr(session, "check_account_risk", risk)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                session,
+                "_write_runtime_status",
+                Mock(side_effect=AssertionError("重复写入")),
+            )
+            result = session.observe()
+        risk.assert_called_once()
+        with closing(sqlite3.connect(session.database)) as db:
+            state = json.loads(
+                db.execute(
+                    "SELECT body FROM broker_runtime_status WHERE id=1"
+                ).fetchone()[0]
+            )
+            observed = json.loads(
+                db.execute(
+                    "SELECT body FROM broker_observations ORDER BY at DESC LIMIT 1"
+                ).fetchone()[0]
+            )
+        assert state["armed"] and state["updated_at"] == fixture.clock.now().isoformat()
+        assert session.broker.capabilities().positions_scoped
+        assert observed == result and observed["positions_complete"] is False
+    finally:
+        session.disconnect()

@@ -56,7 +56,7 @@ def load_config(path: Path, *, settings=None) -> tuple[list[ServiceSpec], Path, 
 
     try:
         needs_sender = load_settings(settings.config_root / "notifications").enabled
-    except (ValueError, OSError) as exc:
+    except Exception as exc:
         logging.getLogger(__name__).error(
             "通知配置无效，将由独立发送服务报告：%s", type(exc).__name__
         )
@@ -82,6 +82,7 @@ def load_config(path: Path, *, settings=None) -> tuple[list[ServiceSpec], Path, 
         )
     if sum(["notifications", "serve"] == spec.command[-2:] for spec in specs) > 1:
         raise ValueError("一份工作区发件箱只能配置一个通知发送服务")
+    verify_maintenance(specs)
     if len({spec.service_id for spec in specs}) != len(specs):
         raise ValueError("可选服务与现有服务标识冲突")
     for spec in specs:
@@ -90,3 +91,25 @@ def load_config(path: Path, *, settings=None) -> tuple[list[ServiceSpec], Path, 
         if spec.env_file and not Path(spec.env_file).is_file():
             raise ValueError(f"服务环境文件不存在：{spec.service_id}")
     return specs, Path(expand(config["database"])), Path(expand(config["runtime"]))
+
+
+def verify_maintenance(specs):
+    """按实际入口拒绝重复维护职责，工作区自定义程序仍须取得资源锁。"""
+    owners = {}
+    for spec in specs:
+        cmd = spec.command
+        duties = []
+        if "qrs.ops.maintenance" in cmd:
+            duties.append("观察")
+            if "--observations-only" not in cmd:
+                duties.extend(["数据", "巡检"])
+        if "maintain-all" in cmd and "data" in cmd:
+            duties.append("数据")
+            if "--data-only" not in cmd:
+                duties.append("观察")
+        if cmd[-2:] == ["notifications", "sources"]:
+            duties.append("巡检")
+        for role in duties:
+            if role in owners:
+                raise ValueError(f"{role}职责重复：{owners[role]}、{spec.service_id}")
+            owners[role] = spec.service_id

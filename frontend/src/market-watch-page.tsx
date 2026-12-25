@@ -1,6 +1,7 @@
 import { msg, useLocale } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
 import { runtimeConfig } from '@/lib/runtime-config'
+import { DataIssueSheet } from '@/components/data-health'
 import { Terminal } from '@/components/terminal/workbench'
 import { ChartChoice } from '@/components/chart-choice'
 import { ViewTabs } from '@/components/view-tabs'
@@ -8,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 /** 读取已发布的收盘行情，市场切换与历史查询共用同一张表和走势。 */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { marketSessionsQuery } from '@/lib/page-queries'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { CircleAlert, RefreshCw } from 'lucide-react'
 import {
@@ -216,8 +218,7 @@ function MarketPanel({ market, dataset, source }: { market: WatchMarket; dataset
   const navigate = useNavigate({ from: '/market-watch' })
   const [chosen, setChosen] = useState('')
   const sessions = useQuery({
-    queryKey: ['market-sessions', market, dataset, source],
-    queryFn: ({ signal }) => api.marketSessions(market, signal, { dataset, source }),
+    ...marketSessionsQuery(market, dataset, source),
     refetchInterval: 60_000,
   })
   const latest = sessions.data?.target_session ?? ''
@@ -251,6 +252,7 @@ function MarketPanel({ market, dataset, source }: { market: WatchMarket; dataset
         title={msg('terms.marketWatch')}
         actions={
           <div className="flex items-center">
+            {!dataset && !source && <DataIssueSheet key={market} market={market} />}
             <ChartChoice onClick={() => void navigate({ search: {} })}>{msg('terminal.title')}</ChartChoice>
             <span
               role="status"

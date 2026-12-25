@@ -1,11 +1,11 @@
 <p align="center">
-  🌐 <a href="README.md"><strong>🇨🇳 中文</strong></a> · <a href="README.en.md"><strong>🇺🇸 English</strong></a> · <strong>🇯🇵 日本語</strong> · <a href="README.ko.md"><strong>🇰🇷 한국어</strong></a>
+  🌐 <a href="../../README.md"><strong>🇨🇳 中文</strong></a> · <a href="README.en.md"><strong>🇺🇸 English</strong></a> · <strong>🇯🇵 日本語</strong> · <a href="README.ko.md"><strong>🇰🇷 한국어</strong></a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/qrs-banner-light.svg" />
-  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · 自分の Agent と一緒にクオンツ研究を進める" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/qrs-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/qrs-banner-light.svg" />
+  <img src="../assets/qrs-banner-light.svg" alt="QRS · 自分の Agent と一緒にクオンツ研究を進める" width="100%" />
 </picture>
 
 <h1 align="center">QRS：自分の Agent と一緒にクオンツ研究を進める</h1>
@@ -18,11 +18,11 @@
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>公式サイト</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>ドキュメント</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>データソース</strong></a> ·
-  🤝 <a href="CONTRIBUTING.md"><strong>貢献ガイド</strong></a>
+  🤝 <a href="../../CONTRIBUTING.md"><strong>貢献ガイド</strong></a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/qrs-teaser-en-20s.webp" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
+  <img src="../assets/qrs-teaser-en-20s.webp" alt="QRS 20 秒プロダクトダイジェスト：データの取り込み、人気指標の検証、ローソク足での約定確認、日中ドローダウンの比較（公開サンプル）" width="100%" />
 </p>
 
 ---
@@ -56,7 +56,7 @@ https://github.com/Sven-LI-sankyuu/QRS をローカル環境にセットアッ�
 ## 画面プレビュー
 
 <p align="center">
-  <img src="docs/assets/preview-backtest.png" alt="QRS 単一銘柄ローソク足コックピット（公開サンプル）" width="100%" />
+  <img src="../assets/preview-backtest.png" alt="QRS 単一銘柄ローソク足コックピット（公開サンプル）" width="100%" />
   <br />
   <sub>単一銘柄ローソク足振り返り：約定時凍結バンド、売買マーカー、売買根拠、収益・ドローダウン二段グラフ（公開サンプル）</sub>
 </p>
@@ -64,17 +64,17 @@ https://github.com/Sven-LI-sankyuu/QRS をローカル環境にセットアッ�
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/assets/preview-portfolio.png" alt="QRS 複数銘柄 4 時間足ポートフォリオ振り返り（公開サンプル）" width="100%" />
+      <img src="../assets/preview-portfolio.png" alt="QRS 複数銘柄 4 時間足ポートフォリオ振り返り（公開サンプル）" width="100%" />
       <sub>複数銘柄 4h ローテーション：推移比較、ワンクリック足種詳細と日中最大ドローダウン</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/assets/preview-factor.png" alt="QRS 2 段コンパクト因子研究コックピット（公開サンプル）" width="100%" />
+      <img src="../assets/preview-factor.png" alt="QRS 2 段コンパクト因子研究コックピット（公開サンプル）" width="100%" />
       <sub>因子研究コックピット：候補ランキング、分位別累積 NAV、コスト控除比較、ロール Rank IC</sub>
     </td>
   </tr>
 </table>
 
-<p align="right"><sub>関連：<a href="docs/assets/preview-docs.png">マニュアルビューアのプレビュー</a></sub></p>
+<p align="right"><sub>関連：<a href="../assets/preview-docs.png">マニュアルビューアのプレビュー</a></sub></p>
 
 ---
 
@@ -172,7 +172,7 @@ cd frontend
 pnpm start
 ```
 
-最初の動作確認には上記の10営業日の例を使います。[オフラインの詳細例](examples/quickstart_showcase/README.md) では、1年分の比較バックテスト、2因子の検証、14銘柄の入れ替え、一時停止で終了する模擬取引を実行します。数分以上かかります。新しい空のディレクトリを指定し、両サーバーで同じ設定を使って `showcase/result.json` の各リンクを確認してください。
+最初の動作確認には上記の10営業日の例を使います。[オフラインの詳細例](../../examples/quickstart_showcase/README.md) では、1年分の比較バックテスト、2因子の検証、14銘柄の入れ替え、一時停止で終了する模擬取引を実行します。数分以上かかります。新しい空のディレクトリを指定し、両サーバーで同じ設定を使って `showcase/result.json` の各リンクを確認してください。
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
@@ -182,7 +182,7 @@ export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```
 
-Python の追加機能は `vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full` から選べます。コマンド一覧は `qrs --help` で確認できます。開発時にクローンごとに一度 `git config core.hooksPath .githooks` を実行すると、プッシュ時にローカルで簡易チェックが行われます。公式リポジトリではプルリクエストと `main` へのプッシュ時に全項目を検証します。個別の再確認には `python3 scripts/ci/pre_push.py --quick`、ローカル CI の全項目の実行には `bash scripts/check-ci.sh all` を使います。
+Python の追加機能は `vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`、`full` から選べます。コマンド一覧は `qrs --help` で確認できます。開発時にクローンごとに一度 `git config core.hooksPath .githooks` を実行すると、プッシュ時にローカルで簡易チェックが行われます。公式リポジトリではプルリクエストと `main` へのプッシュ時に全項目を検証します。個別の再確認には `python3 scripts/ci/pre_push.py --quick`、ローカル CI の全項目の実行には `bash scripts/ci/check-ci.sh all` を使います。
 
 </details>
 
@@ -190,9 +190,9 @@ Python の追加機能は `vnpy`、`ibkr`、`data`、`research`、`ml`、`gpu`�
 
 ## リンク・謝辞・ライセンス
 
-- **ドキュメント**：[公式サイト](https://qrs.sven-li.com/en/) · [クイックスタート（EN）](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [データソース（EN）](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [アーキテクチャ（中国語）](https://qrs.sven-li.com/docs/system-architecture) · [導入ガイド（中国語）](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+- **ドキュメント**：[公式サイト](https://qrs.sven-li.com/en/) · [クイックスタート（EN）](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [データソース（EN）](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [アーキテクチャ（中国語）](https://qrs.sven-li.com/docs/system-architecture) · [導入ガイド（中国語）](../GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
-**[VN.py / VeighNa](https://github.com/vnpy/vnpy)** のメンテナー・エコシステムに感謝いたします（詳細は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。QRS の独自コードおよびドキュメントは [AGPL-3.0-only](LICENSE) ライセンスで公開しています。商用ライセンスについては [COMMERCIAL.md](COMMERCIAL.md) をご覧ください。
+**[VN.py / VeighNa](https://github.com/vnpy/vnpy)** のメンテナー・エコシステムに感謝いたします（詳細は [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)）。QRS の独自コードおよびドキュメントは [AGPL-3.0-only](../../LICENSE) ライセンスで公開しています。商用ライセンスについては [COMMERCIAL.md](../../COMMERCIAL.md) をご覧ください。
 
 > **免責事項**：学術交流のみを目的としています。いかなる組織、機関、個人の見解や立場を代表するものではなく、投資助言や法的助言を構成するものではありません。
 

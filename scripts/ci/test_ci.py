@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import inputs
 import pre_push
 import report
 import verify_run
@@ -21,6 +22,23 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Validation(unittest.TestCase):
     """公开仓只需要自身文件和现有开发环境。"""
+
+    def test_readme_links(self):
+        """四语导航彼此可达，图片与文档按各自文件位置解析。"""
+        readmes = {ROOT / name for name in inputs.READMES}
+        for path in readmes:
+            with self.subTest(path=path):
+                targets = inputs.readme_targets(path.read_text())
+                local = {
+                    (path.parent / target).resolve()
+                    for target in targets
+                    if "://" not in target and not target.startswith(("#", "mailto:"))
+                }
+                self.assertTrue(readmes - {path} <= local)
+                self.assertIn(ROOT / "docs/assets/qrs-banner-dark.svg", local)
+                self.assertIn(ROOT / "docs/assets/qrs-banner-light.svg", local)
+                self.assertIn(ROOT / "docs/GettingStarted.md", local)
+                self.assertIn(ROOT / "CONTRIBUTING.md", local)
 
     def test_assertion_location(self):
         """保留最内层测试位置，断言数据、路径和调用正文不得进入公开摘要。"""
@@ -71,6 +89,7 @@ E   assert 'fixtures/private/hidden.csv' == 'token=example'
             "tmp/qrs-workspace.json",
             ".env.local",
             "frontend/.eslintcache",
+            ".cache/mypy/3.13/cache.db",
             "a.tsbuildinfo",
             "deploy/token.key",
         ):
@@ -104,7 +123,6 @@ E   assert 'fixtures/private/hidden.csv' == 'token=example'
                     root / folder,
                     ignore=shutil.ignore_patterns("__pycache__"),
                 )
-            shutil.copy(ROOT / "scripts/check-ci.sh", root / "scripts")
             script = root / "scripts/z.sh"
             script.write_text("#!/bin/sh\ntrue\n")
             git("add", ".")

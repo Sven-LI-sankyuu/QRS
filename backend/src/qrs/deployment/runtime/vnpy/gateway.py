@@ -29,6 +29,7 @@ class AccountGateway(BaseGateway):
         self.session = setting["session"]
         self.store = setting["store"]
         self.tickets = {}
+        self.filled = defaultdict(Decimal)
         self.reported = {}
         self.position_symbols = set()
         self.event_id = None
@@ -134,7 +135,21 @@ class AccountGateway(BaseGateway):
 
     def record_submission(self, request):
         """发送前记下本策略的稳定客户号，使崩溃后的回执仍可认领。"""
-        self.store.append(
+        prior = self.store.event("vnpy-send:" + request.client_order_id)
+        if prior:
+            if (
+                prior.kind != "vnpy_submission"
+                or prior.payload["request"] != request.model_dump(mode="json")
+                or prior.payload["client_id"] != request.client_order_id
+                or prior.payload["release_id"] != self.session.manifest.release_id
+                or (
+                    self.decision_id
+                    and prior.payload["decision_id"] != self.decision_id
+                )
+            ):
+                raise ValueError("原发送标识与持久意图不符")
+            return prior
+        return self.store.append(
             "vnpy_submission",
             {
                 "client_id": request.client_order_id,
@@ -232,14 +247,39 @@ class AccountGateway(BaseGateway):
                 from qrs.brokers.accounts.read_timing import measure_read
 
                 with measure_read("order_status"):
-                    self.tickets[ticket] = self.session.order_status(
+                    reader = getattr(self.session.broker, "confirmed_order_batch", None)
+                    result = (
+                        reader(decision_batch[0], ticket, prior.request)
+                        if decision_batch and callable(reader)
+                        else None
+                    )
+                    self.tickets[ticket] = result or self.session.order_status(
                         ticket, prior.request
                     )
 
-        self.filled = defaultdict(Decimal)
+        self.deliver(entries, seen, until, complete=True)
+        for ticket, receipt in self.tickets.items():
+            if self.reported.get(ticket) != receipt:
+                self.record_order_result(receipt)
+                self.on_order(self.order_data(receipt))
+                self.reported[ticket] = receipt
+        return [
+            row for row in entries if row.kind == "fee" and row.linked_entry_id in seen
+        ]
+
+    def deliver(self, entries, seen, until, *, complete):
+        """使用同一原生交易回调。部分回报只增加未消费的累计量，完整查询重新核对。"""
+        if complete:
+            self.filled = defaultdict(Decimal)
+        batch = {}
         for entry in entries:
             if entry.kind != "fill" or entry.order_id not in self.tickets:
                 continue
+            if entry.entry_id in batch:
+                if entry != batch[entry.entry_id]:
+                    raise ValueError("同批成交身份冲突")
+                continue
+            batch[entry.entry_id] = entry
             status = self.tickets[entry.order_id]
             request = status.request
             if entry.client_order_id and entry.client_order_id not in {
@@ -261,9 +301,14 @@ class AccountGateway(BaseGateway):
                 or (entry.quantity > 0) != (order.direction == Direction.LONG)
             ):
                 raise ValueError("成交回报缺少核验所需的标的、数量或价格")
-            self.filled[entry.order_id] += abs(entry.quantity)
+            if complete or entry.entry_id not in seen:
+                self.filled[entry.order_id] += abs(entry.quantity)
+            if self.filled[entry.order_id] > request.quantity:
+                raise ValueError("累计成交超过原票数量")
             if entry.entry_id in seen:
                 continue
+            if entry.source == "ibkr_flex_execution":
+                raise ValueError("历史报表不得触发未见的策略成交回调")
             trade = TradeData(
                 symbol=entry.symbol,
                 exchange=order.exchange,
@@ -276,15 +321,16 @@ class AccountGateway(BaseGateway):
                 datetime=entry.occurred_at,
                 gateway_name=self.gateway_name,
             )
-            trade.extra = {"fact": entry, "at": until}
+            # 保留原始流水，策略只消费该票首次提交的稳定身份。
+            fact = entry.model_copy(
+                update={
+                    "client_order_id": request.original_client_id
+                    or request.client_order_id
+                }
+            )
+            trade.extra = {"fact": fact, "source_fact": entry, "at": until}
             self.on_trade(trade)
             seen.add(entry.entry_id)
-
-        for ticket, receipt in self.tickets.items():
-            if self.reported.get(ticket) != receipt:
-                self.record_order_result(receipt)
-                self.on_order(self.order_data(receipt))
-                self.reported[ticket] = receipt
 
     def restore(self, receipts):
         """重建已知委托归属，用券商查询恢复活动票号。"""

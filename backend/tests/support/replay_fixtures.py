@@ -1,10 +1,11 @@
 """阶段三隔离验收夹具；所有账户、登记和日志仅写入临时目录。"""
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from qrs.brokers.adapters.simulated.broker import PaperSimBroker
 from qrs.brokers.contracts import BrokerQuote, BrokerSymbolSpec
+from qrs.brokers.orders.intent import OrderIntent
 from qrs.config import Settings
 from qrs.data.instruments.clock import SimulationClock
 from qrs.deployment.definition.deployment_registry import Deployment, Deployments
@@ -40,10 +41,137 @@ def quote(symbol="A", price=100, at=AT, volume=None):
     )
 
 
+class ManagedCore:
+    """四股入场，部分成交后保护，显式撤保护再平仓。"""
+
+    def quote_symbols(self, features):
+        """此样本只消费一只股票的报价。"""
+        return ("A",)
+
+    def on_order(self, fact, *, at):
+        """计数可检验重启是否重复投递旧终态。"""
+        self.order_reports += 1
+        return ()
+
+    def __init__(self):
+        """初始化确定性策略状态。"""
+        self.quantity = 0
+        self.stop = None
+        self.count = 0
+        self.order_reports = 0
+
+    def dump_state(self):
+        """保存全部可恢复字段。"""
+        return vars(self).copy()
+
+    def load_state(self, state):
+        """恢复字段。"""
+        if state:
+            vars(self).update(state)
+
+    def on_bar(self, context):
+        """入场与退出均由外部可知事件决定。"""
+        at = context.decision_at
+        base = dict(
+            symbol="A",
+            quantity=4,
+            effective_at=at + timedelta(seconds=1),
+            expires_at=at + timedelta(seconds=40),
+        )
+        if context.features["kind"] == "buy":
+            return [
+                OrderIntent(
+                    **base,
+                    client_order_id="buy",
+                    side="buy",
+                    order_type="limit",
+                    limit_price=100,
+                )
+            ]
+        if context.features["kind"] == "trim":
+            previous, self.stop = self.stop, "trim-stop"
+            return [
+                OrderIntent(
+                    **dict(base, quantity=2),
+                    client_order_id=self.stop,
+                    side="sell",
+                    order_type="stop",
+                    stop_price=95,
+                    reduce_only=True,
+                    time_in_force="gtc",
+                    action="replace",
+                    target_client_order_id=previous,
+                ),
+                OrderIntent(
+                    **dict(base, quantity=2),
+                    client_order_id="trim",
+                    side="sell",
+                    order_type="market",
+                    reduce_only=True,
+                    after_client_order_ids=(self.stop,),
+                ),
+            ]
+        if context.features["kind"] == "exit":
+            base["quantity"] = self.quantity
+            return [
+                OrderIntent(
+                    **base,
+                    client_order_id="cancel",
+                    side="sell",
+                    order_type="stop",
+                    stop_price=95,
+                    reduce_only=True,
+                    action="cancel",
+                    target_client_order_id=self.stop,
+                ),
+                OrderIntent(
+                    **base,
+                    client_order_id="exit",
+                    side="sell",
+                    order_type="market",
+                    reduce_only=True,
+                    after_client_order_ids=("cancel",),
+                ),
+            ]
+        return []
+
+    def on_fill(self, entry, *, at):
+        """每笔买入追加保护，改单总量包含原票已成交部分。"""
+        self.quantity += int(entry.quantity)
+        if entry.quantity < 0:
+            return []
+        self.count += 1
+        previous, self.stop = self.stop, "stop-" + str(self.count)
+        return [
+            OrderIntent(
+                client_order_id=self.stop,
+                symbol="A",
+                side="sell",
+                quantity=self.quantity,
+                order_type="stop",
+                stop_price=95,
+                reduce_only=True,
+                time_in_force="gtc",
+                effective_at=at + timedelta(microseconds=1),
+                expires_at=at + timedelta(seconds=100 if previous else 10),
+                action="replace" if previous else "submit",
+                target_client_order_id=previous,
+            )
+        ]
+
+
 def runtime_factory(tmp_path, replay_strategy):
     """每次调用生成独立的正式模拟部署与 TradingStateStore。"""
 
-    def build(core, *, name="paper", symbols=None, cash="1000", **parameters):
+    def build(
+        core,
+        *,
+        name="paper",
+        symbols=None,
+        cash="1000",
+        strategy_id="multifactor_portfolio_core",
+        **parameters,
+    ):
         """装配共享时钟、账户、门禁和纯策略。"""
         clock = SimulationClock(AT)
         settings = Settings(tmp_path / name / "backend", tmp_path / name / "storage")
@@ -54,7 +182,7 @@ def runtime_factory(tmp_path, replay_strategy):
         deployment = Deployment(
             deployment_id=name,
             name=name,
-            strategy_id="multifactor_portfolio_core",
+            strategy_id=strategy_id,
             environment="paper",
             account_digest=digest,
             currency="USD",
@@ -75,7 +203,7 @@ def runtime_factory(tmp_path, replay_strategy):
         )
         manifest = DeploymentManifest(
             deployment_id=name,
-            strategy_id="multifactor_portfolio_core",
+            strategy_id=strategy_id,
             release_id="frozen-core",
             account_digest=digest,
             broker={"kind": "paper_sim"},

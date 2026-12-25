@@ -15,7 +15,8 @@ export type PricePath = {
   currency: string
   prices: Quote[]
   base_close?: number | null
-  trade_reason?: string
+  trade_note?: string | null
+  trade_reason?: string | null
 }
 export function comparePrices(paths: PricePath[], anchorSymbols: string[], fixedBase?: string | null) {
   const sets = paths.map(

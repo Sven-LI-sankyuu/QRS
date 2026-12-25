@@ -10,14 +10,19 @@ from .policy import lifecycle_suppressed
 
 def load_routes(directory: Path) -> tuple[list[ChannelConfig], list[RouteRule]]:
     """读取两份严格配置，重复渠道和未知引用在启动时拒绝。"""
-    channels = [
-        ChannelConfig.model_validate(row)
-        for row in read_yaml(directory / "channels.yaml")["channels"]
-    ]
-    routes = [
-        RouteRule.model_validate(row)
-        for row in read_yaml(directory / "routes.yaml")["routes"]
-    ]
+    targets, rules = (
+        read_yaml(directory / "channels.yaml"),
+        read_yaml(directory / "routes.yaml"),
+    )
+    if (
+        set(targets) != {"channels"}
+        or set(rules) != {"routes"}
+        or not targets["channels"]
+        or not rules["routes"]
+    ):
+        raise ValueError("渠道和路由必须非空且只有声明的字段")
+    channels = [ChannelConfig.model_validate(row) for row in targets["channels"]]
+    routes = [RouteRule.model_validate(row) for row in rules["routes"]]
     names = {channel.channel_id for channel in channels}
     if len(names) != len(channels) or any(
         set(rule.channel_ids) - names for rule in routes
@@ -35,6 +40,7 @@ def route_event(event: NotificationEvent, rules: list[RouteRule]) -> list[str]:
         selectors = {
             name: getattr(rule, name)
             for name in (
+                "source",
                 "environment",
                 "deployment_id",
                 "category",

@@ -189,6 +189,12 @@ class DeploymentEventProducer:
             if state.get("schema_version") != 2:
                 raise ValueError("部署通知来源状态需要显式归档后重新启用")
             atomic_json(path, state)
+            if (
+                control["state"] != "active"
+                or not config.enabled
+                or not subscription.enabled
+            ):
+                state.update(next_reports={}, late_reports=[])
             if not config.enabled or not subscription.enabled:
                 database = self.settings.storage_root / "notifications.db"
                 if database.is_file():
@@ -272,24 +278,34 @@ class DeploymentEventProducer:
                     if (candidate.environment, candidate.account_digest)
                     == (instance.environment, instance.account_digest)
                 ]
-                occurred_at = (
-                    datetime.fromisoformat(fact["occurred_at"])
-                    if fact.get("occurred_at")
-                    else datetime.fromisoformat(recorded)
-                )
-                covered = [
-                    candidate
-                    for candidate in owners
-                    if candidate.started_at <= occurred_at
-                    and (
-                        candidate.end_exclusive is None
-                        or occurred_at < candidate.end_exclusive
+                # 日期级原件必须整日归属唯一，禁止用接收时间推断所属部署。
+                if fact_at:
+                    left, right = (
+                        (datetime.fromisoformat(t) for t in fact["time_candidates"])
+                        if fact.get("time_candidates")
+                        else (fact_at, fact_at)
                     )
+                else:
+                    left = datetime.fromisoformat(fact["trade_date"]).replace(
+                        tzinfo=ZoneInfo(instance.timezone)
+                    )
+                    right = left + timedelta(days=1) - timedelta(microseconds=1)
+                owners = [self.registry.bounded(v.deployment_id) for v in owners]
+                possible = [
+                    v
+                    for v in owners
+                    if v.started_at <= right
+                    and (v.end_exclusive is None or v.end_exclusive > left)
                 ]
-                owner = max(
-                    covered or owners, key=lambda candidate: candidate.started_at
-                )
-                if owner.deployment_id != deployment_id:
+                if (
+                    len(possible) != 1
+                    or possible[0].deployment_id != deployment_id
+                    or possible[0].started_at > left
+                    or (
+                        possible[0].end_exclusive is not None
+                        and possible[0].end_exclusive <= right
+                    )
+                ):
                     continue
                 identity = fact["entry_id"]
                 if identity in staged:
@@ -324,15 +340,26 @@ class DeploymentEventProducer:
             state.update(state="healthy", updated_at=now.isoformat(), last_error=None)
             atomic_json(path, state)
             self._flush(state, path, subscription)
-            if control["state"] in {"paused", "ended"}:
+            if control["revision"] > 1 or control["state"] != "active":
                 database = self.settings.storage_root / "notifications.db"
                 if database.exists():
-                    NotificationStore(database).cancel_deployment(deployment_id)
+                    NotificationStore(database).cancel_deployment(
+                        deployment_id,
+                        control["revision"] if control["state"] == "active" else None,
+                    )
             if control["state"] == "active":
                 from .notification_schedule import produce_periods
 
                 produce_periods(
-                    self, instance, state, path, now, config, subscription, published
+                    self,
+                    instance,
+                    state,
+                    path,
+                    now,
+                    config,
+                    subscription,
+                    published,
+                    control["revision"],
                 )
             return state
 
@@ -340,8 +367,18 @@ class DeploymentEventProducer:
         """新登记自动发现，逐部署隔离配置及来源错误并公布失败。"""
         now = now or datetime.now(UTC)
         failures = []
+        late = {}
         instances = self.registry.all()
         config = load_settings(self.settings.config_root / "notifications")
+        path = self.settings.config_root / "notifications/settings.yaml"
+        activated = activation_boundary(
+            self.settings,
+            now,
+            config.enabled,
+            configured_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            if path.is_file()
+            else None,
+        )
         unknown = set(config.deployments) - {
             instance.deployment_id for instance in instances
         }
@@ -349,7 +386,9 @@ class DeploymentEventProducer:
             raise ValueError("通知覆盖项引用未登记部署：" + ",".join(sorted(unknown)))
         for instance in instances:
             try:
-                self.tick(instance.deployment_id, now)
+                result = self.tick(instance.deployment_id, now)
+                if result.get("late_reports"):
+                    late[instance.deployment_id] = result["late_reports"]
             except ResourceBusy:
                 failures.append(
                     dict(
@@ -362,7 +401,19 @@ class DeploymentEventProducer:
                 LOG.exception("部署通知生产失败：%s", instance.deployment_id)
                 path = self.root / f"producer-{instance.deployment_id}.json"
                 if path.exists():
-                    old = read_json(path)
+                    try:
+                        old = read_json(path)
+                        if not isinstance(old, dict):
+                            raise TypeError("部署通知进度应为对象")
+                    except (ValueError, OSError, TypeError) as error:
+                        failures.append(
+                            dict(
+                                deployment_id=instance.deployment_id,
+                                error_type=type(error).__name__,
+                                message="部署通知进度不可读",
+                            )
+                        )
+                        continue
                     atomic_json(
                         path,
                         {
@@ -384,6 +435,8 @@ class DeploymentEventProducer:
             state="failed" if failures else "healthy",
             updated_at=now.isoformat(),
             errors=failures,
+            late_reports=late,
+            activation_at=activated.isoformat(),
         )
         atomic_json(self.root / "producers.json", value)
         return value

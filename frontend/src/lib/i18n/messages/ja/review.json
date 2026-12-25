@@ -129,6 +129,7 @@
   "review.quoteRevisionChangedRefreshThePage": "相場データが更新されました。再読み込みしてください",
   "review.accountReturn": "口座収益",
   "review.barInterval": "足の期間",
+  "review.marketDaily": "市場日足 · {{v0}}",
   "review.rawPrice": "元の価格",
   "review.splitAdjusted": "株式分割調整",
   "review.instruments": "銘柄 {{v0}}／{{v1}}",

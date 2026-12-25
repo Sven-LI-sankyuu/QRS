@@ -13,7 +13,11 @@ from qrs.deployment.query.trading_status import TradingStatusQuery
 from qrs.io import read_json
 from qrs.notifications import emit_notification
 from qrs.notifications.contracts import NotificationEvent, NotificationPayload
-from qrs.notifications.incidents import advance_incident
+from qrs.notifications.incidents import (
+    advance_incident,
+    close_incident,
+    pending_changes,
+)
 from qrs.notifications.settings import load_settings
 from qrs.ops.contracts import ServiceSpec
 from qrs.ops.logs import last_error_line
@@ -153,10 +157,15 @@ class HealthProbe:
         now = now or datetime.now(UTC)
         instance = self.registry.get(deployment_id)
         control = self.registry.control(deployment_id)
-        config = load_settings(self.settings.config_root / "notifications")
-        subscription = config.subscription(
-            instance.metadata.get("notifications"), deployment_id=instance.deployment_id
-        )
+        try:
+            config = load_settings(self.settings.config_root / "notifications")
+            subscription = config.subscription(
+                instance.metadata.get("notifications"),
+                deployment_id=instance.deployment_id,
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("通知配置不可用，保留业务检查")
+            config = subscription = None
         path = self.root / f"{deployment_id}.json"
         previous = (
             read_json(path)
@@ -165,14 +174,12 @@ class HealthProbe:
         )
         if previous.get("schema_version") != 2:
             raise ValueError("健康事故状态须先显式归档转换")
-        for pending in previous.get("pending", []):
-            emit_notification(
-                NotificationEvent.model_validate(pending),
-                settings=self.settings,
-                subscription=subscription,
-            )
-        previous["pending"] = []
-        enabled = config.enabled and subscription.enabled
+        if previous.get("updated_at") and now < datetime.fromisoformat(
+            previous["updated_at"]
+        ):
+            return previous
+        enabled = bool(config and config.enabled and subscription.enabled)
+        history = previous.get("history", [])
         observers = None
         checked = None
         readable = False
@@ -306,6 +313,27 @@ class HealthProbe:
             affected = grouped.get(family, [])
             old = families.get(family, {})
             source, code, tier = family.split(":")
+            confirmed = old.get("state") in {"open", "flapping", "recovering"}
+            if (
+                control["state"] != "active"
+                and tier != "L0"
+                and source not in {"observation", "market"}
+            ):
+                if confirmed:
+                    history.append(
+                        dict(
+                            family=family,
+                            **close_incident(
+                                old, now, "deployment_" + control["state"]
+                            ),
+                        )
+                    )
+                families[family] = dict(
+                    state="healthy",
+                    incident_seq=old.get("incident_seq", 0),
+                    closed_reason="deployment_" + control["state"],
+                )
+                continue
             known = (
                 code in checked
                 if tier == "L0" and checked is not None
@@ -316,6 +344,13 @@ class HealthProbe:
             if source == "market":
                 if control["state"] == "ended":
                     if old.get("state", "healthy") != "healthy":
+                        if confirmed:
+                            history.append(
+                                dict(
+                                    family=family,
+                                    **close_incident(old, now, "deployment_ended"),
+                                )
+                            )
                         archive = _market_archive(
                             self.root,
                             deployment_id,
@@ -375,8 +410,15 @@ class HealthProbe:
             observation = (observers or {}).get(code)
             if duty:
                 if observers is not None and (
-                    not observation or observation["state"] == "stopped"
+                    observation and observation["state"] == "stopped"
                 ):
+                    if confirmed:
+                        history.append(
+                            dict(
+                                family=family,
+                                **close_incident(old, now, "observation_stopped"),
+                            )
+                        )
                     families[family] = dict(
                         state="healthy",
                         incident_seq=old.get("incident_seq", 0),
@@ -384,6 +426,18 @@ class HealthProbe:
                     )
                     continue
                 known = bool(observation and observation["state"] == "verified")
+                if (
+                    observation
+                    and old.get("release")
+                    and observation.get("release") != old["release"]
+                ):
+                    if confirmed:
+                        history.append(
+                            dict(
+                                family=family, **close_incident(old, now, "superseded")
+                            )
+                        )
+                    old = dict(incident_seq=old.get("incident_seq", 0))
                 if observation and (
                     old.get("started") != observation.get("started_at")
                     or old.get("release") != observation.get("release")
@@ -397,6 +451,14 @@ class HealthProbe:
                 ):
                     affected = []
 
+                if (
+                    observation
+                    and observation.get("at")
+                    and old.get("snapshot_at")
+                    and observation["at"] < old["snapshot_at"]
+                ):
+                    known = False
+                    affected = []
             failing = True if affected else False if known else None
             value, edge = advance_incident(old, failing, now, immediate=tier == "L0")
             current_market_recovered = False
@@ -412,6 +474,11 @@ class HealthProbe:
                 value.update(
                     started=observation.get("started_at"),
                     release=observation["release"],
+                    service_state=observation.get("process"),
+                    snapshot_at=max(
+                        observation.get("at") or "", old.get("snapshot_at") or ""
+                    )
+                    or None,
                 )
             if source == "market" and value["state"] == "recovering":
                 retained.append(
@@ -439,15 +506,38 @@ class HealthProbe:
                         {**i, "verification_interrupted": True}
                         for i in old.get("issues", [])
                     )
+            if edge == "recovered":
+                history.append(dict(family=family, **close_incident(value, now)))
             if affected and tier == "L0" and not edge and old.get("issues"):
                 before = {r for i in old["issues"] for r in i.get("references", [])}
                 added = {r for i in affected for r in i.get("references", [])} - before
                 if before and added:
-                    value["incident_seq"] += 1
+                    value["change_seq"] = old.get("change_seq", 0) + 1
                     edge = "open"
+            if affected and tier == "L0":
+                refs = {r for i in affected for r in i.get("references", [])}
+                before = old.get("responsibilities", {}) if confirmed else {}
+                if known:
+                    for ref in before.keys() - refs:
+                        history.append(
+                            dict(
+                                family=family,
+                                **close_incident(
+                                    dict(old, responsibilities={ref: before[ref]}), now
+                                ),
+                            )
+                        )
+                value["responsibilities"] = (
+                    {r: before.get(r, now.isoformat()) for r in refs}
+                    if known
+                    else {**before, **{r: before.get(r, now.isoformat()) for r in refs}}
+                )
             if affected:
                 value["issues"] = affected
                 value["root_cause"] = "；".join(row["message"] for row in affected)
+            if edge == "recovered":
+                value.pop("responsibilities", None)
+                value.pop("change_seq", None)
             families[family] = value
             if (
                 not enabled
@@ -456,6 +546,9 @@ class HealthProbe:
             ):
                 continue
             key = f"health:{deployment_id}:{family}:{value['incident_seq']}:{edge}"
+            incident = key
+            if edge == "open" and value.get("change_seq"):
+                key += f":{value['change_seq']}"
             safety = family.endswith(":L0")
             event = NotificationEvent(
                 event_id=hashlib.sha256(key.encode()).hexdigest(),
@@ -495,8 +588,9 @@ class HealthProbe:
                         deployment_name=instance.name,
                         notification_options=instance.metadata.get("notifications", {}),
                         lifecycle=control["state"],
+                        control_revision=control.get("revision"),
                         subtype="recovery" if edge == "recovered" else edge,
-                        incident_id=key,
+                        incident_id=incident,
                         execution_gate=gate,
                         root_cause=value.get("root_cause"),
                         account_responsibility=any(
@@ -528,18 +622,22 @@ class HealthProbe:
             else "healthy",
             families=families,
             issues=[*issues, *retained],
-            pending=pending,
+            history=history,
+            pending=pending_changes(
+                previous.get("pending", []) if enabled else [], pending, now
+            ),
             updated_at=now.isoformat(),
         )
         atomic_json(path, value)
-        for event in pending:
+        for event in value["pending"]:
             emit_notification(
                 NotificationEvent.model_validate(event),
                 settings=self.settings,
                 subscription=subscription,
             )
-        value["pending"] = []
-        atomic_json(path, value)
+        if value["pending"]:
+            value["pending"] = []
+            atomic_json(path, value)
         return value
 
     def _service_issues(self, deployment_id: str) -> list[dict[str, Any]]:

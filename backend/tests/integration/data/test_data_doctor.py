@@ -132,7 +132,9 @@ def test_published_day_does_not_hide_a_later_failed_update(tmp_path):
                 key, "v1", covered_dates={day}, finished_at=finished
             )
 
-    store.heartbeat(999, now.isoformat())
+    import os
+
+    store.heartbeat(os.getpid(), now.isoformat())
     with store.connect() as db:
         db.execute("UPDATE scheduler_heartbeats SET heartbeat_at=?", (now.isoformat(),))
     manifest = tmp_path / "manifest.json"

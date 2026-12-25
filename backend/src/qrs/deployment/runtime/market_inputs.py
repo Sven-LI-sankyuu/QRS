@@ -48,6 +48,7 @@ class ScheduledMarketInputs:
         self.sent_at = {}
         self.prefix = None
         self.resume_boundary = None
+        self.handoff = None
         self.evidence, self.late = [], []
         self.signature = ()
         self.condition_checks = []
@@ -71,6 +72,12 @@ class ScheduledMarketInputs:
             "protected": [],
         }
 
+    def start_after_handoff(self, receipt):
+        """新发布沿用已核策略状态。旧连接缺口单列，历史只供预热，禁止重放动作。"""
+        if self.provider or self.resume_boundary or self.state["booted"]:
+            raise ValueError("持仓交接只能在新发布首次订阅前执行")
+        self.handoff = receipt
+
     def bind_inputs(self, resources, now):
         """先核对合约与有效需求，再开行情，恢复只消费水位后的事件。"""
         instruments = resources.instruments()
@@ -83,6 +90,25 @@ class ScheduledMarketInputs:
         self.lineage = self.session_inputs(now)
         self.opened = datetime.fromisoformat(self.lineage["session_open"])
         self.closed = datetime.fromisoformat(self.lineage["session_close"])
+        if self.handoff:
+            if (
+                self.handoff["revision"] != self.lineage["revision"]
+                or not self.opened
+                <= datetime.fromisoformat(self.handoff["through"])
+                <= now
+                < self.closed
+                or any(row["expires"] > now for row in self.conditions.values())
+            ):
+                raise ValueError("持仓接续必须同日同输入且旧入场条件均已结束")
+            self.state["booted"] = True
+            self.evidence.append(
+                dict(
+                    kind="protected_handoff_gap",
+                    start=self.handoff["through"],
+                    resumed=now.isoformat(),
+                    previous=self.handoff["boundary"],
+                )
+            )
         if (
             not self.opened.tzinfo
             or not self.closed.tzinfo
@@ -126,6 +152,13 @@ class ScheduledMarketInputs:
         self.last_input = self.heartbeat = now
         self._freeze_minutes(now)
         self._schedule(now, initial=True)
+        if self.handoff:
+            # 原持仓均有独立保护，旧条件已过期。首次建流按券商共享配额和节奏
+            # 一次提交已核名单，避免每次重订静默报价都抢在分钟线之前。
+            self.provider.update_subscriptions(
+                [self.instruments[k] for k in self.state["continuous"]],
+                quotes=[self.instruments[k] for k in self.state["quotes"]],
+            )
         self._apply(now)
 
     def minute_promotions(self, now, targets):
@@ -174,8 +207,21 @@ class ScheduledMarketInputs:
     def _apply(self, now):
         """实际请求与意图逐项核账，重订使旧报价立即失效。"""
         state = self.state
+        # 上批仍在等尾片时，新一批可能已经开始。只保留原连接上仍有效的原票。
+        pinned = {
+            key
+            for batch in state["subscriptions"].values()
+            if batch["connection"] == self.connection
+            for key, request in batch["requests"].items()
+            if self.live_bars.get(key) == request
+        }
+        planned = state["continuous"]
+        retained = [k for k in self.live_bars if k in pinned]
+        requested = (retained + [k for k in planned if k not in pinned])[
+            : self.config.max_symbols
+        ]
         self.provider.advance_subscriptions(
-            [self.instruments[k] for k in state["continuous"]],
+            [self.instruments[k] for k in requested],
             quotes=[self.instruments[k] for k in state["quotes"]],
             priority=state["protected"],
             version=state["version"],
@@ -220,14 +266,22 @@ class ScheduledMarketInputs:
         """在任何换位之前固定分钟起点实际订阅，跨过的时点全部保留。"""
         while self.next_start <= now and self.next_start < self.closed:
             ended = self.next_start + MINUTE
+            targets = set(
+                self.state["continuous"]
+                or list(self.defaults)[: self.config.max_symbols]
+            )
             selected = {
                 k: v
                 for k, v in self.live_bars.items()
-                if self.sent_at.get(k, self.next_start) <= self.next_start
+                if k in targets
+                and self.sent_at.get(k, self.next_start) <= self.next_start
             }
             self.state["expected"][ended.isoformat()] = sorted(selected)
             self.state["subscriptions"][ended.isoformat()] = dict(
-                connection=self.connection, requests=selected
+                connection=self.connection,
+                requests=selected,
+                targets=sorted(targets),
+                active=sorted(self.live_bars),
             )
             self.next_start = ended
 
@@ -562,6 +616,7 @@ class ScheduledMarketInputs:
             observed=len(self.rotation.marks),
             minute=state.get("minute"),
             continuous=state["continuous"],
+            effective_continuous=sorted(self.live_bars),
             history={
                 k: [a.isoformat(), b.isoformat()] for k, (a, b) in self.gaps.items()
             },
@@ -642,9 +697,19 @@ class ScheduledMarketInputs:
         self.state["expected"].pop(stamp)
         self.through = end
         self.state["through"] = stamp
+        frozen = self.state["subscriptions"][stamp]
+        targets = set(frozen.get("targets", expected))
+        active = set(frozen.get("active", expected))
         self.state["minute"] = dict(
+            targets=sorted(targets),
+            active=sorted(active),
+            not_subscribed=sorted(targets - active),
+            partial_start=sorted((active & targets) - expected),
+            timed_out=missing if now >= deadline else [],
             ended_at=stamp,
             expected=sorted(expected),
+            effective_from=(end - MINUTE).isoformat(),
+            symbols={k: self.instruments[k].symbol for k in sorted(expected)},
             received=sorted(expected & batch.keys()),
             missing=missing,
             deadline=deadline.isoformat(),
@@ -679,7 +744,7 @@ class ScheduledMarketInputs:
         previous = self.state["protected"]
         signature = tuple(self.conditions)
         self._schedule(now)
-        if signature != self.signature or previous != self.state["protected"]:
+        if signature != self.signature or set(previous) != set(self.state["protected"]):
             self.urgent = True
         self.signature = signature
         self._apply(now)
@@ -767,7 +832,12 @@ class ScheduledMarketInputs:
                 if due:
                     identity += ":" + now.isoformat()
                 return [self._event(identity, "close", now, **features)]
-        if self.urgent:
+        if self.urgent and (
+            not self.handoff
+            or self.conditions
+            or not self.gaps
+            or now >= self.heartbeat
+        ):
             return [self._event("quotes:" + now.isoformat(), "quote", now)]
         if now >= datetime.fromisoformat(self.state["last_rotation"]) + self.interval:
             self._schedule(now)
@@ -795,7 +865,7 @@ class ScheduledMarketInputs:
         history = self._history(now)
         if history:
             return [history]
-        if now >= self.heartbeat:
+        if self.urgent or now >= self.heartbeat:
             return [self._event("quotes:" + now.isoformat(), "quote", now)]
         return []
 

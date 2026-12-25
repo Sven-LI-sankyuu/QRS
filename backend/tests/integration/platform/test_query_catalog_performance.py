@@ -318,3 +318,26 @@ def test_feed_freshness_cache_tracks_exact_manifest(tmp_path):
     assert summary() == dict(
         current=0, deferred=1, max_lag_sessions=2, providers=["synthetic"]
     )
+
+
+@pytest.mark.parametrize("options", [{"summary_only": True}, {"local": False}])
+def test_overview_preview_never_reads_operational_state(
+    catalog_service, monkeypatch, options
+):
+    """首页摘要与受限入口不等待账户、运维和数据扫描，缺失状态保留未知。"""
+    _, _, query = catalog_service
+
+    def forbidden(*args, **kwargs):
+        """调用耗时运行查询就失败，耗时波动不影响此回归。"""
+        pytest.fail("首屏摘要读了运行状态")
+
+    monkeypatch.setattr(query.deployment_query, "summaries", forbidden)
+    monkeypatch.setattr("qrs.ops.query.ops_alerts", forbidden)
+    monkeypatch.setattr("qrs.data.query.data_status.asset_health", forbidden)
+    result = query.overview(**options)
+    assert result["errors"] == {}
+    assert result["counts"]["strategies"] is not None
+    assert result["deployments"] == result["alerts"] == []
+    assert result["infrastructure"]["data_jobs"] is None
+    for field in ("active_live", "active_paper", "deployment_issues", "research_feeds"):
+        assert result["counts"][field] is None

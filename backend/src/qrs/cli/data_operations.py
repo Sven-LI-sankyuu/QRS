@@ -55,12 +55,15 @@ def register_commands(app: typer.Typer) -> None:
             raise typer.Exit(1)
 
     @app.command("maintain-all")
-    def maintain_all_command(once: bool = False) -> None:
+    def maintain_all_command(once: bool = False, data_only: bool = False) -> None:
         """启动单一数据调度器，采集子进程单独遵守下载网络规则。"""
         from qrs.data.pipelines.scheduler import maintain_all
         from qrs.deployment.observation.statement_schedule import StatementSchedule
 
         settings = get_settings()
+        if data_only:
+            maintain_all(settings, once=once)
+            return
         statements = StatementSchedule(settings)
         try:
             maintain_all(settings, once=once, maintenance_tick=statements.tick)

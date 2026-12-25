@@ -9,13 +9,17 @@ import importlib.metadata as metadata
 import json
 import re
 import shutil
+import sys
 import tomllib
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from ci.licenses import render, verify
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 LICENSE_NAME = re.compile(r"license|licence|copyright|notice|copying", re.I)
 
 

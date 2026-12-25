@@ -313,8 +313,20 @@ export function StrategyReview({
   const symbols = capabilities.symbols ?? []
   const single = capabilities.scope === 'single'
   const zone = capabilities.timezone ?? 'UTC'
-  const [period, setInterval] = useState('')
-  const interval = period || capabilities.default_interval || '1d'
+  const accountOnly =
+    capabilities.account_only || (deployment && !capabilities.available && !!capabilities.reason)
+  const intervals = accountOnly
+    ? capabilities.has_intraday_equity
+      ? PERIODS
+      : ['1d']
+    : (capabilities.intervals ?? [])
+  const [period, setPeriod] = useState('')
+  const interval = intervals.includes(period)
+    ? period
+    : accountOnly
+      ? '1d'
+      : (capabilities.default_interval ?? '1d')
+  const dailyReference = interval === '1d' ? capabilities.daily_reference : null
   const [focus, setFocus] = useState<string | null>(null)
   const closeOnly =
     capabilities.available &&
@@ -331,7 +343,11 @@ export function StrategyReview({
   const [mode, setMode] = useState('auto')
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [requested, setRequested] = useState<'day' | 'intraday'>()
-  const equityResolution = requested ?? (capabilities.has_intraday_equity ? 'intraday' : 'day')
+  const equityResolution = deployment
+    ? interval !== '1d' && capabilities.has_intraday_equity
+      ? 'intraday'
+      : 'day'
+    : (requested ?? (capabilities.has_intraday_equity ? 'intraday' : 'day'))
   const [showDecisions, setShowDecisions] = useState(false)
   const [showDrawdown, setShowDrawdown] = useState(true)
   const [showPosition, setShowPosition] = useState(true)
@@ -344,12 +360,12 @@ export function StrategyReview({
       mounted.current = false
     }
   }, [])
-  // 部署的权益与实仓按观测时刻对齐，即使没有行情也不能合并同日多次快照。
-  const daily =
-    !deployment &&
-    (capabilities.native_interval ? capabilities.native_interval === '1d' : sync.resolution === 'day')
-  const accountOnly =
-    capabilities.account_only || (deployment && !capabilities.available && !!capabilities.reason)
+  // 日线按所属交易日对齐；盘中保留原始观测时刻，不能把收盘持仓带到早盘。
+  const daily = deployment
+    ? interval === '1d'
+    : capabilities.native_interval
+      ? capabilities.native_interval === '1d'
+      : sync.resolution === 'day'
   const resolution: TimeResolution = daily ? 'day' : 'second'
   const partial = window && window.preset !== 'all'
   const start = partial ? new Date(window.startSec * 1000).toISOString() : undefined
@@ -360,6 +376,7 @@ export function StrategyReview({
     : undefined
   const positionFilter = {
     mode,
+    interval: deployment ? interval : undefined,
     start: start?.slice(0, 10),
     end: end ? new Date(Date.parse(end) - 1).toISOString().slice(0, 10) : undefined,
     focus: highlight ?? undefined,
@@ -415,14 +432,18 @@ export function StrategyReview({
   const queue = useMemo(() => priceQueue(concurrency), [concurrency])
   // 首条返回后才读后续批次，避免大批量扫描拖慢首图。
   const groups: string[][] = []
-  if (canCompare && basisInfo) {
+  if (canCompare && basisInfo && !basisInfo.daily_paths) {
     for (const symbol of selected) {
       if (basisInfo.comparison_errors?.[symbol]) continue
       if (!source?.priceBatch || groups.length < 2 || groups.at(-1)!.length === 4) groups.push([])
       groups.at(-1)!.push(symbol)
     }
   }
-  const { paths, errors, pending } = useQueries({
+  const {
+    paths: loadedPaths,
+    errors,
+    pending,
+  } = useQueries({
     queries: groups.map((group) => ({
       // 基点只在首次加载时校验。切换归零位置沿用已取回的原价与交易。
       queryKey: ['review-prices', basisScope, group],
@@ -476,6 +497,14 @@ export function StrategyReview({
       }
     },
   })
+  const paths = basisInfo?.daily_paths ?? loadedPaths
+  const tradeNotes = [...new Set(paths.flatMap((p) => (p.trade_note ? [p.trade_note] : [])))]
+  const tradeIssues = new Map<string, string[]>()
+  for (const { trade_reason, symbol } of paths) {
+    if (!trade_reason) continue
+    if (!tradeIssues.has(trade_reason)) tradeIssues.set(trade_reason, [])
+    tradeIssues.get(trade_reason)!.push(symbol)
+  }
   const drawablePaths = useMemo(
     () => paths.filter((p) => !basisInfo?.comparison_errors?.[p.symbol]),
     [paths, basisInfo],
@@ -535,12 +564,22 @@ export function StrategyReview({
     setQuoteAt(undefined)
     setJumpAt(undefined)
     if (saved.current) {
-      setInterval(saved.current.period)
+      if (!deployment) setPeriod(saved.current.period)
       setHighlight(saved.current.highlight)
       onVisibleTimeRangeChange(saved.current.range)
       lockDate(saved.current.date)
       onHoverDate(null)
     }
+  }
+  function changePeriod(value: string | null) {
+    if (!value || value === interval) return
+    setPeriod(value)
+    setQuoteAt(undefined)
+    setJumpAt(undefined)
+    lockDate(null)
+    onHoverDate(null)
+    onVisibleTimeRangeChange(null)
+    if (deployment && saved.current) saved.current = { ...saved.current, range: null, date: null }
   }
   const handled = useRef<typeof focusRequest>(null)
   useEffect(() => {
@@ -554,10 +593,9 @@ export function StrategyReview({
   useEffect(() => {
     currentJump.current = jumpKey
   }, [jumpKey])
+  const priceEnd = dailyReference ? capabilities.through : capabilities.end
   const pageEnd =
-    end && capabilities.end && Date.parse(end) > Date.parse(capabilities.end)
-      ? capabilities.end
-      : (end ?? capabilities.end ?? undefined)
+    end && priceEnd && Date.parse(end) > Date.parse(priceEnd) ? priceEnd : (end ?? priceEnd ?? undefined)
   const requestedEnd = windowAt
     ? new Date(
         Math.min(
@@ -649,19 +687,26 @@ export function StrategyReview({
       ? candles.isFetching
       : (candles.hasNextPage && toEpochSec(hoveredDate) < toEpochSec(keyForBar(bars[0]))) ||
         (candles.hasPreviousPage && toEpochSec(hoveredDate) > toEpochSec(keyForBar(bars.at(-1)!))))
+  const equityInterval = deployment && equityResolution === 'intraday' ? interval : undefined
   const equity = useQuery({
-    queryKey: ['review-equity', source?.key, equityResolution, start, end],
-    queryFn: ({ signal }) => source!.equity({ resolution: equityResolution, start, end }, signal),
+    queryKey: ['review-equity', source?.key, equityResolution, start, end, equityInterval],
+    queryFn: ({ signal }) =>
+      source!.equity({ resolution: equityResolution, interval: equityInterval, start, end }, signal),
     enabled: !!source && !loading && (deployment || !!capabilities.calendar),
     staleTime: Infinity,
   })
   const intraday = useQuery({
-    queryKey: ['review-equity', source?.key, 'intraday', start, end],
+    queryKey: ['review-equity', source?.key, 'intraday', start, end, undefined],
     queryFn: ({ signal }) => source!.equity({ resolution: 'intraday', start, end }, signal),
-    enabled: !!source && capabilities.has_intraday_equity,
+    enabled: !!source && !deployment && capabilities.has_intraday_equity,
     staleTime: Infinity,
   })
   const points = equity.data?.points ?? []
+  const intradayDrawdown = deployment
+    ? equityResolution === 'intraday'
+      ? equity.data?.max_drawdown_pct
+      : null
+    : intraday.data?.max_drawdown_pct
   const indexDate = (p: { at: string; session_date?: string | null }) =>
     daily ? (p.session_date ?? p.at.slice(0, 10)) : p.at
   const latestPoint = points.at(-1)
@@ -671,10 +716,12 @@ export function StrategyReview({
     (latestPoint && indexDate(latestPoint)) ??
     returns[0]?.data.at(-1)?.date
   const matches = (value: string) => !!selectedDate && toEpochSec(value) === toEpochSec(selectedDate)
-  const selectedEquity =
-    points.find((p) => matches(indexDate(p))) ?? (!hoveredDate && deployment ? latestPoint : undefined)
+  const latestAccount = deployment && !hoveredDate
+  const selectedEquity = latestAccount ? latestPoint : points.find((p) => matches(indexDate(p)))
   const asOf = daily ? (active?.close_at ?? selectedEquity?.at) : selectedDate
-  const day = active?.session_date ?? selectedEquity?.session_date ?? selectedDate?.slice(0, 10) ?? null
+  // 行情可停在上一交易日，市场行的流水须跟随行情，账户行仍展示最新观察。
+  const accountDay = selectedEquity?.session_date ?? selectedDate?.slice(0, 10) ?? null
+  const day = active?.session_date ?? (daily ? selectedDate?.slice(0, 10) : accountDay)
   const activity = useMemo(() => {
     const pages = candles.data?.pages ?? []
     const head = pages.find((p) => p.activity)?.activity
@@ -821,7 +868,7 @@ export function StrategyReview({
           { ...window, resolution, endSec: toEpochSec(end!) },
         ).series[0]
       : null
-  const useObserved = !!points.length && !daily
+  const useObserved = !!points.length && (!daily || (deployment && !returns[0]?.data.length))
   const dayIndex = new Map(points.flatMap((p) => (p.session_date ? [[p.session_date, p.at] as const] : [])))
   const timed = (lines: ChartSeries[]) =>
     lines.map((l) => ({
@@ -850,7 +897,7 @@ export function StrategyReview({
             ? points.map((p) => ({ date: indexDate(p), value: p.equity }))
             : (rebase?.data ?? points.map((p) => ({ date: indexDate(p), value: p.return_pct }))),
         },
-        ...(equityOnly ? [] : timed(returns.slice(1))),
+        ...(equityOnly ? [] : daily ? returns.slice(1) : timed(returns.slice(1))),
       ]
     : returns
   const risk: ChartSeries[] = useObserved
@@ -968,16 +1015,15 @@ export function StrategyReview({
         ? l.data.flatMap((q) => (q.value == null ? [] : tradeMarkers(q.date, q.buy_count, q.sell_count)))
         : undefined,
     }))
-  const previousDay = activeDays.filter((d) => day && d.session_date < day).at(-1)
-  const nextDay = activeDays.find((d) => day && d.session_date > day)
+  const previousDay = activeDays.filter((d) => accountDay && d.session_date < accountDay).at(-1)
+  const nextDay = activeDays.find((d) => accountDay && d.session_date > accountDay)
   function jumpDay(d: string) {
     const target = dayAnchors.get(d)
     if (target) lockDate(target)
     else openDetails(d)
   }
   const valueAt = (line?: ChartSeries) =>
-    line?.data.find((p) => matches(p.date))?.value ??
-    (!hoveredDate && deployment ? line?.data.at(-1)?.value : undefined)
+    latestAccount ? line?.data.at(-1)?.value : line?.data.find((p) => matches(p.date))?.value
   const ret = equityOnly ? null : valueAt(curve[0]),
     dd = valueAt(risk[0])
   const benchmark = valueAt(curve.slice(1).find((l) => l.id !== 'strategy-gross'))
@@ -999,42 +1045,34 @@ export function StrategyReview({
       <span className="font-mono font-medium">{v}</span>
     </div>
   )
-  const periodPicker = !single ? (
-    <Select
-      value={interval}
-      onValueChange={(value) => {
-        if (value) {
-          setInterval(value)
-        }
-      }}
-    >
-      <SelectTrigger size="sm" className="shrink-0 text-xs" aria-label={msg('review.barInterval')}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false}>
-        {capabilities.intervals?.map((v) => (
-          <SelectItem key={v} value={v}>
+  const periodPicker =
+    !single || accountOnly ? (
+      <Select value={interval} onValueChange={changePeriod}>
+        <SelectTrigger size="sm" className="shrink-0 text-xs" aria-label={msg('review.barInterval')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          {intervals.map((v) => (
+            <SelectItem key={v} value={v}>
+              {v}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ) : (
+      <div className="flex min-w-0 items-center overflow-x-auto">
+        {[...new Set([...PERIODS, ...intervals])].map((v) => (
+          <ChartChoice
+            key={v}
+            selected={v === interval}
+            disabled={!intervals.includes(v)}
+            onClick={() => changePeriod(v)}
+          >
             {v}
-          </SelectItem>
+          </ChartChoice>
         ))}
-      </SelectContent>
-    </Select>
-  ) : (
-    <div className="flex min-w-0 items-center overflow-x-auto">
-      {[...new Set([...PERIODS, ...(capabilities.intervals ?? [])])].map((v) => (
-        <ChartChoice
-          key={v}
-          selected={v === interval}
-          disabled={!capabilities.intervals?.includes(v)}
-          onClick={() => {
-            setInterval(v)
-          }}
-        >
-          {v}
-        </ChartChoice>
-      ))}
-    </div>
-  )
+      </div>
+    )
   const [search, setSearch] = useState('')
   function togglePick(s: string) {
     if (basisInfo && selected.length) setBase(comparison.base)
@@ -1049,7 +1087,7 @@ export function StrategyReview({
         : capabilities.price_adjustment === 'split'
           ? msg('review.splitAdjusted')
           : capabilities.price_adjustment
-  const layers = useReviewLayers(source, instrument, interval, bars, active, zone, !auto)
+  const layers = useReviewLayers(source, instrument, interval, bars, active, zone, !auto, !dailyReference)
   const marketControls = (
     <>
       {!single && (
@@ -1162,7 +1200,11 @@ export function StrategyReview({
               {msg('review.alignStartingPoint')}
             </ChartChoice>
           )}
-          <ChartChoice selected={showTrades} onClick={() => setShowTrades(!showTrades)}>
+          <ChartChoice
+            selected={showTrades}
+            title={tradeNotes.join('\n') || undefined}
+            onClick={() => setShowTrades(!showTrades)}
+          >
             {msg('review.buySellMarkers')}
           </ChartChoice>
           {periodPicker}
@@ -1301,16 +1343,13 @@ export function StrategyReview({
         ) : null,
       )}
       {showTrades &&
-        paths.map(
-          (p) =>
-            p.trade_reason && (
-              <div key={p.symbol} role="status">
-                {p.symbol} · {p.trade_reason}
-              </div>
-            ),
-        )}
+        Array.from(tradeIssues, ([reason, affected]) => (
+          <div key={reason} role="status">
+            {affected.join(', ')} · {reason}
+          </div>
+        ))}
       {eventDay && (
-        <ChartChoice onClick={() => openDetails(day)}>
+        <ChartChoice onClick={() => openDetails(day ?? null)}>
           {msg('review.fillsDecisionsDailyActivity', {
             v0: eventDay.fill_count ?? '—',
             v1: eventDay.decision_count ?? '—',
@@ -1390,11 +1429,12 @@ export function StrategyReview({
             v3: label,
             v4: ' ',
           })}
-          {active.input_version
-            ? [active.release_id, active.input_version].join(' · ')
-            : capabilities.feed_id
-              ? capabilities.feed_id + '@' + capabilities.feed_revision
-              : capabilities.source_id}
+          {dailyReference ??
+            (active.input_version
+              ? [active.release_id, active.input_version].join(' · ')
+              : capabilities.feed_id
+                ? capabilities.feed_id + '@' + capabilities.feed_revision
+                : capabilities.source_id)}
         </details>
       )}
       {onDemand && <div className="text-muted-foreground">{msg('review.dragToTheEdgeToLoadMore')}</div>}
@@ -1403,13 +1443,19 @@ export function StrategyReview({
       )}
     </>
   )
-  const holding =
-    (selectedDate ? positionByTime.get(toEpochSec(selectedDate)) : undefined) ??
-    (!hoveredDate && deployment ? positionRows.at(-1) : undefined)
-  const prevPosition = quantityLine[quantityLine.findIndex((p) => matches(p.date)) - 1]?.value
-  const qty = quantityLine.find((p) => matches(p.date))?.value
+  const holding = latestAccount
+    ? positionRows.at(-1)
+    : selectedDate
+      ? positionByTime.get(toEpochSec(selectedDate))
+      : undefined
+  const quantityIndex = latestAccount
+    ? quantityLine.length - 1
+    : quantityLine.findIndex((p) => matches(p.date))
+  const prevPosition = quantityLine[quantityIndex - 1]?.value
+  const qty = quantityLine[quantityIndex]?.value
   const mv = selectedEquity?.market_value ?? holding?.weights[0]?.market_value
-  const positionAt = daily ? holding?.date : (holding?.at ?? (qty != null ? selectedEquity?.at : null))
+  const positionAt =
+    daily && !deployment ? holding?.date : (holding?.at ?? (qty != null ? selectedEquity?.at : null))
   const fallback = !source || (!deployment && !capabilities.calendar)
   const layout = useReviewLayout(
     [
@@ -1420,7 +1466,7 @@ export function StrategyReview({
         ' ' +
         zone,
       locked ? msg('review.locked') + reviewTime(hoveredDate, zone) : '',
-      capabilities.reason,
+      !dailyReference && capabilities.reason,
       accountError?.message,
       positions.error?.message,
       equity.error?.message,
@@ -1443,6 +1489,8 @@ export function StrategyReview({
         v0: bars.length,
         v1: onDemand ? msg('review.dragToTheEdgeToLoadMore2') : '',
       })
+  // 报表账户只有两行。能力返回前先留出图表位置，避免先画三行再撤去市场行。
+  if (deployment && loading) return <Skeleton className="h-[60vh] w-full" />
   return (
     <div
       className={layout.full ? 'review-focus fixed inset-0 z-40 flex flex-col bg-background' : ''}
@@ -1542,7 +1590,13 @@ export function StrategyReview({
               )}
             </>,
             <>
-              {capabilities.reason && <div>{capabilities.reason}</div>}
+              {dailyReference ? (
+                <div className="text-muted-foreground" title={dailyReference}>
+                  {msg('review.marketDaily', { v0: dailyReference.split('.')[0] })}
+                </div>
+              ) : (
+                capabilities.reason && <div>{capabilities.reason}</div>
+              )}
               {source && snapshot}
             </>,
           )}
@@ -1551,9 +1605,11 @@ export function StrategyReview({
             <span>
               {equityOnly ? msg('terms.accountEquity') : msg('review.accountReturn')}
               {equityOnly && suffix}
+              {deployment && !daily && equityResolution === 'day' && ' · ' + msg('review.endOfDay')}
             </span>
             {accountOnly && (
               <>
+                {deployment && intervals.length > 1 && periodPicker}
                 <ChartChoice onClick={() => openDetails(null)}>{msg('review.activity')}</ChartChoice>
                 {layout.buttons}
               </>
@@ -1584,7 +1640,7 @@ export function StrategyReview({
               >
                 {msg('terms.drawdown')}
               </ChartChoice>
-              {source && (
+              {source && !deployment && (
                 <>
                   <ChartChoice selected={equityResolution === 'day'} onClick={() => setRequested('day')}>
                     {msg('review.endOfDay')}
@@ -1646,7 +1702,7 @@ export function StrategyReview({
               {msg('review.accountAndDrawdown')}
               {suffix}
             </span>
-            {stamp(!daily && selectedEquity ? selectedEquity.at : selectedDate)}
+            {stamp((deployment || !daily) && selectedEquity ? selectedEquity.at : selectedDate)}
           </>,
           <>
             {equity.error && <QueryError error={equity.error} />}
@@ -1683,8 +1739,8 @@ export function StrategyReview({
               formatNumber(metrics?.total_transaction_cost),
             )}
             {!equityOnly &&
-              intraday.data?.max_drawdown_pct != null &&
-              displayLine(msg('terms.intradayMaxDrawdown'), formatPercent(intraday.data.max_drawdown_pct))}
+              intradayDrawdown != null &&
+              displayLine(msg('terms.intradayMaxDrawdown'), formatPercent(intradayDrawdown))}
             {intraday.error && <QueryError error={intraday.error} />}
             <details>
               <summary>{msg('review.grossComparisonAndCostBreakdown')}</summary>

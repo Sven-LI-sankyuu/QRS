@@ -37,9 +37,9 @@ def check_path(mode, path):
         or name == "qrs-workspace.json"
     ):
         raise ValueError(f"平台边界冲突 {path}")
-    if path.startswith(("frontend/node_modules/", "backend/.venv/")) or path.endswith(
-        (".tsbuildinfo", ".eslintcache")
-    ):
+    if path.startswith(
+        (".cache/", "frontend/node_modules/", "backend/.venv/")
+    ) or path.endswith((".tsbuildinfo", ".eslintcache")):
         raise ValueError(f"禁止提交依赖或检查缓存 {path}")
     if (
         path.startswith(".runtime/")

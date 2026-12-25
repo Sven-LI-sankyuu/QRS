@@ -512,9 +512,6 @@ def test_worker_preserves_scoped_parent_when_backfilled(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", prepare)
-    monkeypatch.setattr(
-        pipeline_worker, "emit_transition", lambda *args, **kwargs: None
-    )
     assert pipeline_worker.execute_pipeline(settings, "worker-fixture") == 0
     assert store.run("worker-fixture")["state"] == "succeeded"
     assert pinned[parent.feed_id] == first["revision"]

@@ -9,6 +9,7 @@ import pandas as pd
 from qrs.io import read_json
 
 from .access import check_feed_access
+from .feed_batches import partition_bounds
 from .feed_evidence import feed_manifest, read_operation
 from .feed_index import feed_version
 from .feed_merge import feed_root, read_partition
@@ -27,8 +28,14 @@ def read_feed_frame(
     require_research: bool = False,
     include_history: bool = False,
     allow_missing_symbols: bool = False,
+    lineage_columns: bool = False,
+    display_columns: tuple[str, ...] | None = None,
 ) -> pd.DataFrame:
     """只读已冻结身份，所有请求标的和日期必须落在该版本的实际覆盖内。"""
+    if display_columns is not None and (
+        require_research or include_history or lineage_columns
+    ):
+        raise ValueError("展示列裁剪不能用于研究、历史或来源追踪")
     row = feed_version(registry, feed_id, revision)
     from qrs.data.research.input import frozen_feed_contract
 
@@ -50,11 +57,12 @@ def read_feed_frame(
         end_exclusive=end_exclusive,
         history=include_history,
     )
+    if display_columns is not None and not manifest.get("fact_batches"):
+        raise ValueError("展示列裁剪要求已发布的事实分块")
     if manifest.get("fact_batches") or include_history or require_research:
         from .feed_batches import legacy_batches, matching_entries
 
-        first = pd.Timestamp(start, tz=definition.timezone).tz_convert("UTC")
-        last = pd.Timestamp(end_exclusive, tz=definition.timezone).tz_convert("UTC")
+        first, last = partition_bounds(definition, start, end_exclusive)
         view = (
             manifest
             if manifest.get("fact_batches")
@@ -64,15 +72,29 @@ def read_feed_frame(
                 )
             }
         )
+        requested = set(symbols)
+        columns = (
+            list(dict.fromkeys((*definition.key_columns, *display_columns)))
+            if display_columns is not None
+            else None
+        )
         tables = [
             read_partition(
                 feed_root(registry.settings, feed_id),
                 entry,
-                symbols=symbols,
+                symbols=sorted(
+                    requested.intersection(
+                        entry.get("history_symbols", entry["symbols"])
+                        if include_history
+                        else entry["symbols"]
+                    )
+                ),
                 start=first,
                 end=last,
                 history=include_history,
                 lineage=True,
+                columns=columns,
+                cache_selection=display_columns is not None,
             )
             for entry in matching_entries(
                 view,
@@ -83,6 +105,8 @@ def read_feed_frame(
             )
         ]
         selected = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame()
+        if definition.calendar == "per_record" and not selected.empty:
+            selected = _local_interval(selected, start, end_exclusive)
     else:
         selected = _select_partitions(
             registry, manifest, definition, symbols, start, end_exclusive
@@ -115,6 +139,9 @@ def read_feed_frame(
     keys = list(definition.key_columns)
     if require_research and not include_history:
         _validate_research_scope(registry, manifest, selected, keys)
+    if lineage_columns:
+        # 完整保留行级来源标记，避免大表投影时深拷贝全体业务键。
+        return selected.sort_values(keys).reset_index(drop=True)
     if not include_history and "_qrs_eligibility" in selected:
         from .feed_batches import key_tokens
 
@@ -132,11 +159,29 @@ def read_feed_frame(
     return selected.sort_values(keys).reset_index(drop=True)
 
 
+def _local_interval(frame, start, end_exclusive):
+    """按原记录时区过滤本地交易日，不以世界时日期代替交易日。"""
+    local_days = pd.Series(
+        [
+            stamp.tz_convert(zone).date()
+            for stamp, zone in zip(
+                pd.to_datetime(frame.timestamp, utc=True),
+                frame.timezone,
+                strict=True,
+            )
+        ],
+        index=frame.index,
+    )
+    return frame.loc[
+        local_days.ge(pd.Timestamp(start).date())
+        & local_days.lt(pd.Timestamp(end_exclusive).date())
+    ].copy()
+
+
 def _select_partitions(registry, manifest, definition, symbols, start, end_exclusive):
     """按证券和日期筛选已核验分区，允许祖先在本范围没有记录。"""
     root = feed_root(registry.settings, manifest["feed_id"])
-    first = pd.Timestamp(start, tz=definition.timezone).tz_convert("UTC")
-    last = pd.Timestamp(end_exclusive, tz=definition.timezone).tz_convert("UTC")
+    first, last = partition_bounds(definition, start, end_exclusive)
     tables = [
         read_partition(root, entry)
         for entry in manifest["partitions"]
@@ -148,23 +193,14 @@ def _select_partitions(registry, manifest, definition, symbols, start, end_exclu
     if frame.empty:
         return frame
     if definition.calendar == "per_record":
-        local_days = pd.Series(
-            [
-                stamp.tz_convert(zone).date()
-                for stamp, zone in zip(
-                    pd.to_datetime(frame.timestamp, utc=True),
-                    frame.timezone,
-                    strict=True,
-                )
-            ],
-            index=frame.index,
+        return _local_interval(
+            frame.loc[frame.symbol.isin(symbols)], start, end_exclusive
         )
-    else:
-        local_days = (
-            pd.to_datetime(frame.timestamp, utc=True)
-            .dt.tz_convert(definition.timezone)
-            .dt.date
-        )
+    local_days = (
+        pd.to_datetime(frame.timestamp, utc=True)
+        .dt.tz_convert(definition.timezone)
+        .dt.date
+    )
     selected = frame.loc[
         frame.symbol.isin(symbols)
         & local_days.ge(pd.Timestamp(start).date())

@@ -1,10 +1,10 @@
 import { msg, useLocale } from '@/lib/i18n'
-/** 聚合首页五段纵览，共用一次摘要请求并把异常送入顶栏浮层。 */
+/** 研究摘要先到先显示，告警和运行状态只采用完整查询。 */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { issueText } from '@/lib/deployment-labels'
-import { ArrowUpRight, ArrowRight, RefreshCw } from 'lucide-react'
+import { alertEntries } from '@/lib/alerts'
+import { ArrowRight, RefreshCw } from 'lucide-react'
 import { AlertRibbon } from '@/components/alert-ribbon'
 import { DescriptionTable, PageHeader, QueryError, Section } from '@/components/domain'
 import { OverviewDeployments, OverviewResearch } from '@/components/overview-tables'
@@ -14,7 +14,7 @@ import { ViewTabs } from '@/components/view-tabs'
 import { formatBeijingTime } from '@/lib/format'
 import { Metrics, Focus, Pulse } from '@/components/overview-focus'
 import { runtimeConfig } from '@/lib/runtime-config'
-import { api } from '@/lib/api'
+import { overviewQuery, overviewSummaryQuery } from '@/lib/page-queries'
 
 const marketLabels = {
   get cn() {
@@ -47,25 +47,21 @@ export function OverviewPage() {
   useLocale()
   const local = runtimeConfig().allow_writes
   const [researchMode, setResearchMode] = useState('strategies')
-  const query = useQuery({
-    queryKey: ['overview'],
-    queryFn: ({ signal }) => api.overview(AbortSignal.any([signal, AbortSignal.timeout(30_000)])),
-    staleTime: 30_000,
-    refetchInterval: 30_000,
-  })
-  const overview = query.data
+  const query = useQuery(overviewQuery)
+  const preview = useQuery({ ...overviewSummaryQuery, enabled: local && !query.data })
+  const overview = query.data ?? (local && (!preview.isStale || query.isError) ? preview.data : undefined)
   const [lastGood, remember] = useState<string>()
-  if (overview && !Object.keys(overview.errors).length && overview.generated_at !== lastGood)
-    remember(overview.generated_at)
+  if (query.data && !Object.keys(query.data.errors).length && query.data.generated_at !== lastGood)
+    remember(query.data.generated_at)
   const counts = overview?.counts
   const jobs = overview?.infrastructure.data_jobs
   const markets = overview?.infrastructure.markets ?? []
   const urgent = overview?.alerts.some(
-    (item) => item.severity === 'error' || item.source.startsWith('deployment:'),
+    (item) => item.phase === 'current' && (item.severity === 'error' || item.source.startsWith('deployment:')),
   )
   const deployments =
     local &&
-    overview &&
+    query.data && overview &&
     (overview.deployments.length > 0 ? (
       <Section title={msg('common.deploymentStatus2')}>
         <OverviewDeployments items={overview.deployments} />
@@ -87,26 +83,8 @@ export function OverviewPage() {
         actions={
           <div className="flex items-center gap-2">
             <AlertRibbon
-              complete={!!overview && !query.isError && !Object.keys(overview.errors).length}
-              alerts={(overview?.alerts ?? []).map((item) => ({
-                id: item.occurrence,
-                severity: item.severity,
-                title: item.title,
-                detail: issueText(item),
-                children: (
-                  <div className="flex flex-wrap gap-4">
-                    <a href={item.target_path} className="inline-flex items-center gap-1 text-xs hover:underline">
-                      {item.related_path ? msg('common.viewJob') : msg('common.viewDetails')}
-                      <ArrowUpRight className="size-3" />
-                    </a>
-                    {item.related_path && (
-                      <a href={item.related_path} className="inline-flex items-center gap-1 text-xs hover:underline">
-                        {msg('common.viewQuotes')} <ArrowUpRight className="size-3" />
-                      </a>
-                    )}
-                  </div>
-                ),
-              }))}
+              complete={!!query.data && !query.isError && !Object.keys(query.data.errors).length}
+              alerts={alertEntries(query.data?.alerts ?? [])}
             />
             <Button
               variant="ghost"
@@ -121,9 +99,9 @@ export function OverviewPage() {
         }
       />
       <div className="empty:hidden">
-        {query.isError && overview && (
+        {query.isError && query.data && (
           <p role="alert" className="text-sm text-destructive">
-            {msg('common.refreshFailedLastSuccess', { v0: formatBeijingTime(overview.generated_at) })}
+            {msg('common.refreshFailedLastSuccess', { v0: formatBeijingTime(query.data.generated_at) })}
           </p>
         )}
         <QueryError error={query.error as Error | null} />
@@ -138,7 +116,7 @@ export function OverviewPage() {
           </p>
         ))}
       </div>
-      {query.isPending ? (
+      {query.isPending && !overview ? (
         <OverviewSkeleton />
       ) : (
         overview &&
@@ -174,7 +152,8 @@ export function OverviewPage() {
                 </Section>
               </>
             )}
-            {local && (
+            {local && query.isPending && <Skeleton className="h-28 w-full" />}
+            {local && query.data && (
               <Section title={msg('common.infrastructureOverview')}>
                 <DescriptionTable
                   rows={[

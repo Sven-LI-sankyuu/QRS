@@ -61,6 +61,14 @@ class OverviewAlert(QueryModel):
     issue_id: str
     occurrence: str
     related_path: str | None = None
+    phase: Literal["current", "review", "history"] = "current"
+    condition: str = "open"
+    started_at: str | None = None
+    checked_at: str | None = None
+    ended_at: str | None = None
+    evidence: list[str] = []
+    action: str | None = None
+    members: list[str] = []
 
 
 class OverviewDeployment(QueryModel):

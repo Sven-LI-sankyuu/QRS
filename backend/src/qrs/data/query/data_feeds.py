@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 
-from qrs.data.assets.feed_evidence import feed_manifest, read_operation
+from qrs.data.assets.feed_evidence import feed_manifest, read_operation, read_projection
 from qrs.data.assets.feed_index import feed_version
 from qrs.data.assets.feed_read import preview_feed
 from qrs.data.assets.feeds import (
@@ -151,7 +151,7 @@ class DataFeedQuery:
             latest.setdefault(row["feed_id"], row)
         return list(latest.values())
 
-    @read_operation
+    @read_projection
     def list(self, *, feed_id: str | None = None) -> list[dict]:
         """一次选择每个标准源当前版本，响应不包含主体数组和内部路径。"""
         versions = self.revisions(feed_id=feed_id)

@@ -2,6 +2,10 @@ import { predictionQuery } from '@/lib/factor-report'
 import { queryClient, experimentQuery, selectedVariant, factorScope, factorSummaryQuery } from '@/lib/api'
 import { runtimeConfig } from '@/lib/runtime-config'
 import {
+  dataStatusQuery, deploymentsQuery, deploymentStatusQuery, factorsQuery,
+  experimentsQuery, factorQuery, marketSessionsQuery, startOverview, strategiesQuery, strategyQuery,
+} from '@/lib/page-queries'
+import {
   createRootRoute,
   createRoute,
   createRouter,
@@ -30,8 +34,6 @@ const reportSearch = z.object({
   segment: z.enum(['all', 'training', 'validation', 'final_observation']).optional(),
 })
 
-const publicMode = runtimeConfig().access_mode === 'public_readonly'
-
 const rootRoute = createRootRoute({ component: DeploymentRoot })
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -41,6 +43,7 @@ const loginRoute = createRoute({
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
+  beforeLoad: startOverview,
   component: lazyRouteComponent(() => import('@/overview-page'), 'OverviewPage'),
 })
 const aboutRoute = createRoute({
@@ -63,21 +66,25 @@ const docsRoute = createRoute({
 const strategiesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/strategies',
+  beforeLoad: () => void queryClient.prefetchQuery(strategiesQuery),
   component: lazyRouteComponent(() => import('@/strategies-page'), 'StrategiesPage'),
 })
 const strategyDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/strategies/$strategyId',
+  beforeLoad: ({ params }) => void queryClient.prefetchQuery(strategyQuery(params.strategyId)),
   component: lazyRouteComponent(() => import('@/strategy-detail-page'), 'StrategyDetailPage'),
 })
 const factorsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/factors',
+  beforeLoad: () => void queryClient.prefetchQuery(factorsQuery),
   component: lazyRouteComponent(() => import('@/factors-page'), 'FactorsPage'),
 })
 const factorDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/factors/$factorId',
+  beforeLoad: ({ params }) => void queryClient.prefetchQuery(factorQuery(params.factorId)),
   component: lazyRouteComponent(() => import('@/factor-detail-page'), 'FactorDetailPage'),
   validateSearch: (search: Record<string, unknown>) =>
     reportSearch.extend({ experiment: z.string().min(1).optional() }).parse(search),
@@ -90,10 +97,11 @@ const experimentsRoute = createRoute({
     const parsed = experimentSearchSchema.safeParse(search)
     return parsed.success ? parsed.data : {}
   },
-  beforeLoad: ({ location }) => {
+  beforeLoad: ({ location, search }) => {
     if (!experimentSearchSchema.safeParse(location.search).success) {
       throw redirect({ to: '/experiments', search: { mode: 'backtest' }, replace: true })
     }
+    void queryClient.prefetchQuery(experimentsQuery(search.mode ?? 'backtest'))
   },
 })
 const experimentDetailRoute = createRoute({
@@ -138,13 +146,14 @@ const experimentDetailRoute = createRoute({
 const dataRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/data',
+  beforeLoad: () => void queryClient.prefetchQuery(dataStatusQuery()),
   component: lazyRouteComponent(() => import('@/data-page'), 'DataPage'),
 })
 const marketWatchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/market-watch',
   component: lazyRouteComponent(() => import('@/market-watch-page'), 'MarketWatchPage'),
-  validateSearch: (search) =>
+  validateSearch: (search: Record<string, unknown>) =>
     z
       .object({
         market: watchMarketSchema.optional(),
@@ -154,6 +163,11 @@ const marketWatchRoute = createRoute({
         symbol: z.string().optional(),
       })
       .parse(search),
+  beforeLoad: ({ search }) => {
+    const { market, dataset, source, layout, symbol } = search
+    if (market && runtimeConfig().allow_review && layout === undefined && symbol === undefined)
+      void queryClient.prefetchQuery(marketSessionsQuery(market, dataset, source))
+  },
 })
 const runRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -164,6 +178,9 @@ const runRoute = createRoute({
 const deploymentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/deployments',
+  beforeLoad: ({ search }) => {
+    if (!search.deployment) void queryClient.prefetchQuery(deploymentsQuery(search.env))
+  },
   component: lazyRouteComponent(() => import('@/deployments-page'), 'DeploymentsPage'),
   validateSearch: (search: Record<string, unknown>) =>
     z
@@ -178,35 +195,40 @@ const settingsRoute = createRoute({
 const deploymentDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/deployments/$deploymentId',
+  beforeLoad: ({ params }) => void queryClient.prefetchQuery(deploymentStatusQuery(params.deploymentId)),
   component: lazyRouteComponent(() => import('@/deployment-detail-page'), 'DeploymentDetailPage'),
 })
-const routeTree = rootRoute.addChildren([
-  ...(publicMode ? [loginRoute] : []),
-  indexRoute,
-  aboutRoute,
-  docsIndexRoute,
-  docsRoute,
-  strategiesRoute,
-  strategyDetailRoute,
-  factorsRoute,
-  factorDetailRoute,
-  experimentsRoute,
-  experimentDetailRoute,
-  dataRoute,
-  deploymentsRoute,
-  deploymentDetailRoute,
-  settingsRoute,
-  marketWatchRoute,
-  runRoute,
-])
-export const router = createRouter({
-  routeTree,
-  defaultPendingComponent: RoutePending,
-  defaultErrorComponent: RouteError,
-})
+/** 路由注册依赖真实访问范围，加载模块时不读取配置或发起页面请求。 */
+export function createAppRouter() {
+  const publicMode = runtimeConfig().access_mode === 'public_readonly'
+  const routeTree = rootRoute.addChildren([
+    ...(publicMode ? [loginRoute] : []),
+    indexRoute,
+    aboutRoute,
+    docsIndexRoute,
+    docsRoute,
+    strategiesRoute,
+    strategyDetailRoute,
+    factorsRoute,
+    factorDetailRoute,
+    experimentsRoute,
+    experimentDetailRoute,
+    dataRoute,
+    deploymentsRoute,
+    deploymentDetailRoute,
+    settingsRoute,
+    marketWatchRoute,
+    runRoute,
+  ])
+  return createRouter({
+    routeTree,
+    defaultPendingComponent: RoutePending,
+    defaultErrorComponent: RouteError,
+  })
+}
 
 declare module '@tanstack/react-router' {
   interface Register {
-    router: typeof router
+    router: ReturnType<typeof createAppRouter>
   }
 }

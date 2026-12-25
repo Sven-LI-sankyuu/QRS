@@ -5,8 +5,7 @@ export type RuntimeConfig = components['schemas']['RuntimeConfig']
 
 let current: RuntimeConfig | undefined
 
-export async function loadRuntimeConfig(): Promise<void> {
-  const response = await fetch('/api/runtime-config', { cache: 'no-store' })
+export async function loadRuntimeConfig(response: Response): Promise<void> {
   if (!response.ok) throw new Error(msg('common.runtimeConfigurationRequestFailed', { v0: response.status }))
   const value: unknown = await response.json()
   if (

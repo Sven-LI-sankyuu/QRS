@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from qrs.brokers.accounts.evidence import watermark
 from qrs.data.instruments.calendar import session_clock, session_date
 from qrs.deployment.definition.deployment_registry import Deployments
 from qrs.deployment.observation.account_summary import observe_account_summary
@@ -139,6 +140,8 @@ def publish_broker_observation(
                 "WHERE rowid>? ORDER BY rowid LIMIT 2000",
                 (state["snapshots"],),
             ).fetchall()
+            previous_proof = state.get("execution_evidence", [0, 0])
+            state["execution_evidence"] = watermark(db)
             statements = db.execute(
                 "SELECT rowid,body,recorded_at FROM broker_statement_entries "
                 "WHERE rowid>? ORDER BY rowid LIMIT 5000",
@@ -380,7 +383,11 @@ def publish_broker_observation(
                 if versions
                 else 0
             )
-            + int(bool(incoming) or reset_from is not None),
+            + int(
+                bool(incoming)
+                or reset_from is not None
+                or previous_proof != state["execution_evidence"]
+            ),
             generated_at=generated,
             control=registry.control(deployment_id),
             bindings=[],

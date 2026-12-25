@@ -86,6 +86,16 @@ class DataOpsStore:
                         recorded_at TEXT NOT NULL
                     );
                 """)
+                if "process_instance" not in {
+                    r[1]
+                    for r in connection.execute(
+                        "PRAGMA table_info(scheduler_heartbeats)"
+                    )
+                }:
+                    connection.execute(
+                        "ALTER TABLE scheduler_heartbeats ADD COLUMN "
+                        "process_instance TEXT"
+                    )
 
     def source_decision(self, feed_id: str) -> dict | None:
         """读取当前已生效的维护决定；旧库无此表时保留原配置行为。"""
@@ -296,6 +306,32 @@ class DataOpsStore:
                 )
             ]
 
+    def resolved_failures(self):
+        """从同一可见来源、范围和发布版本重建逐日处理历史。"""
+        from qrs.data.assets.access import install_run_visibility
+
+        with self.connect(readonly=True) as db:
+            visible = install_run_visibility(db, self.settings)
+            return [
+                dict(row)
+                for row in db.execute(f"""
+                WITH eligible AS (SELECT * FROM data_runs WHERE
+                pipeline_id IS NOT NULL AND {visible})
+                SELECT f.pipeline_id,f.source_id,f.dataset_key,
+                    f.target_date,f.error_code,
+                    min(f.started_at) first_at,d.finished_at,d.published_revision
+                FROM eligible f JOIN eligible d ON
+                d.run_id=json_extract(f.metadata_json,'$.resolved_by')
+                  AND d.source_id=f.source_id AND
+                  d.pipeline_id=f.pipeline_id AND d.dataset_key=f.dataset_key
+                  AND d.published_revision=
+                      json_extract(f.metadata_json,'$.resolved_revision')
+                WHERE f.state='superseded' AND d.state='succeeded'
+                GROUP BY f.pipeline_id,f.source_id,f.dataset_key,
+                    f.target_date,f.error_code,d.run_id
+                ORDER BY d.finished_at DESC""")
+            ]
+
     def resolved_failures_since(self, pipeline, source, dataset, since):
         """只取与尚存故障在时间上重叠的已结案批次，供概览判断影响范围缩小。"""
         with self.connect(readonly=True) as db:
@@ -488,15 +524,24 @@ class DataOpsStore:
 
     def heartbeat(self, pid: int, started_at: str, *, stopped: bool = False) -> None:
         """独立保存调度器心跳，任何抓取失败均不能把它改为停止。"""
+        from qrs.ops.query import process_identity
+
         with self.connect() as connection:
             connection.execute(
                 """
-                INSERT INTO scheduler_heartbeats VALUES ('data',?,?,?,?)
+                INSERT INTO scheduler_heartbeats VALUES ('data',?,?,?,?,?)
                 ON CONFLICT(scheduler_id) DO UPDATE SET pid=excluded.pid,
                     started_at=excluded.started_at,heartbeat_at=excluded.heartbeat_at,
+                    process_instance=excluded.process_instance,
                     status=excluded.status
             """,
-                (pid, started_at, timestamp(), "stopped" if stopped else "running"),
+                (
+                    pid,
+                    started_at,
+                    timestamp(),
+                    "stopped" if stopped else "running",
+                    process_identity(pid),
+                ),
             )
 
     def latest(

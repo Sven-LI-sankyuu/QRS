@@ -39,7 +39,7 @@ def public_query_allowed(request: Request) -> bool:
     )
 
 
-def readonly_guard(request: Request) -> None:
+async def readonly_guard(request: Request) -> None:
     """在路由执行之前拒绝公开入口的全部业务写入。"""
     if public_readonly(request) and not public_query_allowed(request):
         raise HTTPException(403, "公开只读入口禁止业务写入")

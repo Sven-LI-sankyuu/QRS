@@ -14,10 +14,11 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from html.parser import HTMLParser
 from pathlib import Path
 
-from ci.inputs import SECRET_PATTERN
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci.inputs import READMES, SECRET_PATTERN, readme_targets
 from ci.licenses import verify as verify_licenses
 
 PATTERNS = {
@@ -40,6 +41,7 @@ def source_files(root: Path):
         ".git",
         "node_modules",
         "__pycache__",
+        ".cache",
         ".pytest_cache",
         ".ruff_cache",
         ".venv",
@@ -137,25 +139,6 @@ def audit_licenses(root: Path) -> list:
     return issues
 
 
-class ReadmeImages(HTMLParser):
-    """提取 README 中图片及按主题、分辨率选择的候选资源。"""
-
-    def __init__(self):
-        """使用标准 HTML 解析器读取图片地址。"""
-        super().__init__()
-        self.targets = []
-
-    def handle_starttag(self, tag, attrs):
-        """记录 img 和 source 的本地资源引用，交给文档链接检查。"""
-        if tag in {"img", "source"}:
-            attributes = dict(attrs)
-            if target := attributes.get("src"):
-                self.targets.append(target)
-            for candidate in (attributes.get("srcset") or "").split(","):
-                if candidate.strip():
-                    self.targets.append(candidate.split()[0])
-
-
 def audit_links(root: Path) -> list:
     """公开文档与技能的相对链接必须指向同一公开树中的可达材料。"""
     issues = []
@@ -174,17 +157,15 @@ def audit_links(root: Path) -> list:
         "/settings",
     }
     paths = [
-        root / "README.md",
         root / "COMMERCIAL.md",
         root / "THIRD_PARTY_NOTICES.md",
     ]
-    paths += [
-        root / name
-        for name in ("README.en.md", "CONTRIBUTING.md")
-        if (root / name).is_file()
-    ]
+    if (root / "CONTRIBUTING.md").is_file():
+        paths.append(root / "CONTRIBUTING.md")
+    readmes = {root / name for name in READMES}
+    paths.extend(sorted(readmes))
     paths += list((root / ".github/ISSUE_TEMPLATE").glob("*.md"))
-    paths += list((root / "docs").rglob("*.md")) + list(
+    paths += sorted(set((root / "docs").rglob("*.md")) - readmes) + list(
         (root / ".agents/skills").rglob("*.md")
     )
     for path in paths:
@@ -193,12 +174,11 @@ def audit_links(root: Path) -> list:
             issues.append(
                 {"file": str(path.relative_to(root)), "reason": "unclosed_code_fence"}
             )
-        targets = re.findall(r"\]\(([^)]+)\)", source)
-        if path.parent == root and path.name in {"README.md", "README.en.md"}:
-            images = ReadmeImages()
-            images.feed(source)
-            images.close()
-            targets.extend(images.targets)
+        targets = (
+            readme_targets(source)
+            if path in readmes
+            else re.findall(r"\]\(([^)]+)\)", source)
+        )
         for target in targets:
             target = target.strip("<>").split("#")[0]
             if not target or re.match(r"\w+://|mailto:", target):

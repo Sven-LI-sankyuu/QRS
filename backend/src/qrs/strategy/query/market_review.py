@@ -1,13 +1,20 @@
 """把两端既有决策和真实权益投影为 K 线复盘，保持事件和价格来源独立。"""
 
 from bisect import bisect_right
+from functools import partial
 
 import numpy as np
 import pandas as pd
 
-from qrs.strategy.query.activity import activity_response
+from qrs.data.assets.feed_evidence import read_operation
+from qrs.strategy.query.activity import activity_response, review_symbol
 from qrs.strategy.query.activity_models import ActivityPoint
-from qrs.strategy.query.review_models import CandleBar, ReviewEquity, ReviewEquityPoint
+from qrs.strategy.query.review_models import (
+    CandleBar,
+    ReviewEquity,
+    ReviewEquityPoint,
+    ReviewPricePath,
+)
 
 
 def has_intraday_observations(times, calendar, timezone):
@@ -22,16 +29,6 @@ def has_intraday_observations(times, calendar, timezone):
 
         days = session_dates([at.isoformat() for at in values], calendar, timezone)
     return pd.Index(days).duplicated().any().item()
-
-
-def review_symbol(value, symbols):
-    """优先精确身份，仅在冻结范围唯一时消去已知路由包装。"""
-    if not value or value in symbols:
-        return value
-    raw = value.removesuffix(".SMART").removesuffix(".LOCAL")
-    if raw.startswith(("BINANCE:spot:", "BINANCE:perpetual:")):
-        raw = raw.split(":")[-1]
-    return raw if raw in symbols else value
 
 
 def select_instrument(source, instrument):
@@ -308,7 +305,10 @@ def _price_trades(path, source, read_activity, bars=None, quotes=None):
     except (ValueError, OSError) as error:
         return {**path, "trade_reason": str(error)}
     fills = evidence.get("fills")
-    if fills and fills.state != "complete":
+    if fills and fills.state == "observed":
+        if fills.reason:
+            path["trade_note"] = fills.reason
+    elif fills and fills.state != "complete":
         path["trade_reason"] = fills.reason or "成交记录覆盖范围不完整"
     trades = [
         r
@@ -401,7 +401,13 @@ def review_prices(
             at = b["close_at"]
             if b["available_at"] and pd.Timestamp(b["available_at"]) > pd.Timestamp(at):
                 at = b["available_at"]
-            if b.get("input_version") in source.get("journal_contracts", {}):
+            if interval == "1d" and "read_price_page" in source:
+                # 部署以交易日对齐日线，at 仍是当时真正可知的时刻。
+                key = b["session_date"]
+                if key in values and values[key]["close"] is not None:
+                    raise ValueError("同一交易日有多条收盘价，无法对齐")
+                values[key] = dict(date=key, at=at, close=b["close"])
+            elif b.get("input_version") in source.get("journal_contracts", {}):
                 # 网关补发的多根分钟可能同时可知。走势以秒末最新收盘价展示，
                 # 同一批共用成交计数，K 线仍逐根保留原始时钟。
                 at = key = pd.Timestamp(at).ceil("s").isoformat()
@@ -435,7 +441,15 @@ def review_prices(
     path = dict(
         symbol=instrument_id,
         currency=source["price_currency"] or "计价币未知",
-        prices=sorted(values.values(), key=lambda p: p["at"]),
+        # 日线修订的可知时刻可能晚于后续交易日，图面仍须按交易日排列。
+        prices=sorted(
+            values.values(),
+            key=lambda p: (
+                p["date"]
+                if interval == "1d" and "read_price_page" in source
+                else p["at"]
+            ),
+        ),
     )
     return _price_trades(_check_base(path, base), source, read_activity, bars, quotes)
 
@@ -502,6 +516,7 @@ def _check_base(path, base):
     return path
 
 
+@read_operation
 def comparison_capabilities(settings, caps, source, instruments, interval, start, end):
     """只对显式选择的集合核对可知时刻。取有效交集，不能用最晚的首价代替。"""
     import json
@@ -523,12 +538,18 @@ def comparison_capabilities(settings, caps, source, instruments, interval, start
         raise ValueError("比较标的或周期不在冻结范围内")
     if any(t and pd.Timestamp(t).tzinfo is None for t in (start, end)):
         raise ValueError("比较区间须带时区")
-    daily = caps.native_interval == "1d" and "evidence" not in source
+    daily = interval == "1d" and (
+        "read_price_page" in source
+        or (caps.native_interval == "1d" and "evidence" not in source)
+    )
     first = dict.fromkeys(symbols)
     errors = {}
     timeline = set()
     shared = None
     remaining = 60000
+    # 日线的取价和共同基点用同一批原件，同一次响应交回，避免逐证券重读整份清单。
+    pooled = interval == "1d" and caps.daily_reference is not None
+    daily_paths = [] if pooled else None
 
     def register(symbol, times, size):
         """同一时刻只进入一次时间轴，保留自身起点和公共起点。"""
@@ -570,9 +591,24 @@ def comparison_capabilities(settings, caps, source, instruments, interval, start
                 size,
             )
     else:
-        for symbol in symbols:
+        batch = source
+        for index, symbol in enumerate(symbols):
+            if pooled and index % 16 == 0:
+                page = partial(
+                    source["read_price_page"],
+                    daily_cache={"symbols": symbols[index : index + 16]},
+                )
+                batch = {**source, "read_price_page": page}
             try:
-                path = review_prices(settings, source, symbol, interval, start, end)
+                path = review_prices(
+                    settings,
+                    batch,
+                    symbol,
+                    interval,
+                    start,
+                    end,
+                    read_activity=source.get("read_fills") if pooled else None,
+                )
             except (ValueError, OSError) as error:
                 errors[symbol] = str(error)
                 continue
@@ -585,6 +621,8 @@ def comparison_capabilities(settings, caps, source, instruments, interval, start
                 },
                 len(path["prices"]),
             )
+            if daily_paths is not None and symbol not in errors:
+                daily_paths.append(ReviewPricePath.model_validate(path))
 
     def label(stamp):
         """日线按照交易日对齐，其他频率严格使用可知时刻。"""
@@ -608,5 +646,6 @@ def comparison_capabilities(settings, caps, source, instruments, interval, start
             common_observation=label(common),
             comparison_errors=errors,
             comparison_timeline=sorted(timeline),
+            daily_paths=daily_paths,
         )
     )

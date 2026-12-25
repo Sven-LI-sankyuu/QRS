@@ -63,14 +63,8 @@ def test_dependency_wait_then_same_target_publish(tmp_path):
 
 def test_dependency_timeout_is_single_real_failure(tmp_path, monkeypatch):
     """超过两小时形成一次带证据的失败与统一通知，重复心跳不刷屏。"""
-    from qrs.data.pipelines import pipeline_worker
-
     settings = Settings(tmp_path, tmp_path / "storage")
     store = DataOpsStore(settings)
-    emitted = []
-    monkeypatch.setattr(
-        pipeline_worker, "emit_transition", lambda *args, **kwargs: emitted.append(args)
-    )
     pipeline = {
         "pipeline_id": "alpaca.us_equity.1d.raw",
         "source_id": "alpaca",
@@ -82,7 +76,8 @@ def test_dependency_timeout_is_single_real_failure(tmp_path, monkeypatch):
         assert not dependencies_ready(
             store, pipeline, "2026-12-08", now=now + timedelta(minutes=minutes)
         )
-    assert len(emitted) == 1
+    assert not (settings.storage_root / "notifications.db").exists()
+    assert len(store.unresolved()) == 1
     with store.connect(readonly=True) as db:
         row = db.execute("SELECT * FROM data_runs").fetchone()
         assert (

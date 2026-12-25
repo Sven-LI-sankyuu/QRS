@@ -47,7 +47,9 @@ class Deployment(BaseModel):
     source_experiment_id: str | None = None
     capital_basis: Literal["account_equity"] = "account_equity"
     cash_flow_coverage: Literal["unknown", "verified_no_external_flows"] = "unknown"
-    notification_audiences: list[str] = Field(default_factory=list)
+    notification_audiences: list[str] = Field(
+        default_factory=list, max_length=0, exclude=True
+    )
 
     @model_validator(mode="after")
     def valid_times(self) -> Deployment:
@@ -227,11 +229,6 @@ class Deployments:
                 directory / "lifecycle" / f"{value['revision']:020d}.json", value
             )
             atomic_json(directory / "control.json", value)
-            database = self.settings.storage_root / "notifications.db"
-            if state in {"paused", "ended"} and database.exists():
-                from qrs.notifications.store import NotificationStore
-
-                NotificationStore(database).cancel_deployment(deployment_id)
         return value
 
     def releases(self, deployment_id: str) -> list[dict[str, Any]]:

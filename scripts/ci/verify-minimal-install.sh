@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-project_root="$(cd "${script_root}/.." && pwd)"
+project_root="$(cd "${script_root}/../.." && pwd)"
 output="${1:-${project_root}/temp/minimal-install-pit/install-$(date +%Y%m%dT%H%M%S)-$$}"
 mkdir -p "${output}"
 output="$(cd "${output}" && pwd)"

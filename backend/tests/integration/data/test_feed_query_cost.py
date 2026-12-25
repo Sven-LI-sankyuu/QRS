@@ -102,3 +102,111 @@ def test_symbol_search_reads_current_sources_and_only_matching_history(
     assert {a.feed_id for a in value.available} == {FEED, other.feed_id}
     assert [m.feed_id for m in value.symbol_matches] == [FEED]
     assert opened == [result["revision"]]
+
+
+def test_projection_evidence_rechecks_identity_and_permission(tmp_path, monkeypatch):
+    """热读复用原件，许可变化、摘要不符或原件替换必须重新判断。"""
+    from qrs.data.assets.feed_evidence import (
+        evidence_json,
+        feed_header,
+        read_projection,
+        track_authorization,
+    )
+    from qrs.data.assets.paths import DatasetIntegrityError
+    from qrs.io import sha256_file
+
+    path = tmp_path / "manifest.json"
+    grant = tmp_path / "grant"
+    grant.write_text("read")
+    fields = dict(
+        feed_id="demo",
+        revision="v1",
+        audit_state="passed",
+        start="2026-01-01",
+        end_exclusive="2026-01-03",
+        created_at="2026-01-04T00:00:00+00:00",
+    )
+    write_json(path, {**fields, "extra": "x" * 300_000})
+    digest = sha256_file(path)
+    reads, original = [], Path.read_bytes
+
+    def counted(file):
+        """只统计清单的真实读取。"""
+        if file == path:
+            reads.append(file)
+        return original(file)
+
+    @read_projection
+    def project(*, revoke=False):
+        """在权限确认后只返回投影。"""
+        track_authorization(grant)
+        revision = evidence_json(path, digest)["revision"]
+        if revoke:
+            grant.unlink()
+        return revision
+
+    monkeypatch.setattr(Path, "read_bytes", counted)
+    assert project() == project() == "v1"
+    assert feed_header(path, digest) == fields
+    assert reads == [path]
+    feed_header(path, digest)["revision"] = "ignored"
+    evidence_json(path, digest)["revision"] = "ignored"
+    assert project() == feed_header(path, digest)["revision"] == "v1"
+    with pytest.raises(PermissionError, match="许可变化"):
+        project(revoke=True)
+    with pytest.raises(DatasetIntegrityError):
+        feed_header(path, "0" * 64)
+    replacement = path.with_suffix(".new")
+    replacement.write_bytes(original(path).replace(b'"v1"', b'"v2"'))
+    replacement.replace(path)
+    with pytest.raises(DatasetIntegrityError):
+        project()
+    with pytest.raises(DatasetIntegrityError):
+        feed_header(path, digest)
+
+
+def test_display_reuses_only_verified_physical_rows(tmp_path, monkeypatch):
+    """同一分块只解码一次，调用者改写、选键修订和原件损坏均不能穿透缓存。"""
+    import pandas as pd
+
+    from qrs.data.assets import feed_batches as batches
+    from qrs.data.assets.paths import DatasetIntegrityError
+    from qrs.io import sha256_file
+
+    path = tmp_path / "bars.parquet"
+    data = pd.DataFrame(
+        dict(
+            symbol=["A", "B"],
+            timestamp=pd.to_datetime(["2026-01-01"] * 2, utc=True),
+            close=[5.0, 6.0],
+        )
+    )
+    data.to_parquet(path, index=False)
+    keys = list(batches.key_tokens(data, ["symbol", "timestamp"]))
+    entry = dict(file=path.name, sha256=sha256_file(path), selected_keys=keys)
+    calls, read = [], batches.pq.read_table
+
+    def counted(*args, **kwargs):
+        """保留真实的投影与分区筛选。"""
+        calls.append(kwargs["columns"])
+        return read(*args, **kwargs)
+
+    def display():
+        """每次用相同物理窗口和当前逻辑版本。"""
+        return batches.partition_frame(
+            tmp_path,
+            entry,
+            symbols=["A"],
+            columns=list(data.columns),
+            cache_selection=True,
+        )
+
+    monkeypatch.setattr(batches.pq, "read_table", counted)
+    display().loc[0, "close"] = 0
+    assert list(display().close) == [5.0]
+    entry["excluded_keys"] = keys[:1]
+    assert display().empty
+    assert calls == [list(data.columns)]
+    path.write_bytes(b"modified")
+    with pytest.raises(DatasetIntegrityError):
+        display()

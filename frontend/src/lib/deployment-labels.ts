@@ -61,6 +61,10 @@ export function issueText(issue: {
 }) {
   const count = issue.pending_count
   switch (issue.code) {
+    case 'FEED_LAGGING':
+      return msg('data.dataDelayed')
+    case 'SCHEDULER_HEARTBEAT_STALE':
+      return msg('data.schedulerStopped')
     case 'market_quotes':
       return msg('deployment.market.market_quotes')
     case 'market_funding':

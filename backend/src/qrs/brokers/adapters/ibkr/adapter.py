@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from qrs.brokers.accounts.read_timing import measure_read
 from qrs.brokers.contracts import (
+    AccountSnapshotChanged,
     BrokerAccountSnapshot,
     BrokerCapabilities,
     BrokerHealth,
@@ -281,12 +282,27 @@ class IBKRBrokerAdapter:
                 or self.session.transport_lost
                 or not self.session.client.isConnected()
             ):
+                if (
+                    self._portfolio_version
+                    and self._portfolio_version[0] is self.session
+                    and not self.session.failure
+                    and not self.session.transport_lost
+                    and self.session.client.isConnected()
+                    and not self.session.account_refreshing
+                ):
+                    raise AccountSnapshotChanged("IBKR 组合截面已发生变化")
                 raise RuntimeError("IBKR 组合截面已发生变化")
 
     def observation_snapshot(self):
         """一次观察共享一次完整读取。原币现金另查，期间有变动只重读一次。"""
         batch, _ = self._read_snapshot()
         return batch
+
+    def confirmed_executions(self, tickets, seen):
+        """只交付当前连接的可归属成交，原始回报先落入账户库，不查询历史报表。"""
+        if self.statement_source != self.native.statements or not self.native.history:
+            return []
+        return self.native.confirmed_executions(tickets, seen)
 
     def decision_batch(self, since, clock):
         """一次完整下载同时提供原生组合和逐笔回报，只授权给本轮空闲决策。"""
@@ -309,6 +325,7 @@ class IBKRBrokerAdapter:
         )
         self.require_portfolio_current()
         self._decision_evidence = batch, version, self._coverage(batch, version, raw)
+        self._decision_raw = raw
         return batch, until, entries
 
     @staticmethod
@@ -327,6 +344,28 @@ class IBKRBrokerAdapter:
             currencies=sorted(view[0].cash_by_currency or {}),
             settled=bool(view[0].settled_by_currency),
         )
+
+    def confirmed_order_batch(self, batch, ticket, request):
+        """只从同轮原票、永久编号和逐笔成交重建有效状态。证据不足返回独立原票查询。"""
+        proof = getattr(self, "_decision_evidence", None)
+        if not proof or batch is not proof[0]:
+            return None
+        client, number = map(int, ticket.split(":"))
+        if client != self.config.client_id or request.symbol not in self.instruments:
+            raise ValueError("IBKR 批内委托身份不符")
+        self.require_portfolio_current()
+        status = lookup(
+            self._decision_raw,
+            request,
+            client,
+            self.instruments[request.symbol].con_id,
+            ticket=number,
+        )
+        if status is not None and (
+            status.order_id != ticket or status.request != request
+        ):
+            raise ValueError("IBKR 批内原票条款变化")
+        return status
 
     def take_observation_proof(self, batch):
         """普通通知仅消费本轮传入的同一对象，断线和代次变化均须重新核实。"""
@@ -394,19 +433,72 @@ class IBKRBrokerAdapter:
                 return (*result, batch)
         return None
 
+    def _settling(self, session, *, after_fill=False):
+        """账户变化后合并密集回报。仅近期新成交允许第二次稳定等待。"""
+        deadline = time.monotonic() + (1.5 if after_fill else 0.4)
+        generation = None
+        while True:
+            with session.condition:
+                if (
+                    session is not self.session
+                    or session.failure
+                    or session.transport_lost
+                    or not session.client.isConnected()
+                    or session.account_refreshing
+                ):
+                    raise RuntimeError("IBKR 账户重读前连接或请求变化")
+                now = time.monotonic()
+                if generation != session.observation_generation:
+                    generation = session.observation_generation
+                    quiet_until = now + (0.5 if after_fill else 0.1)
+                if now >= quiet_until:
+                    return
+                if now >= deadline:
+                    raise AccountSnapshotChanged(
+                        f"IBKR 账户持续变化，须重新核对 "
+                        f"{getattr(session, 'last_observation_change', None)}"
+                    )
+            yield min(quiet_until, deadline) - now
+
+    @staticmethod
+    def _recent_fill(session):
+        """只认可本会话近五秒新登记的同账户成交。历史查询重放不会刷新时钟。"""
+        with session.condition:
+            at = getattr(session, "last_new_fill_at", None)
+            return at is not None and 0 <= time.monotonic() - at <= 5
+
     def _read_snapshot(self, *, with_evidence=False):
-        """同轮读两次仍失效时保留原始错误，不回退旧账户。"""
-        for _ in range(2):
+        """普通变化重读一次。新成交密集到达时最多再完整核验一次，拒绝混合截面。"""
+        original = self.session
+        for attempt in range(3):
+            if attempt == 2 and not self._recent_fill(original):
+                break
+            if attempt:
+                for delay in self._settling(original, after_fill=attempt == 2):
+                    time.sleep(delay)
             origin = self._snapshot_start()
+            if origin[0] is not original:
+                raise RuntimeError("IBKR 账户重读期间会话变化")
             checked = self._checked_snapshot(origin[0].snapshot(), origin)
             if checked is not None:
                 return checked if with_evidence else checked[:2]
-        raise RuntimeError("IBKR 观察期间连续出现成交或委托变化，须重新核对")
+        raise AccountSnapshotChanged(
+            f"IBKR 观察期间连续变化，须重新核对 "
+            f"{getattr(original, 'last_observation_change', None)}"
+        )
 
     def poll_observation(self):
         """单连接普通观察的生成器。每次未齐即交还调用者，不发布采集中间态。"""
-        for _ in range(2):
+        original = self.session
+        for attempt in range(3):
+            if attempt == 2 and not self._recent_fill(original):
+                break
+            if attempt:
+                for _ in self._settling(original, after_fill=attempt == 2):
+                    yield None
             origin = self._snapshot_start()
+            if origin[0] is not original:
+                raise RuntimeError("IBKR 账户重读期间会话变化")
             session = origin[0]
             reader = session.collect_snapshot()
             while (batch := next(reader)) is None:
@@ -419,7 +511,10 @@ class IBKRBrokerAdapter:
                     self._coverage(view, version, batch),
                 )
                 return
-        raise RuntimeError("IBKR 观察期间连续出现成交或委托变化，须重新核对")
+        raise AccountSnapshotChanged(
+            f"IBKR 观察期间连续变化，须重新核对 "
+            f"{getattr(original, 'last_observation_change', None)}"
+        )
 
     def _account_from(self, snapshot):
         """基币估值与独立原币现金均须完整。"""

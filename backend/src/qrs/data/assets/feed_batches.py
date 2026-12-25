@@ -8,11 +8,14 @@ import hashlib
 import json
 import os
 import tempfile
+from collections import OrderedDict
 from copy import deepcopy
+from threading import Lock
 from uuid import uuid4
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from qrs.io import sha256_file, write_json
 
@@ -21,6 +24,35 @@ from .feed_evidence import evidence_json
 from .paths import dataset_file, open_verified_dataset_file
 
 INTERNAL = ("_qrs_eligibility", "_qrs_publication")
+
+
+_selections: OrderedDict[tuple, pa.Table] = OrderedDict()
+_selection_lock = Lock()
+
+
+def _display_frame(handle, digest, columns, filters, symbols, start, end):
+    """只复用校验过的物理列切片。版本选键、修订、可知时间和授权仍逐次应用。"""
+    key = (
+        handle.name,
+        digest,
+        tuple(columns) if columns is not None else None,
+        tuple(symbols) if symbols is not None else None,
+        start,
+        end,
+    )
+    with _selection_lock:
+        table = _selections.get(key)
+        if table is not None:
+            _selections.move_to_end(key)
+    if table is None:
+        table = pq.read_table(handle, columns=columns, filters=filters or None)
+        # 按底层缓冲区限量，避免小切片隐式保留整块行情。
+        if table.get_total_buffer_size() <= 512 * 1024:
+            with _selection_lock:
+                _selections[key] = table
+                if len(_selections) > 128:
+                    _selections.popitem(last=False)
+    return table.to_pandas()
 
 
 def immutable_bytes(path, raw):
@@ -82,6 +114,7 @@ def partition_frame(
     history=False,
     lineage=False,
     columns=None,
+    cache_selection=False,
 ):
     """同句柄核验并按条件解码实际分块，逻辑排除不会删除历史原件。"""
     filters = []
@@ -106,7 +139,13 @@ def partition_frame(
     with open_verified_dataset_file(
         root, entry["file"], entry["sha256"], reuse_digest=True
     ) as handle:
-        frame = pd.read_parquet(handle, filters=filters or None, columns=columns)
+        frame = (
+            _display_frame(
+                handle, entry["sha256"], columns, filters, symbols, start, end
+            )
+            if cache_selection
+            else pd.read_parquet(handle, filters=filters or None, columns=columns)
+        )
     for name, value in entry.get("default_fields", {}).items():
         if name not in frame and (columns is None or name in columns):
             frame[name] = value
@@ -135,6 +174,9 @@ def partition_frame(
     encoded = key_tokens(frame, keys)
     selected = entry.get("selected_keys")
     if selected is not None:
+        # 图表通常只取少数记录。用本页键求交集，避免为整份历史分配哈希表。
+        if cache_selection and len(encoded) < len(selected):
+            selected = set(encoded).intersection(selected)
         frame = frame.loc[encoded.isin(selected)].copy()
         encoded = encoded.loc[frame.index]
     if not history and entry.get("excluded_keys"):
@@ -239,6 +281,24 @@ def selection_revision(manifest, frame):
     if not candidates:
         raise ValueError("消费行缺少对应发布身份")
     return max(candidates)[1]
+
+
+def partition_bounds(definition, start, end_exclusive):
+    """分区筛选和来源核验共用 UTC 候选范围。逐行时区的日期在读取后精确裁剪。"""
+    first = (
+        pd.Timestamp(start, tz=definition.timezone).tz_convert("UTC") if start else None
+    )
+    last = (
+        pd.Timestamp(end_exclusive, tz=definition.timezone).tz_convert("UTC")
+        if end_exclusive
+        else None
+    )
+    if definition.calendar == "per_record":
+        if first is not None:
+            first -= pd.Timedelta(days=1)
+        if last is not None:
+            last += pd.Timedelta(days=1)
+    return first, last
 
 
 def matching_entries(manifest, *, symbols=None, start=None, end=None, history=False):

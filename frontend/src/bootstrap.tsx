@@ -7,8 +7,9 @@ import { RouterProvider } from '@tanstack/react-router'
 import { ActiveThemeProvider } from '@/components/themes/active-theme'
 import ThemeProvider from '@/components/themes/theme-provider'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { router } from '@/router'
-import { shouldRetryQuery, queryClient } from '@/lib/api'
+import { createAppRouter } from '@/router'
+import { loadRuntimeConfig } from '@/lib/runtime-config'
+import { shouldRetryQuery, queryClient, experimentQuery } from '@/lib/api'
 import '@/styles.css'
 
 queryClient.setDefaultOptions({
@@ -50,19 +51,26 @@ for (const key of ['experiments', 'experiment', 'datasets', 'data-feeds']) {
 for (const key of ['overview', 'deployments']) {
   queryClient.setQueryDefaults([key], { staleTime: 30_000, refetchInterval: 30_000 })
 }
-const root = document.getElementById('root')
-if (!root) throw new Error(msg('common.missingRootMountPoint'))
+/** 静态代码可以提前到达，入口权限校验通过后才能挂载、预取或读取业务数据。 */
+export async function mount(response: Response) {
+  await loadRuntimeConfig(response)
+  const router = createAppRouter()
+  const id = location.pathname.match(/^\/experiments\/([a-zA-Z0-9_-]+)\/?$/)?.[1]
+  if (id) void queryClient.prefetchQuery(experimentQuery(id))
+  const root = document.getElementById('root')
+  if (!root) throw new Error(msg('common.missingRootMountPoint'))
 
-createRoot(root).render(
-  <StrictMode>
-    <ThemeProvider>
-      <ActiveThemeProvider>
-        <TooltipProvider>
-          <QueryClientProvider client={queryClient}>
-            <RouterProvider router={router} />
-          </QueryClientProvider>
-        </TooltipProvider>
-      </ActiveThemeProvider>
-    </ThemeProvider>
-  </StrictMode>,
-)
+  createRoot(root).render(
+    <StrictMode>
+      <ThemeProvider>
+        <ActiveThemeProvider>
+          <TooltipProvider>
+            <QueryClientProvider client={queryClient}>
+              <RouterProvider router={router} />
+            </QueryClientProvider>
+          </TooltipProvider>
+        </ActiveThemeProvider>
+      </ThemeProvider>
+    </StrictMode>,
+  )
+}

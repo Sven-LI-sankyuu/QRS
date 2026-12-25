@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS deliveries (
  state TEXT NOT NULL CHECK(state IN ('pending','sending','sent','failed','unknown')),
  attempt_count INTEGER NOT NULL DEFAULT 0, lease_until TEXT, next_attempt_at TEXT,
  last_error TEXT, external_message_id TEXT, ack_by TEXT, ack_at TEXT,
- updated_at TEXT NOT NULL, UNIQUE(channel_id,dedupe_key));
+ updated_at TEXT NOT NULL, target_digest TEXT, priority INTEGER, incident TEXT,
+   UNIQUE(channel_id,dedupe_key));
 CREATE INDEX IF NOT EXISTS due_deliveries ON deliveries(state,next_attempt_at);
 CREATE INDEX IF NOT EXISTS deployment_events ON events(deployment_id,created_at);
 CREATE INDEX IF NOT EXISTS recent_deliveries ON deliveries(updated_at DESC,delivery_id);
@@ -34,12 +35,16 @@ CREATE TABLE IF NOT EXISTS routing_decisions (
  event_id TEXT PRIMARY KEY REFERENCES events(event_id),
  reason TEXT NOT NULL, recorded_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS channel_schedule (
- channel_id TEXT PRIMARY KEY, urgent_streak INTEGER NOT NULL);
+ channel_id TEXT PRIMARY KEY, urgent_streak INTEGER NOT NULL, account_streak INTEGER
+   NOT NULL);
+CREATE INDEX IF NOT EXISTS queued_channel ON
+  deliveries(channel_id,state,priority,next_attempt_at);
+CREATE INDEX IF NOT EXISTS queued_incident ON deliveries(channel_id,incident,state);
 CREATE TABLE IF NOT EXISTS content_projections (
  event_id TEXT PRIMARY KEY REFERENCES events(event_id),
  payload_json TEXT NOT NULL, source_sha256 TEXT NOT NULL);
 PRAGMA user_version=1;
-PRAGMA application_id=1364341554;"""
+PRAGMA application_id=1364341555;"""
 
 
 def event_from_row(row: dict[str, Any]) -> NotificationEvent:
@@ -71,7 +76,7 @@ class NotificationStore:
                 elif (
                     version != 1
                     or connection.execute("PRAGMA application_id").fetchone()[0]
-                    != 1364341554
+                    != 1364341555
                 ):
                     raise ValueError(
                         "通知库需要显式迁移：qrs notifications migrate-store"
@@ -95,8 +100,15 @@ class NotificationStore:
         channels: list[str],
         *,
         reason: str | None = None,
+        targets: dict[str, str] | None = None,
     ) -> list[str]:
         """一次事务保存事件与全部目标，冲突时整体回滚。"""
+        priority = (
+            0 if event.alert_tier == "L0" else 1 if event.category == "order" else 2
+        )
+        incident = event.payload.metadata.get("incident_group")
+        if not incident and event.payload.metadata.get("incident_id"):
+            incident = event.payload.metadata["incident_id"].rsplit(":", 1)[0]
         body = event.model_dump(
             mode="json", include={"payload", "details_url", "alert_tier"}
         )
@@ -114,6 +126,8 @@ class NotificationStore:
             timestamp(event.expires_at) if event.expires_at else None,
         )
         with closing(self.connect()) as connection:
+            if event.category == "health_alert":
+                connection.execute("PRAGMA busy_timeout=100")
             connection.execute("BEGIN IMMEDIATE")
             old = connection.execute(
                 "SELECT * FROM events WHERE event_id=?", (event.event_id,)
@@ -142,6 +156,17 @@ class NotificationStore:
                     timestamp(),
                 ),
             )
+            if incident and event.payload.metadata.get("subtype") == "recovery":
+                connection.execute(
+                    """
+                    UPDATE deliveries SET state='failed',updated_at=?,last_error=?
+                    WHERE incident=? AND state='pending' AND event_id IN (
+                      SELECT event_id FROM events WHERE
+                        json_extract(payload_json,
+                          '$.payload.metadata.subtype') != 'recovery')
+                    """,
+                    (timestamp(), json.dumps(dict(code="incident_ended")), incident),
+                )
             identities = []
             for channel in dict.fromkeys(channels):
                 identity = hashlib.sha256(
@@ -157,8 +182,8 @@ class NotificationStore:
                 connection.execute(
                     "INSERT OR IGNORE INTO deliveries "
                     "(delivery_id,event_id,channel_id,dedupe_key,state,"
-                    "next_attempt_at,updated_at) "
-                    "VALUES (?,?,?,?, 'pending',?,?)",
+                    "next_attempt_at,updated_at,target_digest,priority,incident) "
+                    "VALUES (?,?,?,?, 'pending',?,?,?,?,?)",
                     (
                         identity,
                         event.event_id,
@@ -166,11 +191,81 @@ class NotificationStore:
                         event.dedupe_key,
                         timestamp(),
                         timestamp(),
+                        (targets or {}).get(channel),
+                        priority,
+                        incident,
                     ),
                 )
                 identities.append(identity)
             connection.commit()
             return identities
+
+    def fault_received(self, claimed):
+        """只认本轮、原地址上的明确收件。后续升级失败不抹去首次成功。"""
+        if not claimed["target_digest"]:
+            return False
+        with closing(self.connect(readonly=True)) as db:
+            return bool(
+                db.execute(
+                    """
+                SELECT 1 FROM deliveries d JOIN events e USING(event_id)
+                WHERE d.channel_id=? AND d.incident=? AND d.target_digest=?
+                  AND d.state='sent'
+                  AND json_extract(e.payload_json,'$.payload.metadata.subtype')
+                      IN ('fault','open','flapping','escalation')
+                  AND d.rowid < (SELECT rowid FROM deliveries WHERE delivery_id=?)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM deliveries past JOIN events p USING(event_id)
+                    WHERE past.incident=d.incident AND past.channel_id=d.channel_id
+                      AND past.rowid>d.rowid AND past.rowid <
+                        (SELECT rowid FROM deliveries WHERE delivery_id=?)
+                      AND json_extract(p.payload_json,
+                          '$.payload.metadata.subtype')='recovery')
+                LIMIT 1""",
+                    (
+                        claimed["channel_id"],
+                        claimed["incident"],
+                        claimed["target_digest"],
+                        claimed["delivery_id"],
+                        claimed["delivery_id"],
+                    ),
+                ).fetchone()
+            )
+
+    def expire(self, now: datetime) -> None:
+        """每轮有界收尾，过期租约绝不恢复为待发。"""
+        at = timestamp(now)
+        query = """SELECT d.delivery_id,d.state FROM deliveries d JOIN events e
+          USING(event_id)
+                 WHERE (d.state='sending' AND d.lease_until<=?)
+                    OR (d.state='pending' AND e.expires_at<=?) LIMIT 64"""
+        with closing(self.connect(readonly=True)) as db:
+            rows = db.execute(query, (at, at)).fetchall()
+        if not rows:
+            return
+        with closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for identity, state in rows:
+                if state == "sending":
+                    db.execute(
+                        """UPDATE deliveries SET
+                          state='unknown',lease_until=NULL,last_error=?,updated_at=?
+                        WHERE delivery_id=? AND state='sending' AND lease_until<=?""",
+                        (
+                            json.dumps(dict(code="lease_expired", auto_retry=False)),
+                            at,
+                            identity,
+                            at,
+                        ),
+                    )
+                else:
+                    db.execute(
+                        """UPDATE deliveries SET
+                          state='failed',last_error=?,updated_at=?
+                        WHERE delivery_id=? AND state='pending'""",
+                        (json.dumps(dict(code="expired")), at, identity),
+                    )
+            db.commit()
 
     def claim_due(
         self,
@@ -183,32 +278,16 @@ class NotificationStore:
         """过期租约转为未知，单渠道在同一事务内领取且遵守发送间隔。"""
         now = now or datetime.now(UTC)
         at = timestamp(now)
-        with closing(self.connect(readonly=True)) as connection:
-            due = connection.execute(
-                "SELECT 1 FROM deliveries WHERE "
-                "(state='sending' AND lease_until<=?) OR "
-                "(state='pending' AND ((channel_id=? AND next_attempt_at<=?) OR "
-                "event_id IN (SELECT event_id FROM events WHERE expires_at<=?))) "
-                "LIMIT 1",
-                (at, channel, at, at),
-            ).fetchone()
-            if due is None:
+        self.expire(now)
+        with closing(self.connect(readonly=True)) as db:
+            if not db.execute(
+                "SELECT 1 FROM deliveries WHERE channel_id=? AND "
+                "state='pending' AND next_attempt_at<=? LIMIT 1",
+                (channel, at),
+            ).fetchone():
                 return None
         with closing(self.connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                "UPDATE deliveries SET "
-                "state='unknown',lease_until=NULL,last_error=?,updated_at=? "
-                "WHERE state='sending' AND lease_until<=?",
-                (json.dumps({"code": "lease_expired", "auto_retry": False}), at, at),
-            )
-            connection.execute(
-                "UPDATE deliveries SET "
-                "state='failed',last_error=?,updated_at=? WHERE "
-                "state='pending' AND event_id IN (SELECT event_id FROM events "
-                "WHERE expires_at<=?)",
-                (json.dumps({"code": "expired"}), at, at),
-            )
             active = connection.execute(
                 "SELECT 1 FROM deliveries WHERE channel_id=? AND "
                 "(state='sending' OR (attempt_count>0 AND updated_at>?)) "
@@ -219,27 +298,42 @@ class NotificationStore:
                 connection.commit()
                 return None
             streak = connection.execute(
-                "SELECT urgent_streak FROM channel_schedule WHERE channel_id=?",
+                "SELECT urgent_streak,account_streak FROM "
+                "channel_schedule WHERE channel_id=?",
                 (channel,),
             ).fetchone()
-            ordinary_turn = bool(streak and streak[0] >= 3)
-            row = connection.execute(
-                "SELECT d.* FROM deliveries d JOIN events e USING(event_id) "
-                "WHERE d.channel_id=? AND d.state='pending' AND d.next_attempt_at<=? "
-                "ORDER BY CASE WHEN json_extract(e.payload_json,'$.alert_tier')='L0' "
-                "THEN ? ELSE ? END,d.next_attempt_at,d.delivery_id LIMIT 1",
-                (channel, at, 1 if ordinary_turn else 0, 0 if ordinary_turn else 1),
-            ).fetchone()
+            urgent, account = streak or (0, 0)
+            priorities = [2, 1] if account >= 3 else [1, 2]
+            priorities.insert(2 if urgent >= 3 else 0, 0)
+            for priority in priorities:
+                row = connection.execute(
+                    """
+                    SELECT d.delivery_id FROM deliveries d JOIN events e USING(event_id)
+                    WHERE d.channel_id=? AND d.state='pending' AND d.priority=?
+                      AND d.next_attempt_at<=? AND (e.expires_at IS NULL OR
+                        e.expires_at>?)
+                      AND (d.incident IS NULL OR NOT EXISTS (
+                        SELECT 1 FROM deliveries older WHERE
+                          older.channel_id=d.channel_id
+                        AND older.incident=d.incident AND older.rowid<d.rowid
+                        AND older.state IN ('pending','sending')))
+                    ORDER BY d.next_attempt_at,d.rowid LIMIT 1""",
+                    (channel, priority, at, at),
+                ).fetchone()
+                if row:
+                    break
             if row is not None:
-                tier = connection.execute(
-                    "SELECT json_extract(payload_json,'$.alert_tier') "
-                    "FROM events WHERE event_id=?",
-                    (row["event_id"],),
-                ).fetchone()[0]
-                count = (streak[0] if streak else 0) + 1 if tier == "L0" else 0
                 connection.execute(
-                    "INSERT OR REPLACE INTO channel_schedule VALUES (?,?)",
-                    (channel, count),
+                    "INSERT OR REPLACE INTO channel_schedule VALUES (?,?,?)",
+                    (
+                        channel,
+                        min(urgent + 1, 3) if priority == 0 else 0,
+                        min(account + 1, 3)
+                        if priority == 1
+                        else 0
+                        if priority == 2
+                        else account,
+                    ),
                 )
                 lease = timestamp(now + timedelta(seconds=lease_seconds))
                 connection.execute(
@@ -276,6 +370,23 @@ class NotificationStore:
             json.dumps(error, ensure_ascii=False) if result.state != "sent" else None
         )
         with closing(self.connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if (
+                retry
+                and claimed.get("incident")
+                and connection.execute(
+                    """
+                SELECT 1 FROM deliveries d JOIN events e USING(event_id)
+                WHERE d.incident=? AND d.rowid>(SELECT rowid FROM
+                deliveries WHERE delivery_id=?)
+                AND json_extract(e.payload_json,'$.payload.metadata.subtype')='recovery'
+                """,
+                    (claimed["incident"], claimed["delivery_id"]),
+                ).fetchone()
+            ):
+                retry = False
+                state = "failed"
+                error = json.dumps(dict(code="incident_ended", result=result.state))
             changed = connection.execute(
                 "UPDATE deliveries SET "
                 "state=?,lease_until=NULL,next_attempt_at=?,last_error=?,"
@@ -295,6 +406,7 @@ class NotificationStore:
             ).rowcount
             if changed != 1:
                 raise ValueError("投递租约已变化，拒绝覆盖新的处理事实")
+            connection.commit()
 
     def acknowledge(
         self, identity: str, reviewer: str, message_id: str | None = None
@@ -337,7 +449,7 @@ class NotificationStore:
         with closing(self.connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT d.state,d.channel_id,e.expires_at "
+                "SELECT d.state,d.channel_id,e.expires_at,d.priority "
                 "FROM deliveries d JOIN events e "
                 "USING(event_id) WHERE delivery_id=?",
                 (identity,),
@@ -346,6 +458,8 @@ class NotificationStore:
                 raise ValueError("只允许手动重发失败或未知投递")
             if row["channel_id"].startswith("archive:"):
                 raise ValueError("历史归档只读，不能重新发送")
+            if row["priority"] is None:
+                raise ValueError("旧回执未冻结收件范围，仅供核对")
             if row["expires_at"] is not None and row["expires_at"] <= timestamp():
                 raise ValueError("过期通知不能重发，应创建新的当前事件")
             at = timestamp()
@@ -358,32 +472,34 @@ class NotificationStore:
             )
             connection.commit()
 
-    def cancel_deployment(self, identity: str) -> None:
+    def cancel_deployment(self, identity: str, revision: int | None = None) -> None:
         """生命周期停止时取消普通待发提醒，保留成交、安全责任及在途请求。"""
-        from .policy import retains_responsibility
-
-        with closing(self.connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            rows = connection.execute(
-                "SELECT e.*,d.delivery_id FROM events e "
-                "JOIN deliveries d USING(event_id) "
-                "WHERE e.deployment_id=? AND d.state='pending'",
-                (identity,),
-            ).fetchall()
-            for row in rows:
-                event = event_from_row(dict(row))
-                if retains_responsibility(event):
-                    continue
-                connection.execute(
-                    "UPDATE deliveries SET state='failed',last_error=?,updated_at=? "
-                    "WHERE delivery_id=? AND state='pending'",
-                    (
-                        json.dumps({"code": "deployment_inactive"}),
-                        timestamp(),
-                        row["delivery_id"],
-                    ),
-                )
-            connection.commit()
+        with closing(self.connect()) as db:
+            db.execute(
+                """
+                UPDATE deliveries SET state='failed',last_error=?,updated_at=?
+                WHERE state='pending' AND event_id IN (
+                  SELECT event_id FROM (
+                    SELECT event_id, category,
+                      json_extract(payload_json,'$.alert_tier') tier,
+                      json_extract(payload_json,'$.payload.metadata') meta
+                    FROM events WHERE deployment_id=?
+                  )
+                  WHERE NOT COALESCE(json_extract(meta,'$.account_responsibility'),0)
+                  AND NOT (category='health_alert' AND tier='L2'
+                    AND json_extract(meta,'$.observation_service') IS NOT NULL
+                    AND json_extract(meta,'$.observation_release') IS NOT NULL)
+                  AND (? IS NULL OR
+                    COALESCE(json_extract(meta,'$.control_revision'),0)<?)
+                )""",
+                (
+                    json.dumps(dict(code="deployment_inactive")),
+                    timestamp(),
+                    identity,
+                    revision,
+                    revision,
+                ),
+            )
 
     def suppress_pending(
         self,
@@ -422,7 +538,8 @@ class NotificationStore:
         """物理请求开始前发现订阅已关闭，按当前租约保存取消事实。"""
         with closing(self.connect()) as db:
             changed = db.execute(
-                "UPDATE deliveries SET state='failed',lease_until=NULL,"
+                "UPDATE deliveries SET "
+                "state='failed',lease_until=NULL,attempt_count=attempt_count-1,"
                 "last_error=?,updated_at=? "
                 "WHERE delivery_id=? AND state='sending' AND lease_until=?",
                 (

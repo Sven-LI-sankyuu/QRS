@@ -1,6 +1,6 @@
 """按正式部署登记定位持久化账户停单状态。"""
 
-from qrs.brokers.risk.stop import KillSwitchStore
+from qrs.brokers.risk.stop import KillSwitchStore, control_chain
 
 
 def deployment_kill_switch(settings, deployment_id: str) -> KillSwitchStore:
@@ -24,7 +24,6 @@ def resume_paper_session(settings, deployment_id, path, operator):
 
     from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-    from qrs.brokers.risk.stop import KillSwitchState
     from qrs.deployment.definition.deployment_registry import Deployments
 
     class Guard(BaseModel):
@@ -38,6 +37,9 @@ def resume_paper_session(settings, deployment_id, path, operator):
         stop_event: int = Field(gt=0)
         observed_at: AwareDatetime
         deadline: AwareDatetime
+        history_start: AwareDatetime | None = None
+        history_end: AwareDatetime | None = None
+        history_version: str | None = None
 
     guard = Guard.model_validate_json(path.read_bytes())
     registry = Deployments(settings)
@@ -62,10 +64,12 @@ def resume_paper_session(settings, deployment_id, path, operator):
 
     def activate(db, previous):
         """取得账户锁且停单序号仍有效后，按原暂停意图切换。"""
-        events = db.execute(
-            "SELECT sequence,body FROM deployment_kill_switch_events "
-            "ORDER BY sequence DESC LIMIT 2"
-        ).fetchall()
+        events = control_chain(db)
+        last_arm = max(
+            (i for i, (_, item, _) in enumerate(events) if item.state == "armed"),
+            default=-1,
+        )
+        stops = [item for _, item, _ in events[last_arm + 1 :]]
         sender = db.execute(
             "SELECT deployment,release,journal FROM active_sender WHERE id=1"
         ).fetchone()
@@ -74,13 +78,21 @@ def resume_paper_session(settings, deployment_id, path, operator):
         ).fetchone()
         observation = json.loads(row[0]) if row else {}
         if (
-            len(events) != 2
-            or events[0][0] != guard.stop_event
-            or KillSwitchState.model_validate_json(events[0][1]) != previous
-            or KillSwitchState.model_validate_json(events[1][1]).state != "armed"
-            or previous.state != "halted"
+            len(events) != guard.stop_event
+            or last_arm < 0
+            or not stops
+            or stops[0] != previous
             or previous.reason != "strategy_session_stopping"
-            or previous.operator != "system"
+            or any(
+                item.operator != "system"
+                or item.trigger_source != "manual"
+                or item.reason
+                not in {
+                    "strategy_session_stopping",
+                    "strategy_session_finished_requires_review",
+                }
+                for item in stops
+            )
             or sender != (deployment_id, guard.release, guard.release)
             or observation.get("positions_complete") is not True
             or observation.get("open_orders") != []
@@ -96,6 +108,21 @@ def resume_paper_session(settings, deployment_id, path, operator):
             or datetime.now(UTC) >= guard.deadline
         ):
             raise PermissionError("停单证据、账户观察、发送者或截止时间变化，保持停单")
+        from qrs.brokers.accounts import evidence
+
+        if evidence.exists(db):
+            if (
+                not guard.history_start
+                or not guard.history_end
+                or not guard.history_version
+                or not instance.baseline_at
+                <= guard.history_start
+                < guard.history_end
+                <= guard.observed_at
+                or evidence.handoff_version(db, guard.history_start, guard.history_end)
+                != guard.history_version
+            ):
+                raise PermissionError("接续核验后原票或历史证据变化")
         active = registry.transition(
             deployment_id,
             "active",

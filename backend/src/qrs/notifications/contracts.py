@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 Environment = Literal["paper", "live", "platform"]
 Category = Literal["health_alert", "order", "periodic_report", "market_watch", "custom"]
 Severity = Literal["info", "warning", "error"]
+Source = Literal["deployment", "market_watch", "data", "service", "custom"]
 AlertTier = Literal["L0", "L1", "L2", "L3"]
 
 
@@ -38,6 +39,17 @@ class NotificationEvent(BaseModel):
     expires_at: AwareDatetime | None = None
     details_url: str | None = None
     payload: NotificationPayload
+
+    @property
+    def source(self) -> Source:
+        """由冻结身份确定来源，标题、语言与级别不参与路由。"""
+        if self.deployment_id:
+            return "deployment"
+        if self.category == "market_watch":
+            return "market_watch"
+        if self.category == "health_alert":
+            return "data" if self.payload.metadata.get("pipeline_id") else "service"
+        return "custom"
 
     @model_validator(mode="after")
     def valid_identity(self) -> "NotificationEvent":
@@ -88,13 +100,23 @@ class RouteRule(BaseModel):
     """按事实字段匹配渠道；单部署规则优先覆盖环境默认规则。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+    source: Source | list[Source] | None = None
     environment: Environment | list[Environment] | None = None
     deployment_id: str | list[str] | None = None
     category: Category | list[Category] | None = None
     severity: Severity | list[Severity] | None = None
     alert_tier: AlertTier | list[AlertTier] | None = None
-    channel_ids: list[str]
+    channel_ids: list[str] = Field(min_length=1)
     silent_when_paused: bool = True
+
+    @model_validator(mode="after")
+    def validate_selectors(self):
+        """空条件或重复目标均要求配置者澄清。"""
+        if any(v == [] or v == "" for v in self.model_dump().values()) or len(
+            set(self.channel_ids)
+        ) != len(self.channel_ids):
+            raise ValueError("通知规则存在空选择条件或重复目标")
+        return self
 
 
 class SendResult(BaseModel):

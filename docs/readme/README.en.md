@@ -1,11 +1,11 @@
 <p align="center">
-  🌐 <a href="README.md"><strong>🇨🇳 中文</strong></a> · <strong>🇺🇸 English</strong> · <a href="README.ja.md"><strong>🇯🇵 日本語</strong></a> · <a href="README.ko.md"><strong>🇰🇷 한국어</strong></a>
+  🌐 <a href="../../README.md"><strong>🇨🇳 中文</strong></a> · <strong>🇺🇸 English</strong> · <a href="README.ja.md"><strong>🇯🇵 日本語</strong></a> · <a href="README.ko.md"><strong>🇰🇷 한국어</strong></a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/qrs-banner-light.svg" />
-  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · Do Quant Research with Your Own Agent" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/qrs-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/qrs-banner-light.svg" />
+  <img src="../assets/qrs-banner-light.svg" alt="QRS · Do Quant Research with Your Own Agent" width="100%" />
 </picture>
 
 <h1 align="center">QRS: Do Quant Research with Your Own Agent</h1>
@@ -18,11 +18,11 @@
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>Website</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>Docs</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>Data Sources</strong></a> ·
-  🤝 <a href="CONTRIBUTING.md"><strong>Contributing</strong></a>
+  🤝 <a href="../../CONTRIBUTING.md"><strong>Contributing</strong></a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/qrs-teaser-en-20s.webp" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
+  <img src="../assets/qrs-teaser-en-20s.webp" alt="QRS 20-second product teaser: data sources, popular indicator tests, trade replay on candlestick charts, and intraday drawdown (Public Demo)" width="100%" />
 </p>
 
 ---
@@ -56,7 +56,7 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 ## Interface Preview
 
 <p align="center">
-  <img src="docs/assets/preview-backtest.png" alt="QRS Single-Asset K-Line Cockpit (Public Demo)" width="100%" />
+  <img src="../assets/preview-backtest.png" alt="QRS Single-Asset K-Line Cockpit (Public Demo)" width="100%" />
   <br />
   <sub>Single-Asset K-Line Replay: frozen strategy bands, trade markers, decision rationales, and equity/drawdown panes (Public Demo)</sub>
 </p>
@@ -64,17 +64,17 @@ The built-in synthetic example runs offline with zero API keys or broker credent
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/assets/preview-portfolio.png" alt="QRS Multi-Asset 4h Portfolio Review (Public Demo)" width="100%" />
+      <img src="../assets/preview-portfolio.png" alt="QRS Multi-Asset 4h Portfolio Review (Public Demo)" width="100%" />
       <sub>Multi-Asset 4h Rotation: asset divergence, one-click K-line drill-down, and intraday drawdown</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/assets/preview-factor.png" alt="QRS Two-Row Factor Research Cockpit (Public Demo)" width="100%" />
+      <img src="../assets/preview-factor.png" alt="QRS Two-Row Factor Research Cockpit (Public Demo)" width="100%" />
       <sub>Factor Research Cockpit: leaderboard, quantile NAV, cost drag, and rolling Rank IC</sub>
     </td>
   </tr>
 </table>
 
-<p align="right"><sub>See also: <a href="docs/assets/preview-docs.png">Manual Reader Preview</a></sub></p>
+<p align="right"><sub>See also: <a href="../assets/preview-docs.png">Manual Reader Preview</a></sub></p>
 
 ---
 
@@ -173,7 +173,7 @@ cd frontend
 pnpm start
 ```
 
-Use the ten-session example above for a quick check. The optional [offline showcase](examples/quickstart_showcase/README.md) runs a year of paired backtests, a two-factor study, a 14-asset rotation and a finite paper replay that ends paused. Allow several minutes or more. Use a new empty directory, point both web processes at it and open the paths in `showcase/result.json`.
+Use the ten-session example above for a quick check. The optional [offline showcase](../../examples/quickstart_showcase/README.md) runs a year of paired backtests, a two-factor study, a 14-asset rotation and a finite paper replay that ends paused. Allow several minutes or more. Use a new empty directory, point both web processes at it and open the paths in `showcase/result.json`.
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
@@ -183,7 +183,7 @@ export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```
 
-Optional Python extras include `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu` and `full`. Run `qrs --help` for CLI help. Contributors can run `git config core.hooksPath .githooks` once per clone to enable lightweight local push checks. The official repository runs full validation on pull requests and pushes to `main`. Use `python3 scripts/ci/pre_push.py --quick` to reproduce a check or `bash scripts/check-ci.sh all` for full local CI validation.
+Optional Python extras include `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu` and `full`. Run `qrs --help` for CLI help. Contributors can run `git config core.hooksPath .githooks` once per clone to enable lightweight local push checks. The official repository runs full validation on pull requests and pushes to `main`. Use `python3 scripts/ci/pre_push.py --quick` to reproduce a check or `bash scripts/ci/check-ci.sh all` for full local CI validation.
 
 </details>
 
@@ -191,9 +191,9 @@ Optional Python extras include `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu` a
 
 ## Links, Acknowledgments & License
 
-- **Documentation**: [Website](https://qrs.sven-li.com/en/) · [Quick Start (EN)](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [Data Sources (EN)](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+- **Documentation**: [Website](https://qrs.sven-li.com/en/) · [Quick Start (EN)](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [Data Sources (EN)](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [Architecture (ZH)](https://qrs.sven-li.com/docs/system-architecture) · [Getting Started (ZH)](../GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
-Thank you to the maintainers and contributors of **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** and its ecosystem (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). QRS code and documentation are licensed under [AGPL-3.0-only](LICENSE); for alternative licensing, see [COMMERCIAL.md](COMMERCIAL.md).
+Thank you to the maintainers and contributors of **[VN.py / VeighNa](https://github.com/vnpy/vnpy)** and its ecosystem (see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). QRS code and documentation are licensed under [AGPL-3.0-only](../../LICENSE); for alternative licensing, see [COMMERCIAL.md](../../COMMERCIAL.md).
 
 > **Disclaimer**: For academic discussion only. Views do not represent any organization, institution or individual. No investment or legal advice is provided.
 

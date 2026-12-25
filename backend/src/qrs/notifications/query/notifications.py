@@ -103,6 +103,8 @@ class NotificationQuery:
                             "cancelled"
                             if code
                             in {
+                                "observation_stopped",
+                                "route_revoked",
                                 "subscription_disabled",
                                 "deployment_inactive",
                                 "ordinary_suspended",

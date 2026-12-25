@@ -14,12 +14,18 @@ from qrs.notifications.store import NotificationStore
 from qrs.storage.atomic import atomic_json
 
 
-def publish_market_event(settings: Settings, snapshot, market_name: str) -> None:
-    """以报告摘要作稳定去重键，过期市场快照进入发件箱后准确过期。"""
+def daily_key(market, session):
+    """市场与交易日唯一确定正式收盘摘要。"""
+    return f"market:{market}:{session}:close"
+
+
+def publish_market_event(
+    settings: Settings, snapshot, market_name: str, *, now=None, publication=None
+) -> str:
+    """仅完整且当期的收盘报告可以入箱，版本保留为证据。"""
     path = settings.storage_root / "health_probes" / f"market-{snapshot.market}.json"
-    identity = hashlib.sha256(
-        ("market:" + snapshot.report.report_id).encode()
-    ).hexdigest()
+    key = daily_key(snapshot.market, snapshot.session_date)
+    identity = hashlib.sha256(key.encode()).hexdigest()
     database = settings.storage_root / "notifications.db"
     if database.exists():
         with closing(
@@ -28,7 +34,7 @@ def publish_market_event(settings: Settings, snapshot, market_name: str) -> None
             if connection.execute(
                 "SELECT 1 FROM events WHERE event_id=?", (identity,)
             ).fetchone():
-                return
+                return identity
     try:
         from qrs.data.assets.market_watch import MARKETS
         from qrs.data.pipelines.market_watch import previous_session
@@ -36,7 +42,7 @@ def publish_market_event(settings: Settings, snapshot, market_name: str) -> None
         market = next(
             key for key, spec in MARKETS.items() if spec.storage_key == snapshot.market
         )
-        clock = datetime.now(UTC)
+        clock = now or datetime.now(UTC)
         expected = previous_session(clock, market, settings)
         units = {
             row.benchmark_id: row.quote_unit
@@ -45,16 +51,15 @@ def publish_market_event(settings: Settings, snapshot, market_name: str) -> None
                 settings, MARKETS[market].dataset
             ).benchmarks
         }
-        stale = snapshot.session_date < expected
         created = datetime.fromisoformat(snapshot.generated_at)
+        if (
+            snapshot.session_date != expected
+            or snapshot.report.completeness != "complete"
+            or not created <= clock < created + timedelta(hours=24)
+        ):
+            raise ValueError("非当前有效窗口的完整收盘摘要")
         report = snapshot.report.model_copy(deep=True)
         report.summary = snapshot.summary
-        if stale:
-            report.summary = (
-                f"行情滞后，最近已发布交易日为 {snapshot.session_date}。"
-                + report.summary
-            )
-            report.completeness = "incomplete"
         table = report.tables[0]
         report.metrics = [
             {"label": row[0], "value": row[4]} for row in table["rows"][:4]
@@ -80,13 +85,16 @@ def publish_market_event(settings: Settings, snapshot, market_name: str) -> None
         )
         event = report_event(
             report,
-            key="market:" + report.report_id,
+            key=key,
             category="market_watch",
             metadata={
                 "market_name": market_name,
+                "market": market.value,
                 "display_timezone": notification_config.display_timezone,
                 "session_date": snapshot.session_date,
                 "coverage": snapshot.coverage,
+                "revision": (publication or {}).get("published_revision"),
+                "published_at": (publication or {}).get("finished_at"),
             },
             created_at=created,
             expires_at=created + timedelta(hours=24),
@@ -103,3 +111,4 @@ def publish_market_event(settings: Settings, snapshot, market_name: str) -> None
     atomic_json(path, {**value, "updated_at": datetime.now(UTC).isoformat()})
     if value["state"] == "failed":
         raise RuntimeError("看盘已经发布，通知事件入库失败；详见独立生产者状态")
+    return identity

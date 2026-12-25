@@ -44,6 +44,37 @@ class KillSwitchState(BaseModel):
     operator: str | None = None
 
 
+def control_chain(db):
+    """从连续的审计记录重建生效开关。追加停单不覆盖首次原因，解除后重新起算。"""
+    events = []
+    chain = []
+    previous = None
+    effective = None
+    active = None
+    for sequence, raw in db.execute(
+        "SELECT sequence,body FROM deployment_kill_switch_events ORDER BY sequence"
+    ):
+        state = KillSwitchState.model_validate_json(raw)
+        at = state.triggered_at if state.state == "halted" else state.resumed_at
+        if not at or sequence != len(events) + 1 or (previous and at < previous):
+            raise ValueError("休市期间停单记录不连续")
+        # 停单期间的追加否决只写审计，当前开关保留首次停单。
+        if active and active.state == state.state == "halted":
+            if state.resumed_at != active.resumed_at:
+                raise ValueError("连续停单的恢复时间不一致")
+        else:
+            active, effective = state, raw
+        chain.append((at, state, raw))
+        events.append(raw)
+        previous = at
+    latest = db.execute(
+        "SELECT body FROM deployment_kill_switches WHERE scope='account'"
+    ).fetchone()
+    if latest != ((effective,) if events else None):
+        raise ValueError("停单审计或当前开关缺失")
+    return chain
+
+
 class KillSwitchStore:
     """一个账户状态库只保存一把锁，同账户的部署共享锁定事实。"""
 
@@ -81,11 +112,9 @@ class KillSwitchStore:
 
     def permit(self, start, *, reduction):
         """控制序号与本机即时否决同时匹配，才可将新风险交给客户端。"""
-        if reduction:
-            return
         sequence = self.sequence()
         with self._lock:
-            if self.blocked or start != (self.epoch, sequence):
+            if start != (self.epoch, sequence) or (self.blocked and not reduction):
                 raise PermissionError("account_control_changed")
 
     def status(self) -> KillSwitchState:
@@ -111,6 +140,9 @@ class KillSwitchStore:
             raise ValueError("停单原因和操作者必须非空")
         if ensure_only and (explicit or command_id or trigger_source != "manual"):
             raise ValueError("人工指令和风控否决必须独立记录")
+        # system 是内部自动收尾的保留身份。同名人工操作者也必须可区分。
+        if (explicit or command_id) and operator == "system":
+            operator = "explicit:system"
         if command_id:
             with closing(sqlite3.connect(self.database)) as db:
                 if db.execute(

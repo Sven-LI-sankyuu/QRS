@@ -426,6 +426,10 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
         """按稳定成交身份去重，保留原始时间和客户订单归属。"""
         if reqId != self.execution_request or execution.acctNumber != self.account:
             return
+        self._save_execution(contract, execution)
+
+    def _save_execution(self, contract, execution):
+        """只保存完成账户及请求来源核对的成交，保留同一标识的经济冲突。"""
         record = {
             "exec_id": execution.execId,
             "order_ref": getattr(execution, "orderRef", ""),

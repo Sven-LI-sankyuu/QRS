@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from qrs.brokers.accounts import evidence
 from qrs.brokers.contracts import (
     BrokerOrderRequest,
     BrokerOrderStatus,
@@ -169,6 +170,7 @@ class AccountOrderSession:
             ):
                 raise PermissionError("deployment_not_armed")
             self.authorize(request, now)
+            budget_proof = None
             daily_buy_notional = None
             if (
                 self.limits.max_daily_buy_equity_fraction is not None
@@ -186,8 +188,8 @@ class AccountOrderSession:
                     )
 
                     start = arca_bounds(arca_trade_date(now), "overnight")[0]
-                entries = self.broker.fetch_statement_entries(
-                    start, now + timedelta(microseconds=1)
+                entries, budget_proof = evidence.budget_read(
+                    self.broker, self.database, start, now + timedelta(microseconds=1)
                 )
                 daily_buy_notional = Decimal(0)
                 for entry in entries:
@@ -237,6 +239,12 @@ class AccountOrderSession:
                 daily_buy_notional=daily_buy_notional,
                 payment_inventory=payment_inventory,
             )
+            if budget_proof:
+                risk_receipt["execution_evidence"] = {
+                    "start": budget_proof[0].isoformat(),
+                    "end": budget_proof[1].isoformat(),
+                    "version": budget_proof[2],
+                }
             if verify_payment:
                 verify_payment()
             self.authorize(request, self.clock.now())
@@ -263,9 +271,24 @@ class AccountOrderSession:
                     guard = getattr(self, "intervention_guard", None)
                     if guard is not None:
                         guard(request)
-                    self.kill_switch.permit(
-                        revision,
-                        reduction=allow_halted_reduction and request.reduce_only,
+
+                    def permit():
+                        """按原账户水位及控制版本确认最后可撤回点，包括已授权的减仓。"""
+                        now = self.clock.now()
+                        self.authorize(request, now)
+                        if request.submit_before and now >= request.submit_before:
+                            raise PermissionError("order_expired_at_boundary")
+                        self.kill_switch.permit(
+                            revision,
+                            reduction=allow_halted_reduction and request.reduce_only,
+                        )
+                        if verify_account:
+                            verify_account()
+
+                    evidence.cross_check(
+                        self.database,
+                        budget_proof,
+                        permit,
                     )
                 except Exception:
                     gate_failed = True
@@ -347,7 +370,7 @@ class AccountOrderSession:
                     )
                 else:
                     result = self.broker.submit_order(request)
-            except Exception:
+            except Exception as exc:
                 # 仅对提交前已拦截的请求保留账户减仓入口。
                 stopped_before_send = (
                     gate_failed
@@ -355,7 +378,12 @@ class AccountOrderSession:
                     and self.kill_switch.blocked
                     and getattr(self, "writer_held", False)
                 )
-                if not stopped_before_send:
+                invalidated = (
+                    gate_failed
+                    and not gate_passed
+                    and isinstance(exc, evidence.EvidenceChanged)
+                )
+                if not stopped_before_send and not invalidated:
                     self.armed = False
                 if gate_failed and not gate_passed:
                     blocked = BrokerOrderStatus(
@@ -372,6 +400,7 @@ class AccountOrderSession:
                         )
                     if (
                         not stopped_before_send
+                        and not invalidated
                         and self.kill_switch.status().state != "halted"
                     ):
                         self.kill_switch.halt("submission_preflight_failed")

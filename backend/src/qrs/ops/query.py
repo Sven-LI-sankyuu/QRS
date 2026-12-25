@@ -7,7 +7,7 @@ from qrs.io import read_yaml_cached
 from qrs.ops.store import OpsStore
 
 
-def process_identity(pid, *, parent=None):
+def process_identity(pid, *, parent=None, observation=None, trading=None):
     """使用本次启动、进程命名空间、启动时钟和实际命令识别进程，不输出参数。"""
     from hashlib import sha256
     from pathlib import Path
@@ -21,16 +21,151 @@ def process_identity(pid, *, parent=None):
             return None
         digest = sha256(Path("/proc/sys/kernel/random/boot_id").read_bytes())
         digest.update(f"{pid}:{(root / 'ns/pid').stat().st_ino}:{stat[19]}".encode())
-        digest.update((root / "cmdline").read_bytes())
+        command = (root / "cmdline").read_bytes()
+        if not command:
+            return None
+        if observation:
+            command = _observation_launcher(root, command, observation)
+        elif trading:
+            command = _trading_launcher(root, command, trading)
+        digest.update(command)
         return digest.hexdigest()
     except (OSError, IndexError, ValueError):
         return None
 
 
+def _observation_launcher(root, command, spec):
+    """只在冻结观察命令、工作目录及解释器完全符合约定时还原同一进程的启动参数。"""
+    import os
+    from pathlib import Path
+
+    args = spec.command
+    marker = ["-m", "qrs.cli.app", "deployment", "observe-release"]
+    if not spec.observation_release or args[-6:-2] != marker:
+        return command
+    directory = Path(args[-2])
+    if (
+        directory.name != spec.observation_release
+        or (root / "cwd").resolve() != directory / "backend/src"
+    ):
+        return command
+    actual = os.fsdecode(command).split("\0")
+    if actual[1:] != [
+        "-m",
+        "qrs.cli.app",
+        "deployment",
+        "observe-broker",
+        str(directory / "deployment.yaml"),
+        "",
+    ]:
+        return command
+    interpreter = Path(actual[0])
+    if (
+        len(args) < 7
+        or interpreter.parent != Path(args[-7]).parent
+        or not (interpreter.samefile(args[-7]) and interpreter.samefile(root / "exe"))
+    ):
+        return command
+    return os.fsencode("\0".join([actual[0], *args[-6:], ""]))
+
+
+def _trading_launcher(root, command, spec):
+    """只对显式等待授权的固定发布，核对原地执行后的解释器、参数和运行目录。"""
+    import os
+    import re
+    from pathlib import Path
+
+    args = spec.command
+    if (
+        spec.tier != "trading_stateful"
+        or not spec.deployment_id
+        or spec.observation_release
+        or len(args) < 10
+        or args[-9:-5] != ["-m", "qrs.cli.app", "deployment", "run-release"]
+        or args[-3:] != ["--confirm", "--continuous", "--wait-for-authorization"]
+    ):
+        return command
+    folder, sha = args[-5:-3]
+    directory = Path(folder)
+    actual = os.fsdecode(command).split("\0")
+    if (
+        not directory.is_absolute()
+        or directory.parent.name != "release_bundles"
+        or directory.parent.parent.name != spec.deployment_id
+        or not re.fullmatch("[0-9a-f]{64}", sha)
+        or actual[1:]
+        != [
+            "-m",
+            "qrs.deployment.runtime.events_loop",
+            folder,
+            sha,
+            "--confirm",
+            "--continuous",
+            "",
+        ]
+    ):
+        return command
+    python = Path(actual[0])
+    cwd = (root / "cwd").resolve()
+    if (
+        not python.is_absolute()
+        or python.parent != Path(args[-10]).parent
+        or not python.samefile(args[-10])
+        or not python.samefile(root / "exe")
+        or cwd.parts[-2:] != (spec.deployment_id, directory.name)
+        or len(cwd.parts) < 5
+        or cwd.parts[-4] != "vnpy"
+    ):
+        return command
+    try:
+        manifest = read_yaml_cached(directory / "deployment.yaml")
+    except (OSError, ValueError):
+        return command
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("account_digest") != cwd.parts[-3]
+        or manifest.get("release_id") != directory.name
+        or manifest.get("deployment_id") != spec.deployment_id
+    ):
+        return command
+    env = (root / "environ").read_bytes().split(b"\0")
+    if any(
+        os.fsencode(f"{key}={value}") not in env
+        for key, value in {
+            "QRS_RELEASE_ROOT": directory,
+            "PYTHONPATH": directory / "backend/src",
+            "QRS_RUNTIME_ROOT": cwd.parents[3],
+        }.items()
+    ):
+        return command
+    return os.fsencode("\0".join([actual[0], *args[-9:], ""]))
+
+
 def launch_digest(spec):
     """保留管家实际接管的清单摘要，清单变化后旧行不证明新版在跑。"""
     from hashlib import sha256
+    from pathlib import Path
 
+    def canonical(command):
+        """同一虚拟环境内的解释器别名统一为 python，保留环境路径。"""
+        result = []
+        for arg in command:
+            path = Path(arg)
+            if path.is_absolute() and path.name.startswith("python3"):
+                base = path.with_name("python")
+                if base.is_file() and path.is_file() and base.samefile(path):
+                    arg = str(base)
+            result.append(arg)
+        return result
+
+    spec = spec.model_copy(
+        update={
+            "command": canonical(spec.command),
+            "restart_policy": spec.restart_policy.model_copy(
+                update={"disarm_command": canonical(spec.restart_policy.disarm_command)}
+            ),
+        }
+    )
     return sha256(spec.model_dump_json().encode()).hexdigest()
 
 
@@ -123,7 +258,21 @@ def service_rows(rows, specs, *, now=None):
             age, interval = -1, 0
         if not owner or owner != row.get("supervisor_instance"):
             reason = "当前管家身份未核实"
-        elif not child or child != row.get("process_instance"):
+        elif not child or (
+            child != row.get("process_instance")
+            and not (
+                specs[key]
+                and specs[key].tier == "trading_stateful"
+                and row.get("process_instance")
+                and process_identity(
+                    row["pid"],
+                    parent=supervisor,
+                    observation=specs[key] if specs[key].observation_release else None,
+                    trading=None if specs[key].observation_release else specs[key],
+                )
+                == row["process_instance"]
+            )
+        ):
             reason = "服务进程已退出或身份改变"
         elif not specs[key] or launch_digest(specs[key]) != row.get("launch_digest"):
             reason = "运行配置与当前清单不符"
@@ -230,5 +379,38 @@ def ops_alerts(settings: Settings) -> list[dict[str, str]]:
                 code="sender_unhealthy",
                 title="通知发送服务",
                 detail="，".join(filter(None, reasons)) or "通知发送异常",
+            )
+        if (
+            sender_status.get("status") in {"degraded", "unknown"}
+            and sender.get("state") == "healthy"
+        ):
+            issues = [
+                f"{channel} · {tier} 收件待核实"
+                for channel, info in sender.get("channels", {}).items()
+                for tier in info.get("unverified_tiers", {})
+            ]
+            for key, check in (
+                (sender_status.get("source") or {}).get("checks", {}).items()
+            ):
+                if check["state"] not in {"healthy", "inactive"}:
+                    issues.append(
+                        {
+                            "data": "数据与看盘待核对",
+                            "platform": "共享服务巡检异常",
+                            "service": "账户巡检异常",
+                        }[key]
+                    )
+            if (sender_status.get("source") or {}).get("late_reports"):
+                issues.append("有已到期的账户报告待核对")
+            if sender_status.get("disposition_counts", {}).get("unmatched"):
+                issues.append("存在未匹配渠道的事件")
+            alerts.append(
+                dict(
+                    severity="warning",
+                    source="ops:notification_sources",
+                    title="通知来源与回执",
+                    detail="，".join(issues) or "来源进度或启用时间待核实",
+                    target_path="/",
+                )
             )
     return alerts

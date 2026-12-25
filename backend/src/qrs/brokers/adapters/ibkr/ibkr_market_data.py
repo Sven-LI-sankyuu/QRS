@@ -55,6 +55,7 @@ class IbkrMarketData:
         self.age_limits: dict[str, timedelta] = {}
         self._retry: dict[tuple[str, str], tuple[int, float]] = {}
         self._last_change = 0.0
+        self._renewed_silent = False
         self._sent = {}
         self.connection_id = uuid4().hex
         self._quote_seq = {}
@@ -469,10 +470,20 @@ class IbkrMarketData:
         self.next_change = min((d for d in due.values() if d > now), default=None)
         if not available and pending:
             return
+
+        # 密集的静默刷新不能垄断冷启动。留一次新增机会，撤掉的关键席仍优先补回。
+        def priority_key(item):
+            """故障恢复和新关键席优先。静默续订与实际缺席交替，先恢复分钟。"""
+            if item[0] in urgent and item not in silent:
+                return (0, item in retry, item[1] != "quote")
+            if item in silent:
+                return (3 if self._renewed_silent else 1, self._sent[existing[item]], 0)
+            return (2, item in retry, item[1] != "five_second_bar")
+
         key = (
             min(
                 available,
-                key=lambda k: (k[0] not in urgent, k in retry, k[1] != "quote"),
+                key=priority_key,
             )
             if available
             else None
@@ -524,6 +535,8 @@ class IbkrMarketData:
                             return
                         self._pending_retry[victim] = self.health[request]
                         self._forget(request, self.requests[request])
+                        if victim in silent:
+                            self._renewed_silent = True
                     if self.api.client.isConnected():
                         self._cancel(request, victim[1])
                 else:
@@ -534,6 +547,8 @@ class IbkrMarketData:
                 request = self._add(
                     key, wanted[key], self._pending_retry.pop(key, None)
                 )
+                if key[0] not in urgent:
+                    self._renewed_silent = False
                 if key == self._reserved_bar:
                     self._reserved_bar = None
             self._last_change = time.monotonic()

@@ -105,6 +105,55 @@ def _combined_activity(activities: tuple[AccountActivity, ...]) -> AccountActivi
     return combine_activities(activities)
 
 
+def _stage_execution_source(settings, instance, path, digest):
+    """同账户原件先登记待核范围，绩效合并失败也不能隐藏可信反证。"""
+    import sqlite3
+    from contextlib import closing
+    from datetime import UTC
+    from zoneinfo import ZoneInfo
+
+    from qrs.brokers.accounts import evidence
+    from qrs.brokers.adapters.ibkr.execution_evidence import inspect_report
+
+    from .broker_observation import account_database
+
+    database = account_database(settings, instance)
+    if not database.is_file():
+        return
+    with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as db:
+        if not evidence.exists(db):
+            return
+        zones = db.execute(
+            "SELECT DISTINCT zone FROM ibkr_execution_reports"
+        ).fetchall()
+        if len(zones) != 1:
+            return
+        signature, parts = inspect_report(
+            path, digest, instance.account_digest, ZoneInfo(zones[0][0])
+        )
+        now = datetime.now(UTC)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            for start, end, _ in parts:
+                if not db.execute(
+                    "SELECT 1 FROM execution_checks WHERE document=? AND lo=? AND "
+                    "stamp=?",
+                    (digest, evidence.instant(start), signature),
+                ).fetchone():
+                    evidence.record(
+                        db,
+                        digest,
+                        start,
+                        end,
+                        "pending",
+                        "新报表待核",
+                        now,
+                        instance.account_digest,
+                        path=path,
+                        signature=signature,
+                    )
+
+
 def publish_statement_source(
     settings: Settings, deployment_id: str, xml_file: Path
 ) -> dict[str, Any]:
@@ -124,6 +173,9 @@ def publish_statement_source(
     target = root / "sources" / (source["sha256"] + ".json")
     with exclusive_lock(root / "history-sources.lock", wait=True):
         sources = selected_sources(settings, instance)
+        if receipt["account_digest"] != instance.account_digest:
+            raise ValueError("原件账户不一致")
+        _stage_execution_source(settings, instance, path, source["sha256"])
         parsed = load_activity(
             settings, instance, sources if source in sources else [*sources, source]
         )

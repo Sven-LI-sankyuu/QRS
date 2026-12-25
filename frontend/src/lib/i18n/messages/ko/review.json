@@ -129,6 +129,7 @@
   "review.quoteRevisionChangedRefreshThePage": "시세 버전이 변경되었습니다. 새로 고침하세요",
   "review.accountReturn": "계좌 수익",
   "review.barInterval": "시세 주기",
+  "review.marketDaily": "시장 일봉 · {{v0}}",
   "review.rawPrice": "원가격",
   "review.splitAdjusted": "주식 분할 조정",
   "review.instruments": "종목 {{v0}}／{{v1}}",

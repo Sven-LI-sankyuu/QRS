@@ -175,7 +175,7 @@ def _price_object(settings, source, symbol, result):
     }
     bars = []
 
-    def page(instrument, interval, start, end):
+    def page(instrument, interval, start, end, *, daily_cache=None):
         """保存构建走势真正消费的原生柱，保留可知时刻和缺口。"""
         value = feed_candles(
             settings,
@@ -185,6 +185,7 @@ def _price_object(settings, source, symbol, result):
             end=end,
             direction="forward",
             limit=2000,
+            _daily_cache=daily_cache,
         )
         bars.extend(value["bars"])
         return value

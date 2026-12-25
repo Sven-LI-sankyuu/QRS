@@ -137,6 +137,7 @@ def test_index_read_uses_published_results_without_replaying_history(
     )
     caps, source, _ = deployment_review_source(query, "demo", 1)
     assert caps.symbols == ["A", "B"]
+    assert caps.native_interval == "1m" and caps.default_interval == "1d"
     basis = comparison_capabilities(
         settings, caps, source, '["A","B"]', "1m", None, None
     )
@@ -500,8 +501,134 @@ def test_late_review_retains_exact_inputs_and_never_rewinds(tmp_path):
     manifest = build_review_index(query, "demo", view, generation=old)
     assert ready_revision(settings, "demo", newer) == 1
     assert query.published("demo", 1) == view
+    assert deployment_review_source(query, "demo", 1)[2] == view
     build_review_index(query, "demo", newer)
     publish_ready(query, "demo", view, manifest, generation=old)
     assert read_json(root / "review/latest.json")["revision"] == 2
     with pytest.raises(ValueError, match="不再保留"):
         query.published("demo", 1)
+    # 已打开的复盘仍能核对同一原件，不能偷换为第二代，也不能借此放宽普通观察查询。
+    for i in range(64):
+        query._history.result(("review-index-object", i), dict)
+    assert deployment_review_source(query, "demo", 1)[2] == view
+    assert deployment_review_source(query, "demo", 2)[2] == newer
+
+
+def test_market_daily_is_a_separate_bounded_read(tmp_path, monkeypatch):
+    """按交易日排列修订过的市场日线。组合只读一次，截止后才可见的行情不进图。"""
+    import pandas as pd
+
+    from qrs.data.query import candles
+    from qrs.deployment.query import review_index
+
+    settings, view, query = sample(tmp_path, cutoff="2024-01-12T22:00:00Z")
+    build_review_index(query, "demo", view)
+    ref = "sample.us.1d.raw@0123456789abcdef"
+    monkeypatch.setattr(review_index, "daily_market_reference", lambda *a, **kw: ref)
+    contract = SimpleNamespace(
+        frequency="1d",
+        time_basis="bar_start",
+        calendar="XNYS",
+        timezone="America/New_York",
+        data_kind="equity_bars",
+        currency="USD",
+        price_adjustment="raw",
+    )
+    calls = []
+
+    def read(registry, feed, revision, *, symbols, **kwargs):
+        """第一天的修订晚于第二天，第三天尚未发布。"""
+        calls.append((feed, revision, symbols))
+        return pd.DataFrame(
+            [
+                dict(
+                    symbol=symbol,
+                    open=10,
+                    high=20,
+                    low=8,
+                    close=day,
+                    volume=200,
+                    timestamp=pd.Timestamp(f"2024-01-{day}T05:00Z"),
+                    available_at=pd.Timestamp(f"2024-01-{available}T21:30Z"),
+                )
+                for day, available in [(10, 12), (11, 11), (12, 13)]
+                for symbol in symbols
+            ]
+        )
+
+    monkeypatch.setattr(
+        candles,
+        "frozen_feed_contract",
+        lambda *a, **kw: (contract, {"fact_batches": True}),
+    )
+    monkeypatch.setattr(candles, "read_feed_frame", read)
+    caps, source, _ = deployment_review_source(query, "demo", 1)
+    result = comparison_capabilities(
+        settings, caps, source, '["A","B"]', "1d", None, None
+    )
+    assert calls == [("sample.us.1d.raw", "0123456789abcdef", ["A", "B"])]
+    assert result.daily_reference == ref and result.common_observation == "2024-01-10"
+    assert [path.symbol for path in result.daily_paths] == ["A", "B"]
+    for path in result.daily_paths:
+        assert [p.date for p in path.prices] == ["2024-01-10", "2024-01-11"]
+        assert path.prices[0].at > path.prices[1].at
+        assert path.trade_note is None and path.trade_reason is None
+    bars = query.candles("demo", 1, instrument_id="A", interval="1d").bars
+    assert [b.close for b in bars] == [10, 11]
+    assert review_prices(settings, source, "A", "1m")["prices"][0]["close"] == 101
+
+
+def test_candle_filters_instrument_before_paginating(tmp_path, monkeypatch):
+    """其他标的占满一页时，单股仍一次读到带路由后缀的成交。"""
+    _, view, query = sample(tmp_path)
+    build_review_index(query, "demo", view)
+    calls = []
+
+    def facts(*args):
+        """目标成交排在全账户第二页，时间在第一根柱内。"""
+        calls.append(1)
+        return dict(
+            evidence={"fills": {"state": "observed"}},
+            rows=[
+                dict(
+                    event_id=str(i),
+                    kind="fill",
+                    instrument_id=symbol,
+                    side="buy",
+                    session_date="2024-01-10",
+                    at="2024-01-10T14:30:20Z",
+                )
+                for i, symbol in enumerate(["B"] * 500 + ["A.SMART"])
+            ],
+        )
+
+    monkeypatch.setattr(
+        "qrs.deployment.observation.review_activity.activity_facts", facts
+    )
+    page = query.candles("demo", 1, instrument_id="A", interval="1m")
+    assert calls == [1]
+    assert page.activity.total == 1
+    assert page.activity.points[0].buy_count == 1
+    assert page.activity.points[0].preview[0].instrument_id == "A.SMART"
+
+
+def test_account_periods_keep_real_endpoints():
+    """同一时段保留最后一条实测，跨收盘和换日不混合，按开盘时间对齐小时桶。"""
+    from qrs.deployment.query.market_review import _period_ends
+
+    instance = SimpleNamespace(calendar="XNYS", timezone="America/New_York")
+    stamps = [
+        "2024-01-10T14:31:10Z",
+        "2024-01-10T14:35:00Z",
+        "2024-01-10T14:35:01Z",
+        "2024-01-10T15:29:55Z",
+        "2024-01-10T15:30:01Z",
+        "2024-01-10T21:00:00Z",
+        "2024-01-10T21:00:05Z",
+        "2024-01-11T14:32:00Z",
+    ]
+    assert _period_ends(stamps, instance, "1d") == [6, 7]
+    assert _period_ends(stamps, instance, "5m") == [1, 2, 3, 4, 5, 6, 7]
+    assert _period_ends(stamps, instance, "1h") == [3, 4, 5, 6, 7]
+    with pytest.raises(ValueError, match="周期无效"):
+        _period_ends(stamps, instance, "2s")

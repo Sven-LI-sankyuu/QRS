@@ -3,6 +3,7 @@
 import time
 from collections import defaultdict
 from concurrent.futures import Future
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import current_thread
@@ -16,7 +17,11 @@ from vnpy_portfoliostrategy.engine import StrategyEngine
 
 from qrs.brokers.accounts.portfolio import account_portfolio
 from qrs.brokers.accounts.read_timing import measure_read
-from qrs.brokers.contracts import BrokerOrderStatus, QuoteUnavailable
+from qrs.brokers.contracts import (
+    AccountSnapshotChanged,
+    BrokerOrderStatus,
+    QuoteUnavailable,
+)
 from qrs.brokers.orders.working import WorkingInstructions
 from qrs.deployment.runtime.vnpy.gateway import AccountGateway
 from qrs.strategy.adapters.vnpy.signals import SignalPortfolio
@@ -95,6 +100,15 @@ class FrozenPortfolioEngine(StrategyEngine):
                 else None,
             }
         )
+        if getattr(self, "settling", False):
+            self.staged.append(
+                (
+                    "decision_record",
+                    record.model_dump(mode="json"),
+                    "decision:" + record.decision_id,
+                )
+            )
+            return
         self.decision_store.append(
             "decision_record",
             record.model_dump(mode="json"),
@@ -153,6 +167,24 @@ class FrozenPortfolioEngine(StrategyEngine):
         if strategy not in self.strategies.values():
             raise ValueError("金融动作缺少当前策略归属")
         gateway = self.main_engine.get_gateway("QRS")
+        if getattr(self, "settling", False) and actions:
+            raise ValueError("结算回调禁止生成指令")
+        if (
+            actions
+            and not gateway.session.manifest.execution_policy.allow_order_submission
+        ):
+            strategy.rule.on_preview(actions)
+            self.staged.append(
+                (
+                    "signal_preview",
+                    dict(
+                        decision_id=strategy.current_decision_id,
+                        actions=[a.model_dump(mode="json") for a in actions],
+                    ),
+                    None,
+                )
+            )
+            return
         for intent in self.working.add(actions):
             record = dict(
                 client_id=intent.client_order_id,
@@ -160,8 +192,8 @@ class FrozenPortfolioEngine(StrategyEngine):
                 at=gateway.session.clock.now().isoformat(),
                 action=intent.model_dump(mode="json"),
             )
-            self.decision_store.append(
-                "vnpy_action", record, "action:" + intent.client_order_id
+            self.staged.append(
+                ("vnpy_action", record, "action:" + intent.client_order_id)
             )
             gateway.action_decisions[intent.client_order_id] = record["decision_id"]
 
@@ -183,6 +215,7 @@ class NativePortfolio:
         if not callable(getattr(session.broker, "order_status", None)):
             raise ValueError("原生部署要求权威委托终态和逐笔成交查询")
         self.market_inputs = None
+        self.restriction = None
         self.session, self.store = session, store
         self.instance = session.registry.get(session.manifest.deployment_id)
         self.runtime_identity = runtime_identity
@@ -201,6 +234,7 @@ class NativePortfolio:
             self.gateway.connect({"session": session, "store": store})
             self.engine = self.main.add_engine(FrozenPortfolioEngine)
             self.engine.decision_store = store
+            self.engine.staged = []
             self.engine.decision_calendar = self.instance.calendar
             self.engine.decision_timezone = self.instance.timezone
             # 先恢复订单管理器缓存，随后才注册策略回调，避免再次投递旧终态。
@@ -210,7 +244,8 @@ class NativePortfolio:
                 original = store.event(ref["event_id"])
                 if (
                     not original
-                    or original.kind != "strategy_input"
+                    or original.kind
+                    not in {"strategy_input", "inherited_strategy_input"}
                     or original.digest != ref["digest"]
                     or original.sequence >= checkpoint.sequence
                     or original.payload["input_version"] != ref["version"]
@@ -226,10 +261,16 @@ class NativePortfolio:
             }
             for event in store.iter_kind_events({"vnpy_submission"}):
                 client = event.payload["client_id"]
-                if client in known:
+                if client in known or client in self.engine.working.retired:
                     continue
                 receipt = session.recorded_submission(client)
                 if receipt:
+                    if receipt.request.replaces_order_id and receipt.state in {
+                        "rejected",
+                        "canceled",
+                    }:
+                        self.engine.working.retired.add(client)
+                        continue
                     self.gateway.tickets[receipt.order_id] = receipt
                     if client in self.engine.working.intents:
                         self.engine.working.done[client] = receipt.order_id
@@ -260,6 +301,7 @@ class NativePortfolio:
             ):
                 raise ValueError("原生检查点需要显式交接")
             self.seen = set(old.get("fills", ()))
+            self.fees = set(old.get("fees", ()))
             self.engine.strategy_data[self.name] = old.get("variables", {})
             self.events.call(
                 self.engine.add_strategy,
@@ -279,44 +321,142 @@ class NativePortfolio:
                 self.strategy.rule.restore_inputs(
                     e.payload
                     for e in store.iter_kind_events(
-                        {"strategy_input"}, through_sequence=checkpoint.sequence
+                        {"strategy_input", "inherited_strategy_input"},
+                        through_sequence=checkpoint.sequence,
                     )
                 )
             store.append(
                 "vnpy_shutdown", {"state": "pending" if self.stopping else "running"}
             )
+            self.last_bar = old.get("last_bar")
             self.refresh()
             if not self.stopping:
                 self.events.call(self.engine.start_strategy, self.name)
-            self.last_bar = old.get("last_bar")
         except BaseException:
             self.main.close()
             raise
 
+    def drain_protection(self):
+        """在完整观察之前投递已核实成交。只有声明保护能力且原策略产生的止损能先行。"""
+        read = getattr(type(self.session.broker), "confirmed_executions", None)
+        if not read or "stop" not in getattr(self.strategy, "required_order_types", ()):
+            return
+        begin = time.monotonic_ns()
+        entries = read(self.session.broker, self.gateway.tickets, self.seen)
+        if not entries:
+            working = self.engine.working
+            if any(
+                key not in working.done
+                and key not in working.retired
+                and item.persistent_protection
+                and item.action != "cancel"
+                and item.effective_at <= self.session.clock.now()
+                for key, item in working.intents.items()
+            ):
+                self.advance(stopping=self.stopping, protection_only=True)
+            return
+        persisted = time.monotonic_ns()
+        self.gateway.deliver(
+            entries, self.seen, self.session.clock.now(), complete=False
+        )
+        self.events.call(lambda: None)
+        consumed = time.monotonic_ns()
+        self.checkpoint()
+        self.store.append(
+            "execution_protection",
+            dict(
+                fills=[i.entry_id for i in entries],
+                started_ns=begin,
+                persisted_ns=persisted,
+                consumed_ns=consumed,
+                checkpoint_ns=time.monotonic_ns(),
+                coverage=self.protection_coverage(),
+            ),
+        )
+        self.advance(stopping=self.stopping, protection_only=True)
+
+    def _read_current(self, read):
+        """只重试明确失效的读取。重读间处理逐笔保护和行情，绝不重放策略决策。"""
+        deadline = time.monotonic() + 8
+        for attempt in range(4):
+            try:
+                return read()
+            except AccountSnapshotChanged as error:
+                self.store.append(
+                    "account_snapshot_invalidated",
+                    dict(
+                        attempt=attempt + 1,
+                        reason=str(error),
+                        at=self.session.clock.now().isoformat(),
+                        coverage=self.protection_coverage(),
+                    ),
+                )
+                if not self.stopping and (
+                    self.session.kill_switch.status().state == "halted"
+                    or not self.session.registry.permits_submission(
+                        self.session.manifest.deployment_id, self.session.clock.now()
+                    )
+                ):
+                    raise PermissionError("核验期间出现新的停单") from error
+                self.drain_protection()
+                if self.market_inputs is not None:
+                    self.market_inputs.receive_pending(self.session.clock.now())
+                if attempt == 3 or time.monotonic() >= deadline:
+                    raise
+
     def refresh(self, *, decision_batch=None):
         """等待券商实际状态进入原生缓存后再接受下一根行情。"""
+        self.drain_protection()
+        if decision_batch is None:
+            return self._read_current(lambda: self._refresh_batch(None))
+        return self._refresh_batch(decision_batch)
+
+    def _refresh_batch(self, decision_batch):
+        """一次已核对的组合及订单更新，成功投递后才提交消费水位。"""
         with measure_read("native_portfolio"):
             self.gateway.refresh_portfolio(decision_batch=decision_batch)
         with measure_read("execution_reconcile"):
-            self.gateway.refresh(
+            fees = self.gateway.refresh(
                 self.session.manifest.observation.statement_start
                 or self.store.config.created_at,
                 self.seen,
                 decision_batch=decision_batch,
             )
         self.events.call(lambda: None)
+        for fee in fees:
+            if fee.entry_id not in self.fees and callable(
+                getattr(self.strategy.rule, "on_fee", None)
+            ):
+                self.events.call(self._record_fee, fee)
+
+    def _record_fee(self, fee):
+        """独立费用只跟随完整回读，增量保护路径照常优先处理。"""
+        self.strategy.rule.on_fee(fee, at=self.session.clock.now())
+        self.fees.add(fee.entry_id)
+        self.engine.staged.append(
+            ("strategy_fee", fee.model_dump(mode="json"), "fee:" + fee.entry_id)
+        )
 
     def _idle_batch(self):
-        """只有没有活动委托、待发送动作及策略仓位的自适应决策，才共享本轮全量证据。"""
-        if any(
+        """空仓或已确认保护的组合，可共享同代全量证据，普通挂单和待发动作仍独立核对。"""
+        protected = callable(
+            getattr(type(self.session.broker), "confirmed_order_batch", None)
+        ) and all(
+            v.request.order_type == "stop"
+            and v.request.reduce_only
+            and v.broker_status in {"PreSubmitted", "Submitted"}
+            for v in self.gateway.tickets.values()
+            if v.state in {"open", "partially_filled"}
+        )
+        if not protected and any(
             v.state in {"open", "partially_filled"}
             for v in self.gateway.tickets.values()
         ):
             return None
         work = self.engine.working
-        if any(
-            k not in work.done and k not in work.retired for k in work.intents
-        ) or any(self.strategy.pos_data.values()):
+        if any(k not in work.done and k not in work.retired for k in work.intents) or (
+            not protected and any(self.strategy.pos_data.values())
+        ):
             return None
         since = (
             self.session.manifest.observation.statement_start
@@ -324,10 +464,12 @@ class NativePortfolio:
         )
         return self.session.idle_decision_batch(since)
 
-    def advance(self, *, stopping=False):
+    def advance(self, *, stopping=False, protection_only=False):
         """给已生效动作绑定原生回报路由，并以权威流水驱动后继保护。"""
-        if not stopping and self.engine.working.expire(
-            self.session, self.gateway.tickets
+        if (
+            not stopping
+            and not protection_only
+            and self.engine.working.expire(self.session, self.gateway.tickets)
         ):
             self.refresh()
         while True:
@@ -345,6 +487,7 @@ class NativePortfolio:
                 self.gateway.tickets,
                 self.gateway.symbols,
                 stopping=stopping,
+                protection_only=protection_only,
                 before_submit=self.gateway.record_submission,
                 on_error=self.gateway.record_failure,
             )
@@ -359,7 +502,10 @@ class NativePortfolio:
             self.engine.orderid_strategy_map[vt_id] = self.strategy
             if result.state in {"open", "partially_filled"}:
                 self.strategy.active_orderids.add(vt_id)
-            self.refresh()
+            if protection_only:
+                self.checkpoint()
+            else:
+                self.refresh()
 
     def _retire_pending(self):
         """把未发送动作的本地结束反馈给规则，释放预留并保留真实保护需求。"""
@@ -390,8 +536,9 @@ class NativePortfolio:
         """将同一时点的已知完整行情交给模板，关闭单根行情的发送身份后核对成交。"""
         if self.stopping or self.closed:
             raise PermissionError("原生会话已停止接收策略输入")
+        self.drain_protection()
         shared = (
-            self._idle_batch()
+            self._read_current(self._idle_batch)
             if (
                 event.decision
                 or event.event_id.startswith("account-")
@@ -403,17 +550,40 @@ class NativePortfolio:
             and isinstance(self.strategy, SignalPortfolio)
             else None
         )
-        self.refresh(decision_batch=shared)
+
+        def refresh_current():
+            """已变化的整批必须全部丢弃，同轮回报映射不能跨代沿用。"""
+            nonlocal shared
+            try:
+                self.refresh(decision_batch=shared)
+            except AccountSnapshotChanged:
+                shared = None
+                raise
+
+        self._read_current(refresh_current)
+        prior = self.engine.working.snapshot()
         self.advance()
+        if shared and prior != self.engine.working.snapshot():
+            shared = None
         self.strategy.current_decision_id = None
         decision = event.decision
         if decision and hasattr(self.strategy, "on_market_input"):
             rule = self.strategy.rule
             features = decision.features
             with measure_read("decision_portfolio"):
-                portfolio = account_portfolio(
-                    self.session, decision_batch=shared[0] if shared else None
-                )
+
+                def read_portfolio():
+                    """组合变动后单独核实，不复用旧快照。"""
+                    nonlocal shared
+                    try:
+                        return account_portfolio(
+                            self.session, decision_batch=shared[0] if shared else None
+                        )
+                    except AccountSnapshotChanged:
+                        shared = None
+                        raise
+
+                portfolio = self._read_current(read_portfolio)
             waiting = []
             if self.market_inputs is not None:
                 at, quotes, features = self.market_inputs.decision_snapshot(
@@ -546,9 +716,19 @@ class NativePortfolio:
                 timezone=self.instance.timezone,
             )
             if hasattr(self.strategy, "set_input_context"):
-                portfolio = account_portfolio(
-                    self.session, decision_batch=shared[0] if shared else None
-                )
+
+                def read_portfolio():
+                    """组合变动后单独核实，不复用旧快照。"""
+                    nonlocal shared
+                    try:
+                        return account_portfolio(
+                            self.session, decision_batch=shared[0] if shared else None
+                        )
+                    except AccountSnapshotChanged:
+                        shared = None
+                        raise
+
+                portfolio = self._read_current(read_portfolio)
                 quotes = {
                     symbol: self.session.broker.latest_quote(symbol)
                     for symbol in values
@@ -603,7 +783,7 @@ class NativePortfolio:
             if state.pop("inputs") is not self.frozen_input:
                 raise ValueError("冻结日包已被替换，禁止沿用旧引用")
             variables["rule_state"] = state
-        self.store.append(
+        payload = (
             "vnpy_checkpoint",
             {
                 "release": self.session.manifest.release_id,
@@ -618,8 +798,12 @@ class NativePortfolio:
                 },
                 "instructions": self.engine.working.snapshot(),
                 "fills": sorted(self.seen),
+                "fees": sorted(self.fees),
             },
+            None,
         )
+        self.store.append_many([*self.engine.staged, payload])
+        self.engine.staged.clear()
 
     def release_resources(self, *, interrupted=False):
         """释放当前进程的事件线程，有限输入批次可从原检查点接续。"""
@@ -693,7 +877,12 @@ class NativePortfolio:
             if (
                 left <= 0
                 or (request.side == "sell") != (owned > 0)
-                or receipt.broker_status == "submitted"
+                or receipt.broker_status
+                in {"submitted", "PendingSubmit", "PendingCancel", "ApiPending"}
+                or (
+                    self.session.broker.adapter_id == "ibkr"
+                    and receipt.broker_status not in {"Submitted", "PreSubmitted"}
+                )
                 or self.gateway.reported.get(ticket) != receipt
             ):
                 unresolved.add(symbol)
@@ -729,8 +918,151 @@ class NativePortfolio:
                 return "成交、减仓保护数量与归属仓位或账户仓位不符"
         return None
 
+    def verify_carry(self):
+        """隔离账户按原票核实全部长期保护。外部订单、额外底仓或已失效保护均须独立核对。"""
+        self.session.require_known_outcomes()
+        gap = self._protection_gap()
+        if gap:
+            raise PermissionError(gap)
+        owned = {
+            symbol.removesuffix(self.suffix): Decimal(str(quantity))
+            for symbol, quantity in self.strategy.pos_data.items()
+            if quantity
+        }
+        observed = {
+            p.symbol: p.quantity for p in self.session.broker.positions() if p.quantity
+        }
+        tickets = {
+            k: v
+            for k, v in self.gateway.tickets.items()
+            if v.state in {"open", "partially_filled"}
+        }
+        actual = {r.order_id: r for r in self.session.broker.open_orders()}
+        if (
+            owned != observed
+            or tickets != actual
+            or any(not r.request.persistent_protection for r in tickets.values())
+        ):
+            raise PermissionError("隔夜持仓或原保护与独立账户回读不符")
+
+    def receive_settlement(self, event, inputs, received):
+        """先保存实际到达的原始事件。收盘后不再把附带的旧报价送去撮合。"""
+        terms = self.session.session_grant["terms"]
+        day = terms["session"]
+        key = "settlement-input:" + day
+        payload = event.model_dump(mode="json")
+        prior = self.store.event(key)
+        if prior:
+            if prior.payload["event"]["decision"] != payload["decision"]:
+                raise ValueError("同一交易日结算事实冲突")
+            return
+        self.store.append(
+            "session_receipt",
+            dict(
+                session=day,
+                event=payload,
+                inputs=inputs,
+                received_at=received.isoformat(),
+            ),
+            key,
+        )
+
+    def _settle(self):
+        """核实实际持仓后，只读计算。结算、回调及规则状态在同一个事务提交。"""
+        terms = self.session.session_grant["terms"]
+        day = terms["session"]
+        status = dict(
+            session=day,
+            protection=self.protection_coverage(),
+            at=self.session.clock.now().isoformat(),
+        )
+        self.store.append("session_reconciled", status)
+        callback = getattr(self.strategy.rule, "session_settlement", None)
+        if not callable(callback):
+            return
+        receipt = self.store.event("settlement-input:" + day)
+        proof = self.store.event("settled:" + day)
+        if self.restriction:
+            self.store.append(
+                "session_pending",
+                dict(
+                    **status, reason="缺少前序结算", missing=self.restriction["missing"]
+                ),
+            )
+            return
+        if not receipt:
+            self.store.append(
+                "session_pending", dict(**status, reason="缺少截止时刻的结算事实")
+            )
+            return
+        if proof:
+            if callback(day) != proof.payload["result"]:
+                raise ValueError("收盘凭证与恢复状态不符")
+            return
+        data = receipt.payload
+        payload = data["event"]
+        key = payload["event_id"]
+        decision = payload["decision"]
+        if decision["input_version"] != terms["revision"]["digest"]:
+            raise ValueError("结算日包与授权不符")
+        self.store.append("vnpy_shutdown", {"state": "settling", "session": day})
+        context = StrategyContext(
+            decision_at=datetime.fromisoformat(data["received_at"]),
+            available_at=decision["available_at"],
+            input_version=decision["input_version"],
+            portfolio=account_portfolio(self.session),
+            quotes={},
+            features=dict(decision["features"], session_inputs=data["inputs"]),
+            model_digests=decision["model_digests"],
+        )
+        self.engine.settling = True
+        self.engine.staged.extend(
+            [
+                ("deployment_input", payload, "input:" + key),
+                ("strategy_input", context.model_dump(mode="json"), "context:" + key),
+            ]
+        )
+        self.events.call(self.strategy.on_market_input, context)
+        result = callback(day)
+        if not result:
+            raise ValueError("策略未确认当日结算")
+        self.engine.staged.extend(
+            [
+                (
+                    "deployment_complete",
+                    dict(event_id=key, settlement=day),
+                    "complete:" + key,
+                ),
+                (
+                    "session_closed",
+                    dict(
+                        **status,
+                        result=result,
+                        receipt=receipt.digest,
+                        received_at=data["received_at"],
+                        source_at=decision["signal_at"],
+                    ),
+                    "settled:" + day,
+                ),
+            ]
+        )
+        self.checkpoint()
+
+    def end_session(self):
+        """仅限显式按时段运行的本地模拟。正常收尾不写停单，失败按原合同保留待核责任。"""
+        if (
+            not self.session.session_grant
+            or self.session.broker.adapter_id != "paper_sim"
+        ):
+            raise PermissionError("缺少模拟时段授权")
+        self._finish(timeout=10, wait=time.sleep, carry=True)
+
     def close(self, *, timeout=10, wait=time.sleep):
-        """正式停机先持久停单，核对撤单和晚到成交，只允许原策略补足减仓保护。"""
+        """持久停单并核实普通挂单和保护。"""
+        self._finish(timeout=timeout, wait=wait, carry=False)
+
+    def _finish(self, *, timeout, wait, carry):
+        """两种收尾都禁止普通委托，撤单期间产生的成交继续触发保护。"""
         if self.closed:
             return
         self.stopping = True
@@ -738,18 +1070,8 @@ class NativePortfolio:
         gap = None
         try:
             self.store.append("vnpy_shutdown", {"state": "pending"})
-            self.session.kill_switch.halt("strategy_session_stopping")
-            if (
-                self.session.registry.control(self.session.manifest.deployment_id)[
-                    "state"
-                ]
-                == "active"
-            ):
-                self.session.registry.transition(
-                    self.session.manifest.deployment_id,
-                    "paused",
-                    "原生会话停止，核对挂单与保护",
-                )
+            if not carry:
+                self._halt()
             # 决策回调失败时事件队列保持失败；仍须先撤销已知普通挂单。
             self._cancel_ordinary()
             self._retire_pending()
@@ -774,8 +1096,14 @@ class NativePortfolio:
                         "停止未核实，请核对普通挂单终态、逐笔成交与减仓保护"
                     )
                 wait(0.05)
+            if carry:
+                self.verify_carry()
+                self.session.observe()
+                self._settle()
             self.store.append("vnpy_shutdown", {"state": "verified"})
         except BaseException as exc:
+            if carry:
+                self._halt()
             self.store.append(
                 "vnpy_shutdown",
                 {
@@ -791,3 +1119,12 @@ class NativePortfolio:
             raise
         finally:
             self.release_resources()
+
+    def _halt(self):
+        """正式停机或收尾不能核实时保持停单并暂停部署。"""
+        self.session.kill_switch.halt("strategy_session_stopping")
+        deployment = self.session.manifest.deployment_id
+        if self.session.registry.control(deployment)["state"] == "active":
+            self.session.registry.transition(
+                deployment, "paused", "原生会话停止，核对挂单与保护"
+            )

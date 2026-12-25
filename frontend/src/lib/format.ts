@@ -289,6 +289,7 @@ const labelKeys: Record<string, string> = {
   partial: 'common.partiallyCompleted',
   failed: 'common.failed',
   cancelled: 'common.cancelled',
+  expired: 'terminal.expired',
   running: 'common.running',
   pending: 'common.pending',
   sending: 'common.sending',

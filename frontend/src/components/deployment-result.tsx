@@ -2,7 +2,10 @@ import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { formatBeijingTime } from '@/lib/format'
 /** 通过回测共用的策略表现工作台、并行加载仓位和诊断分区展示完整部署结果。 */
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { useAfterFirstPaint } from '@/lib/page-queries'
+import { ChevronDown } from 'lucide-react'
+import { Lineage } from '@/components/lineage'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { memo, useContext, useMemo, useState } from 'react'
 import { statementStatus, diagnosticLabels, type DiagnosticId } from '@/lib/deployment-labels'
 import { BacktestDiagnostics } from '@/components/backtest-diagnostics'
@@ -77,13 +80,17 @@ export const DeploymentResult = memo(function DeploymentResult({ view }: { view:
     : msg('terms.realTimeMonitoring')
   const syncLabel = syncStatus ? statementStatus(syncStatus) : msg('deployment.syncStatusMissing')
   const nextUpdateAt = typeof nextUpdate === 'string' && nextUpdate ? nextUpdate : null
+  const accountTime = view.as_of ?? view.generated_at
+  const broker = (view.instance?.metadata as Record<string, unknown> | undefined)?.broker_kind
   const refreshLabel = statement
     ? `${observationLabel} · ${syncLabel}${nextUpdateAt ? msg('deployment.next', { v0: formatRefreshAt(nextUpdateAt, true) }) : ''}`
-    : msg('deployment.updated2', { v0: observationLabel, v1: formatRefreshAt(view.generated_at) })
+    : msg('deployment.updated2', { v0: observationLabel, v1: formatAt(accountTime) })
+  const painted = useAfterFirstPaint()
   const query = useDeploymentQuery(
     ['trading-performance', id, 'actual', activeBenchmarks.join(',')],
     historyVersion,
     (signal) => api.deploymentPerformance(id, signal, historyVersion, 'actual', activeBenchmarks),
+    painted,
   )
   const benchmarks = useQuery({
     queryKey: ['trading-benchmarks', id],
@@ -101,7 +108,7 @@ export const DeploymentResult = memo(function DeploymentResult({ view }: { view:
       asOf: view.generated_at,
       data: await api.deploymentAllocations(id, revision, signal),
     }),
-    !runtimeConfig().allow_review,
+    painted && !runtimeConfig().allow_review,
   )
   const verifiedReturn = result?.chart.return_percentage ?? false
   const allocationView = allocations.data
@@ -328,86 +335,8 @@ export const DeploymentResult = memo(function DeploymentResult({ view }: { view:
         }
       />
 
-      <div className="space-y-3" data-testid="deployment-identity-strip">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            {view.strategy_id ? (
-              <Link
-                className="font-medium hover:underline"
-                to="/strategies/$strategyId"
-                params={{ strategyId: view.strategy_id }}
-              >
-                {view.status_state?.strategy_name ?? view.strategy_id}
-              </Link>
-            ) : (
-              <span>{msg('common.accountMonitoring')}</span>
-            )}
-            <span className="text-muted-foreground">·</span>
-            <span className="text-xs text-muted-foreground">
-              {humanLabel(view.environment)} ·{' '}
-              {humanLabel(
-                String(
-                  (view.instance?.metadata as Record<string, unknown> | undefined)?.broker_kind ??
-                    view.observation_source,
-                ),
-              )}
-              {msg('deployment.wholeAccount', { v0: ' ', v1: view.account_digest.slice(0, 8) })}
-            </span>
-            {view.as_of && (
-              <time className="text-xs text-muted-foreground" dateTime={view.as_of}>
-                {msg('deployment.accountRecords', { v0: formatAt(view.as_of) })}
-              </time>
-            )}
-            {result && (
-              <>
-                <span className="text-muted-foreground">·</span>
-                <span className="font-mono text-xs text-foreground">
-                  {formatNumber(result.equity)} {result.currency}
-                </span>
-                <span className="text-muted-foreground">·</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {msg('deployment.to', {
-                    v0: result.period_start_session ?? view.instance?.started_at.slice(0, 10),
-                    v1: ' ',
-                    v2: result.session_date ?? result.as_of.slice(0, 10),
-                  })}
-                </span>
-                <span className="text-muted-foreground">·</span>
-                <span className="text-xs text-muted-foreground">
-                  {view.account?.positions_complete === false
-                    ? msg('deployment.partialPositionCoverage')
-                    : result.position_count === 0
-                      ? msg('deployment.noPositions')
-                      : result.position_count + msg('deployment.positions')}
-                </span>
-              </>
-            )}
-            <span className="text-muted-foreground">·</span>
-            <span
-              className="text-xs text-muted-foreground"
-              data-testid="deployment-refresh-status"
-              title={msg('deployment.beijingTime')}
-            >
-              {refreshLabel}
-            </span>
-            {result && (
-              <span className="text-xs text-muted-foreground">
-                ·{' '}
-                {result.return_session_date
-                  ? msg('deployment.returnsThrough', { v0: result.return_session_date })
-                  : result.return_reason}
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {runtimeConfig().allow_review && marketRevision !== revision && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {marketRevision == null
-            ? msg('deployment.reviewPending')
-            : msg('deployment.reviewThrough', { v0: marketRevision, v1: revision })}
-        </p>
+      {runtimeConfig().allow_review && marketRevision == null && (
+        <p role="status" className="text-xs text-muted-foreground">{msg('deployment.reviewPending')}</p>
       )}
       <StrategyPerformance
         identity={[
@@ -420,6 +349,43 @@ export const DeploymentResult = memo(function DeploymentResult({ view }: { view:
         key={id}
         activity={canReview ? activity : undefined}
         marketReview={canReview ? marketReview : undefined}
+        rangeStatus={
+          <div
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 font-sans"
+            data-testid="deployment-identity-strip"
+          >
+            {result && (!result.return_session_date || result.return_session_date !== result.session_date) && (
+              <span>
+                {result.return_session_date
+                  ? msg('deployment.returnsThrough', { v0: result.return_session_date })
+                  : result.return_reason}
+              </span>
+            )}
+            <Popover>
+              <PopoverTrigger
+                className="flex items-center gap-1 text-left hover:text-foreground"
+                data-testid="deployment-refresh-status"
+              >
+                {refreshLabel}
+                <ChevronDown className="size-3.5 shrink-0" />
+              </PopoverTrigger>
+              <PopoverContent align="end" className="max-h-[60vh] w-80 max-w-[90vw] space-y-1 overflow-y-auto text-xs">
+                <div className="font-medium">
+                  {msg('deployment.wholeAccount', {
+                    v0: broker ? String(broker).toUpperCase() : humanLabel(view.environment),
+                    v1: view.account_digest.slice(0, 8),
+                  })}
+                </div>
+                <div>{msg('deployment.observation', { v0: revision, v1: formatAt(view.generated_at) })}</div>
+                {view.as_of && <div>{msg('deployment.accountRecords', { v0: formatAt(view.as_of) })}</div>}
+                {runtimeConfig().allow_review && marketRevision != null && marketRevision !== revision && (
+                  <div>{msg('deployment.reviewThrough', { v0: marketRevision, v1: revision })}</div>
+                )}
+                <Lineage kind="deployment" identity={id} inline />
+              </PopoverContent>
+            </Popover>
+          </div>
+        }
         rangeContext="deployment"
         rangeMode="live_anchored"
         availableOnlyMetrics

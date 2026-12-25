@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from qrs.config import Settings
 from qrs.data.assets.access import manifest_view, visible_symbols
-from qrs.data.assets.feed_evidence import feed_manifest, read_operation
+from qrs.data.assets.feed_evidence import feed_manifest, read_operation, read_projection
 from qrs.data.assets.feeds import pipeline_feed_id, workspace_feeds
 from qrs.data.assets.index import ReadonlyDataIndex
 from qrs.data.pipelines.ops_store import ACTIVE_RUN
@@ -231,7 +231,7 @@ def _version(row, name, issues, current, symbol, failed, settings):
     ranges = [
         p["symbol_ranges"][symbol]
         for p in manifest["partitions"]
-        if p["rows"] and symbol in p["symbol_ranges"]
+        if symbol is not None and p["rows"] and symbol in p["symbol_ranges"]
     ]
     bounds = None
     if symbol in visible_symbols(settings, identity, manifest) and ranges:
@@ -275,7 +275,7 @@ def _version(row, name, issues, current, symbol, failed, settings):
     return asset, match
 
 
-@read_operation
+@read_projection
 def data_status(settings: Settings, symbol: str | None = None) -> DataStatus:
     """每源只列最新版本，反查另遍历所有已发布版本，逐个核对标的边界。"""
     if symbol is not None and not symbol.strip():
@@ -347,13 +347,48 @@ def data_status(settings: Settings, symbol: str | None = None) -> DataStatus:
 @read_operation
 def research_coverage(settings: Settings) -> tuple[int, str | None]:
     """仅核验每个标准源的当前版本。复用数据页清单缓存与未解除冲突，跳过历史、标的和运维展开。"""
-    index = ReadonlyDataIndex(settings)
-    versions = DataFeedQuery(settings, index).revisions()
-    operations = DataOperationsQuery(settings, index)
-    issues = _failure_issues(operations.store)
+    count, updated, _ = asset_health(settings)
+    return count, updated
+
+
+@read_projection
+def asset_health(settings):
+    """单次核对目录的准入、标的水位与研究覆盖，保留可见问题证据。"""
     ready = []
+    index = ReadonlyDataIndex(settings)
+    feeds = DataFeedQuery(settings, index)
+    versions = feeds.revisions()
+    issues = _failure_issues(DataOperationsQuery(settings, index).store)
+    issues.update(feeds.access_issues(versions))
+    current = {}
     for row in versions:
-        asset, _ = _version(row, row["feed_id"], issues, True, None, False, settings)
-        if asset.status == "research_ready":
-            ready.append(asset.updated_at)
-    return len(ready), max(ready, default=None)
+        identity = row["feed_id"]
+        current[identity] = row
+        try:
+            asset, _ = _version(row, identity, issues, True, None, False, settings)
+            if asset.status == "research_ready":
+                ready.append(asset.updated_at)
+        except (OSError, KeyError, ValueError, TypeError):
+            issues.add((identity, "MANIFEST_INVALID"))
+    records = []
+    for feed, code in sorted(issues):
+        version = current.get(feed, {})
+        evidence = []
+        if code == "FEED_LAGGING" and version:
+            view = manifest_view(settings, feed_manifest(version))
+            evidence = [
+                f"{symbol} · {fact['actual_date']} / {fact['target_date']}"
+                for symbol, fact in view.get("symbol_freshness", {}).items()
+                if fact["status"] == "deferred"
+            ]
+        records.append(
+            dict(
+                feed_id=feed,
+                code=code,
+                detail=_ACTIONS.get(code, "检查失败步骤与来源"),
+                revision=version.get("revision"),
+                at=version.get("created_at"),
+                evidence=evidence,
+            )
+        )
+    return len(ready), max(ready, default=None), records

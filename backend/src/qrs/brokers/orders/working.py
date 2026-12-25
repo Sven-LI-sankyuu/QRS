@@ -111,7 +111,7 @@ class WorkingInstructions:
                 self.retired.add(key)
         return protection
 
-    def _dependency_ready(self, parent, session, tickets):
+    def _dependency_ready(self, parent, child, session, tickets):
         """普通动作等成交，撤单等撤销，缩减保护等同票新条款获确认。"""
         if parent in self.retired:
             raise ValueError("先决动作已失效")
@@ -143,6 +143,14 @@ class WorkingInstructions:
         expected = "canceled" if predecessor.action == "cancel" else "filled"
         if receipt.state != expected:
             raise ValueError("先决委托未实现预期终态，后继动作停止")
+        if (
+            predecessor.action == "cancel"
+            and receipt.request.persistent_protection
+            and child.symbol == receipt.request.symbol
+            and child.reduce_only
+            and child.quantity > receipt.request.quantity - receipt.filled_quantity
+        ):
+            raise ValueError("撤保护前已有成交，禁止按旧数量退出")
         return True
 
     def advance(
@@ -152,6 +160,7 @@ class WorkingInstructions:
         symbols,
         *,
         stopping=False,
+        protection_only=False,
         before_submit=None,
         on_error=None,
     ):
@@ -162,6 +171,12 @@ class WorkingInstructions:
             self.intents.items(), key=lambda item: item[1].action != "cancel"
         ):
             if key in self.done or key in self.retired:
+                continue
+            if protection_only and not (
+                intent.action in {"submit", "replace"}
+                and intent.reduce_only
+                and intent.order_type == "stop"
+            ):
                 continue
             now = session.clock.now()
             if intent.symbol not in symbols:
@@ -182,7 +197,9 @@ class WorkingInstructions:
                     state="canceled",
                 )
             else:
-                if not all(self._dependency_ready(p, session, tickets) for p in deps):
+                if not all(
+                    self._dependency_ready(p, intent, session, tickets) for p in deps
+                ):
                     continue
                 target = self.done.get(intent.target_client_order_id)
                 if intent.action != "submit" and target is None:
@@ -198,9 +215,26 @@ class WorkingInstructions:
                     self.done[pending.client_order_id] = target
                 if intent.action == "cancel":
                     result = tickets[target]
+                    if result.request.persistent_protection and any(
+                        key in child.after_client_order_ids
+                        and child.symbol == intent.symbol
+                        and child.reduce_only
+                        and child.quantity
+                        > result.request.quantity - result.filled_quantity
+                        for child in self.intents.values()
+                    ):
+                        self.retired.add(key)
+                        raise ValueError("撤保护前已有成交，须重新核对净持仓")
                     if result.state in {"open", "partially_filled"}:
+                        before = result.filled_quantity
                         session.cancel_order(target, request=result.request)
                         result = session.order_status(target, result.request)
+                        if (
+                            result.request.persistent_protection
+                            and before != result.filled_quantity
+                        ):
+                            # 先交付成交与撤单，再阻断依赖旧仓位的动作。
+                            self.retired.add(key)
                     if result.state not in {"filled", "canceled", "rejected"}:
                         raise ValueError("撤单终态尚未核实")
                 else:
@@ -227,8 +261,21 @@ class WorkingInstructions:
                         if on_error is not None:
                             on_error(request, error)
                         raise
-                    if target and result.order_id != target:
-                        raise ValueError("同票修改返回不同票号，须核对账户")
+                    if target:
+                        if result.order_id != target:
+                            raise ValueError("同票修改返回不同票号，须核对账户")
+                        if result.state in {"rejected", "canceled"}:
+                            self.retired.add(key)
+                            raise ValueError("同票修改未生效，保留原票并核查保护缺口")
+                        if result.request != request:
+                            raise ValueError("同票修改条款未确认")
+                        result = session.order_status(target, request)
+                        if result.request != request or result.state not in {
+                            "open",
+                            "partially_filled",
+                            "filled",
+                        }:
+                            raise ValueError("同票修改尚未回读确认")
             tickets[result.order_id] = result
             self.done[key] = result.order_id
             if intent.action != "cancel":

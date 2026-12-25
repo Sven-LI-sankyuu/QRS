@@ -580,7 +580,10 @@ def _start_gateway(
             subprocess.Popen(
                 [
                     "bash",
-                    str(installation.parent.parent / "scripts/start-ibkr-gateway.sh"),
+                    str(
+                        installation.parent.parent
+                        / "scripts/operations/start-ibkr-gateway.sh"
+                    ),
                     "--profile",
                     profile.profile_id,
                 ],

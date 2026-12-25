@@ -23,7 +23,12 @@ def validate_webhook(webhook: str) -> None:
     if (
         target.scheme != "https"
         or target.hostname != "open.feishu.cn"
-        or not target.path.startswith("/open-apis/bot/v2/hook/")
+        or target.username
+        or target.password
+        or target.query
+        or target.fragment
+        or target.port not in (None, 443)
+        or not re.fullmatch(r"/open-apis/bot/v2/hook/[A-Za-z0-9_-]+", target.path)
     ):
         raise ValueError("飞书Webhook目标无效或未配置")
 
@@ -45,14 +50,17 @@ class FeishuWebhookAdapter:
 
     def send(self, event: NotificationEvent) -> SendResult:
         """只发送一次完整卡片，响应丢失保留未知且禁止自动重发。"""
-        convention = (
-            self.market_color_convention()
-            if self.market_color_convention is not None
-            else "green_up"
-        )
+        convention = "green_up"
+        if self.market_color_convention:
+            try:
+                convention = self.market_color_convention()
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).warning("配色偏好不可读，采用默认配色")
         try:
             (page,) = render_pages(event, market_color_convention=convention)
-        except (ValueError, KeyError, TypeError) as exc:
+        except Exception as exc:
             return SendResult(
                 state="permanent_error", error="invalid_payload:" + type(exc).__name__
             )
@@ -65,9 +73,15 @@ class FeishuWebhookAdapter:
                 timestamp=stamp, sign=base64.b64encode(signature.digest()).decode()
             )
         try:
+            encoded = json.dumps(page, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, TypeError) as exc:
+            return SendResult(
+                state="permanent_error", error="invalid_payload:" + type(exc).__name__
+            )
+        try:
             response = requests.post(
                 self.webhook,
-                data=json.dumps(page, ensure_ascii=False, allow_nan=False).encode(),
+                data=encoded,
                 headers={"Content-Type": "application/json; charset=utf-8"},
                 timeout=(3, 10),
                 allow_redirects=False,

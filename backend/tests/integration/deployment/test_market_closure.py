@@ -275,3 +275,22 @@ def test_late_cash_change(sample):
         )
     with pytest.raises(ValueError, match="原币现金"):
         sample.history.read(SINCE, END, END, [], NOW, {})
+
+
+def test_shutdown_after_runtime_failure(sample):
+    """运行异常后的多次停单保留首次否决，替换开关为后续审计必须拒绝。"""
+    certify(sample)
+    sample.clock.advance(NOW)
+    sample.switch.resume(confirm=True, operator="test")
+    first = sample.switch.halt("strategy_runtime_failed:RuntimeError")
+    sample.switch.halt("strategy_session_stopping")
+    sample.switch.halt("strategy_session_finished_requires_review")
+    assert sample.switch.status() == first
+    assert sample.history.read(SINCE, END, END, [], NOW, {}) == []
+    with closing(sqlite3.connect(sample.db)) as db, db:
+        db.execute(
+            "UPDATE deployment_kill_switches SET body=(SELECT body FROM "
+            "deployment_kill_switch_events ORDER BY sequence DESC LIMIT 1)"
+        )
+    with pytest.raises(ValueError, match="停单审计"):
+        sample.history.read(SINCE, END, END, [], NOW, {})

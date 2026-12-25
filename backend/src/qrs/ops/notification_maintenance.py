@@ -1,31 +1,87 @@
-"""装配部署通知生产与巡检，通知配置和来源失败独立于数据、报表维护。"""
+"""独立巡检已提交事实，快速账户风险、周期报告、服务和数据分别推进。"""
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from qrs.deployment.observation.health_probe import HealthProbe
 from qrs.deployment.observation.notification_events import DeploymentEventProducer
 from qrs.storage.atomic import atomic_json
+from qrs.storage.locking import exclusive_lock
 
 
-def tick_notifications(settings) -> dict:
-    """各来源独立核验并发布失败心跳，交易及数据维护不承担发送网络请求。"""
-    result = {}
-    for name, factory, filename in (
-        ("producer", DeploymentEventProducer, "producers.json"),
-        ("probe", HealthProbe, "service.json"),
-    ):
-        try:
-            result[name] = factory(settings).tick_all()
-        except Exception as exc:
-            logging.getLogger(__name__).exception("通知维护失败：%s", name)
-            result[name] = dict(
-                state="failed",
-                updated_at=datetime.now(UTC).isoformat(),
-                error_type=type(exc).__name__,
-                message=str(exc),
-            )
-            atomic_json(
-                settings.storage_root / "health_probes" / filename, result[name]
-            )
+def _check(settings, name):
+    """只更新本来源的心跳，失败时保留上次进度和其他来源的处理机会。"""
+    root = settings.storage_root / "health_probes"
+    path = root / (name + ".json")
+    try:
+        if name == "service":
+            return HealthProbe(settings).tick_all()
+        if name == "producers":
+            return DeploymentEventProducer(settings).tick_all()
+        if name == "data":
+            from qrs.data.pipelines.notifications import check_data
+
+            return check_data(settings)
+        from .notifications import check_services
+
+        errors = check_services(settings)
+        result = dict(state="failed" if errors else "healthy", errors=errors)
+    except Exception as exc:
+        logging.getLogger(__name__).exception("通知巡检失败 %s", name)
+        result = dict(state="failed", error_type=type(exc).__name__)
+        if name == "data" and path.exists():
+            from qrs.io import read_json
+
+            try:
+                result = {**read_json(path), **result}
+            except (ValueError, TypeError, OSError):
+                logging.getLogger(__name__).exception("数据巡检进度不可读，保留原件")
+                raise
+    result["updated_at"] = datetime.now(UTC).isoformat()
+    atomic_json(path, result)
     return result
+
+
+def tick_notifications(settings):
+    """单轮部署检查，先风险后报告。"""
+    return {name: _check(settings, name) for name in ("service", "producers")}
+
+
+def run_sources(settings, stop):
+    """独占所有来源，每项最多一个在途轮次，慢报告不占用下次风险检查。"""
+    from qrs.deployment.observation.notification_activation import activation_boundary
+    from qrs.notifications.settings import load_settings
+
+    directory = settings.config_root / "notifications"
+    with (
+        exclusive_lock(settings.storage_root / "health_probes/service.lock"),
+        ThreadPoolExecutor(max_workers=4, thread_name_prefix="probe") as pool,
+    ):
+        running = {}
+        while not stop.is_set():
+            try:
+                config = load_settings(directory)
+                path = directory / "settings.yaml"
+                activation_boundary(
+                    settings,
+                    datetime.now(UTC),
+                    config.enabled,
+                    configured_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)
+                    if path.exists()
+                    else None,
+                )
+            except Exception:
+                logging.getLogger(__name__).exception("通知启用边界不可用")
+            for name in ("service", "producers", "platform", "data"):
+                if name in running:
+                    if not running[name].done():
+                        continue
+                    try:
+                        running[name].result()
+                    except Exception:
+                        logging.getLogger(__name__).exception(
+                            "无法持久化巡检结果 %s", name
+                        )
+                running[name] = pool.submit(_check, settings, name)
+            stop.wait(10)

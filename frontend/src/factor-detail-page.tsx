@@ -18,16 +18,12 @@ import {
 import { AssociatedExperiments } from '@/components/associated-experiments'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { api } from '@/lib/api'
+import { factorQuery } from '@/lib/page-queries'
 import { formatScalar, humanLabel } from '@/lib/format'
 export function FactorDetailPage() {
   useLocale()
   const { factorId } = useParams({ from: '/factors/$factorId' })
-  const query = useQuery({
-    queryKey: ['factor', factorId],
-    queryFn: ({ signal }) => api.factor(factorId, signal),
-    staleTime: 300000,
-  })
+  const query = useQuery(factorQuery(factorId))
   const factor = query.data
   return (
     <>

@@ -70,11 +70,17 @@ def access_rule(settings, feed_id):
 
 def authorization_scope(settings, feed_id):
     """默认按工作区隔离，只有显式共同授权才共用发布和原件。"""
-    rule = access_rule(settings, feed_id)
+    return _scope(
+        access_rule(settings, feed_id),
+        (settings.workspace_root or settings.backend_root).resolve(),
+    )
+
+
+def _scope(rule, owner):
+    """同一归属规则用于版本和作业，工作区路径由调用方解析。"""
     if rule.share_scope:
         return "shared:" + rule.share_scope
-    owner = str((settings.workspace_root or settings.backend_root).resolve())
-    return "workspace:" + sha256(owner.encode()).hexdigest()
+    return "workspace:" + sha256(str(owner).encode()).hexdigest()
 
 
 def run_access_key(dataset_key, source_id, pipeline_id, metadata):
@@ -96,6 +102,10 @@ def run_access_key(dataset_key, source_id, pipeline_id, metadata):
 def install_run_visibility(connection, settings, *, feed_id=None):
     """在计数、最近记录和分页之前核对作业归属与完整证券范围。"""
 
+    # 一个查询的目录归属固定。许可改变时由最外层读取在交付前拒绝整批结果。
+    owner = (settings.workspace_root or settings.backend_root).resolve()
+    local = settings.storage_root.resolve().is_relative_to(owner)
+
     def permitted(raw, source, dataset, pipeline, revision):
         """只使用已冻结的作业范围；证据不足的共享作业不对受限用户展示。"""
         metadata = json.loads(raw)
@@ -105,14 +115,12 @@ def install_run_visibility(connection, settings, *, feed_id=None):
             return False
         recorded = metadata.get("authorization_scope")
         if recorded is not None:
-            if recorded != authorization_scope(settings, key):
+            if recorded != _scope(rule, owner):
                 return False
-        else:
-            owner = (settings.workspace_root or settings.backend_root).resolve()
-            if not settings.storage_root.resolve().is_relative_to(owner):
-                grant = rule.legacy_grants.get(revision)
-                if not grant or not grant.read:
-                    return False
+        elif not local:
+            grant = rule.legacy_grants.get(revision)
+            if not grant or not grant.read:
+                return False
         if rule.symbols is not None:
             scope = metadata.get("scope")
             symbols = scope.get("symbols") if isinstance(scope, dict) else None
@@ -327,23 +335,16 @@ def _check_source_permissions(
     token = _checking_sources.set((*_checking_sources.get(), identity))
     try:
         if manifest.get("fact_batches"):
-            import pandas as pd
-
-            from .feed_batches import dependency_evidence, matching_entries
+            from .feed_batches import (
+                dependency_evidence,
+                matching_entries,
+                partition_bounds,
+            )
             from .feeds import get_feed
 
             definition = get_feed(feed_id, settings)
             root = settings.storage_root / "data_feeds" / feed_id
-            lower = (
-                pd.Timestamp(start, tz=definition.timezone).tz_convert("UTC")
-                if start
-                else None
-            )
-            upper = (
-                pd.Timestamp(end_exclusive, tz=definition.timezone).tz_convert("UTC")
-                if end_exclusive
-                else None
-            )
+            lower, upper = partition_bounds(definition, start, end_exclusive)
             seen = set()
             for entry in matching_entries(
                 manifest, symbols=symbols, start=lower, end=upper, history=history

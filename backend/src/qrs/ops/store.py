@@ -1,5 +1,6 @@
-"""只在单表保存进程运行态；查询使用只读连接，不初始化业务数据。"""
+"""原子保存进程当前状态和变化记录；查询使用只读连接，不初始化业务数据。"""
 
+import json
 import sqlite3
 from dataclasses import asdict
 from pathlib import Path
@@ -9,7 +10,7 @@ from .contracts import ServiceRuntimeRow
 
 
 class OpsStore:
-    """提供 WAL 单表的原子运行投影。"""
+    """保存当前投影和按提交顺序排列的状态变化。"""
 
     def __init__(self, path: Path) -> None:
         """显式启动管家时建立运行数据库。"""
@@ -30,6 +31,13 @@ class OpsStore:
             )
             connection.execute(f"CREATE TABLE IF NOT EXISTS ops_services ({columns})")
 
+            connection.execute("""CREATE TABLE IF NOT EXISTS ops_changes (
+                seq INTEGER PRIMARY KEY, service_id TEXT NOT NULL, fact TEXT NOT
+                  NULL)""")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS service_changes ON "
+                "ops_changes(service_id,seq)"
+            )
             present = {
                 r[1] for r in connection.execute("PRAGMA table_info(ops_services)")
             }
@@ -42,6 +50,17 @@ class OpsStore:
         values = asdict(row)
         placeholders = ",".join("?" for _ in values)
         with sqlite3.connect(self.path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            previous = connection.execute(
+                "SELECT desired_state,actual_state FROM ops_services "
+                "WHERE service_id=?",
+                (row.service_id,),
+            ).fetchone()
+            if previous != (row.desired_state, row.actual_state):
+                connection.execute(
+                    "INSERT INTO ops_changes(service_id,fact) VALUES (?,?)",
+                    (row.service_id, json.dumps(values)),
+                )
             connection.execute(
                 f"INSERT OR REPLACE INTO ops_services ({','.join(values)}) "
                 f"VALUES ({placeholders})",

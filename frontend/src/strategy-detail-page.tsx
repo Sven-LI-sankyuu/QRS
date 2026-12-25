@@ -18,23 +18,26 @@ import {
 } from '@/components/domain'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { api } from '@/lib/api'
+import { strategiesQuery, strategyQuery } from '@/lib/page-queries'
 import { formatScalar, humanLabel } from '@/lib/format'
 
 export function StrategyDetailPage() {
   useLocale()
   const { strategyId } = useParams({ from: '/strategies/$strategyId' })
-  const query = useQuery({
-    queryKey: ['strategy', strategyId],
-    queryFn: ({ signal }) => api.strategy(strategyId, signal),
-    staleTime: 5 * 60_000,
+  const query = useQuery(strategyQuery(strategyId))
+  // 定义可先读目录；历史实验、参数和部署只能取本次完整详情。
+  const catalog = useQuery({
+    ...strategiesQuery,
+    enabled: query.isPending,
+    select: (rows) => rows.find((row) => row.strategy_id === strategyId),
   })
-  const strategy = query.data
-  const parameterRows = Object.entries(strategy?.parameter_schema.properties ?? {})
-  const backtests = strategy?.experiments.filter((item) => item.mode === 'backtest') ?? []
-  const research = strategy?.experiments.filter((item) => item.mode === 'research') ?? []
+  const detail = query.data
+  const strategy = detail ?? (query.isPending ? catalog.data : undefined)
+  const parameterRows = Object.entries(detail?.parameter_schema.properties ?? {})
+  const backtests = detail?.experiments.filter((item) => item.mode === 'backtest') ?? []
+  const research = detail?.experiments.filter((item) => item.mode === 'research') ?? []
   const otherExperiments =
-    strategy?.experiments.filter((item) => item.mode !== 'backtest' && item.mode !== 'research') ?? []
+    detail?.experiments.filter((item) => item.mode !== 'backtest' && item.mode !== 'research') ?? []
   return (
     <>
       <PageHeader
@@ -52,7 +55,7 @@ export function StrategyDetailPage() {
           )
         }
       />
-      {query.isPending ? (
+      {query.isPending && !strategy ? (
         <LoadingState>{msg('experiment.loadingStrategy')}</LoadingState>
       ) : (
         strategy && (
@@ -60,11 +63,11 @@ export function StrategyDetailPage() {
             <DescriptionTable
               columns={2}
               rows={[
-                ...(strategy.definition_version
+                ...(detail?.definition_version
                   ? ([
                       [
                         msg('common.registeredVersion'),
-                        <code>{strategy.definition_version.slice(0, 12)}</code>,
+                        <code>{detail?.definition_version.slice(0, 12)}</code>,
                       ],
                     ] as [string, React.ReactNode][])
                   : []),
@@ -92,66 +95,72 @@ export function StrategyDetailPage() {
                 ],
               ]}
             />
-            {(strategy.compatibility.modes.includes('backtest') || backtests.length > 0) && (
-              <Section title={msg('experiment.relatedBacktests')}>
-                {backtests.length ? (
-                  <AssociatedExperiments mode="backtest" experiments={backtests} />
-                ) : (
-                  <EmptyState>{msg('experiment.noBacktestsForThisStrategy')}</EmptyState>
+            {detail ? (
+              <>
+                {(strategy.compatibility.modes.includes('backtest') || backtests.length > 0) && (
+                  <Section title={msg('experiment.relatedBacktests')}>
+                    {backtests.length ? (
+                      <AssociatedExperiments mode="backtest" experiments={backtests} />
+                    ) : (
+                      <EmptyState>{msg('experiment.noBacktestsForThisStrategy')}</EmptyState>
+                    )}
+                  </Section>
                 )}
-              </Section>
-            )}
-            {(strategy.compatibility.modes.includes('research') || research.length > 0) && (
-              <Section title={msg('common.relatedFactorExperiments')}>
-                {research.length ? (
-                  <AssociatedExperiments mode="research" experiments={research} />
-                ) : (
-                  <EmptyState>{msg('experiment.noFactorExperimentsForThisStrategy')}</EmptyState>
+                {(strategy.compatibility.modes.includes('research') || research.length > 0) && (
+                  <Section title={msg('common.relatedFactorExperiments')}>
+                    {research.length ? (
+                      <AssociatedExperiments mode="research" experiments={research} />
+                    ) : (
+                      <EmptyState>{msg('experiment.noFactorExperimentsForThisStrategy')}</EmptyState>
+                    )}
+                  </Section>
                 )}
-              </Section>
-            )}
-            {otherExperiments.length > 0 && (
-              <Section title={msg('experiment.historicalTradingExperiments')}>
-                <AssociatedExperiments mode="backtest" experiments={otherExperiments} />
-              </Section>
-            )}
-            <Section title={msg('experiment.relatedDeployments')}>
-              <DeploymentTable deployments={strategy.deployments} hideStrategyColumn />
-            </Section>
-            <Section title={msg('common.parameterDefinitions')}>
-              <div className="overflow-x-auto">
-                <Table className="min-w-[640px]">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{msg('common.parameter')}</TableHead>
-                      <TableHead>{msg('common.description')}</TableHead>
-                      <TableHead>{msg('common.type')}</TableHead>
-                      <TableHead>{msg('common.default')}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {parameterRows.map(([name, raw]) => {
-                      const field = raw as Record<string, unknown>
-                      return (
-                        <TableRow key={name}>
-                          <TableCell>
-                            <code>{name}</code>
-                          </TableCell>
-                          <TableCell className="min-w-64 max-w-xl whitespace-normal">
-                            {formatScalar(field.description)}
-                          </TableCell>
-                          <TableCell>{formatScalar(field.type)}</TableCell>
-                          <TableCell className="font-mono">
-                            {formatScalar(field.default ?? strategy.default_parameters[name])}
-                          </TableCell>
+                {otherExperiments.length > 0 && (
+                  <Section title={msg('experiment.historicalTradingExperiments')}>
+                    <AssociatedExperiments mode="backtest" experiments={otherExperiments} />
+                  </Section>
+                )}
+                <Section title={msg('experiment.relatedDeployments')}>
+                  <DeploymentTable deployments={detail.deployments} hideStrategyColumn />
+                </Section>
+                <Section title={msg('common.parameterDefinitions')}>
+                  <div className="overflow-x-auto">
+                    <Table className="min-w-[640px]">
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{msg('common.parameter')}</TableHead>
+                          <TableHead>{msg('common.description')}</TableHead>
+                          <TableHead>{msg('common.type')}</TableHead>
+                          <TableHead>{msg('common.default')}</TableHead>
                         </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-              <ParameterSchemaDetails schema={strategy.parameter_schema} />
-            </Section>
+                      </TableHeader>
+                      <TableBody>
+                        {parameterRows.map(([name, raw]) => {
+                          const field = raw as Record<string, unknown>
+                          return (
+                            <TableRow key={name}>
+                              <TableCell>
+                                <code>{name}</code>
+                              </TableCell>
+                              <TableCell className="min-w-64 max-w-xl whitespace-normal">
+                                {formatScalar(field.description)}
+                              </TableCell>
+                              <TableCell>{formatScalar(field.type)}</TableCell>
+                              <TableCell className="font-mono">
+                                {formatScalar(field.default ?? strategy.default_parameters[name])}
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <ParameterSchemaDetails schema={detail.parameter_schema} />
+                </Section>
+              </>
+            ) : (
+              <LoadingState>{msg('experiment.loadingStrategy')}</LoadingState>
+            )}
           </>
         )
       )}

@@ -7,13 +7,13 @@ from qrs.deployment.observation.statement_sources import (
 )
 from qrs.strategy.query.activity import activity_response
 
+from .review_index import indexed_fills, review_observation
+
 
 def deployment_activity(query, deployment_id, revision=None, through=None, **filters):
     """同时限制发生与获知时刻；订单和决策可跨窗口关联但不加入期内计数。"""
-    published = query.published(deployment_id, revision)
+    published = review_observation(query, deployment_id, revision)
     if filters.get("fills_only") and through is None:
-        from .review_index import indexed_fills
-
         return indexed_fills(query, deployment_id, published, filters)
     instance = query.registry.bounded(deployment_id)
     cutoff = datetime.fromisoformat(published["generated_at"])

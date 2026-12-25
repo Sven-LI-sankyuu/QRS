@@ -372,10 +372,11 @@ def index_archive(settings: Settings, database: Path | None = None) -> dict[str,
                 "SELECT * FROM deliveries WHERE delivery_id=?",
                 (delivery["delivery_id"],),
             ).fetchone()
-            if old is not None and tuple(old) != values:
+            if old is not None and tuple(old) != (*values, None, None, None):
                 raise ValueError("历史归档索引与已登记事实不一致")
             connection.execute(
-                "INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO deliveries VALUES "
+                "(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)",
                 values,
             )
             connection.commit()

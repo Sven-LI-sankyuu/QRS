@@ -8,7 +8,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
 import { LoadingState, EmptyState, PageHeader, QueryError, TagList } from '@/components/domain'
 import { Badge } from '@/components/ui/badge'
-import { api } from '@/lib/api'
+import { strategiesQuery } from '@/lib/page-queries'
 import { descriptionSummary, formatDate, humanLabel } from '@/lib/format'
 import type { StrategySummary } from '@/lib/schemas'
 
@@ -122,11 +122,7 @@ const dynamicOptions = (values: string[]) =>
 export function StrategiesPage() {
   const msg = useMessages()
   const navigate = useNavigate()
-  const query = useQuery({
-    queryKey: ['strategies'],
-    queryFn: ({ signal }) => api.strategies(signal),
-    staleTime: 300_000,
-  })
+  const query = useQuery(strategiesQuery)
   const filters = useMemo(
     () => [
       ...strategyFilters,

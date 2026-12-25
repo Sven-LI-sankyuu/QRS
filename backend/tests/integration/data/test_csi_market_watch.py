@@ -272,3 +272,71 @@ def test_next_day_prices_keep_yesterday_identity_and_corrections_change_it(tmp_p
     assert corrected.report.report_id != original.report.report_id
     assert corrected.source["revision"] == publication["revision"]
     assert all(item["change_percent"] == pytest.approx(5) for item in corrected.items)
+
+
+def test_scheduled_close_is_unique(tmp_path, monkeypatch):
+    """使用正式样本发布和真实日历，重复成功与进度丢失后仍只有一份快报。"""
+    import os
+    from datetime import UTC, datetime
+
+    from qrs.data.pipelines import market_watch
+    from qrs.data.pipelines.notifications import check_data
+    from qrs.io import write_json
+    from qrs.notifications.adapters.feishu import render_pages
+    from qrs.notifications.store import NotificationStore, event_from_row
+
+    settings = settings_at(tmp_path)
+    publication, pipeline = setup(settings)
+    store = DataOpsStore(settings)
+    store.configure({**pipeline, "enabled": True})
+    now = datetime(2026, 12, 2, 9, tzinfo=UTC)
+    monkeypatch.setattr(market_watch, "utc_now", lambda: now.isoformat())
+    store.heartbeat(os.getpid(), now.isoformat())
+    with store.connect() as db:
+        db.execute("UPDATE scheduler_heartbeats SET heartbeat_at=?", (now.isoformat(),))
+    root = settings.storage_root / "health_probes"
+    write_json(
+        root / "activation.json", dict(activation_at="2026-12-01T00:00:00+00:00")
+    )
+    directory = settings.config_root / "notifications"
+    write_yaml(directory / "settings.yaml", dict(enabled=True))
+    write_yaml(
+        directory / "channels.yaml",
+        dict(
+            channels=[dict(channel_id="demo", adapter="webhook", webhook_env="SAMPLE")]
+        ),
+    )
+    write_yaml(
+        directory / "routes.yaml",
+        dict(routes=[dict(source="market_watch", channel_ids=["demo"])]),
+    )
+    assert (
+        check_data(settings, now)["pipelines"]["cn"]["report"]["state"]
+        == "waiting_data"
+    )
+    for n in ("one", "two"):
+        store.record_run_start(
+            n,
+            pipeline["dataset_key"],
+            pipeline_id="cn",
+            source_id="csi",
+            target_date="2026-12-02",
+            trigger="scheduled",
+        )
+        store.record_run_success(
+            n, publication["revision"], finished_at=now.isoformat()
+        )
+        result = check_data(settings, now)
+        assert result["state"] == "healthy", result["pipelines"]
+        report = result["pipelines"]["cn"]["report"]
+        assert report["revision"] == publication["revision"]
+        assert report["published_at"] == now.isoformat() and report["generated_at"]
+        (root / "data.json").unlink()
+    with NotificationStore(settings.storage_root / "notifications.db").connect(
+        readonly=True
+    ) as db:
+        (row,) = db.execute("SELECT * FROM events")
+        event = event_from_row(dict(row))
+        assert event.dedupe_key == "market:cn_equity:2026-12-02:close"
+        assert event.payload.metadata["session_date"] == "2026-12-02"
+        assert render_pages(event)[0]["msg_type"] == "interactive"

@@ -31,12 +31,12 @@ def report_windows(instance, now, view=None):
             )
         )
         yield session, "premarket", opened - timedelta(minutes=30), opened
-        yield (
-            session,
-            "close",
-            closed + timedelta(minutes=5),
-            closed + timedelta(minutes=20),
-        )
+        deadline = closed + timedelta(minutes=20)
+        if instance.metadata.get("observation_source") == "statement":
+            from .statement_sync import next_release
+
+            deadline = datetime.fromisoformat(next_release(closed))
+        yield session, "close", closed + timedelta(minutes=5), deadline
 
 
 def _concise(report, view, performance, kind, status):
@@ -100,7 +100,7 @@ def _concise(report, view, performance, kind, status):
 
 
 def produce_periods(
-    producer, instance, state, path, now, config, subscription, published
+    producer, instance, state, path, now, config, subscription, published, revision
 ):
     """无成交也调度；官方报告按到达补报，实时账户只声明可核验的完整收盘。"""
     from qrs.deployment.query.trading_status import TradingStatusQuery
@@ -113,6 +113,32 @@ def produce_periods(
     )
     windows = list(report_windows(instance, now, view))
     statement = instance.metadata.get("observation_source") == "statement"
+    # 当前与下一窗口按各自用途独立判断，旧场次保留在 periods。
+    state["next_reports"] = {}
+    latest = {}
+    for session, kind, start, end in windows:
+        if (
+            not getattr(subscription, kind)
+            or (statement and kind == "premarket")
+            or end <= boundary
+        ):
+            continue
+        if (
+            end > now
+            and state["periods"].get(f"{session}:{kind}", {}).get("state") != "emitted"
+        ):
+            state["next_reports"].setdefault(
+                kind,
+                dict(
+                    session=session,
+                    start=start.isoformat(),
+                    deadline=end.isoformat(),
+                    seconds_until_start=max(0, (start - now).total_seconds()),
+                    remaining_seconds=(end - now).total_seconds(),
+                ),
+            )
+        if start <= now:
+            latest[kind] = f"{session}:{kind}"
     for session, kind, start, end in windows:
         key = f"{session}:{kind}"
         if (
@@ -189,6 +215,7 @@ def produce_periods(
             expires_at=now + timedelta(hours=24) if statement else end,
             metadata=dict(
                 lifecycle="active",
+                control_revision=revision,
                 deployment_name=instance.name,
                 notification_options=instance.metadata.get("notifications", {}),
                 late=now >= end,
@@ -204,4 +231,14 @@ def produce_periods(
         )
         atomic_json(path, state)
         producer._flush(state, path, subscription)
+    state["late_reports"] = [
+        key
+        for key in latest.values()
+        if state["periods"].get(key, {}).get("state")
+        in {"missed", "awaiting_statement"}
+        and (
+            state["periods"][key].get("late")
+            or state["periods"][key]["state"] == "missed"
+        )
+    ]
     atomic_json(path, state)

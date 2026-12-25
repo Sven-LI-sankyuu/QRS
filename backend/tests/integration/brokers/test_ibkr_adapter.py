@@ -62,9 +62,12 @@ def test_ibkr_order_mapping_uses_existing_executor():
     session.client.cancelOrder.assert_called_once()
 
 
-@pytest.mark.parametrize("changes", [0, 1, 2])
+@pytest.mark.parametrize(
+    ("changes", "recent_fill"),
+    [(0, False), (1, False), (2, False), (2, True), (3, True)],
+)
 @pytest.mark.parametrize("poll", [False, True])
-def test_observation_rechecks_changes(changes, poll):
+def test_observation_rechecks_changes(changes, poll, recent_fill):
     """原币查询期间的成交使整批失效，连续变化不能产生观察。"""
     from datetime import UTC, datetime
     from threading import Condition
@@ -156,13 +159,21 @@ def test_observation_rechecks_changes(changes, poll):
         rows = adapter.poll_observation()
         assert next(rows) is None
         result = next(rows)
-        if result is None:
+        while result is None:
+            import time
+
+            time.sleep(0.01)
             result = next(rows)
         view, proof = result
         assert proof["request"] == session.execution_request and proof["executions"]
         return view
 
-    if changes == 2:
+    if recent_fill:
+        import time
+
+        session.last_new_fill_at = time.monotonic()
+    maximum = 3 if recent_fill else 2
+    if changes >= maximum:
         with pytest.raises(RuntimeError, match="连续"):
             observe()
         session.register_submission.assert_not_called()
@@ -172,7 +183,7 @@ def test_observation_rechecks_changes(changes, poll):
         assert positions[0].quantity == 2 and positions[0].market_value == 50
         assert orders[0].order_id == "17:7" and orders[0].filled_quantity == 2
         session.register_submission.assert_not_called()
-    assert session.snapshot.call_count == min(changes + 1, 2)
+    assert session.snapshot.call_count == min(changes + 1, maximum)
     invalid = snapshot()
     invalid["account_digest"] = "different"
     session.snapshot.side_effect = lambda: invalid
@@ -696,3 +707,131 @@ def test_qualified_equity_ladder_is_shared_by_observer_and_sender():
     assert verified.round_price("1.004", rounding=ROUND_UP) == Decimal("1.01")
     with pytest.raises(ValueError, match="阶梯"):
         raw.with_market_rule([(1, 0.01), (0, 0.0001)])
+
+
+def test_snapshot_burst_is_bounded(monkeypatch):
+    """首轮失效后合并同一波变化，持续变化或掉线时拒绝重读。"""
+    from threading import Condition
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr import adapter
+
+    clock = [0.0]
+    monkeypatch.setattr(adapter, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    session = SimpleNamespace(
+        condition=Condition(),
+        failure=None,
+        transport_lost=False,
+        account_refreshing=False,
+        observation_generation=0,
+        client=Mock(),
+    )
+    broker = SimpleNamespace(session=session)
+    wait = adapter.IBKRBrokerAdapter._settling(broker, session)
+    assert next(wait) == pytest.approx(0.1)
+    session.observation_generation += 1
+    clock[0] = 0.09
+    assert next(wait) == pytest.approx(0.1)
+    clock[0] = 0.2
+    assert list(wait) == []
+    wait = adapter.IBKRBrokerAdapter._settling(broker, session)
+    for i in range(5):
+        clock[0] = 0.2 + 0.09 * i
+        session.observation_generation += 1
+        assert 0 < next(wait) <= 0.101
+    clock[0] = 0.61
+    with pytest.raises(RuntimeError, match="持续变化"):
+        next(wait)
+    session.transport_lost = True
+    with pytest.raises(RuntimeError, match="连接"):
+        next(adapter.IBKRBrokerAdapter._settling(broker, session))
+
+
+def test_push_generation_and_final_guard(tmp_path):
+    """主动回报打断最终发送，重复、过期请求与无关账户均不能重复消费。"""
+    import queue
+
+    from ibapi.contract import Contract
+    from ibapi.execution import Execution
+
+    from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+    from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
+    from qrs.brokers.adapters.ibkr.ibkr_session import BrokerSession
+
+    cfg = IbkrConnectionConfig(
+        environment="paper", host="127.0.0.1", port=1, client_id=2, account="DUFIXTURE"
+    )
+    api = BrokerSession(cfg, queue.Queue())
+    api.client = Mock()
+    api.client.isConnected.return_value = True
+    adapter = IBKRBrokerAdapter(cfg, session=api, execution_timezone="UTC")
+    api.register_submission(7, "original")
+    api.execution_request = 17
+    contract = Contract()
+    contract.conId, contract.symbol, contract.secType, contract.currency = (
+        1,
+        "A",
+        "STK",
+        "USD",
+    )
+    e = Execution()
+    e.acctNumber, e.execId, e.orderRef = api.account, "exec", "original"
+    e.orderId, e.permId, e.clientId = 7, 777, 2
+    e.shares, e.price, e.side, e.time = 1, 10, "BOT", "20261209-14:30:00"
+    guard = adapter.submission_guard()
+    api.execDetails(16, contract, e)
+    assert (16, "exec") in api.late_execution_requests and not api.executions
+    guard()
+    api.execDetails(-1, contract, e)
+    with pytest.raises(RuntimeError, match="账户状态发生变化"):
+        guard()
+    second = adapter.submission_guard()
+    api.execDetails(17, contract, e)
+    assert api.execution_origins["exec"][0] == -1 and len(api.executions) == 1
+    e.acctNumber, e.execId = "DUOTHER", "foreign"
+    api.execDetails(-1, contract, e)
+    second()
+    assert len(api.executions) == 1
+    import sqlite3
+    from contextlib import closing
+    from datetime import UTC, datetime
+
+    from qrs.brokers.contracts import BrokerOrderStatus
+
+    database = tmp_path / "active.db"
+    clock = SimpleNamespace(now=lambda: datetime(2026, 12, 9, 14, 31, tzinfo=UTC))
+    adapter.native.bind_history(database, clock)
+    adapter.instruments["A"] = SimpleNamespace(con_id=1)
+    req = BrokerOrderRequest(
+        client_order_id="original",
+        symbol="A",
+        quantity=2,
+        side="buy",
+        order_type="market",
+    )
+    ticket = BrokerOrderStatus(order_id="2:7", request=req, state="open")
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "CREATE TABLE broker_statement_entries(id PRIMARY KEY, body,recorded_at)"
+        )
+        db.execute(
+            "CREATE TABLE broker_submissions(client_id PRIMARY KEY,request,result)"
+        )
+        db.execute(
+            "INSERT INTO broker_submissions VALUES(?,?,?)",
+            ("original", req.model_dump_json(), ticket.model_dump_json()),
+        )
+    adapter.native.history.read = Mock(side_effect=AssertionError("历史查询不应先行"))
+    fills = adapter.confirmed_executions({"2:7": ticket}, set())
+    assert len(fills) == 1 and fills[0].quantity == 1 and fills[0].price == 10
+    assert not adapter.confirmed_executions({"2:7": ticket}, {fills[0].entry_id})
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT id FROM broker_statement_entries").fetchall() == [
+            (fills[0].entry_id,)
+        ]
+    api.verified_orders[7] = 778
+    with pytest.raises(ValueError, match="永久编号"):
+        adapter.confirmed_executions({"2:7": ticket}, set())
+    e.acctNumber, e.execId, e.price = api.account, "exec", 11
+    with pytest.raises(RuntimeError, match="冲突"):
+        api.execDetails(17, contract, e)

@@ -1,6 +1,7 @@
 """单循环领取到期投递，发送结果按租约写回，渠道故障互相隔离。"""
 
 import logging
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -25,7 +26,10 @@ class NotificationWorker:
         self.store, self.channels, self.adapters = store, channels, adapters
         self.clock = clock or (lambda: datetime.now(UTC))
         self.configuration_errors: dict[str, str] = {}
-        self.permit_event = lambda event: True
+        self.check_permission = lambda event, claimed: None
+        self.running = {}
+        self.failures = {}
+        self.progress = {}
         self.still_expected = lambda event: True
 
     def _send_channel(self, channel: ChannelConfig) -> dict[str, str] | None:
@@ -35,26 +39,44 @@ class NotificationWorker:
         )
         if claimed is None:
             return None
-        event = event_from_row(claimed)
         try:
+            event = event_from_row(claimed)
+        except (ValueError, KeyError, TypeError):
+            self.store.cancel_claimed(claimed, "invalid_event")
+            return dict(delivery_id=claimed["delivery_id"], result="invalid_event")
+        try:
+            if (
+                claimed["incident"]
+                and event.payload.metadata.get("subtype") == "recovery"
+                and not self.store.fault_received(claimed)
+            ):
+                self.store.cancel_claimed(claimed, "fault_not_received")
+                return dict(
+                    delivery_id=claimed["delivery_id"], result="fault_not_received"
+                )
             if not self.still_expected(event):
-                self.store.cancel_claimed(claimed, "observation_stopped")
+                reason = (
+                    "observation_stopped"
+                    if event.payload.metadata.get("observation_service")
+                    else "deployment_inactive"
+                )
+                self.store.cancel_claimed(claimed, reason)
                 return {
                     "delivery_id": claimed["delivery_id"],
-                    "result": "observation_stopped",
+                    "result": reason,
                 }
-            permitted = self.permit_event(event)
+            reason = self.check_permission(event, claimed)
         except Exception:
             self.store.cancel_claimed(claimed, "configuration_invalid_before_send")
             raise
-        if not permitted:
-            self.store.cancel_claimed(claimed, "subscription_disabled")
+        if reason:
+            self.store.cancel_claimed(claimed, reason)
             return {
                 "delivery_id": claimed["delivery_id"],
-                "result": "subscription_disabled",
+                "result": reason,
             }
         try:
-            result = self.adapters[channel.channel_id].send(event_from_row(claimed))
+            result = self.adapters[channel.channel_id].send(event)
         except Exception as exc:
             LOG.error("渠道适配器异常：%s", type(exc).__name__)
             result = SendResult(
@@ -63,15 +85,58 @@ class NotificationWorker:
         self.store.finish(claimed, result, now=self.clock())
         return {"delivery_id": claimed["delivery_id"], "result": result.state}
 
+    def poll(self, pool, *, drain=False):
+        """只收割已完成请求，空闲渠道立即续领，切换时只收尾。"""
+        results = []
+        for channel in self.channels:
+            name = channel.channel_id
+            if name in self.running:
+                future, started = self.running[name]
+                if not future.done():
+                    self.progress[name]["busy_seconds"] = round(
+                        time.monotonic() - started, 3
+                    )
+                    continue
+                del self.running[name]
+                try:
+                    result = future.result()
+                    self.failures.pop(name, None)
+                    if result:
+                        results.append(result)
+                        self.progress[name]["last_result_at"] = self.clock().isoformat()
+                        self.progress[name]["result"] = result["result"]
+                except Exception as error:
+                    LOG.exception("渠道处理失败 %s", name)
+                    self.failures[name] = type(error).__name__
+            if not drain:
+                self.progress.setdefault(name, {})["busy_seconds"] = 0
+                self.running[name] = (
+                    pool.submit(self._send_channel, channel),
+                    time.monotonic(),
+                )
+        return results
+
+    def _batch(self, channel):
+        """单次命令最多处理一小批，慢目标不阻塞同轮快目标。"""
+        results = []
+        for _ in range(16):
+            result = self._send_channel(channel)
+            if not result:
+                break
+            results.append(result)
+            if channel.minimum_send_interval:
+                break
+        return results
+
     def tick(self) -> list[dict[str, str]]:
-        """各渠道并行且每轮至多一条；租约和限流仍由数据库独占领取。"""
+        """各渠道独立处理有限批次，常驻发送使用非阻塞轮询。"""
         if not self.channels:
             return []
         with ThreadPoolExecutor(
-            max_workers=len(self.channels), thread_name_prefix="notification"
+            max_workers=min(len(self.channels), 16), thread_name_prefix="notification"
         ) as executor:
             return [
                 result
-                for result in executor.map(self._send_channel, self.channels)
-                if result is not None
+                for batch in executor.map(self._batch, self.channels)
+                for result in batch
             ]

@@ -392,9 +392,9 @@ def account_status(
             if refs := item.pop("references", None):
                 item["pending_count"] = len(refs)
                 item["pending_ids"] = [
-                    hashlib.sha256((instance.deployment_id + ref).encode()).hexdigest()[
-                        :16
-                    ]
+                    hashlib.sha256(
+                        f"{instance.environment}:{instance.account_digest}:{ref}".encode()
+                    ).hexdigest()[:16]
                     for ref in refs
                 ]
     notification = {"status": "unknown", "as_of": None}

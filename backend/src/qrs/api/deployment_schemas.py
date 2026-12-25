@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from qrs.api.queries.overview_models import OverviewAlert
 from qrs.brokers.risk.limits import AccountRiskLimits
 from qrs.brokers.risk.stop import KillSwitchState
 from qrs.deployment.definition.summary import DeploymentSummary
@@ -181,6 +182,7 @@ class DeploymentStatus(BaseModel):
     generated_at: str
     as_of: str | None
     extensions: list[DeploymentExtension]
+    alerts: list[OverviewAlert] = []
     notification: NotificationStatus
     capabilities: DeploymentCapabilities
 

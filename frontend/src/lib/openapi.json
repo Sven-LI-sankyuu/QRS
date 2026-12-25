@@ -2923,6 +2923,14 @@
       "DeploymentStatus": {
         "description": "高频状态只返回身份、权限、健康及内容版本，不携带历史明细。",
         "properties": {
+          "alerts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OverviewAlert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
           "as_of": {
             "anyOf": [
               {
@@ -5586,6 +5594,28 @@
         "additionalProperties": false,
         "description": "统一首页提醒与跳转目标，来源保留真实故障身份。",
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
           "code": {
             "anyOf": [
               {
@@ -5597,13 +5627,45 @@
             ],
             "title": "Code"
           },
+          "condition": {
+            "default": "open",
+            "title": "Condition",
+            "type": "string"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
           },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "evidence": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
           "issue_id": {
             "title": "Issue Id",
             "type": "string"
+          },
+          "members": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Members",
+            "type": "array"
           },
           "occurrence": {
             "title": "Occurrence",
@@ -5619,6 +5681,16 @@
               }
             ],
             "title": "Pending Count"
+          },
+          "phase": {
+            "default": "current",
+            "enum": [
+              "current",
+              "review",
+              "history"
+            ],
+            "title": "Phase",
+            "type": "string"
           },
           "related_path": {
             "anyOf": [
@@ -5642,6 +5714,17 @@
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
           },
           "target_path": {
             "title": "Target Path",
@@ -7581,6 +7664,31 @@
             ],
             "title": "Currency"
           },
+          "daily_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReviewPricePath"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Paths"
+          },
+          "daily_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Reference"
+          },
           "default_interval": {
             "anyOf": [
               {
@@ -7978,6 +8086,96 @@
           "drawdown_pct"
         ],
         "title": "ReviewEquityPoint",
+        "type": "object"
+      },
+      "ReviewPricePath": {
+        "description": "比较窗口中已读取的单条走势。",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewQuote"
+            },
+            "title": "Prices",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trade_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Note"
+          },
+          "trade_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Reason"
+          }
+        },
+        "required": [
+          "symbol",
+          "currency",
+          "prices"
+        ],
+        "title": "ReviewPricePath",
+        "type": "object"
+      },
+      "ReviewQuote": {
+        "description": "交易日和原始可知时刻分列，买卖笔数只统计已归属成交。",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "buy_count": {
+            "default": 0,
+            "title": "Buy Count",
+            "type": "integer"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "sell_count": {
+            "default": 0,
+            "title": "Sell Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "at",
+          "close"
+        ],
+        "title": "ReviewQuote",
         "type": "object"
       },
       "RuntimeConfig": {
@@ -9351,6 +9549,62 @@
           }
         },
         "summary": "Data Access"
+      }
+    },
+    "/api/data-alerts": {
+      "get": {
+        "description": "按市场或完整数据页返回本机问题，发布目录不返回运行事实。",
+        "operationId": "data_alerts_api_data_alerts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "cn",
+                    "us",
+                    "commodities"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Market"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OverviewAlert"
+                  },
+                  "title": "Response Data Alerts Api Data Alerts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Alerts"
       }
     },
     "/api/data-catalog": {
@@ -11219,6 +11473,22 @@
           },
           {
             "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Interval"
+            }
+          },
+          {
+            "in": "query",
             "name": "start",
             "required": false,
             "schema": {
@@ -11438,6 +11708,22 @@
               "default": "auto",
               "title": "Mode",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Interval"
             }
           },
           {
@@ -14590,8 +14876,20 @@
     },
     "/api/overview": {
       "get": {
-        "description": "一次读取首页研究摘要、部署状态及基础设施异常。",
+        "description": "首屏可单独读取研究与登记摘要，运行健康及告警以完整查询为准。",
         "operationId": "overview_api_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "summary_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Summary Only",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -14602,6 +14900,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Overview"

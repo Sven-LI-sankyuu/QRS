@@ -58,6 +58,7 @@ import {
   factorDetailSchema,
   factorSchema,
   overviewSchema,
+  alertsSchema,
   runDetailSchema,
   riskDiagnosticsSchema,
   sourceSchema,
@@ -338,6 +339,8 @@ export const api = {
       }),
       signal,
     ),
+  dataAlerts: (market?: string, signal?: AbortSignal) =>
+    request('/api/data-alerts' + (market ? '?market=' + encodeURIComponent(market) : ''), alertsSchema, signal),
   dataStatus: (signal?: AbortSignal) =>
     request<components['schemas']['DataStatus'] | components['schemas']['PublicDataStatus']>(
       '/api/data-status',
@@ -527,7 +530,8 @@ export const api = {
       }),
       signal,
     ),
-  overview: (signal?: AbortSignal) => request('/api/overview', overviewSchema, signal),
+  overview: (signal?: AbortSignal, summaryOnly = false) =>
+    request(summaryOnly ? '/api/overview?summary_only=true' : '/api/overview', overviewSchema, signal),
   sources: (signal?: AbortSignal) => request('/api/sources', z.array(sourceSchema), signal),
   universes: (signal?: AbortSignal) => request('/api/universes', z.array(universeSchema), signal),
   datasets: (signal?: AbortSignal, allVersions = false) =>
@@ -861,7 +865,7 @@ export function deploymentActivity(
 }
 
 export const queryClient = new QueryClient()
-sessionEnd.addEventListener('abort', () => void queryClient.cancelQueries(), { once: true })
+sessionEnd.addEventListener('abort', () => queryClient.clear(), { once: true })
 export const experimentQuery = (id: string) => ({
   queryKey: ['experiment', id],
   queryFn: ({ signal }: { signal: AbortSignal }) => api.experiment(id, signal),

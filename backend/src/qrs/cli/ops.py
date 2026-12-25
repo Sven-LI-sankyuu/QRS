@@ -60,7 +60,9 @@ async def control(
                 if identity
                 else list(supervisor.specs.values())
             )
-        if replacements and set(replacements) != {spec.service_id for spec in selected}:
+        if action != "down" and set(replacements) != {
+            spec.service_id for spec in selected
+        }:
             raise ValueError("服务配置与显式控制范围不符")
         if (
             action != "down"
@@ -107,6 +109,28 @@ async def control(
     writer.close()
 
 
+def launch_specs(settings, specs, service_id):
+    """控制请求发出前核对当前清单及观察发布，避免先停旧进程才发现部署已退场。"""
+    from qrs.deployment.definition.deployment_registry import Deployments
+    from qrs.deployment.observation.observation_duty import frozen_observer
+
+    selected = [s for s in specs if service_id is None or s.service_id == service_id]
+    if not selected:
+        raise ValueError("当前清单未声明所选服务")
+    registry = Deployments(settings)
+    for spec in selected:
+        if not spec.observation_release:
+            continue
+        instance = registry.get(spec.deployment_id)
+        digest = frozen_observer(settings, instance, spec.observation_release)
+        directory = (
+            registry.directory(spec.deployment_id) / "frozen" / spec.observation_release
+        )
+        if spec.command[-3:] != ["observe-release", str(directory), digest]:
+            raise ValueError("观察启动参数与登记发布不符")
+    return selected
+
+
 def register_commands(parent: typer.Typer) -> None:
     """注册统一监督、只读状态与显式人工控制命令。"""
     app = typer.Typer(help="常驻进程、分级保活与故障熔断")
@@ -121,16 +145,7 @@ def register_commands(parent: typer.Typer) -> None:
         specs, database, runtime = load_config(
             config or get_settings().config_root / "ops/services.yaml"
         )
-        from qrs.ops.notifications import emit_service_edge
-
-        supervisor = Supervisor(
-            specs,
-            database,
-            runtime,
-        )
-        supervisor.on_edge = partial(
-            emit_service_edge, specs=supervisor.specs, runtime=runtime
-        )
+        supervisor = Supervisor(specs, database, runtime)
         supervisor.on_control = partial(control, supervisor)
         asyncio.run(supervisor.run(confirm_disarmed))
 
@@ -175,15 +190,13 @@ def register_commands(parent: typer.Typer) -> None:
         """显式控制服务；未运行管家时忠实返回连接错误。"""
         active_config = config or get_settings().config_root / "ops/services.yaml"
         specs, _, runtime = load_config(active_config)
+        selected = (
+            [] if action == "down" else launch_specs(get_settings(), specs, service_id)
+        )
         if action == "restart":
             from qrs.ops.web_check import check_web_release
 
             check_web_release(specs, service_id)
-        selected = [
-            s
-            for s in specs
-            if action != "down" and (service_id is None or s.service_id == service_id)
-        ]
         result = asyncio.run(
             request_control(
                 runtime,

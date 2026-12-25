@@ -130,7 +130,60 @@ class NativeIbkrFacts:
             else:
                 self.events.append((kind, payload))
 
-    def statements(self, start, end, *, complete_snapshot=None):
+    def confirmed_executions(self, tickets, seen):
+        """按原票和永久编号选出同账户新成交。校验、落账和回调均在账户线程完成。"""
+        session = self.session
+        rows = []
+        with session.condition:
+            if (
+                session.failure
+                or session.transport_lost
+                or not session.client.isConnected()
+            ):
+                raise ConnectionError("成交回报连接不可用")
+            for identity, raw in session.executions.items():
+                if "ibkr-execution:" + identity in seen:
+                    continue
+                key = f"{raw['client_id']}:{raw['order_id']}"
+                if (
+                    key not in tickets
+                    or raw["client_id"] != self.adapter.config.client_id
+                ):
+                    continue
+                req = tickets[key].request
+                original = req.original_client_id or req.client_order_id
+                if not raw.get("order_ref") or raw["order_ref"] != original:
+                    continue
+                if (
+                    not raw.get("perm_id")
+                    or raw["perm_id"] <= 0
+                    or session.verified_orders.get(raw["order_id"], raw["perm_id"])
+                    != raw["perm_id"]
+                    or raw["contract"]["conId"]
+                    != self.adapter.instruments[req.symbol].con_id
+                    or raw["side"] != {"buy": "BOT", "sell": "SLD"}[req.side]
+                    or identity not in session.execution_origins
+                ):
+                    raise ValueError("原成交与委托的合约、方向或永久编号不符")
+                rows.append(raw)
+            if not rows:
+                return []
+            fees = {
+                v["exec_id"]: session.account_fees[v["exec_id"]]
+                for v in rows
+                if v["exec_id"] in session.account_fees
+            }
+        now = self.now()
+        return self.statements(
+            self.day_start(now),
+            now + timedelta(microseconds=1),
+            complete_snapshot=dict(
+                executions=rows, execution_fees=fees, completed_at=now.isoformat()
+            ),
+            live_only=True,
+        )
+
+    def statements(self, start, end, *, complete_snapshot=None, live_only=False):
         """使用官方成交回报和独立费用；不把费用缺失写成零。"""
         now = self.now()
         boundary = self.day_start(now)
@@ -155,6 +208,7 @@ class NativeIbkrFacts:
             if self.fees.setdefault(identity, fee) != fee:
                 raise ValueError("IBKR 同一成交费用发生冲突")
         result = []
+        native = {}
         for raw in snapshot["executions"]:
             at = execution_time(raw["broker_time"])
             if not max(start, boundary) <= at < end:
@@ -203,6 +257,13 @@ class NativeIbkrFacts:
                     client_order_id=reference,
                     order_id=f"{raw['client_id']}:{raw['order_id']}",
                 )
+            native[entry.entry_id] = dict(
+                conId=raw["contract"].get("conId"),
+                raw_time=raw["broker_time"],
+                reference=raw.get("order_ref"),
+                precision="second",
+                observed=snapshot.get("completed_at"),
+            )
             result.append(entry)
             fee = self.fees.get(identity)
             if fee is not None:
@@ -212,9 +273,12 @@ class NativeIbkrFacts:
                         result[-1], amount, fee["currency"], "ibkr_gateway_commission"
                     )
                 )
+        if live_only:
+            self.history._live(result, self.now(), {}, native)
+            return [v for v in result if v.kind == "fill"]
         if self.history is not None:
             return self.history.read(
-                start, end, boundary, result, self.now(), self.fees
+                start, end, boundary, result, self.now(), self.fees, native=native
             )
         return result
 

@@ -3,6 +3,7 @@ import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { localeTag } from '@/lib/i18n'
 import { DataAccess } from '@/components/data-access'
 import { runtimeConfig } from '@/lib/runtime-config'
+import { dataStatusQuery } from '@/lib/page-queries'
 import { DataIssueSheet } from '@/components/data-health'
 import { DataOperations } from '@/components/data-operations'
 import { DataFeedCatalog } from '@/components/data-feed-catalog'
@@ -238,9 +239,7 @@ export function DataPage() {
         : 'mine',
   )
   const status = useQuery({
-    queryKey: ['data-status', mode],
-    queryFn: ({ signal }) => api.dataStatus(signal),
-    staleTime: 60000,
+    ...dataStatusQuery(),
     refetchInterval: !published && tab === 'operations' ? 30000 : false,
   })
   const value = status.data
@@ -253,7 +252,6 @@ export function DataPage() {
           <div className="flex items-center gap-2">
             {local && (
               <DataIssueSheet
-                issues={local.issues}
                 onViewLogs={tab === 'operations' ? undefined : () => setTab('operations')}
               />
             )}

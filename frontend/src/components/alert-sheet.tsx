@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { useMessages } from '@/lib/i18n'
+import { ViewTabs } from '@/components/view-tabs'
 
 function AgentPrompt({ text }: { text: string }) {
   const msg = useMessages()
@@ -64,6 +65,8 @@ function AgentPrompt({ text }: { text: string }) {
 
 export type AlertEntry = {
   id: string
+  phase: 'current' | 'review' | 'history'
+  members: string[]
   title: string
   severity: 'error' | 'warning'
   detail: string
@@ -79,10 +82,16 @@ export function AlertSheet({
   alerts: AlertEntry[]
   action?: ReactNode
 }) {
-  const count = alerts.length
   const msg = useMessages()
+  const [selected, setSelected] = useState<string>()
+  const tabs = [
+    { value: 'current', label: msg('common.alertCurrent') },
+    { value: 'review', label: msg('common.alertReview') },
+    { value: 'history', label: msg('common.alertHistory') },
+  ].map((tab) => ({ ...tab, rows: alerts.filter((item) => item.phase === tab.value) }))
+  const active = tabs.find((tab) => tab.value === selected) ?? tabs.find((tab) => tab.rows.length)
   const prompt = msg('common.alertPrompt')
-  if (!count) return trigger
+  if (!active) return trigger
   return (
     <Sheet>
       <SheetTrigger render={trigger} />
@@ -92,11 +101,16 @@ export function AlertSheet({
         className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
       >
         <SheetHeader className="shrink-0 flex-row flex-wrap items-center justify-between gap-2 border-b px-5 pr-14">
-          <SheetTitle>{msg('common.activeAlerts', { v0: count })}</SheetTitle>
+          <SheetTitle>{msg('common.alertAlerts')}</SheetTitle>
           {action}
         </SheetHeader>
+        <div className="px-5">
+          <ViewTabs value={active.value} onChange={setSelected} options={tabs.map((tab) => ({
+            value: tab.value, label: tab.label + ' ' + tab.rows.length,
+          }))} />
+        </div>
         <ul className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain px-5">
-          {alerts.map((item) => (
+          {active.rows.map((item) => (
             <AlertItem key={item.id} {...item} />
           ))}
         </ul>
@@ -106,13 +120,13 @@ export function AlertSheet({
   )
 }
 
-function AlertItem({ title, severity, detail, children }: AlertEntry) {
+function AlertItem({ title, severity, phase, detail, children }: AlertEntry) {
   const msg = useMessages()
   return (
     <li className="space-y-2 py-4 [overflow-wrap:anywhere]">
       <div className="flex items-start justify-between gap-3">
         <span className="font-medium">{title}</span>
-        {severity && (
+        {phase === "current" && (
           <span
             className={
               severity === 'error' ? 'shrink-0 text-destructive' : 'shrink-0 text-amber-600 dark:text-amber-400'

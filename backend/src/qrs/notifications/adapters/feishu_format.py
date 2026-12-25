@@ -1,4 +1,4 @@
-"""统一飞书中文时间、数值和故障用语；原始技术信息由折叠区保留。"""
+"""统一飞书中文时间、数值和故障用语；原始诊断仅留在本机。"""
 
 import re
 from contextvars import ContextVar
@@ -100,7 +100,12 @@ def clean_text(text: str) -> str:
 
 
 def visible(text: str) -> str:
-    """主视图隐藏技术身份，原文仍完整保存在事件和折叠区。"""
+    """主视图隐藏技术身份，原文只保存在本地事件。"""
+    if re.search(
+        r"(?i)traceback|(?:[A-Za-z]:\\|/[A-Za-z0-9_.-]+/)|https?://|(?:token|secret|key|password|authorization|account|参数|账户号|账号|凭据)\s*[:=]|\b(?:DU|U|F)\d{5,}\b|--[a-z]|\w+=[^\s]+",
+        text,
+    ):
+        return "详细原因请在本机核对"
     text = clean_text(text).replace("证券", "标的").replace("股票", "标的")
     text = text.replace("observer_unavailable", "部署观察不可用")
     text = re.sub(r"\bdeployment_runtime_\w+\b", "部署运行服务", text)

@@ -18,7 +18,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from ibapi.contract import Contract
 from ibapi.execution import ExecutionFilter
@@ -69,16 +68,9 @@ class MarketLinesBusy(ValueError):
 
 def execution_time(value: str) -> datetime:
     """解析 IBKR 带显式时区的成交时间；无时区时拒绝猜测。"""
-    parts = value.split()
-    if len(parts) == 3:
-        return (
-            datetime.strptime(" ".join(parts[:2]), "%Y%m%d %H:%M:%S")
-            .replace(tzinfo=ZoneInfo(parts[2]))
-            .astimezone(UTC)
-        )
-    if len(parts) == 1 and "-" in value:
-        return datetime.strptime(value, "%Y%m%d-%H:%M:%S").replace(tzinfo=UTC)
-    raise ValueError("IBKR 成交时间缺少显式时区，请把 Gateway API 时间配置为 UTC")
+    from .execution_evidence import gateway_time
+
+    return gateway_time(value)
 
 
 class ContractDefinitionMissing(RuntimeError):
@@ -125,6 +117,10 @@ class BrokerSession(MarketApi):
         self.rules: dict[int, list[tuple[float, float]]] = {}
         self.thread: threading.Thread | None = None
         self.observation_generation = 0
+        self.last_new_fill_at = None
+        self.last_observation_change = None
+        self.execution_origins = {}
+        self.late_execution_requests = set()
         self.request_sequence = 10000
         self.account_refreshing = False
         self.snapshot_failure: BaseException | None = None
@@ -783,6 +779,16 @@ class BrokerSession(MarketApi):
         if pending is not None:
             self._emit_verified_status(order_id, pending)
 
+    def _changed(self, reason):
+        """调用者持有会话条件锁。保存最后一次失效原因及单调时钟，不做磁盘操作。"""
+        self.observation_generation += 1
+        self.last_observation_change = (
+            self.observation_generation,
+            reason,
+            time.monotonic_ns(),
+        )
+        self._wake_market(account=True, reason=reason)
+
     def updateAccountValue(self, key, val, currency, accountName):
         """下载完成后的资金变化作废本轮截面，重复推送不触发重读。"""
         with self.condition:
@@ -799,11 +805,10 @@ class BrokerSession(MarketApi):
                 }
                 and self.values.get(f"{key}:{currency}") != val
             ):
-                self.observation_generation += 1
-                self._wake_market(
-                    account=True,
-                    reason="valuation" if key == "NetLiquidation" else "balance",
-                )
+                if key == "NetLiquidation":
+                    self._wake_market(account=True, reason="valuation")
+                else:
+                    self._changed("balance")
             super().updateAccountValue(key, val, currency, accountName)
 
     def position(self, account, contract, position, avgCost):
@@ -816,8 +821,7 @@ class BrokerSession(MarketApi):
                 and "positions" in self.ready
                 and previous != self.positions.get(contract.conId)
             ):
-                self.observation_generation += 1
-                self._wake_market(account=True, reason="position")
+                self._changed("position")
 
     def _emit_verified_status(self, order_id: int, payload: dict[str, Any]) -> None:
         """只把已经核验账户与持久身份的状态写入本账户队列。"""
@@ -826,8 +830,7 @@ class BrokerSession(MarketApi):
                 payload["filled_quantity"],
                 payload["status"],
             ):
-                self.observation_generation += 1
-                self._wake_market(account=True, reason="order")
+                self._changed("order")
             self.filled[order_id] = payload["filled_quantity"]
             self.statuses[order_id] = payload["status"]
         self.emit("broker_order", {"intent_id": self.owned[order_id], **payload})
@@ -839,10 +842,11 @@ class BrokerSession(MarketApi):
         if order.account != self.account:
             return
         with self.condition:
-            if "orders" in self.ready:
-                self.observation_generation += 1
-                self._wake_market(account=True, reason="order")
-        super().openOrder(orderId, contract, order, orderState)
+            key = f"{order.clientId}:{orderId}"
+            previous = self.open_orders.get(key)
+            super().openOrder(orderId, contract, order, orderState)
+            if "orders" in self.ready and previous != self.open_orders.get(key):
+                self._changed("order")
         if order.clientId != self.clientid or orderId not in self.owned:
             return
         if order.orderRef != self.owned[orderId]:
@@ -872,8 +876,7 @@ class BrokerSession(MarketApi):
             previous.get(k) != v for k, v in payload.items() if k != "broker_at"
         ):
             with self.condition:
-                self.observation_generation += 1
-                self._wake_market(account=True, reason="protection")
+                self._changed("protection")
         self.terms[orderId] = payload
         self.emit("broker_order", payload)
 
@@ -956,16 +959,28 @@ class BrokerSession(MarketApi):
             self.pending_fees.pop(identity, None)
             return
         with self.condition:
-            if identity not in self.executions:
-                self.observation_generation += 1
-                self._wake_market(account=True, reason="fill")
-        super().execDetails(self.execution_request, contract, execution)
+            # 负一为主动推送。过期查询只保留迟到证据，不替换当前查询编号或推进结束水位。
+            if reqId not in {-1, self.execution_request}:
+                self.late_execution_requests.add((reqId, identity))
+                if identity in self.executions:
+                    self._save_execution(contract, execution)
+                return
+            fresh = identity not in self.executions
+            self._save_execution(contract, execution)
+            if fresh and self.failure is None:
+                self.execution_origins[identity] = (reqId, time.monotonic_ns())
+                self.last_new_fill_at = time.monotonic()
+                self._changed("fill")
         if self.failure is not None:
             raise RuntimeError(self.failure)
         pending = self.pending_fees.pop(identity, None)
         if pending is not None:
             self._account_fee(identity, pending)
-        if execution.clientId != self.clientid or execution.orderId not in self.owned:
+        if (
+            not fresh
+            or execution.clientId != self.clientid
+            or execution.orderId not in self.owned
+        ):
             return
         reference = getattr(execution, "orderRef", "")
         if (

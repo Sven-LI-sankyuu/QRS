@@ -1,5 +1,6 @@
-"""把完整渠道无关事件发送到显式配置的JSON端点，不跟随重定向。"""
+"""只把公开摘要发送到显式配置的 JSON 端点，不跟随重定向。"""
 
+import hashlib
 from urllib.parse import urlsplit
 
 import requests
@@ -13,19 +14,42 @@ class WebhookAdapter:
     def __init__(self, target: str) -> None:
         """生产目标要求HTTPS，隔离本机测试允许环回HTTP。"""
         url = urlsplit(target)
-        if url.scheme != "https" and not (
-            url.scheme == "http" and url.hostname in {"127.0.0.1", "localhost", "::1"}
+        if (
+            not url.hostname
+            or url.username
+            or url.password
+            or url.fragment
+            or (
+                url.scheme != "https"
+                and not (
+                    url.scheme == "http"
+                    and url.hostname in {"127.0.0.1", "localhost", "::1"}
+                )
+            )
         ):
             raise ValueError("Webhook目标须使用HTTPS或本机测试地址")
         self.target = target
 
     def send(self, event: NotificationEvent) -> SendResult:
         """明确拒绝与响应丢失分别记录，异常不包含目标秘密。"""
+        from .feishu_format import visible
+
+        identity = hashlib.sha256(event.dedupe_key.encode()).hexdigest()
+        public = dict(
+            event_id=identity,
+            source=event.source,
+            category=event.category,
+            severity=event.severity,
+            alert_tier=event.alert_tier,
+            created_at=event.created_at.isoformat(),
+            title=visible(event.title),
+            summary=visible(event.payload.summary or ""),
+        )
         try:
             response = requests.post(
                 self.target,
-                json=event.model_dump(mode="json"),
-                headers={"Idempotency-Key": event.dedupe_key},
+                json=public,
+                headers={"Idempotency-Key": identity},
                 timeout=(3, 10),
                 allow_redirects=False,
             )

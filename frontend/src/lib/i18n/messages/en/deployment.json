@@ -79,6 +79,8 @@
   "deployment.senderUpdatedBeijing": "Sender updated (Beijing)",
   "deployment.pendingDelivery": "Pending delivery",
   "deployment.failedUnknown": "Failed / unknown",
+  "deployment.expiredDelivery": "Expired undelivered",
+  "deployment.cancelledDelivery": "Cancelled by user / lifecycle",
   "deployment.pastUnknownReceipts": "Past unknown receipts",
   "deployment.unmatchedChannels": "Unmatched channels",
   "deployment.workspaceSummary": "Workspace summary",

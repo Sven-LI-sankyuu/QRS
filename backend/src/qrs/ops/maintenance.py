@@ -7,17 +7,16 @@
 import argparse
 import logging
 import signal
-import time
 from contextlib import ExitStack
 from datetime import UTC, datetime
-from threading import Event
+from threading import Event, Thread
 
 from qrs.config import get_settings
 from qrs.data.pipelines.scheduler import maintain_all
 from qrs.deployment.observation.broker_schedule import BrokerSchedule
 from qrs.deployment.observation.review_schedule import ReviewSchedule
 from qrs.deployment.observation.statement_schedule import StatementSchedule
-from qrs.ops.notification_maintenance import tick_notifications
+from qrs.ops.notification_maintenance import run_sources
 from qrs.storage.atomic import atomic_json
 from qrs.storage.locking import exclusive_lock
 
@@ -28,14 +27,9 @@ def serve(*, preparation=None, observations_only=False, external_publishers=()) 
     statements = StatementSchedule(settings)
     reviews = ReviewSchedule(settings)
     accounts = BrokerSchedule(settings, external_publishers=external_publishers)
-    next_probe = 0.0
 
     def tick() -> bool:
-        """先生产通知与巡检，再安排官方报表；报表下载由原调度管理。"""
-        nonlocal next_probe
-        if not observations_only and time.monotonic() >= next_probe:
-            tick_notifications(settings)
-            next_probe = time.monotonic() + 10
+        """独立安排官方报表和观察；报表下载由原调度管理。"""
         active = statements.tick()
         for name, task in (("accounts", accounts), ("reviews", reviews)):
             try:
@@ -53,12 +47,12 @@ def serve(*, preparation=None, observations_only=False, external_publishers=()) 
         return active
 
     with ExitStack() as stack:
+        stack.enter_context(
+            exclusive_lock(settings.storage_root / "deployment_views/maintenance.lock")
+        )
         if observations_only:
             if preparation is not None:
                 raise ValueError("独立观察模式不能接管时段准备")
-            stack.enter_context(
-                exclusive_lock(settings.storage_root / "data_ops/scheduler.lock")
-            )
             stop = Event()
 
             def finish(*_):
@@ -68,9 +62,13 @@ def serve(*, preparation=None, observations_only=False, external_publishers=()) 
             for sig in (signal.SIGTERM, signal.SIGINT):
                 stack.callback(signal.signal, sig, signal.signal(sig, finish))
         else:
-            stack.enter_context(
-                exclusive_lock(settings.storage_root / "health_probes/service.lock")
+            stop = Event()
+            thread = Thread(
+                target=run_sources, args=(settings, stop), name="notification-sources"
             )
+            thread.start()
+            stack.callback(thread.join)
+            stack.callback(stop.set)
         try:
             if observations_only:
                 while not stop.is_set():

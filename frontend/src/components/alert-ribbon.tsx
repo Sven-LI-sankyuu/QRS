@@ -9,7 +9,7 @@ import { useMessages } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 export function AlertRibbon({
-  alerts,
+  alerts: all,
   complete = true,
   action,
 }: {
@@ -18,14 +18,25 @@ export function AlertRibbon({
   action?: ReactNode
 }) {
   const msg = useMessages()
+  const alerts = all.filter((item) => item.phase === "current")
   const target = useContext(AlertRibbonPortalContext)
   const [dismissed, setDismissed] = useState<string[]>([])
-  const keys = alerts.map((item) => item.id + '/' + item.severity)
+  const keys = alerts.map((item) => item.id + "/" + item.severity + "/" + item.members.join(","))
   // 只有完整快照才能确认问题解除。新一轮异常、级别变化均重新展开。
   if (complete && dismissed.some((key) => !keys.includes(key))) {
     setDismissed(dismissed.filter((key) => keys.includes(key)))
   }
-  if (!target || !alerts.length) return null
+  if (!target || !all.length) return null
+  if (!alerts.length) {
+    const review = all.filter((item) => item.phase === "review").length
+    return (
+      <AlertSheet alerts={all} action={action} trigger={
+        <Button variant="outline" size="sm">
+          {review ? msg("common.alertReview") + " " + review : msg("common.alertHistory")}
+        </Button>
+      } />
+    )
+  }
   const errors = alerts.filter((item) => item.severity === 'error').length
   if (keys.every((key) => dismissed.includes(key))) {
     return (
@@ -62,7 +73,7 @@ export function AlertRibbon({
         {alerts[0].detail}
       </span>
       <AlertSheet
-        alerts={alerts}
+        alerts={all}
         action={action}
         trigger={
           <Button variant="ghost" size="sm" className="h-7 shrink-0">

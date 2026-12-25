@@ -10,7 +10,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
 import { LoadingState, PageHeader, QueryError, StatusBadge, TagList } from '@/components/domain'
 import { Badge } from '@/components/ui/badge'
-import { api } from '@/lib/api'
+import { factorsQuery } from '@/lib/page-queries'
 import { formatDate, humanLabel } from '@/lib/format'
 import type { FactorSummary } from '@/lib/schemas'
 
@@ -113,11 +113,7 @@ const columns: ColumnDef<FactorSummary>[] = [
 export function FactorsPage() {
   const msg = useMessages()
   const navigate = useNavigate()
-  const query = useQuery({
-    queryKey: ['factors'],
-    queryFn: ({ signal }) => api.factors(signal),
-    staleTime: 300000,
-  })
+  const query = useQuery(factorsQuery)
   const data = useMemo(() => query.data ?? [], [query.data])
   const filters = useMemo(() => {
     const tagFilters = (['source', 'theme', 'method'] as const).map((key) => ({

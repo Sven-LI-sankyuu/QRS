@@ -223,6 +223,25 @@ def _fetch_yahoo_display_frame(
         return frame
 
 
+def _display_parent(registry, feed_id, parent, symbols):
+    """回用和比对只取源字段。修订可知时间由分区证据生成，保留在查询结果中。"""
+    frame = read_feed_frame(
+        registry,
+        feed_id,
+        parent["revision"],
+        symbols=symbols,
+        start=parent["start"],
+        end_exclusive=parent["end_exclusive"],
+        # 逐标的核对休市与尾部延迟，发布时另查历史删行。
+        fixed_membership=False,
+    )
+    if len(frame) != parent["row_count"]:
+        raise ValueError("展示源父版回读行数与登记不符，停止更新")
+    if "revision_available_at" in frame:
+        return frame.drop(columns="revision_available_at")
+    return frame
+
+
 def refresh_display_feed(
     settings: Settings, pipeline: dict, target: str, run_id: str
 ) -> dict:
@@ -273,13 +292,8 @@ def refresh_display_feed(
     evidence.mkdir(parents=True, exist_ok=True)
     tables, repairs, deferrals = [], [], []
     collected = datetime.now(UTC).isoformat()
-    previous = read_feed_frame(
-        registry,
-        feed_id,
-        parent["revision"],
-        symbols=[item.benchmark_id for item in catalog.benchmarks],
-        start=parent["start"],
-        end_exclusive=parent["end_exclusive"],
+    previous = _display_parent(
+        registry, feed_id, parent, [item.benchmark_id for item in catalog.benchmarks]
     )
     write_json(
         root / "scope.json",
@@ -441,14 +455,7 @@ def publish_display_batch(
     if pipeline["pipeline_id"] not in {"benchmark", "cn", "us", "commodities"}:
         raise ValueError("历史修订自动发布仅允许明确的只读展示消费")
     batch = validate_batch(definition, batch, definition.contract())
-    before = read_feed_frame(
-        registry,
-        feed_id,
-        parent["revision"],
-        symbols=manifest["symbols"],
-        start=parent["start"],
-        end_exclusive=parent["end_exclusive"],
-    )
+    before = _display_parent(registry, feed_id, parent, manifest["symbols"])
     if pd.api.types.is_datetime64_any_dtype(before.date):
         batch["date"] = pd.to_datetime(batch.date).astype(before.date.dtype)
     elif isinstance(before.date.iloc[0], str):

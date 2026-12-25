@@ -1,8 +1,9 @@
-import { issueText, statementStatus } from '@/lib/deployment-labels'
+import { statementStatus } from '@/lib/deployment-labels'
 import { msg, useLocale } from '@/lib/i18n'
 import { AlertRibbon } from '@/components/alert-ribbon'
-import type { AlertEntry } from '@/components/alert-sheet'
-import { Lineage } from '@/components/lineage'
+import { alertEntries } from '@/lib/alerts'
+import { RefreshCw } from 'lucide-react'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useState } from 'react'
 /** 部署详情按概况、表现、图表、仓位、诊断、活动与审计纵向排列。 */
 import { Button } from '@/components/ui/button'
@@ -24,6 +25,7 @@ import { Events, Candidates, Reports } from '@/components/deployment-activity'
 import { DataTable } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
 import { api } from '@/lib/api'
+import { deploymentStatusQuery } from '@/lib/page-queries'
 import { DeploymentQueryScope, deploymentReviewOptions } from '@/lib/deployment-query'
 import { formatBeijingTime, formatNumber, formatScalar } from '@/lib/format'
 import { lifecycleLabels, gateLabels, healthLabels } from '@/lib/deployment-labels'
@@ -359,63 +361,11 @@ function PublishedDeployment({ status }: { status: DeploymentStatus }) {
 }
 
 /** 仅呈现本部署的已发布问题，反馈指令不携带账户和日志。 */
-function deploymentAlerts(state: DeploymentStatus): AlertEntry[] {
-  const { health, deployment_id, name } = state
-  const entries = health.active_issues.map((issue): AlertEntry => {
-    const evidence = Object.fromEntries(
-      Object.entries(issue)
-        .filter(([key, value]) =>
-          value != null && !['message', 'severity', 'pending_ids', 'episode', 'pending_count'].includes(key),
-        )
-        .map(([key, value]) => [
-          key,
-          typeof value === 'string' && ['halted_at', 'checked_at', 'observed_at'].includes(key)
-            ? formatBeijingTime(value)
-            : value,
-        ]),
-    )
-    return {
-      id: JSON.stringify([deployment_id, issue.source, issue.code, issue.episode, issue.pending_ids]),
-      severity: issue.severity === 'warning' || (issue.severity !== 'error' && ['stale', 'offline'].includes(health.status))
-        ? 'warning'
-        : 'error',
-      title: name,
-      detail: issueText(issue),
-      children: (
-        <details>
-          <summary className="cursor-pointer text-xs">{msg('common.viewDetails')}</summary>
-          <RecordTable
-            value={evidence}
-            labels={{
-              halted_at: msg('deployment.orderHaltBeijing'),
-              checked_at: msg('deployment.lastReconciliationBeijing'),
-              evidence_gap: msg('deployment.missingEvidence'),
-              verification_interrupted: msg('deployment.verificationInterrupted'),
-              source: msg('common.source'),
-              code: msg('deployment.issueCode'),
-              scope: msg('deployment.scope2'),
-              observed_at: msg('deployment.observedBeijing'),
-              recovery_phase: msg('deployment.recoveryPhase'),
-            }}
-          />
-        </details>
-      ),
-    }
-  })
-  return entries.concat(health.warnings.map((detail) => ({
-    id: JSON.stringify([deployment_id, detail]),
-    title: name,
-    severity: 'warning' as const,
-    detail,
-  })))
-}
-
 export function DeploymentDetailPage() {
   useLocale()
   const { deploymentId: id } = useParams({ from: '/deployments/$deploymentId' })
   const status = useQuery({
-    queryKey: ['deployment-status', id],
-    queryFn: ({ signal }) => api.deploymentStatus(id, signal),
+    ...deploymentStatusQuery(id),
     refetchInterval: (query) =>
       query.state.data?.capabilities.public_sections
         ? 60_000
@@ -455,6 +405,7 @@ export function DeploymentDetailPage() {
   )
   const view = query.data?.deployment_id === id && revision ? query.data : undefined
   const scope = [id, seen.reset, view?.created_at].join('/')
+  const opening = status.isPending || (query.isLoading && !published && !view)
   return (
     <>
       <PageHeader
@@ -480,8 +431,23 @@ export function DeploymentDetailPage() {
         }
         actions={
           <div className="flex items-center gap-2">
-            <AlertRibbon key={id} alerts={state ? deploymentAlerts(state) : []} complete={status.isSuccess} />
+            <AlertRibbon key={id} alerts={alertEntries(state?.alerts ?? [])} complete={status.isSuccess} />
             <div className="hidden flex-wrap gap-2 sm:flex">{badges}</div>
+            {state && !published && view && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={
+                  state.revision !== view.source_sequence
+                    ? msg('deployment.viewNewObservation')
+                    : msg('deployment.refreshObservation')
+                }
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                <RefreshCw className={query.isFetching ? 'animate-spin' : undefined} />
+              </Button>
+            )}
           </div>
         }
       />
@@ -492,7 +458,13 @@ export function DeploymentDetailPage() {
         </div>
       )}
       <QueryError error={status.error ?? query.error} />
-      {(status.isPending || query.isLoading) && <LoadingState>{msg('review.loading')}</LoadingState>}
+      {opening && (
+        <div role="status" aria-label={msg('review.loading')} className="space-y-3" data-testid="deployment-opening">
+          <Skeleton className="h-6 w-64 max-w-full" />
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-[60vh] w-full" />
+        </div>
+      )}
       {state && published && <PublishedDeployment key={id} status={state} />}
       {state && !published && state.revision === 0 && (
         <EmptyState>{msg('deployment.noPublishedAccountObservations')}</EmptyState>
@@ -501,25 +473,6 @@ export function DeploymentDetailPage() {
       {state && !published && view && (
         <DeploymentQueryScope value={scope} key={scope}>
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <Lineage kind="deployment" identity={id} />
-              <span>
-                {msg('deployment.observation', {
-                  v0: view.source_sequence,
-                  v1: formatBeijingTime(view.generated_at),
-                })}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={query.isFetching}
-                onClick={() => void query.refetch()}
-              >
-                {state.revision !== view.source_sequence
-                  ? msg('deployment.viewNewObservation')
-                  : msg('deployment.refreshObservation')}
-              </Button>
-            </div>
             <DeploymentResult view={view} />
             <CollapsibleSection
               title={
@@ -544,8 +497,8 @@ export function DeploymentDetailPage() {
           </div>
         </DeploymentQueryScope>
       )}
-      {state?.readiness && <SessionReadiness report={state.readiness} />}
-      {state && !published && (
+      {!opening && state?.readiness && <SessionReadiness report={state.readiness} />}
+      {!opening && state && !published && (
         <CollapsibleSection title={msg('deployment.accountOrderLimitsAndHalts')}>
           <AccountRestrictions state={state} />
         </CollapsibleSection>

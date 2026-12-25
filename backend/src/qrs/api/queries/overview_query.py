@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import sqlite3
@@ -18,11 +17,19 @@ from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+from qrs.api.queries.alerts import (
+    data_records,
+    delivery_alerts,
+    deployment_alerts,
+    project,
+    service_alerts,
+)
 from qrs.api.queries.overview_models import (
     OverviewExperiment,
     OverviewSummary,
     RecentExperimentSummary,
 )
+from qrs.data.assets.feed_evidence import read_projection
 from qrs.data.assets.market_watch import WatchMarket
 from qrs.data.query.data_operations import DataOperationsQuery
 from qrs.data.query.market_watch import MarketWatchQuery
@@ -139,6 +146,8 @@ def _data_alerts(jobs, sessions, store=None):
             result.append(
                 dict(
                     source="dependency:" + pipeline,
+                    scope=dependency["target_date"],
+                    episode=dependency.get("waiting_since"),
                     severity="warning",
                     title=job["label"],
                     detail=dependency["target_date"]
@@ -221,8 +230,12 @@ def _data_alerts(jobs, sessions, store=None):
                     dict(
                         severity="error",
                         source="data_job:" + job["job_id"],
-                        scope=[*scope, anchor],
+                        scope=[*scope[:3], anchor],
                         episode=episode,
+                        members=sorted(str(r["target_date"]) for r in rows),
+                        started_at=min(r["first_at"] for r in rows),
+                        checked_at=last.get("finished_at"),
+                        code=last["error_code"],
                         title=job["label"]
                         + (f"缺 {dates} 行情" if matched else f" · {dates} 维护失败"),
                         detail=detail,
@@ -254,20 +267,13 @@ def _data_alerts(jobs, sessions, store=None):
                     title=labels[market] + "看盘滞后",
                     detail=f"最近发布 {row['last_published_session'] or '缺失'}，"
                     f"缺少 {'、'.join(gaps)}",
-                    scope=[row.get("source_id"), row["target_session"]],
+                    scope=[row.get("source_id"), row.get("dataset_id")],
+                    episode=gaps[0],
+                    members=gaps,
                     target_path="/market-watch?market=" + market,
                 )
             )
     return result
-
-
-def _identify(alert):
-    """只向网页公开问题与发生批次的摘要，文案、尝试次数与刷新时刻均不参与。"""
-    identity = [alert["source"], alert.pop("scope", None)]
-    alert["issue_id"] = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
-    alert["occurrence"] = hashlib.sha256(
-        json.dumps([identity, alert.pop("episode", None)]).encode()
-    ).hexdigest()[:24]
 
 
 class OverviewQuery:
@@ -276,7 +282,66 @@ class OverviewQuery:
     # 同时打开多个页面时只构建一次研究索引，实时账户与行情读取不持锁。
     _index_lock = Lock()
 
-    def overview(self, recent_limit: int = 8, *, local: bool = True) -> dict[str, Any]:
+    def deployment_status(self, identity):
+        """单独核对一个可见部署，无需运行全站概览。"""
+        state = self.deployment_query.status(identity)
+        item = dict(deployment_id=identity, name=state["name"], status=state)
+        rows = deployment_alerts(self.settings, item)
+        try:
+            rows.extend(delivery_alerts(self.settings, identity))
+        except READ_ERRORS:
+            rows.append(
+                dict(
+                    source="notification:" + identity,
+                    severity="warning",
+                    title="投递记录",
+                    detail="复核记录不可读",
+                    condition="unverified",
+                    target_path="/deployments/" + quote(identity, safe=""),
+                )
+            )
+        return dict(state, alerts=project(self.settings, rows))
+
+    @read_projection
+    def data_alerts(self, market=None):
+        """数据与看盘只读本领域，按已选市场裁剪相关证据。"""
+        now = datetime.now(UTC)
+        sessions = {}
+        for name in WatchMarket:
+            if market and market != name:
+                continue
+            try:
+                sessions[name] = MarketWatchQuery(
+                    self.settings, name, registry=self.registry
+                ).sessions(include_pipeline=False, now=now)
+            except READ_ERRORS:
+                sessions[name] = dict(
+                    lagging=False,
+                    target_session=None,
+                    last_published_session=None,
+                    unverified=True,
+                )
+        operations = DataOperationsQuery(self.settings, self.registry)
+        jobs = operations.jobs(sessions=sessions, pipeline_id=market)
+        rows = _data_alerts(jobs, sessions, operations.store)
+        from qrs.data.query.data_status import asset_health
+
+        assets = [] if market else asset_health(self.settings)[2]
+        rows.extend(data_records(operations.store, jobs, sessions, assets))
+        if market:
+            rows = [
+                r
+                for r in rows
+                if r.get("related_path") == "/market-watch?market=" + market
+                or r["target_path"]
+                in {"/market-watch?market=" + market, "/data?pipeline=" + market}
+            ]
+        return project(self.settings, rows)
+
+    @read_projection
+    def overview(
+        self, recent_limit: int = 8, *, local: bool = True, summary_only: bool = False
+    ) -> dict[str, Any]:
         """严格读取真实索引与发布事实，不加载实验详情和行情明细。"""
         if not 1 <= recent_limit <= 20:
             raise ValueError("recent_limit 必须位于 1 到 20")
@@ -293,30 +358,41 @@ class OverviewQuery:
             times[stage] = round((end - started) * 1000, 1)
             started = end
 
+        operational = local and not summary_only
         errors = {}
         try:
-            alerts = ops_alerts(self.settings)
+            alerts = ops_alerts(self.settings) if operational else []
         except READ_ERRORS as exc:
             _failure(errors, "服务", exc)
             alerts = []
         mark("ops")
+        deployments = []
+        registered = []
         try:
-            deployments = self.deployment_query.summaries(errors=errors)
+            if operational:
+                deployments = self.deployment_query.summaries(errors=errors)
+                registered = deployments
+            else:
+                # 只计登记。受限公开样本由 public_view 单独投影。
+                registered = [
+                    dict(strategy_id=item.strategy_id, environment=item.environment)
+                    for item in self.deployment_query.history.registry.all()
+                ]
         except READ_ERRORS as exc:
             _failure(errors, "部署", exc)
             deployments = []
         mark("deployments")
-        coverage, updated = None, None
-        if local:
-            from qrs.data.query.data_status import research_coverage
+        coverage, updated, assets = None, None, []
+        if operational:
+            from qrs.data.query.data_status import asset_health
 
             try:
-                coverage, updated = research_coverage(self.settings)
+                coverage, updated, assets = asset_health(self.settings)
             except (*READ_ERRORS, KeyError, TypeError) as exc:
                 _failure(errors, "数据覆盖", exc)
         mark("coverage")
         sessions = {}
-        for market in WatchMarket:
+        for market in WatchMarket if operational else ():
             try:
                 sessions[market] = MarketWatchQuery(
                     self.settings, market, registry=self.registry
@@ -325,13 +401,18 @@ class OverviewQuery:
                 _failure(errors, "看盘/" + market.value, exc)
         mark("markets")
         jobs = []
-        try:
-            operations = DataOperationsQuery(self.settings, self.registry)
-            jobs = operations.jobs(sessions=sessions, now=now)
-            data_alerts = _data_alerts(jobs, sessions, operations.store)
-        except READ_ERRORS as exc:
-            _failure(errors, "作业", exc)
-            data_alerts = _data_alerts(jobs, sessions)
+        data_alerts = []
+        if operational:
+            try:
+                operations = DataOperationsQuery(self.settings, self.registry)
+                jobs = operations.jobs(sessions=sessions)
+                data_alerts = _data_alerts(jobs, sessions, operations.store)
+                data_alerts.extend(
+                    data_records(operations.store, jobs, sessions, assets)
+                )
+            except READ_ERRORS as exc:
+                _failure(errors, "作业", exc)
+                data_alerts = _data_alerts(jobs, sessions)
         mark("jobs")
         try:
             (
@@ -363,7 +444,7 @@ class OverviewQuery:
                 dict(versions=None, datasets=None, audited=None),
             )
         mark("index")
-        deployment_counts = Counter(item["strategy_id"] for item in deployments)
+        deployment_counts = Counter(item["strategy_id"] for item in registered)
         recent_jobs = sorted(
             jobs,
             key=lambda item: (item["updated_at"] or "", item["job_id"]),
@@ -380,71 +461,16 @@ class OverviewQuery:
             for market, row in sessions.items()
         ]
         affected = set()
-        sender_alerted = any(a["source"] == "ops:notification_sender" for a in alerts)
+        children = []
         deployment_rows = []
         for item in deployments:
             state = item["status"]
             issues = state["health"]["active_issues"]
-            target = "/deployments/" + quote(item["deployment_id"], safe="")
             if state.get("summary_error"):
                 errors["账户摘要/" + item["deployment_id"]] = state["summary_error"]
             if issues:
                 affected.add(item["deployment_id"])
-            for issue in issues:
-                alerts.append(
-                    {
-                        "severity": issue.get("severity")
-                        or (
-                            "warning"
-                            if state["health"]["status"] in {"stale", "offline"}
-                            else "error"
-                        ),
-                        "scope": issue["code"],
-                        "code": issue["code"],
-                        "pending_count": issue.get("pending_count"),
-                        "episode": [issue.get("episode"), issue.get("pending_ids", [])],
-                        "priority": 0
-                        if issue["source"] in {"account", "risk", "runtime"}
-                        and issue.get("severity") == "error"
-                        else 1,
-                        "source": "deployment:"
-                        + item["deployment_id"]
-                        + ":"
-                        + issue["source"],
-                        "title": item["name"],
-                        "detail": issue["message"],
-                        "target_path": target,
-                    }
-                )
-            notification = state["notification"]
-            if (
-                notification["status"] == "degraded"
-                and (notification.get("sender") or {}).get("state") != "healthy"
-            ):
-                if not sender_alerted:
-                    alerts.append(
-                        dict(
-                            severity="warning",
-                            source="ops:notification_sender",
-                            code="sender_unhealthy",
-                            title="通知发送服务",
-                            detail="发送器心跳缺失或异常",
-                            target_path="/",
-                        )
-                    )
-                    sender_alerted = True
-            elif notification["status"] not in {"healthy", "inactive"} and not any(
-                issue["source"].startswith("notification") for issue in issues
-            ):
-                alerts.append(
-                    {
-                        "severity": "warning",
-                        "source": "notification:" + item["deployment_id"],
-                        "title": item["name"] + " · 报告投递",
-                        "detail": "报告投递状态：" + notification["status"],
-                        "target_path": target,
-                    }
-                )
+            children.extend(deployment_alerts(self.settings, item))
             deployment_rows.append(
                 {
                     **{
@@ -469,14 +495,13 @@ class OverviewQuery:
                     "first_issue": issues[0]["message"] if issues else None,
                 }
             )
-        alerts.extend(data_alerts)
-        for alert in alerts:
-            _identify(alert)
-        alerts.sort(
-            key=lambda item: (item.get("priority", 1), item["severity"] != "error")
-        )
-        for alert in alerts:
-            alert.pop("priority", None)
+        if operational:
+            try:
+                alerts = service_alerts(self.settings, alerts, deployments)
+                alerts.extend(delivery_alerts(self.settings))
+            except READ_ERRORS as exc:
+                _failure(errors, "通知复核", exc)
+            alerts = project(self.settings, [*alerts, *children, *data_alerts])
         research_ok = "研究索引" not in errors
         deployment_ok = not any(
             area == "部署" or area.startswith("部署/") for area in errors
@@ -507,23 +532,29 @@ class OverviewQuery:
                     if research_ok
                     else None,
                     "paper_deployments": sum(
-                        item["environment"] == "paper" for item in deployments
+                        item["environment"] == "paper" for item in registered
                     )
                     if deployment_ok
                     else None,
                     "live_deployments": sum(
-                        item["environment"] == "live" for item in deployments
+                        item["environment"] == "live" for item in registered
                     )
                     if deployment_ok
                     else None,
-                    "active_paper": active["paper"] if deployment_ok else None,
-                    "active_live": active["live"] if deployment_ok else None,
+                    "active_paper": active["paper"]
+                    if operational and deployment_ok
+                    else None,
+                    "active_live": active["live"]
+                    if operational and deployment_ok
+                    else None,
                     "completed_backtests": experiment_counts.get("completed", 0)
                     if research_ok
                     else None,
                     "research_feeds": coverage,
                     "latest_feed_at": updated,
-                    "deployment_issues": len(affected) if deployment_ok else None,
+                    "deployment_issues": len(affected)
+                    if operational and deployment_ok
+                    else None,
                     "datasets": dataset_counts["datasets"],
                     "dataset_versions": dataset_counts["versions"],
                     "audited_datasets": dataset_counts["audited"],
@@ -596,7 +627,7 @@ class OverviewQuery:
                 "infrastructure": {
                     "markets": markets,
                     "data_jobs": None
-                    if "作业" in errors
+                    if not operational or "作业" in errors
                     else {
                         "total": len(recent_jobs),
                         "succeeded": sum(

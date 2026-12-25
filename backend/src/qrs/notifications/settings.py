@@ -5,7 +5,14 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from qrs.io import read_yaml_cached
 
@@ -28,13 +35,30 @@ class NotificationSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     enabled: bool = False
+    delivery_since: AwareDatetime | None = Field(default=None, strict=False)
     site_url: str | None = None
     display_timezone: str = "Asia/Shanghai"
     market_watch: bool = True
+    markets: set[str] | None = None
     data_alerts: bool = True
     service_alerts: bool = True
     defaults: Subscription = Subscription()
     deployments: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("markets", mode="before")
+    @classmethod
+    def selected_markets(cls, value):
+        """未列名单沿用全市场，显式名单仅接收已支持的市场。"""
+        if value is None:
+            return None
+        if (
+            not isinstance(value, list)
+            or not value
+            or set(value) - {"cn", "us", "commodities"}
+            or len(set(value)) != len(value)
+        ):
+            raise ValueError("看盘市场名单无效")
+        return set(value)
 
     @field_validator("site_url")
     @classmethod
@@ -89,31 +113,36 @@ class NotificationSettings(BaseModel):
 
     def enabled_for(self, event, subscription: Subscription | None = None) -> bool:
         """入箱与发送前复用相同类别开关，工作区覆盖项立即作用于未发送请求。"""
+        if not self.enabled:
+            return False
+        if event.source == "market_watch":
+            return self.market_watch and (
+                self.markets is None
+                or event.payload.metadata.get("market") in self.markets
+            )
+        if event.source == "data":
+            return self.data_alerts
+        if event.source == "service":
+            return self.service_alerts
+        if event.source == "custom":
+            return True
         subscribed = subscription or self.subscription(
             event.payload.metadata.get("notification_options"),
             deployment_id=event.deployment_id,
         )
-        if not self.enabled or not subscribed.enabled:
+        if not subscribed.enabled:
             return False
         if event.category == "order":
             return subscribed.fills
         if event.category == "health_alert":
-            if event.deployment_id:
-                return (
-                    subscribed.risk if event.alert_tier == "L0" else subscribed.runtime
-                )
-            return (
-                self.data_alerts
-                if event.payload.metadata.get("pipeline_id")
-                else self.service_alerts
-            )
+            return subscribed.risk if event.alert_tier == "L0" else subscribed.runtime
         if event.category == "periodic_report":
             return (
                 subscribed.premarket
                 if event.payload.metadata.get("subtype") == "premarket"
                 else subscribed.close
             )
-        return self.market_watch if event.category == "market_watch" else True
+        return True
 
     def link(self, path: str) -> str | None:
         """工作区未配置站点时省略外部跳转。"""

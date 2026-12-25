@@ -27,6 +27,39 @@ def test_exchange_and_continuous():
     )
 
 
+def test_scheduled_feed_warmup_only_checks_declared_inputs(tmp_path, monkeypatch):
+    """相同时段的依赖只读一次，坏清单不阻塞其他依赖，预读不创建运行目录。"""
+    from qrs.deployment.query import readiness as module
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    first, second, other = [
+        SimpleNamespace(deployment_id=name, calendar="UTC")
+        for name in ("first", "second", "other")
+    ]
+    plan = Schedule(
+        calendar="UTC", cycle_minutes=1440, entry_minutes=60, feeds=["broken", "ok"]
+    )
+    for instance in (first, second):
+        write_json(
+            settings.config_root / "deployments" / (instance.deployment_id + ".yaml"),
+            plan.model_dump(),
+        )
+    seen = []
+
+    def check_feed(settings, feed, prior, now):
+        """模拟第一份原件不可读。"""
+        assert prior == session_times(plan, now)[1]
+        seen.append(feed)
+        if feed == "broken":
+            raise ValueError("bad evidence")
+        return dict(state="verified")
+
+    monkeypatch.setattr(module, "_feed", check_feed)
+    module.warm_scheduled_feeds(settings, [first, second, other])
+    assert seen == ["broken", "ok"]
+    assert not settings.storage_root.exists()
+
+
 def test_readiness_is_local_and_does_not_authorize(tmp_path):
     """观察正常、执行受阻、发布错绑和旧授权并存，查询不写入临时目录。"""
     now = datetime.now(UTC)
@@ -216,3 +249,16 @@ def test_closed_gap_and_restart(tmp_path):
         checks["history"]["state"] == "verified"
         and checks["prepare"]["state"] == "failed"
     )
+
+
+def test_service_snapshot_respects_explicit_cutoff():
+    """当前服务核验只使用截止时已知心跳，不接受未来时刻。"""
+    from qrs.deployment.query.readiness import _services
+
+    clock = datetime.now(UTC)
+    plan = SimpleNamespace(services=["engine"], freshness_seconds=20)
+    row = dict(actual_state="running", last_health_ok_at=clock.isoformat())
+    states = ({"engine"}, {"engine": row})
+    for offset, expected in [(-1, "stale"), (0, "verified"), (21, "stale")]:
+        (item,) = _services(plan, clock + timedelta(seconds=offset), states)
+        assert item["state"] == expected

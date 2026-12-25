@@ -87,6 +87,7 @@ class BrokerFill:
     execution_id: str
     source_ref: str
     fx_rate_to_base: Decimal | None = None
+    revision: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -581,12 +581,12 @@ def test_bar_receipts_survive_duplicate_and_correction(monkeypatch):
         deliver(n, n * 5 + 6)
         if n == 2:
             deliver(n, 17)
-    assert not any(k == "bar" for k, _ in output.queue)
+    assert sum(k == "bar" for k, _ in output.queue) == 1
     deliver(12, 66)
     deliver(2, 67)
     (first,) = [v for k, v in output.queue if k == "market_bar_components"]
     assert first["request"] == key
-    assert datetime.fromisoformat(first["callback_at"]) == base + timedelta(seconds=66)
+    assert datetime.fromisoformat(first["callback_at"]) == base + timedelta(seconds=61)
     assert [datetime.fromisoformat(s["received_at"]) for s in first["slices"]] == [
         base + timedelta(seconds=n * 5 + 6) for n in range(12)
     ]
@@ -599,3 +599,28 @@ def test_bar_receipts_survive_duplicate_and_correction(monkeypatch):
     ) == base + timedelta(seconds=68)
     assert revision["current"]["close"] == 101
     assert [v.revision for k, v in output.queue if k == "bar"] == [False, True]
+
+
+def test_cold_minutes_survive_repeated_silent_quotes(monkeypatch):
+    """停机接续时多张静默持仓报价不应耗尽每一次补订机会。"""
+    from datetime import timedelta
+
+    api, market, (a, b, c, d), _ = session(monkeypatch)
+    market.update_subscriptions([a], quotes=[a, b])
+    for _ in range(10):
+        for req in list(market.requests):
+            if market.request_kinds[req] != "quote":
+                continue
+            api.marketDataType(req, 1)
+            api.tickPrice(req, 1, 98, None)
+            api.tickPrice(req, 2, 100, None)
+            past = datetime.now(UTC) - timedelta(seconds=25)
+            market._sent[req] = past
+            market.health[req].last_valid_at = past
+            market.health[req].change(
+                "stale", past + timedelta(seconds=11), "age_limit"
+            )
+        market._last_change = 0
+        market.advance_subscriptions([a, c, d], quotes=[a, b], priority=["A", "B"])
+    assert set(market.instruments) == {"A", "C", "D"}
+    assert api.client.cancelMktData.called

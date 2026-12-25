@@ -8,7 +8,7 @@ import signal
 import sys
 import threading
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from time import perf_counter_ns
 from typing import Any
@@ -17,8 +17,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from qrs.brokers.accounts.read_timing import measure_read, read_scope
 from qrs.brokers.adapters.simulated.broker import PaperSimBroker
-from qrs.brokers.contracts import BrokerQuote
+from qrs.brokers.contracts import AccountSnapshotChanged, BrokerQuote
 from qrs.config import get_settings
+from qrs.deployment.controls.session_inputs import SETTLEMENT_WINDOW
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.deployment.definition.manifest import load_deployment_manifest
 from qrs.deployment.releases.releases import verify_release
@@ -57,7 +58,7 @@ class NativeStrategyInput:
     account_digest: str
 
 
-def continuous_events(core, session, stop=None, *, observations=None):
+def continuous_events(core, session, stop=None, *, observations=None, protect=None):
     """按发布节奏轮询输入；即使策略无信号，也继续核对在途委托和停单状态。"""
     interval = session.manifest.observation.poll_seconds
     expiry = session.manifest.execution_policy.authorization_expires_at
@@ -72,16 +73,27 @@ def continuous_events(core, session, stop=None, *, observations=None):
         now = session.clock.now()
         if session.kill_switch.status().state == "halted" or expiry and now >= expiry:
             return
+        grant = getattr(session, "session_grant", None)
+        if (
+            grant
+            and now
+            >= datetime.fromisoformat(grant["terms"]["closed"]) + SETTLEMENT_WINDOW
+        ):
+            return
         if inbox is None:
-            yield from (
-                DeploymentEvent.model_validate(item) for item in core.poll_inputs(now)
-            )
-            yield DeploymentEvent(event_id="poll-" + now.isoformat())
-            stop.wait(interval)
+            items = list(core.poll_inputs(now))
+            if grant and len(items) > 1:
+                raise ValueError("时段输入每次只能推进一项已知事实")
+            yield from (DeploymentEvent.model_validate(item) for item in items)
+            if not items or not grant:
+                yield DeploymentEvent(event_id="poll-" + now.isoformat())
+                stop.wait(interval)
             continue
         sequence, changed, _ = inbox.snapshot()
         if observations:
-            # 整户采集期间只接收和封存行情。订单和决策不能看见采集中间态。
+            # 保护只消费已核实的成交增量，普通决策继续等待一致的账户快照。
+            if protect and inbox.account_state()["urgent"] > account:
+                protect()
             if observations[0]():
                 observations.pop()
             else:
@@ -159,8 +171,24 @@ def _start_observation(session, inputs, store, key, scheduled, reasons):
 
     def advance():
         """只核销起止间没有失效的普通唤醒，强制责任后续仍单独执行。"""
-        with read_scope(reads, inputs.receive_pending):
-            coverage = next(generator)
+        try:
+            with read_scope(reads, inputs.receive_pending):
+                coverage = next(generator)
+        except AccountSnapshotChanged as exc:
+            store.append(
+                "observation_complete",
+                dict(
+                    **proof,
+                    acknowledged=False,
+                    coverage=None,
+                    completed=session.clock.now().isoformat(),
+                    invalidation=str(exc),
+                    reads=reads,
+                    elapsed_ns=perf_counter_ns() - started,
+                ),
+                "observe-end:" + key,
+            )
+            return True
         if coverage is None:
             return False
         if inputs.connection != proof["connection"]:
@@ -288,6 +316,16 @@ def run_events(
         if manifest.native_model_sha256:
             inputs = hook(core)
     continuous = events is None
+    scoped = manifest.execution_policy.session_scoped
+    if (
+        scoped
+        and (account_release or switch_from or continuous != bool(hook))
+        and not repair_shutdown
+    ):
+        raise PermissionError("按时段模拟必须使用同版独占的冻结输入入口")
+    preview = scoped and not manifest.execution_policy.allow_order_submission
+    if preview and (not continuous or repair_shutdown):
+        raise PermissionError("无发送演练只允许冻结的持续输入")
     expires = manifest.execution_policy.authorization_expires_at
     if continuous and hook is None:
         raise ValueError("连续运行需要已冻结的 poll_inputs 输入适配器")
@@ -326,6 +364,8 @@ def run_events(
             open_journal(journal, readonly=True).latest_payload("vnpy_shutdown") or {}
         )
         return state.get("state") in {"running", "pending"}
+
+    frozen_inputs = {}
 
     def recover(journal, switching):
         """在发送锁内核对事件、账户和新策略能否接续原检查点。"""
@@ -416,11 +456,73 @@ def run_events(
             )
             if runtime.stopping:
                 return
+            if scoped:
+                runtime.verify_carry()
+                grant = session.session_grant
+                terms = grant["terms"]
+                frozen_inputs.clear()
+                for name, reference in terms["revision"]["inputs"].items():
+                    content = Path(reference["path"]).read_bytes()
+                    if hashlib.sha256(content).hexdigest() != reference["sha256"]:
+                        raise ValueError("时段输入内容已改变")
+                    frozen_inputs[name] = json.loads(content)
+                prior = store.latest_payload("session_authorization")
+                restriction = "restricted:" + terms["session"]
+                if prior and callable(
+                    getattr(runtime.strategy.rule, "session_settlement", None)
+                ):
+                    previous = prior["terms"]["session"]
+                    if previous != terms["session"] and not store.event(
+                        "settled:" + previous
+                    ):
+                        store.append(
+                            "session_restricted",
+                            dict(session=terms["session"], missing=previous),
+                            restriction,
+                        )
+                blocked = store.event(restriction)
+                runtime.restriction = blocked.payload if blocked else None
+                preflight = getattr(runtime.strategy.rule, "preflight", None)
+                if preflight and not blocked:
+                    preflight(
+                        frozen_inputs,
+                        terms["session"],
+                        datetime.fromisoformat(terms["opened"]),
+                        terms["revision"]["symbols"],
+                    )
+                store.append(
+                    "session_authorization", grant, "session:" + terms["session"]
+                )
             if hook:
                 inputs = hook(getattr(runtime.strategy, "rule", runtime.strategy))
                 checkpoint = store.latest_payload("market_input_state")
-                if checkpoint:
+                if scoped:
+                    inputs.bind_session(
+                        terms, registry.directory(manifest.deployment_id)
+                    )
+                if checkpoint and (
+                    not scoped or checkpoint.get("session") == terms["session"]
+                ):
                     inputs.load_state(checkpoint["state"])
+                elif handoff := store.latest_payload("protected_release_handoff"):
+                    from decimal import Decimal
+
+                    from .market_inputs import ScheduledMarketInputs
+
+                    protection = runtime.protection_coverage()
+                    if (
+                        manifest.environment != "paper"
+                        or handoff["to_release"] != manifest.release_id
+                        or not isinstance(inputs, ScheduledMarketInputs)
+                        or not runtime.input_reference
+                        or handoff["revision"] != runtime.input_reference["version"]
+                        or not protection
+                        or not all(p["confirmed"] for p in protection)
+                        or {p["symbol"]: Decimal(p["owned"]) for p in protection}
+                        != {k: Decimal(v) for k, v in handoff["protection"].items()}
+                    ):
+                        raise PermissionError("持仓接续的发布、输入或保护已变化")
+                    inputs.start_after_handoff(handoff)
         if continuous and not callable(getattr(inputs, "poll_inputs", None)):
             raise ValueError("工作区输入入口缺少 poll_inputs")
         store.append(
@@ -440,12 +542,15 @@ def run_events(
     recovering_owner = False
     try:
         session.connect()
-        session.arm(
-            confirm=confirm,
-            switch_from=switch_from,
-            recover=recover,
-            shutdown_pending=shutdown_pending,
-        )
+        if preview:
+            session.start_preview(confirm=confirm, recover=recover)
+        else:
+            session.arm(
+                confirm=confirm,
+                switch_from=switch_from,
+                recover=recover,
+                shutdown_pending=shutdown_pending,
+            )
         acquired = True
         if getattr(runtime, "stopping", False):
             runtime.close()
@@ -476,7 +581,13 @@ def run_events(
                     raise ValueError("调度行情需要原生组合输入")
                 runtime.market_inputs = inputs
         stream = (
-            continuous_events(inputs, session, stop, observations=observations)
+            continuous_events(
+                inputs,
+                session,
+                stop,
+                observations=observations,
+                protect=getattr(runtime, "drain_protection", None),
+            )
             if continuous
             else (DeploymentEvent.model_validate_json(line) for line in events)
         )
@@ -497,6 +608,42 @@ def run_events(
                 )
             ):
                 break
+            if scoped:
+                terms = session.session_grant["terms"]
+                opened = datetime.fromisoformat(terms["opened"])
+                closed = datetime.fromisoformat(terms["closed"])
+                if event_started >= closed + SETTLEMENT_WINDOW:
+                    store.append(
+                        "session_cutoff",
+                        dict(
+                            session=terms["session"],
+                            event_id=event.event_id,
+                            at=event_started.isoformat(),
+                        ),
+                    )
+                    break
+                if any(
+                    not opened <= quote.observed_at <= closed for quote in event.quotes
+                ):
+                    raise ValueError("报价超出当日交易时段")
+                if event.decision and (
+                    event.decision.input_version != terms["revision"]["digest"]
+                    or "session_inputs" in event.decision.features
+                    or not opened <= event.decision.signal_at <= closed
+                ):
+                    raise ValueError("决策与当日授权输入或时段不符")
+                if event_started >= closed:
+                    if (
+                        event.decision
+                        and event.decision.signal_at == closed
+                        and not runtime.restriction
+                    ):
+                        if not closed <= event.decision.available_at <= event_started:
+                            raise ValueError("结算事实可知时间不符")
+                        runtime.receive_settlement(event, frozen_inputs, event_started)
+                        if continuous:
+                            break
+                    continue
             key = event.event_id
             previous = store.event("input:" + key)
             payload = event.model_dump(mode="json")
@@ -541,6 +688,12 @@ def run_events(
                 if adaptive and key.startswith("account-ordinary-")
                 else None
             )
+            if scoped and runtime.restriction:
+                event = event.model_copy(update={"decision": None})
+            if scoped and event.decision:
+                from copy import deepcopy
+
+                event.decision.features["session_inputs"] = deepcopy(frozen_inputs)
             with read_scope(reads, progress):
                 batch = runtime.process(event)
             processed = perf_counter_ns()
@@ -554,7 +707,14 @@ def run_events(
                 and hasattr(inputs, "dump_state")
             ):
                 tail.append(
-                    ("market_input_state", {"state": inputs.dump_state()}, None)
+                    (
+                        "market_input_state",
+                        {
+                            "state": inputs.dump_state(),
+                            **({"session": terms["session"]} if scoped else {}),
+                        },
+                        None,
+                    )
                 )
             now = session.clock.now()
             observation_late = (
@@ -572,7 +732,6 @@ def run_events(
                 schedule = min(now, next_observe)
                 can_poll = (
                     adaptive
-                    and "order" not in reasons
                     and callable(
                         getattr(type(session.broker), "poll_observation", None)
                     )
@@ -678,6 +837,7 @@ def run_events(
 
             deadline = time.monotonic() + 2.0
             while not observations[0]():
+                runtime.drain_protection()
                 if time.monotonic() >= deadline:
                     raise TimeoutError("停机时账户巡查仍未完成，保留待核对")
                 time.sleep(0.01)
@@ -699,6 +859,17 @@ def run_events(
                     if not acquired and hasattr(runtime, "release_resources"):
                         runtime.release_resources(interrupted=True)
                     elif (
+                        scoped
+                        and not failed
+                        and not runtime.stopping
+                        and not (stop and stop.is_set())
+                        and session.kill_switch.status().state != "halted"
+                        and session.registry.permits_submission(
+                            manifest.deployment_id, session.clock.now()
+                        )
+                    ):
+                        runtime.end_session()
+                    elif (
                         not continuous
                         and not failed
                         and not (stop and stop.is_set())
@@ -713,7 +884,7 @@ def run_events(
                     else:
                         runtime.close()
             finally:
-                if continuous and (session.armed or runtime is not None):
+                if continuous and not scoped and (session.armed or runtime is not None):
                     session.kill_switch.halt(
                         "strategy_session_finished_requires_review"
                     )

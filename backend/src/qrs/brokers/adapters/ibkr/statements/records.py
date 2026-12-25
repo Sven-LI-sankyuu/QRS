@@ -85,6 +85,28 @@ def fills(statement: Element, ref: str) -> tuple[BrokerFill, ...] | None:
                 row.get("ibExecID", ""),
                 f"{ref}/Trades/{index}",
                 fx_rate,
+                tuple(
+                    f"{key}={row.get(key)}"
+                    for key in (
+                        "origTradeID",
+                        "origOrderID",
+                        "origTradeDate",
+                        "origTradePrice",
+                        "changeInPrice",
+                        "changeInQuantity",
+                        "cancelled",
+                        "correction",
+                        "transactionType",
+                        "notes",
+                    )
+                    if row.get(key)
+                    and (
+                        row.get(key)
+                        not in {"ExchTrade", "Trade", "N", "false", "0", "0.0", "0.00"}
+                        if key != "notes"
+                        else bool({"Ca", "Co"} & set(row.get(key).split(";")))
+                    )
+                ),
             )
         )
     return tuple(result)

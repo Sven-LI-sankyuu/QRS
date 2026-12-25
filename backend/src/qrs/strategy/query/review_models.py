@@ -5,6 +5,26 @@ from pydantic import BaseModel, ConfigDict, Field
 from qrs.strategy.query.activity_models import ActivityResponse
 
 
+class ReviewQuote(BaseModel):
+    """交易日和原始可知时刻分列，买卖笔数只统计已归属成交。"""
+
+    date: str
+    at: str
+    close: float | None
+    buy_count: int = 0
+    sell_count: int = 0
+
+
+class ReviewPricePath(BaseModel):
+    """比较窗口中已读取的单条走势。"""
+
+    symbol: str
+    currency: str
+    prices: list[ReviewQuote]
+    trade_note: str | None = None
+    trade_reason: str | None = None
+
+
 class ReviewCapabilities(BaseModel):
     """交易范围独立于行情和权益能力，组合聚焦时单独指定标的。"""
 
@@ -17,6 +37,8 @@ class ReviewCapabilities(BaseModel):
     scope: str = "unknown"
     price_adjustment: str | None = None
     default_interval: str | None = None
+    daily_reference: str | None = None
+    daily_paths: list[ReviewPricePath] | None = None
     through: str | None = None
     input_versions: list[str] = Field(default_factory=list)
     feed_id: str | None = None

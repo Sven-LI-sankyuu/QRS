@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 
-from qrs.brokers.adapters.ibkr.execution_history import coverage
+from qrs.brokers.adapters.ibkr.execution_history import coverage, report_spans
 from qrs.brokers.adapters.ibkr.market_closure import (
     EASTERN,
     closure_end,
@@ -148,7 +148,7 @@ def certify_closures(settings, instance, history, since, now):
             return []
         if any(r[2] != zone for r in rows):
             raise ValueError("缺少同一时区的已结日逐笔报表")
-        reports = [r[:2] for r in rows]
+        reports = report_spans(db)
         spans = verified_spans(db, instance.account_digest, zone, now)
         while True:
             start, limit = coverage(sorted(reports + spans), since, midnight)

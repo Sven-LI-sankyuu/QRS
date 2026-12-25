@@ -436,7 +436,9 @@ def register_commands(app: typer.Typer) -> None:
         )
 
         raw = json.loads(request_file.read_text())
-        if set(raw) != {
+        if "publish_before" in raw:
+            raw["publish_before"] = datetime.fromisoformat(raw["publish_before"])
+        if set(raw) - {"publish_before"} != {
             "strategy_id",
             "source_revision",
             "available_at",
@@ -452,6 +454,40 @@ def register_commands(app: typer.Typer) -> None:
         output(
             publish_input_revision(directory.resolve(), **raw).model_dump(mode="json")
         )
+
+    @app.command("authorize-paper-session")
+    def authorize_paper_session(
+        directory: Path, sha256: str, day: str, digest: str, confirm: bool = False
+    ) -> None:
+        """绑定一个本地模拟交易日及日包，不启动进程、不解除停单。"""
+        import getpass
+        from datetime import UTC
+
+        from qrs.deployment.controls.session_inputs import authorize_session
+        from qrs.deployment.definition.deployment_registry import Deployments
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.releases.releases import verify_release
+
+        if not confirm:
+            raise typer.BadParameter("签发模拟时段需要 --confirm")
+        verify_release(directory, sha256)
+        manifest = load_deployment_manifest(directory / "deployment.yaml")
+        registry = Deployments(get_settings())
+        if not any(
+            row["release_id"] == manifest.release_id and row["sha256"] == sha256
+            for row in registry.releases(manifest.deployment_id)
+        ):
+            raise ValueError("发布摘要与登记不符")
+        grant = authorize_session(
+            registry,
+            manifest,
+            day,
+            digest,
+            now=datetime.now(UTC),
+            operator=getpass.getuser(),
+            release=directory,
+        )
+        output(dict(session=day, digest=digest, granted_at=grant["granted_at"]))
 
     @app.command("prepare-release")
     def prepare_release(path: Path, destination: Path) -> None:
@@ -497,6 +533,59 @@ def register_commands(app: typer.Typer) -> None:
             output(change_owner(session, action, ticket, recipient=recipient))
         finally:
             session.disconnect()
+
+    @app.command("handoff-protected-paper")
+    def handoff_protected(
+        directory: Path, sha256: str, review: Path, confirm: bool = False
+    ):
+        """在账户保持停单时交接已核实持仓。输入仅指定预期范围，原件由平台检查。"""
+        from decimal import Decimal
+
+        from qrs.deployment.controls.protected_handoff import handoff_protected_paper
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.releases.releases import verify_release
+        from qrs.deployment.runtime.broker_runtime import BrokerDeploymentSession
+        from qrs.io import read_json
+
+        if not confirm:
+            raise typer.BadParameter("需明确确认带保护交接")
+        verify_release(directory, sha256)
+        manifest = load_deployment_manifest(directory / "deployment.yaml")
+        if manifest.environment != "paper" or manifest.broker.kind != "ibkr":
+            raise ValueError("仅接受 IBKR 模拟账户")
+        v = read_json(review)
+        session = BrokerDeploymentSession(get_settings(), manifest)
+        output(
+            handoff_protected_paper(
+                session,
+                previous=v["previous"],
+                target_sha=sha256,
+                tip=v["source_tip"],
+                pending_id=v["pending_id"],
+                retained={k: Decimal(x) for k, x in v["retained"].items()},
+                stop_event=v["stop_event"],
+                revision=v["revision"],
+                cash=v["cash"],
+                window=v.get("window"),
+                confirm=True,
+            )
+        )
+
+    @app.command("resume-protected-paper")
+    def resume_protected(deployment_id: str, guard: Path, confirm: bool = False):
+        """使用交接原件复核模拟持仓、当次审批和受管进程，最后启用账户。"""
+        import getpass
+
+        from qrs.deployment.controls.protected_handoff import resume_protected_paper
+        from qrs.io import read_json
+
+        if not confirm:
+            raise typer.BadParameter("需明确确认带保护接续")
+        output(
+            resume_protected_paper(
+                get_settings(), deployment_id, read_json(guard), getpass.getuser()
+            )
+        )
 
     @app.command("handoff-settled-release")
     def handoff_settled_release(

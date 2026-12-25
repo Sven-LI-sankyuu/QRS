@@ -1,5 +1,5 @@
 <p align="center">
-  🌐 <strong>🇨🇳 中文</strong> · <a href="README.en.md"><strong>🇺🇸 English</strong></a> · <a href="README.ja.md"><strong>🇯🇵 日本語</strong></a> · <a href="README.ko.md"><strong>🇰🇷 한국어</strong></a>
+  🌐 <strong>🇨🇳 中文</strong> · <a href="docs/readme/README.en.md"><strong>🇺🇸 English</strong></a> · <a href="docs/readme/README.ja.md"><strong>🇯🇵 日本語</strong></a> · <a href="docs/readme/README.ko.md"><strong>🇰🇷 한국어</strong></a>
 </p>
 
 <picture>
@@ -188,7 +188,8 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 | `qrs strategy` / `factor` | `list` / `show` / `validate` / `show-run` | 浏览策略与因子目录、校验纯计算与因果时间 |
 | `qrs experiment` / `run` | `register` / `run` / `verify-bundle` / `ingest-bundle` | 冻结并运行实验、验账导入 MT5 等外部标准回测包 |
 | `qrs deployment` / `broker` | `create` / `prepare-release` / `set-state` / `view` | 管理模拟与实盘部署、冻结发布版本与账户状态 |
-| `qrs storage` / `notifications` / `ops` | `report` / `prune` / `preview` / `supervise` | 热温冷存储管理、通知预览与常驻进程托管 |
+| `qrs storage` / `ops` | `report` / `prune` / `supervise` | 热温冷存储管理与常驻进程托管 |
+| `qrs notifications` | `alerts` / `misses` / `preview-routes` / `preview` / `status` / `sources` / `serve` | 查询告警与漏投、核对收件范围、预览卡片、检查进度、巡检来源与发送 |
 
 进阶公开示例与数据入口：
 - 拉数前先用 `qrs data status --json` 查看本地版本与异常，用 `qrs data status --symbol AAPL --json` 精确反查标的覆盖，结束日不含当天。
@@ -199,6 +200,7 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 - Binance 公开数据：`qrs data collect-binance binance.spot.1h.raw --symbol BTCUSDT --start 2024-01-01 --end-exclusive 2024-01-04 --archive`
 - 中证价格指数按需准备：`qrs data collect-csi --symbol 000300.SSE --symbol 000905.SSE --start 2026-12-01 --end-exclusive 2026-12-23`；当前保留探索资格，估值定义与历史发布时间仍待核验。
 - 独立目录看盘：`qrs market-watch view --session 2026-12-23 --dataset DATASET --source csi`；目录须先登记中证价格指数，可读版本直接复用，不改变默认看盘源。
+- 本地模拟按交易日接续使用 `qrs deployment publish-inputs` 和 `qrs deployment authorize-paper-session`，冻结持续入口后用 `qrs deployment run-release DIRECTORY SHA256 --continuous --confirm`。适用范围见[部署手册](docs/manual/deployments-and-ops.md)。
 - 部署复盘重建：`qrs deployment build-review-index DEPLOYMENT_ID --revision N`；只生成本地只读工件，不连接券商或改变交易发布。
 - 盘后宽度观察：`qrs data collect-breadth YYYY-MM-DD`；只在完整分页和统计必需字段一致后发布。来源维护用 `qrs data source-decision --help`，外部池无归属旧版的精确授权用 `qrs data grant-legacy --help`。
 - 交易所现行名录：`qrs data collect-listing sse YYYY-MM-DD` 或 `szse`；日期整包：`qrs data collect-tdx YYYY-MM-DD`；上交所两融明细：`qrs data collect-margin YYYY-MM-DD`。均默认手动，保持探索用途。
@@ -206,7 +208,7 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
   ```bash
   python3 scripts/ci/pre_push.py --preview
   python3 scripts/ci/pre_push.py --quick
-  bash scripts/check-ci.sh all
+  bash scripts/ci/check-ci.sh all
   ```
 
 详细安装与可选扩展（`ibkr` / `data` / `research` / `ml` / `gpu`）见 [安装与验证指南](docs/GettingStarted.md) 与 [贡献指南](CONTRIBUTING.md)。

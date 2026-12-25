@@ -299,6 +299,7 @@
   "review.quoteRevisionOrIntervalChangedRefreshThe": "Quote revision or interval changed. Refresh the page.",
   "review.accountReturn": "Account return",
   "review.barInterval": "Bar interval",
+  "review.marketDaily": "Market daily bars · {{v0}}",
   "review.rawPrice": "Raw price",
   "review.splitAdjusted": "Split adjusted",
   "review.instruments": "Instruments {{v0}}/{{v1}}",

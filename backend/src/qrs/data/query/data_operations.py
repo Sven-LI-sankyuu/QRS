@@ -184,13 +184,9 @@ class DataOperationsQuery:
                         )
                     }
         now = now or datetime.now(UTC)
-        scheduler_running = bool(
-            heartbeat
-            and heartbeat["status"] == "running"
-            and 0
-            <= (now - datetime.fromisoformat(heartbeat["heartbeat_at"])).total_seconds()
-            < 90
-        )
+        from qrs.data.pipelines.scheduler import scheduler_alive
+
+        scheduler_running = scheduler_alive(heartbeat, now)
         scheduler = {
             "status": "running" if scheduler_running else "stopped",
             "heartbeat_at": heartbeat["heartbeat_at"] if heartbeat else None,
@@ -507,10 +503,14 @@ class DataOperationsQuery:
         }
 
     def jobs(
-        self, *, sessions: dict | None = None, now: datetime | None = None
+        self,
+        *,
+        sessions: dict | None = None,
+        now: datetime | None = None,
+        pipeline_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """展示当前维护与最近手工获取分别投影且不返回已替代失败。"""
-        view = self.pipelines(sessions=sessions, now=now)
+        view = self.pipelines(sessions=sessions, now=now, pipeline_id=pipeline_id)
         jobs = []
         for pipeline in view["pipelines"]:
             run = pipeline["last_run"]
@@ -528,6 +528,11 @@ class DataOperationsQuery:
             dependency = pipeline["dependency_state"]
             jobs.append(
                 {
+                    "scheduler_status": pipeline["scheduler_status"],
+                    "scheduler_started_at": view["scheduler"].get("heartbeat_at")
+                    if pipeline["scheduler_status"] != "running"
+                    else None,
+                    "freshness": pipeline["freshness"],
                     "job_id": "maintenance:" + pipeline["pipeline_id"],
                     "kind": "maintenance",
                     "pipeline_id": pipeline["pipeline_id"],
@@ -557,6 +562,8 @@ class DataOperationsQuery:
                     else None,
                 }
             )
+        if pipeline_id is not None:
+            return jobs
         for run in self.runs(limit=20, manual_only=True, recent_days=30)["items"]:
             source, dataset = run["dataset_key"].split(":", 1)
             jobs.append(

@@ -107,7 +107,6 @@ def build_market_watch(
     now: datetime | None = None,
     *,
     market: WatchMarket = WatchMarket.CN,
-    notify: bool = False,
     persist: bool = True,
     breadth_selection=...,
     source_id: str | None = None,
@@ -373,8 +372,6 @@ def build_market_watch(
         history=history,
         report=report,
     )
-    if notify and not persist:
-        raise ValueError("只读看盘构建不能发射通知")
     if persist:
         directory = settings.storage_root / "market_watch" / spec.storage_key
         if dataset_id != spec.dataset:
@@ -396,8 +393,4 @@ def build_market_watch(
                 directory / "latest.json",
                 {"file": path.name, "sha256": sha256_file(path)},
             )
-    from qrs.data.pipelines.market_notification import publish_market_event
-
-    if notify:
-        publish_market_event(settings, snapshot, spec.title)
     return snapshot

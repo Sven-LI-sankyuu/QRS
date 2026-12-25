@@ -1,13 +1,13 @@
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
-cache_dir = ".pytest_cache"
+cache_dir = ".cache/pytest"
 addopts = "-q --import-mode=importlib"
 pythonpath = ["backend/tests"]
 
 [tool.ruff]
 src = ["backend/src"]
 target-version = "py313"
-cache-dir = ".ruff_cache"
+cache-dir = ".cache/ruff"
 line-length = 88
 
 [tool.ruff.lint]
@@ -18,7 +18,7 @@ select = ["B", "E", "F", "I", "UP", "W"]
 
 [tool.mypy]
 python_version = "3.13"
-cache_dir = "$MYPY_CONFIG_FILE_DIR/.mypy_cache"
+cache_dir = "$MYPY_CONFIG_FILE_DIR/.cache/mypy"
 strict = true
 warn_unused_ignores = true
 

@@ -243,8 +243,25 @@ def test_data_recovery_and_terminal_failure(tmp_path, monkeypatch):
         source_id="eastmoney",
         dataset_key="feed:demo",
     )
-    send = Mock()
-    monkeypatch.setattr(worker, "emit_notification", send)
+    from qrs.data.pipelines.notifications import reconcile_runs
+    from qrs.io import write_json
+    from qrs.notifications.settings import NotificationSettings
+    from qrs.notifications.store import NotificationStore
+
+    directory = settings.config_root / "notifications"
+    write_json(directory / "settings.yaml", dict(enabled=True))
+    write_json(directory / "routes.yaml", dict(routes=[dict(channel_ids=["demo"])]))
+    write_json(
+        directory / "channels.yaml",
+        dict(
+            channels=[
+                dict(channel_id="demo", adapter="webhook", webhook_env="SAMPLE_URL")
+            ]
+        ),
+    )
+    since = datetime.now(UTC)
+    events = []
+
     refresh = Mock(side_effect=ValueError("FEED_INVALID_PRICE：bad"))
     monkeypatch.setattr(display, "refresh_display_feed", refresh)
 
@@ -259,10 +276,31 @@ def test_data_recovery_and_terminal_failure(tmp_path, monkeypatch):
             target_date=target,
             metadata={"pipeline": pipeline},
         )
-        return worker.execute_pipeline(settings, identity)
+        result = worker.execute_pipeline(settings, identity)
+        if identity == "first":
+            assert not (settings.storage_root / "notifications.db").exists()
+        reconcile_runs(
+            store,
+            NotificationSettings(enabled=True),
+            [pipeline],
+            datetime.now(UTC),
+            since,
+        )
+        with NotificationStore(settings.storage_root / "notifications.db").connect(
+            readonly=True
+        ) as db:
+            events[:] = [
+                r[0]
+                for r in db.execute(
+                    "SELECT "
+                    "json_extract(payload_json,'$.payload.metadata.subtype') "
+                    "FROM events ORDER BY rowid"
+                )
+            ]
+        return result
 
     old, new = "2026-12-11", "2026-12-14"
-    assert run("first", old) == 1 and send.call_count == 1
+    assert run("first", old) == 1 and len(events) == 1
     assert store.run("first")["next_retry_at"] is None
     refresh.side_effect = None
     refresh.return_value = {"feed_id": "demo", "feed_revision": "v"}
@@ -292,11 +330,11 @@ def test_data_recovery_and_terminal_failure(tmp_path, monkeypatch):
         )
     frames["b"].loc[1, "provider_used"] = "other"
     assert run("second", new) == 1
-    assert send.call_count == 2 and store.run("first")["state"] == "failed"
+    assert len(events) == 2 and store.run("first")["state"] == "failed"
     frames["b"].loc[1, "provider_used"] = "eastmoney"
     assert run("third", new) == run("fourth", new) == 0
     assert store.run("first")["state"] == "superseded"
-    assert [c.args[0].payload.metadata["subtype"] for c in send.call_args_list] == [
+    assert events == [
         "fault",
         "fault",
         "recovery",
@@ -437,7 +475,8 @@ def test_overview_fault_isolation_and_scope(tmp_path, monkeypatch):
         out["counts"]["strategies"] is None and out["counts"]["deployment_issues"] == 1
     )
     assert out["infrastructure"]["data_jobs"] == dict(total=20, succeeded=20, failed=0)
-    first, second = out["alerts"]
+    first, second, scheduler = out["alerts"]
+    assert scheduler["code"] == "SCHEDULER_HEARTBEAT_STALE"
     assert first["severity"] == "error" and first["target_path"] == "/deployments/demo"
     assert second["related_path"] == "/market-watch?market=cn"
     state["health"]["status"] = "offline"
@@ -523,12 +562,16 @@ def test_expiry_and_late_execution(sample):
     assert not lifecycle_suppressed(event)
     assert event.dedupe_key == producer._event(*args).dedupe_key
     assert event.payload.metadata["sync_delay_minutes"] == 60
+    from qrs.deployment.controls.execution_policy import ExecutionPolicy
+
     session = SimpleNamespace(
         armed=True,
         registry=Mock(),
         manifest=SimpleNamespace(
             deployment_id="demo",
-            execution_policy=SimpleNamespace(authorization_expires_at=now),
+            execution_policy=ExecutionPolicy(
+                allow_order_submission=True, authorization_expires_at=now
+            ),
         ),
     )
     with pytest.raises(PermissionError, match="execution_authorization_expired"):
@@ -587,7 +630,17 @@ def test_concurrent_heartbeat(tmp_path, monkeypatch):
     monkeypatch.setattr(status, "load_settings", Mock(return_value=config))
     source = settings.storage_root / "health_probes/producers.json"
     sender = settings.runtime_root / "services/notification-worker.json"
-    write_json(source, dict(state="healthy", updated_at=start.isoformat()))
+    write_json(
+        source,
+        dict(
+            state="healthy",
+            updated_at=start.isoformat(),
+            activation_at=start.isoformat(),
+        ),
+    )
+    write_json(
+        source.with_name("activation.json"), dict(activation_at=start.isoformat())
+    )
     later = start + timedelta(seconds=1)
     import os
 
@@ -705,6 +758,7 @@ def test_observation_delivery(tmp_path, monkeypatch, action):
             ]
         },
     )
+    monkeypatch.setenv("FAKE_ENDPOINT", "http://localhost/test")
     obs = SimpleNamespace(observation_release="frozen")
     row = {"desired_state": "running"}
     pairs = {} if action == "example" else {"watch": (obs, row)}
@@ -744,7 +798,8 @@ def test_observation_delivery(tmp_path, monkeypatch, action):
         return probe.tick("demo", start + timedelta(seconds=elapsed))
 
     if action == "market":
-        control["state"] = "active"
+        control.update(state="active", revision=2)
+        write_json(settings.storage_root / "deployments/demo/control.json", control)
         for second in (0, 61, 62, 90, 209, 210, 211):
             now = start + timedelta(seconds=second)
             write_json(
@@ -1050,7 +1105,8 @@ def test_completed_focus_precedes_recent_limit(tmp_path, monkeypatch):
 
 def test_continuous_failure_is_one_alert_and_partial_repair_is_stable():
     """重复失败、相邻交易日和局部补齐使用同一个末日事件。"""
-    from qrs.api.queries.overview_query import _data_alerts, _identify
+    from qrs.api.queries.alerts import identify
+    from qrs.api.queries.overview_query import _data_alerts
     from qrs.data.query.data_operations import _retry
 
     now = datetime(2026, 12, 20, tzinfo=UTC)
@@ -1097,7 +1153,7 @@ def test_continuous_failure_is_one_alert_and_partial_repair_is_stable():
         """运行实际归组及事件标识函数。"""
         result = _data_alerts([job], {"cn": session})
         for item in result:
-            _identify(item)
+            identify(item)
         return result
 
     (first,) = alerts()
@@ -1519,6 +1575,17 @@ def test_sender_exit_rebuild_and_overdue_are_one_platform_alert(tmp_path, monkey
             process_instance=query.process_identity(os.getpid()),
             updated_at=now.isoformat(),
         ),
+    )
+    assert query.ops_alerts(s)[0]["source"] == "ops:notification_sources"
+    write_json(
+        s.storage_root / "health_probes/producers.json",
+        dict(
+            state="healthy", updated_at=now.isoformat(), activation_at=now.isoformat()
+        ),
+    )
+    write_json(
+        s.storage_root / "health_probes/activation.json",
+        dict(activation_at=now.isoformat()),
     )
     assert query.ops_alerts(s) == []
     db_path = s.storage_root / "notifications.db"

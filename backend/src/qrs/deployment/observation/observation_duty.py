@@ -42,7 +42,16 @@ def still_expected(settings, event):
     meta = event.payload.metadata
     service = meta.get("observation_service")
     if not service:
-        return True
+        from qrs.notifications.policy import retains_responsibility
+
+        if not event.deployment_id or retains_responsibility(event):
+            return True
+        control = read_json(
+            settings.storage_root / "deployments" / event.deployment_id / "control.json"
+        )
+        return control["state"] == "active" and control["revision"] == meta.get(
+            "control_revision"
+        )
     pair = duties(settings, event.deployment_id).get(service)
     if not pair:
         return False

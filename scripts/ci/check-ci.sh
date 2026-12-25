@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 本地与 Actions 共用作业；每次保留独立日志，依赖和业务输出错误直接失败。
 set -Eeuo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 job="${1:-all}"
 case "$job" in python-style|core-tests|minimal-wheel|frontend|all) ;; *) echo "未知作业：$job" >&2; exit 2 ;; esac
 output="${QRS_CI_OUTPUT:-$(mktemp -d "$root/temp/ci-XXXXXXXX" 2>/dev/null || { mkdir -p "$root/temp"; mktemp -d "$root/temp/ci-XXXXXXXX"; })}"
@@ -38,7 +38,7 @@ run() {
     if [[ "$name" == suite && -z "$failure" ]] && compgen -G "$output/*/first-failure.log" >/dev/null; then
       failure=1
       python3 "$root/scripts/ci/report.py" progress "$output"
-      echo "复现 bash scripts/check-ci.sh core-tests"
+      echo "复现 bash scripts/ci/check-ci.sh core-tests"
     fi
     if (( SECONDS - start >= next )); then
       next=$((next+20))
@@ -70,7 +70,7 @@ run() {
         fi
       done
     fi
-    echo "[$job] $name $detail，复现 bash scripts/check-ci.sh $job" >&2
+    echo "[$job] $name $detail，复现 bash scripts/ci/check-ci.sh $job" >&2
     if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
       tail -30 "$output/$name.log" >&2
     fi
@@ -125,7 +125,7 @@ core_tests() {
 }
 minimal_wheel() {
   run boundaries python3 backend/hatch_build.py
-  run minimal bash scripts/verify-minimal-install.sh "$output/install"
+  run minimal bash scripts/ci/verify-minimal-install.sh "$output/install"
   # README 的源码安装独立解析依赖，不能沿用核心测试的锁文件或最小安装环境。
   local python="$output/.venv/bin/python"
   run readme-venv "${launcher[@]}" uv venv --python 3.13 "$output/.venv"
@@ -161,7 +161,7 @@ frontend() {
 if [[ "$job" == all ]]; then
   status=0
   for selected in python-style core-tests minimal-wheel frontend; do
-    if QRS_CI_OUTPUT="$output/$selected" bash "$root/scripts/check-ci.sh" "$selected"; then
+    if QRS_CI_OUTPUT="$output/$selected" bash "$root/scripts/ci/check-ci.sh" "$selected"; then
       echo "$selected passed" >> "$output/jobs.txt"
     else
       echo "$selected failed" >> "$output/jobs.txt"

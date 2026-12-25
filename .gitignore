@@ -1,12 +1,15 @@
 .DS_Store
 .env
 .venv/
+/.cache/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 __pycache__/
 *.py[cod]
 *.tsbuildinfo
+# 根项目仅配置检查工具，后端与工作区各自锁定依赖。
+/uv.lock
 # 本机运行环境、凭据、安装包和服务日志
 .runtime/
 

@@ -9,6 +9,7 @@ class ExecutionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     allow_order_submission: bool = False
     require_human_arm: bool = True
+    session_scoped: bool = False
     authorization_expires_at: AwareDatetime | None = Field(
         default=None,
         strict=False,

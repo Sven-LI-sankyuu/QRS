@@ -1,11 +1,11 @@
 <p align="center">
-  🌐 <a href="README.md"><strong>🇨🇳 中文</strong></a> · <a href="README.en.md"><strong>🇺🇸 English</strong></a> · <a href="README.ja.md"><strong>🇯🇵 日本語</strong></a> · <strong>🇰🇷 한국어</strong>
+  🌐 <a href="../../README.md"><strong>🇨🇳 中文</strong></a> · <a href="README.en.md"><strong>🇺🇸 English</strong></a> · <a href="README.ja.md"><strong>🇯🇵 日本語</strong></a> · <strong>🇰🇷 한국어</strong>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/qrs-banner-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/qrs-banner-light.svg" />
-  <img src="docs/assets/qrs-banner-light.svg" alt="QRS · 나만의 Agent와 함께하는 퀀트 연구" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/qrs-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/qrs-banner-light.svg" />
+  <img src="../assets/qrs-banner-light.svg" alt="QRS · 나만의 Agent와 함께하는 퀀트 연구" width="100%" />
 </picture>
 
 <h1 align="center">QRS: 나만의 Agent와 함께하는 퀀트 연구</h1>
@@ -18,11 +18,11 @@
   🌐 <a href="https://qrs.sven-li.com/en/"><strong>공식 사이트</strong></a> ·
   📖 <a href="https://qrs.sven-li.com/docs/tldr/?lang=en-US"><strong>문서</strong></a> ·
   📦 <a href="https://qrs.sven-li.com/docs/data-sources/?lang=en-US"><strong>데이터 소스</strong></a> ·
-  🤝 <a href="CONTRIBUTING.md"><strong>기여 가이드</strong></a>
+  🤝 <a href="../../CONTRIBUTING.md"><strong>기여 가이드</strong></a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/qrs-teaser-en-20s.webp" alt="QRS 20초 제품 핵심 미리보기: 데이터 연동, 인기 지표 검증, 캔들 차트로 거래 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
+  <img src="../assets/qrs-teaser-en-20s.webp" alt="QRS 20초 제품 핵심 미리보기: 데이터 연동, 인기 지표 검증, 캔들 차트로 거래 복기, 장중 낙폭 비교(공개 샘플)" width="100%" />
 </p>
 
 ---
@@ -56,7 +56,7 @@ https://github.com/Sven-LI-sankyuu/QRS 를 로컬에 배포하고,
 ## 웹 화면 미리보기
 
 <p align="center">
-  <img src="docs/assets/preview-backtest.png" alt="QRS 단일 종목 캔들 복기 대시보드(공개 샘플)" width="100%" />
+  <img src="../assets/preview-backtest.png" alt="QRS 단일 종목 캔들 복기 대시보드(공개 샘플)" width="100%" />
   <br />
   <sub>단일 종목 캔들 복기: 주문 시점 고정 채널, 매매 마커, 매매 근거, 수익률·낙폭 이중 차트(공개 샘플)</sub>
 </p>
@@ -64,17 +64,17 @@ https://github.com/Sven-LI-sankyuu/QRS 를 로컬에 배포하고,
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/assets/preview-portfolio.png" alt="QRS 다중 자산 4시간봉 포트폴리오 복기(공개 샘플)" width="100%" />
+      <img src="../assets/preview-portfolio.png" alt="QRS 다중 자산 4시간봉 포트폴리오 복기(공개 샘플)" width="100%" />
       <sub>다중 자산 4h 로테이션: 종목 추이 비교, 원클릭 캔들 드릴다운 및 장중 최대 낙폭</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/assets/preview-factor.png" alt="QRS 2단 컴팩트 팩터 연구 대시보드(공개 샘플)" width="100%" />
+      <img src="../assets/preview-factor.png" alt="QRS 2단 컴팩트 팩터 연구 대시보드(공개 샘플)" width="100%" />
       <sub>팩터 연구 대시보드: 후보 랭킹, 분위별 누적 순자산, 비용 차감 비교 및 롤링 Rank IC</sub>
     </td>
   </tr>
 </table>
 
-<p align="right"><sub>참고: <a href="docs/assets/preview-docs.png">매뉴얼 리더 미리보기</a></sub></p>
+<p align="right"><sub>참고: <a href="../assets/preview-docs.png">매뉴얼 리더 미리보기</a></sub></p>
 
 ---
 
@@ -172,7 +172,7 @@ cd frontend
 pnpm start
 ```
 
-빠른 확인에는 위의 10거래일 예제를 사용하세요. [오프라인 종합 예제](examples/quickstart_showcase/README.md)는 1년간의 비교 백테스트, 두 팩터 분석, 14종목 순환 매매와 일시 정지 상태로 끝나는 모의 거래를 실행합니다. 수 분 이상 걸릴 수 있습니다. 새 빈 디렉터리를 지정하고 두 서버에 같은 작업 공간을 설정한 뒤 `showcase/result.json`의 링크를 확인하세요.
+빠른 확인에는 위의 10거래일 예제를 사용하세요. [오프라인 종합 예제](../../examples/quickstart_showcase/README.md)는 1년간의 비교 백테스트, 두 팩터 분석, 14종목 순환 매매와 일시 정지 상태로 끝나는 모의 거래를 실행합니다. 수 분 이상 걸릴 수 있습니다. 새 빈 디렉터리를 지정하고 두 서버에 같은 작업 공간을 설정한 뒤 `showcase/result.json`의 링크를 확인하세요.
 
 ```bash
 uv pip install --python .venv/bin/python './backend[vnpy,research]'
@@ -182,7 +182,7 @@ export QRS_STORAGE_ROOT="$QRS_WORKSPACE/storage"
 export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 ```
 
-Python 확장 기능으로 `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`을 선택할 수 있습니다. 전체 명령은 `qrs --help`로 확인하세요. 기여할 때는 저장소를 복제한 뒤 `git config core.hooksPath .githooks`를 한 번 실행하면 푸시할 때 로컬에서 간단한 검사를 실행합니다. 공식 저장소에서는 풀 리퀘스트와 `main` 브랜치 푸시에 대해 전체 검증을 실행합니다. 개별 재검사에는 `python3 scripts/ci/pre_push.py --quick`을, 전체 로컬 CI 검증에는 `bash scripts/check-ci.sh all`을 사용하세요.
+Python 확장 기능으로 `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `full`을 선택할 수 있습니다. 전체 명령은 `qrs --help`로 확인하세요. 기여할 때는 저장소를 복제한 뒤 `git config core.hooksPath .githooks`를 한 번 실행하면 푸시할 때 로컬에서 간단한 검사를 실행합니다. 공식 저장소에서는 풀 리퀘스트와 `main` 브랜치 푸시에 대해 전체 검증을 실행합니다. 개별 재검사에는 `python3 scripts/ci/pre_push.py --quick`을, 전체 로컬 CI 검증에는 `bash scripts/ci/check-ci.sh all`을 사용하세요.
 
 </details>
 
@@ -190,9 +190,9 @@ Python 확장 기능으로 `vnpy`, `ibkr`, `data`, `research`, `ml`, `gpu`, `ful
 
 ## 링크 · 감사의 글 · 라이선스
 
-- **문서**: [공식 사이트](https://qrs.sven-li.com/en/) · [빠른 시작(EN)](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [데이터 소스(EN)](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [아키텍처(중국어)](https://qrs.sven-li.com/docs/system-architecture) · [시작 가이드(중국어)](docs/GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
+- **문서**: [공식 사이트](https://qrs.sven-li.com/en/) · [빠른 시작(EN)](https://qrs.sven-li.com/docs/tldr/?lang=en-US) · [데이터 소스(EN)](https://qrs.sven-li.com/docs/data-sources/?lang=en-US) · [아키텍처(중국어)](https://qrs.sven-li.com/docs/system-architecture) · [시작 가이드(중국어)](../GettingStarted.md) · [Issues](https://github.com/Sven-LI-sankyuu/QRS/issues)
 
-**[VN.py / VeighNa](https://github.com/vnpy/vnpy)**의 메인테이너와 생태계 프로젝트에 감사드립니다(상세 내역은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). QRS 자체 코드와 문서는 [AGPL-3.0-only](LICENSE) 라이선스를 따르며, 별도 라이선스 문의는 [COMMERCIAL.md](COMMERCIAL.md)를 참조하세요.
+**[VN.py / VeighNa](https://github.com/vnpy/vnpy)**의 메인테이너와 생태계 프로젝트에 감사드립니다(상세 내역은 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). QRS 자체 코드와 문서는 [AGPL-3.0-only](../../LICENSE) 라이선스를 따르며, 별도 라이선스 문의는 [COMMERCIAL.md](../../COMMERCIAL.md)를 참조하세요.
 
 > **면책 고지**: 본 프로젝트는 학술 교류 목적으로만 제공됩니다. 어떠한 조직, 기관 또는 개인의 견해나 입장을 대변하지 않으며, 투자 또는 법률 자문을 구성하지 않습니다.
 

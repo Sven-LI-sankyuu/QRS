@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTable, DataTableColumnHeader } from '@/components/data-table'
+import { useDataAlerts } from '@/lib/alerts'
 import { DataIssueSheet } from '@/components/data-health'
 import { CopyText } from '@/components/data-access'
 import { DataFeedDrawer } from '@/components/data-feed-drawer'
@@ -77,7 +78,8 @@ export function DataFeedCatalog({ status, onViewLogs }: { status: LocalStatus; o
     .map((item) => item.end_exclusive)
     .sort()
     .at(-1)
-  const problemCount = status.issues.length
+  const alerts = useDataAlerts()
+  const problemCount = alerts.data?.filter((item) => item.phase === 'current').length ?? 0
   const columns = useMemo<ColumnDef<Row>[]>(() => {
     const markets: Record<string, string> = {
       XNYS: msg('common.usEquities'),
@@ -222,12 +224,11 @@ export function DataFeedCatalog({ status, onViewLogs }: { status: LocalStatus; o
           <div className="mt-1 font-semibold tabular-nums sm:text-lg">{latest ? lastDay(latest) : '—'}</div>
         </div>
         <DataIssueSheet
-          issues={status.issues}
           onViewLogs={onViewLogs}
           trigger={
             <button
               type="button"
-              disabled={!problemCount}
+              disabled={!alerts.data?.length}
               className="group px-1 sm:px-5 sm:text-left enabled:cursor-pointer enabled:text-destructive disabled:text-muted-foreground"
             >
               {msg('data.attention')}

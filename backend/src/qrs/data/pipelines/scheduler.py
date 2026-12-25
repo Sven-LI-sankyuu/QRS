@@ -264,6 +264,23 @@ def run_pipeline(
     return {**store.run(run_id), "worker_exit_code": code}
 
 
+def scheduler_alive(row, now):
+    """调度登记同时要求近期心跳和仍存活的本机进程。"""
+    from qrs.ops.query import process_identity
+
+    return bool(
+        row
+        and row["status"] == "running"
+        and 0 < row["pid"]
+        and 0
+        <= (now - datetime.fromisoformat(row["heartbeat_at"])).total_seconds()
+        < 90
+        and "process_instance" in row.keys()
+        and row["process_instance"]
+        and row["process_instance"] == process_identity(row["pid"])
+    )
+
+
 def _process_alive(
     pid: int, *, token: str | None = None, start_ticks: str | None = None
 ) -> bool:
@@ -579,8 +596,6 @@ def dependencies_ready(
     ):
         from qrs.io import write_json
 
-        from .pipeline_worker import emit_transition
-
         run_id = "dependency-" + uuid.uuid4().hex
         evidence = (
             store.settings.storage_root / "data_ops/runs" / run_id / "failure.json"
@@ -609,13 +624,6 @@ def dependencies_ready(
             summary,
             evidence_path=str(evidence.relative_to(store.settings.storage_root)),
             next_retry_at=clock.isoformat(),
-        )
-        emit_transition(
-            store.settings,
-            store.run(run_id),
-            pipeline["label"],
-            summary,
-            recovered=False,
         )
     return False
 

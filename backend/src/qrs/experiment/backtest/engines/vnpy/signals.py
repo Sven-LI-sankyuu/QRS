@@ -83,6 +83,8 @@ class HistoricalOrders:
             if ticket not in engine.protective_stops or request.order_type != "stop":
                 raise ValueError("历史引擎仅支持同票修改保护性止损")
             trigger = engine.protective_stops[ticket]
+            if volume <= trigger.order.traded:
+                raise ValueError("修改后的保护总量必须大于已成交量")
             trigger.order.volume = volume
             trigger.order.price = trigger.trigger_price = float(request.stop_price)
         elif request.order_type == "limit":
@@ -111,6 +113,9 @@ class HistoricalOrders:
             engine.order_decisions[ticket] = engine.action_decisions[
                 request.client_order_id
             ]
+        if request.replaces_order_id:
+            engine.strategy.update_order(trigger.order)
+            return self.tickets[ticket]
         return BrokerOrderStatus(
             order_id=ticket, request=request, state="open", submitted_at=self.now()
         )
@@ -144,6 +149,7 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         self.action_decisions = {}
         self.currency_replay = None
         self.bounded = set()
+        self.price_impact = Decimal(0)
         self.depth = {}
 
     def update_daily_close(self, bars, dt):
@@ -218,7 +224,7 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
             price=price,
             commission=fee,
             source="vnpy",
-            client_order_id=req.client_order_id,
+            client_order_id=req.original_client_id or req.client_order_id,
             order_id=trade.vt_orderid,
         )
         return fact, self.datetime
@@ -231,6 +237,42 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
                 raise ValueError("历史切片不足以证明非限价委托已全部成交")
             self.depth[order.symbol] -= amount
         super()._fill(order, price, reason, quantity=quantity)
+
+    def execution_price(self, quote, buy):
+        """按明确的双边价格及每股滑点撮合，限价仍约束实际成交价。"""
+        price = quote.ask + self.price_impact if buy else quote.bid - self.price_impact
+        if price <= 0:
+            raise ValueError("滑点超过成交价格")
+        return price
+
+    def _match_market(self, scheduled, bar):
+        """有深度的市价退出按实际对手价逐次成交，不能用开盘价或补足缺少的流动性。"""
+        order = scheduled.order
+        if order.symbol not in self.bounded:
+            return super()._match_market(scheduled, bar)
+        quote = self.port.quotes[order.symbol]
+        price = self.execution_price(quote, order.direction == Direction.LONG)
+        amount = min(order.volume - order.traded, self.depth[order.symbol])
+        if amount:
+            self._fill(order, price, scheduled.reason, quantity=amount)
+
+    def _match_protection(self, trigger, bar):
+        """有逐时报价深度时只看当前买一。触发后保留余量，后续价格回升也继续执行。"""
+        order = trigger.order
+        if order.symbol not in self.bounded:
+            return super()._match_protection(trigger, bar)
+        bid = self.port.quotes[order.symbol].bid
+        if not trigger.triggered and bid > Decimal(str(trigger.trigger_price)):
+            return
+        trigger.triggered = True
+        amount = min(order.volume - order.traded, self.depth[order.symbol])
+        if amount:
+            self._fill(
+                order,
+                self.execution_price(self.port.quotes[order.symbol], False),
+                trigger.reason,
+                quantity=amount,
+            )
 
     def cross_limit_order(self):
         """显式给出深度时按该时点可见的对手价逐票消耗。其余仍用原生 Bar 撮合。"""
@@ -249,7 +291,7 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
                 continue
             quote = self.port.quotes[order.symbol]
             buy = order.direction == Direction.LONG
-            price = quote.ask if buy else quote.bid
+            price = self.execution_price(quote, buy)
             if (buy and price > Decimal(str(order.price))) or (
                 not buy and price < Decimal(str(order.price))
             ):
@@ -515,6 +557,13 @@ def run_account_events(
         or config.execution.contract_size != 1
     ):
         raise ValueError("该账户回放仅支持无融资的整股买入和持仓卖出")
+    if config.cost.slippage and any(
+        item["quotes"].get(symbol, {}).get("available_volume") is None
+        for item in documents
+        for symbol in item["bars"]
+    ):
+        raise ValueError("按实际价格计入滑点需要明确双边深度")
+    engine.price_impact = Decimal(str(config.cost.slippage))
     engine.set_parameters(
         vt_symbols=symbols,
         interval=Interval.MINUTE,
@@ -522,7 +571,8 @@ def run_account_events(
         end=moments.iloc[-1].to_pydatetime(),
         capital=portfolio.capital,
         rates=dict.fromkeys(symbols, config.cost.commission_rate),
-        slippages=dict.fromkeys(symbols, config.cost.slippage),
+        # 已反映在成交价格中，禁止在现金账再次扣除。
+        slippages=dict.fromkeys(symbols, 0),
         sizes=dict.fromkeys(symbols, 1),
         priceticks=dict.fromkeys(symbols, config.execution.price_tick),
     )
@@ -531,6 +581,7 @@ def run_account_events(
     engine.strategy.inited = True
     engine.strategy.on_start()
     engine.strategy.trading = True
+    audit = []
     for stamp, item in zip(moments, documents, strict=True):
         at = stamp.to_pydatetime()
         quotes = {s: BrokerQuote.model_validate(v) for s, v in item["quotes"].items()}
@@ -551,16 +602,43 @@ def run_account_events(
         }
         if prepare is not None:
             prepare(item)
-        engine.consume(
+        account = engine.consume(
             at,
             bars,
             item.get("decision"),
             quotes,
             currency_frame=item.get("currency_frame"),
         )
+        audit.append(
+            dict(
+                at=at,
+                cash=float(account.cash),
+                equity=float(account.equity),
+                positions=json.dumps(
+                    {s: int(q) for s, q in account.quantities.items()}, sort_keys=True
+                ),
+                active=json.dumps(
+                    [r.model_dump(mode="json") for r in account.open_orders],
+                    sort_keys=True,
+                ),
+                actions=json.dumps(
+                    sorted(
+                        engine.working.intents.keys()
+                        - engine.working.done.keys()
+                        - engine.working.retired
+                    )
+                ),
+                fills=len(engine.trades),
+                state=json.dumps(
+                    engine.strategy.rule.dump_state(), sort_keys=True, default=str
+                ),
+            )
+        )
     engine.strategy.trading = False
     engine.strategy.on_stop()
 
     if verify is not None:
         verify(engine.strategy.rule)
-    return engine.result()
+    result = engine.result()
+    result.extra_artifacts["account_events.parquet"] = pd.DataFrame(audit)
+    return result

@@ -216,3 +216,114 @@ def test_declared_backup_replaces_whole_series_and_records_boundary(
         end_exclusive="2026-12-09",
     )
     assert frame.provider_used.tolist() == ["stooq", "stooq"]
+
+
+def test_display_republish_after_price_revision(display_setup, monkeypatch):
+    """一次历史修订后再补齐暂缺标的，修订可知时间不能混入供应商字段。"""
+    settings, pipeline, _ = display_setup
+    fetch = display._fetch_yahoo_display_frame
+
+    def revised(client, item, *args, **kwargs):
+        """首日美股价格修订，香港仍暂缺。"""
+        frame = fetch(client, item, *args, **kwargs)
+        if item.benchmark_id == "SPY":
+            frame.loc[0, "adjclose"] = 2.95
+        return frame
+
+    monkeypatch.setattr(display, "_fetch_yahoo_display_frame", revised)
+    first = display.refresh_display_feed(settings, pipeline, "2026-12-08", "revision")
+    assert first["historical_changes"] == 1
+
+    def complete(client, item, *args, **kwargs):
+        """香港收盘价随后到齐，其他行情与修订一致。"""
+        if item.benchmark_id == "3088.HK":
+            item = item.model_copy(update={"benchmark_id": "QQQ"})
+        return revised(client, item, *args, **kwargs)
+
+    monkeypatch.setattr(display, "_fetch_yahoo_display_frame", complete)
+    last = display.refresh_display_feed(settings, pipeline, "2026-12-08", "catch-up")
+    assert last["historical_changes"] == 0
+    frame = display.read_feed_frame(
+        Registry(settings),
+        last["feed_id"],
+        last["feed_revision"],
+        symbols=["SPY", "3088.HK"],
+        start="2026-12-07",
+        end_exclusive="2026-12-09",
+        fixed_membership=False,
+    )
+    assert len(frame) == 4
+    assert frame.loc[frame.revision_available_at.notna(), "adjclose"].tolist() == [2.95]
+
+
+@pytest.mark.parametrize("history", [False, True])
+def test_per_record_dates_are_local(tmp_path, history):
+    """亚洲首日落在前一个 UTC 日期，半开区间右端的亚洲次日不能提前读出。"""
+    settings = Settings(tmp_path, tmp_path / "storage")
+    settings.ensure_directories()
+    definition = get_feed("benchmark.global_core.1d")
+    frame = pd.DataFrame(
+        [
+            dict(
+                symbol=symbol,
+                date=day,
+                timezone=zone,
+                calendar="24/7",
+                currency="USD",
+                calendar_exclusions="[]",
+                open=3.0,
+                high=3.0,
+                low=3.0,
+                close=3.0,
+                adjclose=3.0,
+                volume=1.0,
+                dividends=0.0,
+                split_numerator=1.0,
+                split_denominator=1.0,
+            )
+            for symbol, zone in (("HK", "Asia/Hong_Kong"), ("US", "America/New_York"))
+            for day in pd.date_range("2026-12-07", "2026-12-08")
+        ]
+    )
+    batch = normalize_source_frame(
+        frame, definition, {"created_at": "2026-12-09T12:00:00Z"}
+    )
+    result = merge_feed(settings, definition.feed_id, batch, definition.contract())
+    for day in ("2026-12-07", "2026-12-08"):
+        selected = display.read_feed_frame(
+            Registry(settings),
+            definition.feed_id,
+            result["revision"],
+            symbols=["HK", "US"],
+            start=day,
+            end_exclusive=(pd.Timestamp(day) + pd.Timedelta(days=1)).date().isoformat(),
+            include_history=history,
+        )
+        assert selected.symbol.tolist() == ["HK", "US"]
+        assert pd.to_datetime(selected.date).dt.strftime("%Y-%m-%d").tolist() == [
+            day,
+            day,
+        ]
+
+
+def test_incomplete_display_parent_stops_before_fetch(display_setup, monkeypatch):
+    """父版缺一条已发布事实，即使标的仍在也必须在下载前阻断。"""
+    settings, pipeline, _ = display_setup
+    display.refresh_display_feed(settings, pipeline, "2026-12-08", "full-parent")
+    read = display.read_feed_frame
+
+    def incomplete(*args, **kwargs):
+        """模拟时间边界截掉一行。"""
+        frame = read(*args, **kwargs)
+        rows = frame.index[frame.symbol == "SPY"]
+        assert len(rows) == 2
+        return frame.drop(index=rows[0])
+
+    def unexpected(*args, **kwargs):
+        """前置检查失败不能发起外部请求。"""
+        pytest.fail("父版不完整仍触发下载")
+
+    monkeypatch.setattr(display, "read_feed_frame", incomplete)
+    monkeypatch.setattr(display, "_fetch_yahoo_display_frame", unexpected)
+    with pytest.raises(ValueError, match="父版回读行数"):
+        display.refresh_display_feed(settings, pipeline, "2026-12-08", "incomplete")

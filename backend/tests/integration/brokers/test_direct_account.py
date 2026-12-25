@@ -407,3 +407,100 @@ def test_supervisor_checks_existing_stop_without_new_veto(control):
     control.execute(command("enable-new", "enable", sequence=seq + 1))
     switch.halt("disarm", ensure_only=True)
     assert switch.status().state == "halted" and switch.sequence() == seq + 3
+
+
+@pytest.mark.parametrize("timing", ["before", "after", "unrelated"])
+def test_statement_revision_at_native_write(control, monkeypatch, timing):
+    """从账户预算到 IBKR 原生边界注入反证，仅替换网络传输并计数。"""
+    import sqlite3
+    from contextlib import closing
+    from decimal import Decimal
+    from unittest.mock import Mock
+
+    pytest.importorskip("ibapi")
+    from qrs.brokers.accounts import evidence
+    from qrs.brokers.adapters.ibkr.vnpy_order_execution import (
+        PreparedOrder,
+        VnpyIbkrOrderExecutor,
+    )
+    from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+
+    account = control.account
+    broker = account.broker
+    account.limits = account.limits.model_copy(
+        update={"max_daily_buy_equity_fraction": Decimal(".10")}
+    )
+    with closing(sqlite3.connect(account.database)) as db:
+        evidence.initialize(db)
+    api = Mock()
+    executor = VnpyIbkrOrderExecutor(api, {})
+    at = datetime.now(UTC)
+
+    def inject():
+        """同库独立提交，在原生写入时也能取得数据库锁。"""
+        day = at if timing != "unrelated" else at - timedelta(days=2)
+        with closing(sqlite3.connect(account.database, timeout=0.1)) as db, db:
+            evidence.record(
+                db,
+                "revision",
+                day - timedelta(seconds=1),
+                day + timedelta(seconds=1),
+                "conflict",
+                "revision",
+                at,
+                None,
+            )
+
+    def daily(start, end):
+        """读取本测试新建的空账户。"""
+        with closing(sqlite3.connect(account.database)) as db:
+            evidence.bind(
+                account.database, start, end, evidence.version(db, start, end)
+            )
+        return []
+
+    def transmit(*args):
+        """只记录跨过原生发送边界后的调用。"""
+        if timing == "after":
+            inject()
+
+    def submit(request, ready):
+        """在最终核验后进入真实的 send_prepared 和 cross_boundary。"""
+        assert ready()
+        if timing != "after":
+            inject()
+        key = request.client_order_id
+        executor.send_prepared(
+            PreparedOrder(key, dict(order_id=42, order_ref=key), Mock(), Mock())
+        )
+        return BrokerOrderStatus(order_id="7:42", request=request, state="open")
+
+    api.client.placeOrder.side_effect = transmit
+    monkeypatch.setattr(broker, "adapter_id", "ibkr")
+    read_snapshot = broker.account_snapshot
+    monkeypatch.setattr(
+        broker,
+        "account_snapshot",
+        lambda: read_snapshot().model_copy(
+            update={"account_id": account.manifest.account_digest}
+        ),
+    )
+    monkeypatch.setattr(broker, "fetch_statement_entries", daily)
+    monkeypatch.setattr(broker, "submit_checked", submit, raising=False)
+    req = BrokerOrderRequest(
+        client_order_id="buy-current",
+        symbol="A",
+        side="buy",
+        order_type="limit",
+        quantity=1,
+        limit_price=100,
+    )
+    if timing == "before":
+        with pytest.raises(evidence.EvidenceChanged):
+            account.submit_order(req)
+        assert account.submission_phase(req.client_order_id) == "retired_before_send"
+        assert account.submit_order(req).broker_status == "not_submitted"
+        api.client.placeOrder.assert_not_called()
+    else:
+        assert account.submit_order(req) == account.submit_order(req)
+        assert api.client.placeOrder.call_count == 1

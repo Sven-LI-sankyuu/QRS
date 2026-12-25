@@ -19,6 +19,7 @@ def broker_entries(settings, instance, cursor: int) -> list[tuple[int, dict, str
             "SELECT 1 FROM sqlite_master WHERE name='broker_statement_entries'"
         ).fetchone():
             return []
+        db.execute("BEGIN")
         has_risk = db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='broker_risk_receipts'"
         ).fetchone()
@@ -40,6 +41,19 @@ def broker_entries(settings, instance, cursor: int) -> list[tuple[int, dict, str
                     (cursor,),
                 )
             ]
+        from qrs.brokers.accounts.evidence import exists
+
+        windows = {}
+        if exists(db):
+            for _, body, _, _ in rows:
+                key = BrokerStatementEntry.model_validate_json(body).entry_id
+                lo, hi = db.execute(
+                    "SELECT MIN(moment),MAX(moment) FROM execution_sources WHERE "
+                    "identity=?",
+                    (key,),
+                ).fetchone()
+                if lo and lo != hi:
+                    windows[key] = [lo, hi]
     result = []
     for sequence, body, recorded, price_currency in rows:
         entry = BrokerStatementEntry.model_validate_json(body)
@@ -52,6 +66,8 @@ def broker_entries(settings, instance, cursor: int) -> list[tuple[int, dict, str
             if price_currency
             else None,
         )
+        if entry.entry_id in windows:
+            value["time_candidates"] = windows[entry.entry_id]
         result.append((sequence, value, recorded))
     return result
 

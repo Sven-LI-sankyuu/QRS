@@ -280,9 +280,8 @@ def activity_facts(deployment_id, instance, published, cutoff, raw, official, fi
             reason="仅显示已发布的原始决策",
         ),
         orders=dict(state="observed", reason="仅显示有明确策略归属的委托动作"),
-        fills=dict(
-            state="observed", reason="来源未声明完整成交覆盖，零条记录不能证明零成交"
-        ),
+        # 已观测的范围由 state 表达，reason 只记录确实无法归入的成交。
+        fills=dict(state="observed"),
         closed_trades=dict(state="unavailable", reason="部署沿用券商逐笔事实"),
     )
     if uncertain or boundary:

@@ -14,7 +14,7 @@ from qrs.brokers.contracts import (
     BrokerPosition,
     BrokerStatementEntry,
 )
-from qrs.brokers.risk.stop import KillSwitchState
+from qrs.brokers.risk.stop import control_chain
 
 EASTERN = ZoneInfo("America/New_York")
 
@@ -47,29 +47,13 @@ def _halt(db, start, end):
     """整段停单必须有连续的控制记录，期间短暂恢复后再次停单也拒绝。"""
     events = []
     anchor = None
-    previous = None
-    for sequence, raw in db.execute(
-        "SELECT sequence,body FROM deployment_kill_switch_events ORDER BY sequence"
-    ):
-        state = KillSwitchState.model_validate_json(raw)
-        at = state.triggered_at if state.state == "halted" else state.resumed_at
-        if (
-            not at
-            or sequence != len(events) + 1
-            or (previous and at < previous)
-            or start < at < end
-        ):
+    for at, state, raw in control_chain(db):
+        if start < at < end:
             raise ValueError("休市期间停单记录不连续")
+        events.append(raw)
         if at <= start:
             anchor = state
-            anchor_sequence = sequence
-        events.append(raw)
-        previous = at
-    latest = db.execute(
-        "SELECT body FROM deployment_kill_switches WHERE scope='account'"
-    ).fetchone()
-    if not events or latest != (events[-1],):
-        raise ValueError("停单审计或当前开关缺失")
+            anchor_sequence = len(events)
     if anchor is None or anchor.state != "halted":
         raise ValueError("休市起点没有停单证据")
     return dict(

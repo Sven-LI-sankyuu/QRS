@@ -3,129 +3,10 @@
 from datetime import timedelta
 
 import pytest
-from support.replay_fixtures import quote
+from support.replay_fixtures import ManagedCore, quote
 
 from qrs.brokers.orders.intent import OrderIntent
 from qrs.deployment.runtime.events_loop import DeploymentEvent
-
-
-class ManagedCore:
-    """四股入场，部分成交后保护，显式撤保护再平仓。"""
-
-    def quote_symbols(self, features):
-        """此样本只消费一只股票的报价。"""
-        return ("A",)
-
-    def on_order(self, fact, *, at):
-        """计数可检验重启是否重复投递旧终态。"""
-        self.order_reports += 1
-        return ()
-
-    def __init__(self):
-        """初始化确定性策略状态。"""
-        self.quantity = 0
-        self.stop = None
-        self.count = 0
-        self.order_reports = 0
-
-    def dump_state(self):
-        """保存全部可恢复字段。"""
-        return vars(self).copy()
-
-    def load_state(self, state):
-        """恢复字段。"""
-        if state:
-            vars(self).update(state)
-
-    def on_bar(self, context):
-        """入场与退出均由外部可知事件决定。"""
-        at = context.decision_at
-        base = dict(
-            symbol="A",
-            quantity=4,
-            effective_at=at + timedelta(seconds=1),
-            expires_at=at + timedelta(seconds=40),
-        )
-        if context.features["kind"] == "buy":
-            return [
-                OrderIntent(
-                    **base,
-                    client_order_id="buy",
-                    side="buy",
-                    order_type="limit",
-                    limit_price=100,
-                )
-            ]
-        if context.features["kind"] == "trim":
-            previous, self.stop = self.stop, "trim-stop"
-            return [
-                OrderIntent(
-                    **dict(base, quantity=2),
-                    client_order_id=self.stop,
-                    side="sell",
-                    order_type="stop",
-                    stop_price=95,
-                    reduce_only=True,
-                    time_in_force="gtc",
-                    action="replace",
-                    target_client_order_id=previous,
-                ),
-                OrderIntent(
-                    **dict(base, quantity=2),
-                    client_order_id="trim",
-                    side="sell",
-                    order_type="market",
-                    reduce_only=True,
-                    after_client_order_ids=(self.stop,),
-                ),
-            ]
-        if context.features["kind"] == "exit":
-            base["quantity"] = self.quantity
-            return [
-                OrderIntent(
-                    **base,
-                    client_order_id="cancel",
-                    side="sell",
-                    order_type="stop",
-                    stop_price=95,
-                    reduce_only=True,
-                    action="cancel",
-                    target_client_order_id=self.stop,
-                ),
-                OrderIntent(
-                    **base,
-                    client_order_id="exit",
-                    side="sell",
-                    order_type="market",
-                    reduce_only=True,
-                    after_client_order_ids=("cancel",),
-                ),
-            ]
-        return []
-
-    def on_fill(self, entry, *, at):
-        """每笔买入追加保护，改单总量包含原票已成交部分。"""
-        self.quantity += int(entry.quantity)
-        if entry.quantity < 0:
-            return []
-        self.count += 1
-        previous, self.stop = self.stop, "stop-" + str(self.count)
-        return [
-            OrderIntent(
-                client_order_id=self.stop,
-                symbol="A",
-                side="sell",
-                quantity=self.quantity,
-                order_type="stop",
-                stop_price=95,
-                reduce_only=True,
-                time_in_force="gtc",
-                effective_at=at + timedelta(microseconds=1),
-                expires_at=at + timedelta(seconds=100 if previous else 10),
-                action="replace" if previous else "submit",
-                target_client_order_id=previous,
-            )
-        ]
 
 
 def test_native_partial_protection_and_recovery(runtime_factory, monkeypatch, tmp_path):
@@ -733,3 +614,111 @@ def test_dependency_validation_precedes_submission_and_restore():
     saved["intents"]["first"]["client_order_id"] = "different"
     with pytest.raises(ValueError, match="身份"):
         WorkingInstructions(saved)
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_protection_without_blocked_history(
+    runtime_factory, monkeypatch, tmp_path, interrupt
+):
+    """在完整历史不可用时先反馈原票成交。重复投递和重启不能重复保护。"""
+    import time
+
+    from vnpy.trader import engine as trader
+
+    from qrs.deployment.runtime.vnpy import portfolio
+    from qrs.strategy.adapters.vnpy.signals import SignalPortfolio
+
+    class Protected(SignalPortfolio):
+        """复用合成策略和真实的持久动作队列。"""
+
+        rule_factory = staticmethod(ManagedCore)
+        required_order_types = ("limit", "stop", "market")
+        requires_order_modification = True
+
+    state = tmp_path / "native"
+    (state / ".vntrader").mkdir(parents=True)
+    monkeypatch.chdir(state)
+    monkeypatch.setattr(portfolio, "TRADER_DIR", state)
+    monkeypatch.setattr(trader, "TRADER_DIR", state)
+    fixture = runtime_factory(ManagedCore())
+    session, clock = fixture.session, fixture.clock
+    session.manifest = session.manifest.model_copy(update={"symbols": ("A",)})
+    broker = session.broker
+    host = portfolio.NativePortfolio(Protected, session, fixture.store)
+    try:
+        begin = clock.now()
+        broker.process_quote(quote("A", at=begin, volume=2))
+        host.process(
+            DeploymentEvent(
+                event_id="entry",
+                decision=dict(
+                    signal_at=begin,
+                    available_at=begin,
+                    input_version="v1",
+                    features={"kind": "buy"},
+                ),
+            )
+        )
+        clock.advance(begin + timedelta(seconds=1))
+        broker.process_quote(quote("A", at=clock.now(), volume=2))
+        host.process(DeploymentEvent(event_id="submit"))
+        entries = broker.fetch_statement_entries(
+            begin, clock.now() + timedelta(microseconds=1)
+        )
+        assert broker.positions()[0].quantity == 2
+        session.record_statements(entries)
+
+        def verified(self, tickets, seen):
+            """确认原票并只消费新成交。"""
+            assert self is broker
+            return [
+                e
+                for e in entries
+                if e.kind == "fill" and e.order_id in tickets and e.entry_id not in seen
+            ]
+
+        def unavailable(*args):
+            """保护先行阶段不应请求完整历史。"""
+            pytest.fail("unrelated history read")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(type(broker), "confirmed_executions", verified, raising=False)
+            patch.setattr(broker, "fetch_statement_entries", unavailable)
+            start = time.monotonic_ns()
+            host.drain_protection()
+            assert host.strategy.rule.quantity == 2
+            clock.advance(clock.now() + timedelta(microseconds=2))
+            if interrupt:
+                original = host.gateway.record_submission
+
+                def crash(request):
+                    """写完意图后模拟中断。"""
+                    original(request)
+                    raise InterruptedError
+
+                patch.setattr(host.gateway, "record_submission", crash)
+                with pytest.raises(InterruptedError):
+                    host.advance(protection_only=True)
+                patch.setattr(host.gateway, "record_submission", original)
+                assert not any(
+                    v.request.order_type == "stop" for v in broker.open_orders()
+                )
+            host.advance(protection_only=True)
+            host.drain_protection()
+            elapsed = time.monotonic_ns() - start
+            (stop,) = [
+                v for v in broker.open_orders() if v.request.order_type == "stop"
+            ]
+            assert stop.request.quantity == 2 and host.strategy.rule.quantity == 2
+            print("protection_ns", elapsed, interrupt)
+        host.refresh()
+        assert host.protection_coverage()[0]["confirmed"]
+        host.release_resources()
+        host = portfolio.NativePortfolio(Protected, session, fixture.store)
+        assert host.strategy.rule.quantity == 2 and len(host.seen) == 1
+        assert [
+            v.order_id for v in broker.open_orders() if v.request.order_type == "stop"
+        ] == [stop.order_id]
+    finally:
+        host.close()
+        session.disconnect()

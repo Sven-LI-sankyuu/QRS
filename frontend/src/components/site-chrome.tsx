@@ -99,12 +99,12 @@ export function SiteFooter({ showCounter = false }: { showCounter?: boolean }) {
   const linkClass = 'transition-colors hover:text-foreground hover:underline underline-offset-4'
   const readmeLink =
     locale === 'ja-JP'
-      ? { file: 'README.ja.md', label: '日本語 README' }
+      ? { file: 'docs/readme/README.ja.md', label: '日本語 README' }
       : locale === 'ko-KR'
-        ? { file: 'README.ko.md', label: '한국어 README' }
+        ? { file: 'docs/readme/README.ko.md', label: '한국어 README' }
         : locale === 'en-US'
           ? { file: 'README.md', label: '中文 README' }
-          : { file: 'README.en.md', label: 'English README' }
+          : { file: 'docs/readme/README.en.md', label: 'English README' }
   return (
     <footer className="border-t bg-background">
       <div className="mx-auto max-w-6xl space-y-2.5 px-6 py-8 text-center text-xs leading-6 text-muted-foreground lg:px-10">

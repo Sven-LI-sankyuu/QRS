@@ -1,20 +1,15 @@
-import { msg } from '@/lib/i18n'
-import { loadRuntimeConfig } from '@/lib/runtime-config'
-
-/** 先取得真实入口权限，再加载路由与业务页面。 */
+/** 入口只负责并行获取访问配置与应用代码。两者齐备后才允许读取业务数据。 */
 async function start() {
-  await loadRuntimeConfig()
-  // 首次直达时提前开始同一个详情查询，仍由路由校验方案与查询参数。
-  const id = location.pathname.match(/^\/experiments\/([a-zA-Z0-9_-]+)\/?$/)?.[1]
-  if (id)
-    void import('./lib/api').then(({ queryClient, experimentQuery }) =>
-      queryClient.prefetchQuery(experimentQuery(id)),
-    )
-  await import('./bootstrap')
+  const [response, { mount }] = await Promise.all([
+    fetch('/api/runtime-config', { cache: 'no-store' }),
+    import('./bootstrap'),
+  ])
+  await mount(response)
 }
 
-void start().catch((error: unknown) => {
+void start().catch(async (error: unknown) => {
+  console.error(error)
+  const { msg } = await import('@/lib/i18n')
   const root = document.getElementById('root')
   if (root) root.textContent = msg('common.failedToLoadRuntimeConfiguration')
-  console.error(error)
 })

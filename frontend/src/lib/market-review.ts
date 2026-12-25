@@ -15,6 +15,7 @@ export type CandleRequest = {
 }
 export type EquityRequest = {
   resolution: 'day' | 'intraday'
+  interval?: string
   start?: string
   end?: string
   limit?: number
@@ -45,6 +46,7 @@ export type MarketReviewSource = {
 
 export type PositionRequest = {
   mode?: string
+  interval?: string
   start?: string
   end?: string
   at?: string

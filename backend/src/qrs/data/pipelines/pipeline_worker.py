@@ -1,33 +1,26 @@
 """执行一条已冻结的数据运行，结果、错误证据和重试时刻均提交至运维账本。
 
 本模块由调度器通过当前解释器及可选显式包装器启动；错误只结束本次运行，不影响其他流水线。
-成功与连续故障通知通过统一发件箱产生边沿事件，不直接连接消息渠道。
+巡检独立读取已提交的成功和失败记录，采集进程不访问发件箱。
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
 import time
-import traceback
-from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from qrs.config import Settings, get_settings
 from qrs.data.quality.error_classifier import classify_data_error
 from qrs.data.transport.provider_transport import (
     credentials,
-    redact_provider_text,
     safe_error,
 )
 from qrs.data.transport.transport_policy import record_requests
 from qrs.io import read_json, write_json
-from qrs.notifications import NotificationEvent, emit_notification
-from qrs.notifications.contracts import NotificationPayload
-from qrs.notifications.store import NotificationStore
 from qrs.storage.locking import exclusive_lock
 
 from .ops_store import DataOpsStore
@@ -67,11 +60,6 @@ def _execute(settings, store, run_id, run):
     root = settings.storage_root / "data_ops" / "runs" / run_id
     root.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    prior = [
-        item
-        for item in store.unresolved(run["pipeline_id"], run["source_id"])
-        if item["dataset_key"] == run["dataset_key"]
-    ]
     transport = root / "requests.jsonl"
     try:
         from qrs.data.assets.access import acquisition_scope
@@ -213,8 +201,14 @@ def _execute(settings, store, run_id, run):
                     "SELECT COUNT(*) FROM data_runs WHERE pipeline_id=? "
                     "AND target_date=? "
                     "AND source_id=? "
-                    "AND state='failed'",
-                    (run["pipeline_id"], target, run["source_id"]),
+                    "AND dataset_key=? AND error_code=? AND state='failed'",
+                    (
+                        run["pipeline_id"],
+                        target,
+                        run["source_id"],
+                        run["dataset_key"],
+                        failure.code,
+                    ),
                 ).fetchone()[0]
                 + 1
             )
@@ -225,26 +219,7 @@ def _execute(settings, store, run_id, run):
             evidence_path=str(evidence.relative_to(settings.storage_root)),
             next_retry_at=_next_retry(pipeline, count) if failure.retryable else None,
         )
-        if not failure.retryable or count == 3:
-            emit_transition(
-                settings,
-                {**run, "error_code": failure.code},
-                pipeline["label"],
-                failure.summary,
-                recovered=False,
-                traceback_text=redact_provider_text(
-                    traceback.format_exc(), credentials(settings)
-                ),
-            )
         return 1
-    if (
-        prior
-        and target in covered
-        and all(item["target_date"] in covered for item in prior)
-    ):
-        emit_transition(
-            settings, run, pipeline["label"], "数据已发布至 " + target, recovered=True
-        )
     return 0
 
 
@@ -259,86 +234,6 @@ def _next_retry(pipeline: dict, count: int) -> str | None:
         count,
         definition.scheduling_timezone,
         schedule_rule=pipeline["schedule_rule"],
-    )
-
-
-def emit_transition(
-    settings: Settings,
-    run: dict,
-    label: str,
-    summary: str,
-    *,
-    recovered: bool,
-    traceback_text: str | None = None,
-    now: datetime | None = None,
-) -> None:
-    """按来源、目标及错误类型冷却，恢复按本次核验去重，发送由现有通知内核独立完成。"""
-    kind = "recovered" if recovered else "failed"
-    now = now or datetime.now(UTC)
-    raw_summary = summary
-    lines = [line.strip() for line in summary.splitlines() if line.strip()]
-    summary = (lines[-1] if lines else "数据任务未保存具体原因")[:180]
-    identity = [
-        run["pipeline_id"],
-        run.get("source_id"),
-        run.get("target_date"),
-        run.get("error_code") or kind,
-    ]
-    if recovered:
-        identity.append(run["run_id"])
-    signature = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16]
-    bucket = int(now.timestamp()) // (12 * 3600)
-    key = f"data:{run['pipeline_id']}:{bucket}:{kind}:{signature}"
-    database = settings.storage_root / "notifications.db"
-    if database.exists():
-        with closing(
-            NotificationStore(database, initialize=False).connect(readonly=True)
-        ) as connection:
-            if connection.execute(
-                "SELECT 1 FROM events WHERE dedupe_key=? OR ("
-                "category='health_alert' AND "
-                "json_extract(payload_json,'$.payload.metadata.pipeline_id')=? AND "
-                "json_extract(payload_json,'$.payload.metadata.error_signature')=? AND "
-                "json_extract(payload_json,'$.payload.metadata.subtype')=? "
-                "AND created_at>?) LIMIT 1",
-                (
-                    key,
-                    run["pipeline_id"],
-                    signature,
-                    "recovery" if recovered else "fault",
-                    (now - timedelta(hours=12)).astimezone(UTC).isoformat(),
-                ),
-            ).fetchone():
-                return
-    from qrs.notifications.settings import load_settings
-
-    notification_config = load_settings(settings.config_root / "notifications")
-    emit_notification(
-        NotificationEvent(
-            event_id="data:" + hashlib.sha256(key.encode()).hexdigest(),
-            deployment_id=None,
-            environment="platform",
-            category="health_alert",
-            severity="info" if recovered else "error",
-            title=label + ("已恢复" if recovered else "维护失败"),
-            dedupe_key=key,
-            created_at=now,
-            details_url=notification_config.link("data"),
-            payload=NotificationPayload(
-                summary=summary,
-                metadata={
-                    "pipeline_id": run["pipeline_id"],
-                    "display_timezone": notification_config.display_timezone,
-                    "run_id": run["run_id"],
-                    "error_signature": signature,
-                    "display_name": label,
-                    "subtype": "recovery" if recovered else "fault",
-                    "traceback": traceback_text
-                    or (raw_summary if "\n" in raw_summary else None),
-                },
-            ),
-        ),
-        settings=settings,
     )
 
 

@@ -373,5 +373,7 @@ def test_status_scheduled_failure_and_heartbeat(local):
         (feed.feed_id, "AUTH_ERROR"),
     }
     assert "private-config-marker" not in report.model_dump_json()
-    store.heartbeat(1, timestamp())
+    import os
+
+    store.heartbeat(os.getpid(), timestamp())
     assert all(i.feed_id != "scheduler" for i in data_status(local).issues)

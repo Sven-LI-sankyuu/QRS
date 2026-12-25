@@ -36,7 +36,8 @@ ALPACA_API_ENDPOINT=
 # MT5 已有回测包无需登录。仅桥接服务进程读取 QRS_MT5_BRIDGE_TOKEN
 # 连接档案、Flex 对账和实盘授权独立管理，勿在这里保存交易密码。
 
-# 消息通知 · 默认关闭，核对 configs/notifications 的开关和渠道引用，签名可选
+# 消息通知 · 默认关闭，核对 configs/notifications 的开关和渠道引用
+# 启用签名时在渠道声明 secret_env: FEISHU_BOT_SECRET
 FEISHU_BOT_WEBHOOK=
 FEISHU_BOT_SECRET=
 """
@@ -99,6 +100,10 @@ source = { virtual = "." }
         {
             "enabled": False,
             "site_url": None,
+            "delivery_since": None,
+            "data_alerts": True,
+            "market_watch": True,
+            "service_alerts": True,
             "display_timezone": "Asia/Shanghai",
             "defaults": {
                 "enabled": True,
@@ -118,7 +123,6 @@ source = { virtual = "." }
                     "channel_id": "feishu-default",
                     "adapter": "feishu_webhook",
                     "webhook_env": "FEISHU_BOT_WEBHOOK",
-                    "secret_env": "FEISHU_BOT_SECRET",
                 }
             ]
         },

@@ -3,42 +3,26 @@ import type { ReactElement } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { AlertRibbon } from '@/components/alert-ribbon'
 import { SheetClose } from '@/components/ui/sheet'
-import { AlertSheet, type AlertEntry } from '@/components/alert-sheet'
+import { AlertSheet } from '@/components/alert-sheet'
 import { Button } from '@/components/ui/button'
-import type { components } from '@/lib/api-types.generated'
+import { useDataAlerts, alertEntries } from '@/lib/alerts'
 import { useMessages } from '@/lib/i18n'
 import { formatBeijingTime } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 
-type Issue = components['schemas']['Issue']
-
 export function DataIssueSheet({
-  issues,
+  market,
   trigger,
   onViewLogs,
 }: {
-  issues: Issue[]
+  market?: string
   trigger?: ReactElement
   onViewLogs?: () => void
 }) {
   const msg = useMessages()
-  const reasons: Record<string, string> = {
-    HISTORICAL_REVISION_CONFLICT: msg('data.conflict'),
-    SCHEDULER_HEARTBEAT_STALE: msg('data.schedulerStopped'),
-    FEED_LAGGING: msg('data.dataDelayed'),
-    FEED_NEVER_PUBLISHED: msg('data.noData'),
-    MANIFEST_INVALID: msg('data.invalidManifest'),
-    AUDIT_REQUIRED: msg('data.needsAudit'),
-    AUTH_ERROR: msg('data.checkAccess'),
-    ACQUISITION_INCOMPLETE: msg('data.awaitingContinuation'),
-  }
-  const alerts: AlertEntry[] = issues.map((item) => ({
-    id: item.feed_id + '/' + item.code,
-    severity: 'warning',
-    title: item.feed_id === 'scheduler' ? msg('data.schedulerStatus') : item.feed_id,
-    detail: reasons[item.code] ?? msg('common.updateFailed'),
-    children: <code className="block font-mono text-xs text-muted-foreground">{item.code}</code>,
-  }))
+  const query = useDataAlerts(market)
+  const alerts = alertEntries(query.data ?? [])
+  if (query.isError) return <span role="alert">{msg('common.alertUnavailable')}</span>
   const action = onViewLogs && (
     <SheetClose render={<Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onViewLogs} />}>
       {msg('data.updateLogs')}

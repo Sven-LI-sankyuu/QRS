@@ -624,6 +624,7 @@ class DeploymentHistoryQuery:
         revision: int | None = None,
         include_allocations: bool = True,
         *,
+        evidence_through: datetime | None = None,
         include_estimate: bool = True,
         include_estimated_allocations: bool = True,
     ) -> dict[str, Any]:
@@ -635,6 +636,7 @@ class DeploymentHistoryQuery:
             session,
             through,
             include_allocations,
+            evidence_through=evidence_through,
             include_estimate=include_estimate,
             include_estimated_allocations=include_estimated_allocations,
         )
@@ -724,6 +726,7 @@ class DeploymentHistoryQuery:
         through: datetime | None = None,
         include_allocations: bool = True,
         *,
+        evidence_through: datetime | None = None,
         include_estimate: bool = True,
         include_estimated_allocations: bool = True,
         include_observation_points: bool = False,
@@ -740,6 +743,13 @@ class DeploymentHistoryQuery:
             cutoff = min(cutoff, session_end)
         if instance.end_exclusive is not None:
             cutoff = min(cutoff, instance.end_exclusive - timedelta(microseconds=1))
+        known = cutoff
+        if evidence_through is not None:
+            if evidence_through.tzinfo is None or evidence_through < cutoff:
+                raise ValueError("补证截止须带时区且不早于业务截止")
+            known = min(
+                datetime.fromisoformat(published["generated_at"]), evidence_through
+            )
         snapshot_partitions, snapshot_rows = self._select_history(
             deployment_id, "snapshots", published
         )
@@ -767,7 +777,7 @@ class DeploymentHistoryQuery:
         sources = [
             source
             for source in published.get("statement_sources", [])
-            if datetime.fromisoformat(source["received_at"]) <= cutoff
+            if datetime.fromisoformat(source["received_at"]) <= known
         ]
         from qrs.deployment.observation.statement_sources import (
             execution_events,
@@ -789,6 +799,8 @@ class DeploymentHistoryQuery:
         )
         key = (
             "performance",
+            cutoff,
+            known,
             include_observation_points,
             instance.model_dump_json(),
             session,

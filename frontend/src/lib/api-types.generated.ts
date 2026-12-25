@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Alerts
+         * @description 按市场或完整数据页返回本机问题，发布目录不返回运行事实。
+         */
+        get: operations["data_alerts_api_data_alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-catalog": {
         parameters: {
             query?: never;
@@ -1341,7 +1361,7 @@ export interface paths {
         };
         /**
          * Overview
-         * @description 一次读取首页研究摘要、部署状态及基础设施异常。
+         * @description 首屏可单独读取研究与登记摘要，运行健康及告警以完整查询为准。
          */
         get: operations["overview_api_overview_get"];
         put?: never;
@@ -2942,6 +2962,11 @@ export interface components {
          * @description 高频状态只返回身份、权限、健康及内容版本，不携带历史明细。
          */
         DeploymentStatus: {
+            /**
+             * Alerts
+             * @default []
+             */
+            alerts: components["schemas"]["OverviewAlert"][];
             /** As Of */
             as_of: string | null;
             capabilities: components["schemas"]["DeploymentCapabilities"];
@@ -3860,16 +3885,43 @@ export interface components {
          * @description 统一首页提醒与跳转目标，来源保留真实故障身份。
          */
         OverviewAlert: {
+            /** Action */
+            action?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
             /** Code */
             code?: string | null;
+            /**
+             * Condition
+             * @default open
+             */
+            condition: string;
             /** Detail */
             detail: string;
+            /** Ended At */
+            ended_at?: string | null;
+            /**
+             * Evidence
+             * @default []
+             */
+            evidence: string[];
             /** Issue Id */
             issue_id: string;
+            /**
+             * Members
+             * @default []
+             */
+            members: string[];
             /** Occurrence */
             occurrence: string;
             /** Pending Count */
             pending_count?: number | null;
+            /**
+             * Phase
+             * @default current
+             * @enum {string}
+             */
+            phase: "current" | "review" | "history";
             /** Related Path */
             related_path?: string | null;
             /**
@@ -3879,6 +3931,8 @@ export interface components {
             severity: "error" | "warning";
             /** Source */
             source: string;
+            /** Started At */
+            started_at?: string | null;
             /** Target Path */
             target_path: string;
             /** Title */
@@ -4532,6 +4586,10 @@ export interface components {
             comparison_timeline?: number[];
             /** Currency */
             currency?: string | null;
+            /** Daily Paths */
+            daily_paths?: components["schemas"]["ReviewPricePath"][] | null;
+            /** Daily Reference */
+            daily_reference?: string | null;
             /** Default Interval */
             default_interval?: string | null;
             /** End */
@@ -4651,6 +4709,44 @@ export interface components {
             return_pct: number | null;
             /** Session Date */
             session_date?: string | null;
+        };
+        /**
+         * ReviewPricePath
+         * @description 比较窗口中已读取的单条走势。
+         */
+        ReviewPricePath: {
+            /** Currency */
+            currency: string;
+            /** Prices */
+            prices: components["schemas"]["ReviewQuote"][];
+            /** Symbol */
+            symbol: string;
+            /** Trade Note */
+            trade_note?: string | null;
+            /** Trade Reason */
+            trade_reason?: string | null;
+        };
+        /**
+         * ReviewQuote
+         * @description 交易日和原始可知时刻分列，买卖笔数只统计已归属成交。
+         */
+        ReviewQuote: {
+            /** At */
+            at: string;
+            /**
+             * Buy Count
+             * @default 0
+             */
+            buy_count: number;
+            /** Close */
+            close: number | null;
+            /** Date */
+            date: string;
+            /**
+             * Sell Count
+             * @default 0
+             */
+            sell_count: number;
         };
         /**
          * RuntimeConfig
@@ -5223,6 +5319,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessGuide"];
+                };
+            };
+        };
+    };
+    data_alerts_api_data_alerts_get: {
+        parameters: {
+            query?: {
+                market?: ("cn" | "us" | "commodities") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewAlert"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6110,6 +6237,7 @@ export interface operations {
             query?: {
                 revision?: number | null;
                 resolution?: string;
+                interval?: string | null;
                 start?: string | null;
                 end?: string | null;
                 limit?: number;
@@ -6186,6 +6314,7 @@ export interface operations {
             query?: {
                 revision?: number | null;
                 mode?: string;
+                interval?: string | null;
                 start?: string | null;
                 end?: string | null;
                 at?: string | null;
@@ -7449,7 +7578,9 @@ export interface operations {
     };
     overview_api_overview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                summary_only?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7463,6 +7594,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OverviewSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

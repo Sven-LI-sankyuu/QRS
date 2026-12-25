@@ -25,6 +25,10 @@ def advance_incident(
     """推进一次事故，返回完整状态与至多一个 open、flapping 或 recovered 边沿。"""
     if confirmation_seconds < 0:
         raise ValueError("故障确认期不能为负数")
+    if previous.get("updated_at") and now < datetime.fromisoformat(
+        previous["updated_at"]
+    ):
+        return dict(previous), None
     value = dict(previous)
     state = value.get("state", "healthy")
     if state not in {"healthy", "suspecting", "open", "flapping", "recovering"}:
@@ -35,9 +39,9 @@ def advance_incident(
             value.update(recovered_at=None, failure_started_at=now.isoformat())
         else:
             value["started_at"] = now.isoformat()
-    value.update(
-        state=state, updated_at=now.isoformat(), pending=[], process_id=PROCESS_ID
-    )
+    value.update(state=state, updated_at=now.isoformat(), process_id=PROCESS_ID)
+    if state in {"open", "recovering", "flapping"}:
+        value.pop("closed_reason", None)
     recent = [
         at
         for at in value.get("recent_failures", [])
@@ -81,6 +85,8 @@ def advance_incident(
         if state == "suspecting":
             age = (now - datetime.fromisoformat(value["started_at"])).total_seconds()
             if age >= confirmation_seconds or immediate:
+                value.pop("closed_reason", None)
+                value.pop("ended_at", None)
                 value["incident_seq"] = value.get("incident_seq", 0) + 1
                 value["recent_failures"] = [*recent, value["started_at"]]
                 flapping = len(value["recent_failures"]) >= 2
@@ -109,5 +115,47 @@ def advance_incident(
                     now - datetime.fromisoformat(value["started_at"])
                 ).total_seconds(),
             )
+            value["ended_at"] = now.isoformat()
             return value, "recovered"
     return value, None
+
+
+def close_incident(previous, at, reason="recovered"):
+    """仅为已确认的发生保存退出依据，处置不改原件。"""
+    return {
+        key: previous[key]
+        for key in (
+            "started_at",
+            "incident_seq",
+            "release",
+            "failure_count",
+            "issues",
+            "account_key",
+            "started",
+            "snapshot_at",
+            "service_state",
+            "responsibilities",
+        )
+        if key in previous
+    } | dict(ended_at=at.isoformat(), closed_reason=reason)
+
+
+def pending_changes(previous, changes, now):
+    """同次恢复使未入箱的旧故障失效，保留恢复供原目标核对。"""
+    result = []
+    for event in [*previous, *changes]:
+        if (
+            event.get("expires_at")
+            and datetime.fromisoformat(event["expires_at"]) <= now
+        ):
+            continue
+        meta = event["payload"]["metadata"]
+        if meta.get("subtype") == "recovery":
+            identity = meta["incident_id"].rsplit(":", 1)[0]
+            result = [
+                r
+                for r in result
+                if r["payload"]["metadata"]["incident_id"].rsplit(":", 1)[0] != identity
+            ]
+        result.append(event)
+    return result

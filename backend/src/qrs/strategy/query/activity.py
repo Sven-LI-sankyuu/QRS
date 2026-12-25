@@ -13,6 +13,16 @@ from qrs.strategy.query.activity_models import (
 )
 
 
+def review_symbol(value, symbols):
+    """优先精确身份，仅在冻结范围唯一时消去已知路由包装。"""
+    if not value or not symbols or value in symbols:
+        return value
+    raw = value.removesuffix(".SMART").removesuffix(".LOCAL")
+    if raw.startswith(("BINANCE:spot:", "BINANCE:perpetual:")):
+        raw = raw.split(":")[-1]
+    return raw if raw in symbols else value
+
+
 def recorded_metrics(diagnostic, instrument, columns=None):
     """按显式决策关联读取已保存的标准打分列，不计算新分数或新排名。"""
     if not diagnostic or not instrument:
@@ -77,6 +87,7 @@ def activity_response(
     end=None,
     day=None,
     instrument_id=None,
+    review_symbols=(),
     cursor=0,
     limit=100,
     detail=False,
@@ -152,7 +163,10 @@ def activity_response(
             (start is None or row.session_date >= start)
             and (end is None or row.session_date <= end)
             and (day is None or row.session_date == day)
-            and (instrument_id is None or row.instrument_id == instrument_id)
+            and (
+                instrument_id is None
+                or review_symbol(row.instrument_id, review_symbols) == instrument_id
+            )
         ):
             selected.append(row)
     selected.sort(

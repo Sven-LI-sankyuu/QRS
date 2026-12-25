@@ -1,7 +1,7 @@
 """把 IBKR 五秒实时 Bar 严格聚合为策略使用的一分钟完整 Bar。
 
 聚合器要求一分钟包含十二个互不冲突的五秒切片。启动时遇到的首个残缺分钟只用于
-预热；预热后的缺口、乱序和冲突会明确失败，不能形成可供策略交易的分钟 Bar。
+预热。桶内按来源时间排序，预热后的缺口和未授权冲突会阻断交付。
 """
 
 from __future__ import annotations
@@ -154,7 +154,7 @@ class IbkrMinuteBarAggregator:
         return bar
 
     def add(self, bar: IbkrFiveSecondBar) -> CompletedMinuteBar | None:
-        """加入五秒 Bar，并在下一分钟首条到达时返回上一完整分钟。"""
+        """第十二个不同切片到齐就封存分钟，重复和换桶均不二次交付。"""
         minute = self._minute_start(bar.started_at)
         current = self._minute.get(bar.con_id)
         if current is None:
@@ -185,27 +185,29 @@ class IbkrMinuteBarAggregator:
         elif minute > current:
             if minute != current + timedelta(minutes=1):
                 raise RuntimeError("IBKR 分钟序列存在整分钟缺口")
-            completed = self._complete(bar.con_id)
+            if len(self._buckets[bar.con_id]) != 12:
+                self._complete(bar.con_id)
             self._previous_buckets[bar.con_id] = (current, self._buckets[bar.con_id])
             self._minute[bar.con_id] = minute
             self._buckets[bar.con_id] = {}
-            self._insert(bar)
-            return completed
-        self._insert(bar)
+        if self._insert(bar) and len(self._buckets[bar.con_id]) == 12:
+            self._initial_partial.discard(bar.con_id)
+            return self._complete(bar.con_id)
         return None
 
-    def _insert(self, bar: IbkrFiveSecondBar) -> None:
+    def _insert(self, bar: IbkrFiveSecondBar) -> bool:
         """幂等加入当前分钟，重复身份的冲突内容明确失败。"""
         bucket = self._buckets[bar.con_id]
         key = bar.started_at.astimezone(UTC)
         previous = bucket.get(key)
         if previous is not None:
             if previous.same_content(bar):
-                return
+                return False
             if self.on_revision is None:
                 raise RuntimeError("相同 IBKR 五秒 Bar 身份出现冲突内容")
             self.on_revision(previous, bar)
         bucket[key] = bar
+        return True
 
     def reset(self, con_id: int) -> None:
         """网络缺口后重新等待完整分钟，历史补齐由调用方负责。"""
@@ -217,7 +219,10 @@ class IbkrMinuteBarAggregator:
 
     def components(self, bar: CompletedMinuteBar) -> list[IbkrFiveSecondBar]:
         """返回刚完成或修订分钟的十二条来源切片，用于持久化重放证据。"""
-        minute, bucket = self._previous_buckets[bar.con_id]
+        minute = self._minute[bar.con_id]
+        bucket = self._buckets[bar.con_id]
+        if minute != bar.started_at:
+            minute, bucket = self._previous_buckets[bar.con_id]
         if minute != bar.started_at or len(bucket) != 12:
             raise RuntimeError("完成分钟缺少对应来源切片")
         return [bucket[key] for key in sorted(bucket)]

@@ -24,6 +24,7 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def __init__(self, settings, manifest, broker=None, *, clock=None):
         """核对正式部署身份后装配券商及账户状态存储。"""
+        self.session_grant = None
         self.shared_owner = None
         self._writer = None
         self.clock = clock or SystemClock()
@@ -317,6 +318,39 @@ class BrokerDeploymentSession(AccountOrderSession):
         finally:
             self.disconnect()
 
+    def start_preview(self, *, confirm, recover):
+        """只读演练独占空模拟账本与日志，不登记或启用发送者。"""
+        from qrs.brokers.accounts.ownership import writer_lock
+        from qrs.deployment.controls.session_inputs import current_session
+
+        manifest = self.manifest
+        if (
+            confirm is not True
+            or manifest.execution_policy.allow_order_submission
+            or not manifest.execution_policy.session_scoped
+            or not manifest.deployment_hook
+            or manifest.broker.kind != "paper_sim"
+            or self.broker.adapter_id != "paper_sim"
+            or not self.registry.permits_submission(
+                manifest.deployment_id, self.clock.now()
+            )
+            or self.kill_switch.status().state == "halted"
+            or self.shared_owner is not None
+        ):
+            raise PermissionError("无发送演练需要独占的本地时段授权")
+        writer = writer_lock(self)
+        writer.__enter__()
+        self._writer = writer
+        with closing(sqlite3.connect(self.database)) as db:
+            if (
+                db.execute("SELECT 1 FROM active_sender").fetchone()
+                or self.broker.positions()
+                or self.broker.order_history()
+            ):
+                raise PermissionError("无发送演练要求独立空账本")
+        self.session_grant = current_session(self)
+        recover(manifest.release_id, False)
+
     def arm(
         self, *, confirm: bool, switch_from=None, recover=None, shutdown_pending=None
     ):
@@ -392,6 +426,16 @@ class BrokerDeploymentSession(AccountOrderSession):
                         and self.clock.now() >= expiry
                     ):
                         raise PermissionError("deployment_not_executable")
+                if (
+                    self.manifest.execution_policy.session_scoped
+                    and not self.shutdown_only
+                ):
+                    from qrs.deployment.controls.session_inputs import current_session
+
+                    if switching or not recover or self.shared_owner is not None:
+                        raise PermissionError("模拟时段必须由同一原生发布独占运行")
+                    self.require_known_outcomes()
+                    self.session_grant = current_session(self)
                 if switching:
                     settled(self, db)
                 if recover:
@@ -449,6 +493,7 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def _disarm(self):
         """归还当前进程持有的账户锁，清除内存授权。"""
+        self.session_grant = None
         self.armed = self.shutdown_only = False
         if self._writer is not None:
             self._writer.__exit__(None, None, None)
@@ -570,6 +615,11 @@ class BrokerDeploymentSession(AccountOrderSession):
         )
         with measure_read("observation_statements"):
             self.record_statements(entries)
+        # 仅终身持有账户写锁的执行者可以合并。观察器仍须单独竞争写锁。
+        status = None
+        if self._writer is not None:
+            with measure_read("observation_runtime_prepare"):
+                status = self._runtime_body()
         with closing(sqlite3.connect(self.database)) as db, db:
             with measure_read("observation_writer_wait"):
                 db.execute("BEGIN IMMEDIATE")
@@ -588,11 +638,15 @@ class BrokerDeploymentSession(AccountOrderSession):
                     "INSERT OR REPLACE INTO broker_observations VALUES (?,?)",
                     (snapshot.observed_at.isoformat(), body),
                 )
+                if status is not None:
+                    with measure_read("observation_runtime_write"):
+                        self._put_runtime_status(db, status)
                 db.commit()
         with measure_read("observation_risk"):
             self.check_account_risk(snapshot)
-        with measure_read("observation_runtime"):
-            self._runtime_status()
+        if status is None:
+            with measure_read("observation_runtime"):
+                self._runtime_status()
         return json.loads(body)
 
     def record_statements(self, entries):
@@ -630,7 +684,13 @@ class BrokerDeploymentSession(AccountOrderSession):
 
     def _write_runtime_status(self):
         """在账户写锁内提交当前进程实际掌握的状态。"""
-        body = json.dumps(
+        body = self._runtime_body()
+        with closing(sqlite3.connect(self.database)) as db, db:
+            self._put_runtime_status(db, body)
+
+    def _runtime_body(self):
+        """在取得数据库事务前采集连接状态，禁止在写锁内等待券商。"""
+        return json.dumps(
             dict(
                 armed=self.armed,
                 execute=self.armed,
@@ -639,19 +699,38 @@ class BrokerDeploymentSession(AccountOrderSession):
                 updated_at=self.clock.now().isoformat(),
             )
         )
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute(
-                "INSERT OR REPLACE INTO broker_runtime_status VALUES (1,?)", (body,)
-            )
+
+    @staticmethod
+    def _put_runtime_status(db, body):
+        """使用调用方持有的事务发布运行状态，不另开连接。"""
+        db.execute("INSERT OR REPLACE INTO broker_runtime_status VALUES (1,?)", (body,))
 
     def _authorize_order(self, request, now):
         """每次发送前重新检查运行授权与维护窗口。"""
+        if not self.manifest.execution_policy.allow_order_submission:
+            raise PermissionError("无发送权限")
         protecting = request.reduce_only and request.order_type == "stop"
         if (not self.armed and not (self.shutdown_only and protecting)) or (
             not self.registry.permits_submission(self.manifest.deployment_id, now)
             and not protecting
         ):
             raise PermissionError("deployment_not_armed")
+        if self.manifest.execution_policy.session_scoped and not protecting:
+            from datetime import datetime
+
+            grant = self.session_grant
+            if not grant:
+                raise PermissionError("未绑定模拟时段")
+            terms = grant["terms"]
+            if not (
+                datetime.fromisoformat(terms["opened"])
+                <= now
+                < datetime.fromisoformat(terms["closed"])
+            ) or (
+                not request.reduce_only
+                and request.symbol not in terms["revision"]["symbols"]
+            ):
+                raise PermissionError("订单超出模拟时段或当日标的")
         expires = self.manifest.execution_policy.authorization_expires_at
         if (
             expires is not None

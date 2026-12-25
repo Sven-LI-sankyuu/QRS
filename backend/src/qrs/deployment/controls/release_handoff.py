@@ -8,6 +8,7 @@ import sqlite3
 from contextlib import closing
 from decimal import Decimal
 
+from qrs.brokers.accounts.evidence import handoff_version
 from qrs.brokers.accounts.ownership import writer_lock
 from qrs.brokers.contracts import BrokerStatementEntry
 from qrs.brokers.orders.identity import OrderBook
@@ -15,6 +16,7 @@ from qrs.deployment.controls.account_owner import settled
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.io import read_json
 from qrs.storage.event_journal import EventJournal
+from qrs.storage.locking import exclusive_lock
 
 
 def handoff_settled_release(
@@ -24,7 +26,8 @@ def handoff_settled_release(
     if session.armed or session.kill_switch.status().state != "halted":
         raise PermissionError("发布交接要求账户停单且当前会话未启用")
     deployment = session.manifest.deployment_id
-    if session.registry.control(deployment)["state"] != "paused":
+    control = session.registry.control(deployment)
+    if control["state"] != "paused":
         raise PermissionError("发布交接要求部署暂停")
     expected = {k: Decimal(str(v)) for k, v in retained_positions.items()}
     if any(not v.is_finite() or v <= 0 for v in expected.values()):
@@ -34,11 +37,19 @@ def handoff_settled_release(
         raise ValueError("交出和接收发布不能相同")
     root = session.registry.directory(deployment) / "journals"
     with writer_lock(session), closing(sqlite3.connect(session.database)) as db, db:
+        start = (
+            session.manifest.observation.statement_start
+            or session.registry.get(deployment).baseline_at
+        )
+        end = session.clock.now()
+        db.execute("BEGIN")
+        prior = handoff_version(db, start, end)
         active = db.execute(
             "SELECT deployment,release,journal,ledger FROM active_sender WHERE id=1"
         ).fetchone()
         if active is None or active[0] != deployment or active[1] != from_release:
             raise ValueError("原活动发布与显式交出身份不符")
+        db.commit()
         settled(session, db)
         positions = {
             p.symbol: p.quantity for p in session.broker.positions() if p.quantity
@@ -159,6 +170,9 @@ def handoff_settled_release(
                 raise ValueError("目标发布已经消费策略事件")
         else:
             receipt = dict(
+                execution_evidence=prior,
+                history_start=start.isoformat(),
+                history_end=end.isoformat(),
                 from_release=from_release,
                 from_journal=active[2],
                 to_release=target,
@@ -175,7 +189,24 @@ def handoff_settled_release(
         journal.append("settled_release_handoff", receipt, "settled-handoff:" + target)
         source = EventJournal(identity, original)
         source.append("settled_release_handoff", receipt, "settled-handoff:" + target)
-        db.execute(
-            "UPDATE active_sender SET release=?,journal=? WHERE id=1", (target, target)
-        )
-    return {"status": "handed_off_halted", "release": target, "receipt": receipt}
+        with exclusive_lock(session.registry.root / "registry.lock"):
+            db.execute("BEGIN IMMEDIATE")
+            if (
+                session.registry.control(deployment) != control
+                or session.kill_switch.status().state != "halted"
+                or handoff_version(db, start, end) != prior
+                or receipt.get("execution_evidence") != prior
+            ):
+                raise ValueError("交接时控制、原票或执行证据变化，须重新核对")
+            db.execute(
+                "UPDATE active_sender SET release=?,journal=? WHERE id=1",
+                (target, target),
+            )
+            target_version = handoff_version(db, start, end)
+            db.commit()
+    return {
+        "history_version": target_version,
+        "status": "handed_off_halted",
+        "release": target,
+        "receipt": receipt,
+    }

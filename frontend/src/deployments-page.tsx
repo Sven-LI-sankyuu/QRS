@@ -5,17 +5,12 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { DeploymentTable } from '@/components/deployment-table'
 import { LoadingState, MetricStrip, PageHeader, QueryError } from '@/components/domain'
-import { api } from '@/lib/api'
+import { deploymentsQuery } from '@/lib/page-queries'
 export function DeploymentsPage() {
   useLocale()
   const search = useSearch({ from: '/deployments' })
   const navigate = useNavigate({ from: '/deployments' })
-  const query = useQuery({
-    queryKey: ['deployments', search.env],
-    queryFn: ({ signal }) => api.deploymentInstances(signal, search.env),
-    staleTime: 30000,
-    refetchInterval: 30000,
-  })
+  const query = useQuery(deploymentsQuery(search.env))
   useEffect(() => {
     if (search.deployment)
       void navigate({

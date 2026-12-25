@@ -141,3 +141,36 @@ def test_veto(session, case):
     assert switch.status().state == "halted"
     assert switch.status().reason == "strategy_session_stopping"
     assert registry.control("demo")["state"] == "paused"
+
+
+@pytest.mark.parametrize(
+    "veto", [None, "manual", "risk", "same_reason", "failure", "gap"]
+)
+def test_close_audit_suffix(session, veto):
+    """凭证覆盖完整尾部，只允许同一轮系统收尾，不能掩盖中途的任何否决。"""
+    registry, switch, guard, path = session
+    finish = "strategy_session_finished_requires_review"
+    if veto == "manual":
+        switch.halt("暂停", operator="operator", explicit=True)
+    if veto == "same_reason":
+        switch.halt(finish, explicit=True)
+    if veto == "risk":
+        switch.halt(finish, trigger_source="daily_loss_limit")
+    if veto == "failure":
+        switch.halt("strategy_runtime_failed:RuntimeError")
+    switch.halt(finish)
+    if veto == "gap":
+        with sqlite3.connect(switch.database) as db:
+            db.execute("DELETE FROM deployment_kill_switch_events WHERE sequence=1")
+    guard["stop_event"] = switch.sequence()
+    atomic_json(path, guard)
+    if veto:
+        with pytest.raises((PermissionError, ValueError)):
+            resume_paper_session(registry.settings, "demo", path, "test")
+        assert registry.control("demo")["state"] == "paused"
+        assert switch.status().state == "halted"
+    else:
+        assert (
+            resume_paper_session(registry.settings, "demo", path, "test")["state"]
+            == "armed"
+        )

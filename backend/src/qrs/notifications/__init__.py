@@ -1,7 +1,9 @@
 """提供统一通知发射入口；写入持久发件箱与物理发送分别进行。"""
 
+import hashlib
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
@@ -29,8 +31,13 @@ def emit_notification(
     enabled = config.enabled_for(event, subscription)
     reason = "disabled"
     targets = []
+    digests = {}
+    if enabled and config.delivery_since and event.created_at < config.delivery_since:
+        enabled = False
+        reason = "before_delivery_cutoff"
     if enabled:
-        _, routes = load_routes(directory)
+        channels, routes = load_routes(directory)
+        digests = channel_digests(channels, channel_environment(settings))
         targets = route_event(event, routes)
         reason = (
             "routed"
@@ -42,12 +49,35 @@ def emit_notification(
             else "unmatched"
         )
     store = NotificationStore(settings.storage_root / "notifications.db")
-    return store.emit_event(event, targets, reason=reason)
+    return store.emit_event(event, targets, reason=reason, targets=digests)
 
 
 def channel_environment(settings: Settings) -> dict[str, str | None]:
     """通知渠道按原文读取变量，进程环境优先。"""
     return {**dotenv_values(settings.env_path, interpolate=False), **os.environ}
+
+
+def channel_digests(channels, env):
+    """用规范主机、端口与路径识别收件地址，凭据原文不入库。"""
+    result = {}
+    for channel in channels:
+        address = env.get(channel.webhook_env)
+        if address:
+            try:
+                url = urlsplit(address)
+                endpoint = (
+                    url.scheme,
+                    url.hostname,
+                    url.port or (443 if url.scheme == "https" else 80),
+                    url.path.rstrip("/"),
+                    url.query,
+                )
+                result[channel.channel_id] = hashlib.sha256(
+                    repr(endpoint).encode()
+                ).hexdigest()
+            except ValueError:
+                continue
+    return result
 
 
 def feishu_configuration(settings: Settings) -> str:
@@ -83,11 +113,19 @@ def build_worker(settings: Settings, config_directory: Path | None = None):
         return NotificationWorker(store, [], {})
     channels, _ = load_routes(directory)
     private = channel_environment(settings)
+    digests = channel_digests(channels, private)
     adapters = {}
     errors = {}
     for channel in channels:
         target = private.get(channel.webhook_env) or ""
         try:
+            if (
+                channel.channel_id in digests
+                and list(digests.values()).count(digests[channel.channel_id]) > 1
+            ):
+                raise ValueError("重复机器人")
+            if channel.secret_env and not private.get(channel.secret_env):
+                raise ValueError("缺少签名凭据")
             if channel.adapter == "feishu_webhook":
                 adapters[channel.channel_id] = FeishuWebhookAdapter(
                     target,
@@ -103,10 +141,30 @@ def build_worker(settings: Settings, config_directory: Path | None = None):
                 "channel_configuration_invalid:" + type(exc).__name__
             )
             adapters[channel.channel_id] = InvalidChannel(errors[channel.channel_id])
-    store = NotificationStore(settings.storage_root / "notifications.db")
     worker = NotificationWorker(store, channels, adapters)
     worker.configuration_errors = errors
-    worker.permit_event = lambda event: load_settings(directory).enabled_for(event)
+
+    def permit(event, claimed):
+        """每次发送复核收件范围，包括热更新后尚未开始的旧租约。"""
+        name = claimed["channel_id"]
+        config = load_settings(directory)
+        if config.delivery_since and event.created_at < config.delivery_since:
+            return "before_delivery_cutoff"
+        if not config.enabled_for(event):
+            return "subscription_disabled"
+        current, rules = load_routes(directory)
+        if name not in route_event(event, rules):
+            return "route_revoked"
+        latest = channel_digests(current, channel_environment(settings))
+        if latest.get(name) != claimed["target_digest"] or latest.get(
+            name
+        ) != digests.get(name):
+            return "target_changed"
+        if latest.get(name) and list(latest.values()).count(latest[name]) > 1:
+            return "duplicate_target"
+        return None
+
+    worker.check_permission = permit
     return worker
 
 

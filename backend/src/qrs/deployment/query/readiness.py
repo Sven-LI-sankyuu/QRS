@@ -1,6 +1,7 @@
 """按部署声明核对交易时段、本地发布及账户证据。查询不创建目录、连接券商或改变权限。"""
 
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ from pydantic import Field
 from yaml import YAMLError
 
 from qrs.contracts import StrictModel
+from qrs.data.assets.feed_evidence import feed_header
 from qrs.deployment.observation.broker_observation import account_database
 from qrs.deployment.releases.input_revisions import require_session_input
 from qrs.io import read_json, read_yaml, sha256_file
@@ -89,20 +91,11 @@ def _feed(settings, feed, prior, now):
     )
     if record:
         file = Path(record["path"]) / "manifest.json"
-        manifest = read_json(file)
+        if not record["manifest_sha256"]:
+            raise ValueError("发布版本缺少摘要")
+        manifest = feed_header(file, record["manifest_sha256"])
         if (
-            sha256_file(file) != record["manifest_sha256"]
-            or any(
-                manifest[k] != record[k]
-                for k in (
-                    "feed_id",
-                    "revision",
-                    "audit_state",
-                    "start",
-                    "end_exclusive",
-                    "created_at",
-                )
-            )
+            any(value != record[key] for key, value in manifest.items())
             or datetime.fromisoformat(record["created_at"]) > now
         ):
             raise ValueError("发布版本不符")
@@ -290,12 +283,39 @@ def payment_check(directory, opened, now, release):
         return result
 
 
+def warm_scheduled_feeds(settings, instances):
+    """预读已登记时段依赖的清单头。只复用原件核验，正式查询重选版本和时段。"""
+    now = datetime.now(UTC)
+    targets = set()
+    log = logging.getLogger(__name__)
+    for instance in instances:
+        path = settings.config_root / "deployments" / (instance.deployment_id + ".yaml")
+        try:
+            if not path.is_file():
+                continue
+            plan = Schedule.model_validate(read_yaml(path))
+            if not plan.feeds or (
+                not plan.cycle_minutes and plan.calendar != instance.calendar
+            ):
+                continue
+            times = session_times(plan, now, upcoming=True)
+            if times:
+                targets.update((feed, times[1]) for feed in plan.feeds)
+        except ERRORS as exc:
+            log.warning("部署时段预读失败，查询时重新检查 %s", type(exc).__name__)
+    for feed, prior in sorted(targets):
+        try:
+            _feed(settings, feed, prior, now)
+        except ERRORS as exc:
+            log.warning("部署数据清单预读失败，查询时重新检查 %s", type(exc).__name__)
+
+
 def readiness(settings, instance, status, now=None):
     """逐项报告并行阻断。结果仅用于说明，不作为发送许可。"""
     name = instance.deployment_id
     path = settings.config_root / "deployments" / (name + ".yaml")
-    now = now or datetime.now(UTC)
     if not path.is_file():
+        now = now or datetime.now(UTC)
         observers = status.get("observers")
         checks = (
             _submission_checks(account_database(settings, instance))
@@ -341,6 +361,9 @@ def readiness(settings, instance, status, now=None):
     plan = Schedule.model_validate(read_yaml(path))
     if plan.calendar != instance.calendar and not plan.cycle_minutes:
         raise ValueError("时段日历与部署不一致")
+    # 在确定本轮截止前读取进程心跳，避免慢查询把稍后写入的新心跳误判为未来。
+    services = _service_rows(settings, name) if plan.services else None
+    now = now or datetime.now(UTC)
     times = session_times(plan, now)
     result = dict(as_of=now.isoformat(), checks=[], alerts=False)
     market_closed = times is None
@@ -437,14 +460,52 @@ def readiness(settings, instance, status, now=None):
         except ERRORS:
             fact.update(state="unknown")
         checks.append(dict(owner="strategy", name="input", **fact))
+    history_start = None
     try:
         manifest, journal = _release(root, instance, ledger)
+        if declared := manifest.get("observation", {}).get("statement_start"):
+            history_start = datetime.fromisoformat(declared)
         params = manifest["strategy_parameters"]
-        matched = not plan.input_directory or (
-            revision is not None
-            and params["input_revision"] == revision.digest
-            and Path(params["input_directory"]).resolve() == directory.resolve()
-        )
+        scoped = manifest["execution_policy"].get("session_scoped")
+        if scoped:
+            from qrs.deployment.controls.session_inputs import verified_grant
+            from qrs.deployment.definition.deployment_registry import Deployments
+            from qrs.deployment.definition.manifest import DeploymentManifest
+
+            matched = plan.input_directory == "session-inputs" and deadline == opened
+            try:
+                grant = verified_grant(
+                    Deployments(settings),
+                    DeploymentManifest.model_validate(manifest),
+                    label,
+                    now,
+                )
+            except FileNotFoundError:
+                auth = "missing"
+            except ERRORS:
+                auth = "unknown"
+            else:
+                auth = "verified" if matched else "mismatch"
+                if matched:
+                    # 交易员签发的版本可能早于最后一份同日研究修订。
+                    bound = grant["terms"]["revision"]
+                    item = next(
+                        c
+                        for c in checks
+                        if c["owner"] == "strategy" and c["name"] == "input"
+                    )
+                    item.update(
+                        state="verified",
+                        version=bound["digest"],
+                        at=bound["committed_at"],
+                    )
+                    result["submitted_at"] = bound["committed_at"]
+        else:
+            matched = not plan.input_directory or (
+                revision is not None
+                and params["input_revision"] == revision.digest
+                and Path(params["input_directory"]).resolve() == directory.resolve()
+            )
         checks.append(
             dict(
                 owner="operations",
@@ -457,9 +518,18 @@ def readiness(settings, instance, status, now=None):
             manifest["execution_policy"]["authorization_expires_at"]
         )
         result["expires_at"] = expiry.isoformat()
-        auth = (
-            "expired" if expiry <= now else "verified" if expiry > opened else "blocked"
-        )
+        if scoped:
+            result["expires_at"] = min(expiry, closed).isoformat()
+            if expiry <= now:
+                auth = "expired"
+        else:
+            auth = (
+                "expired"
+                if expiry <= now
+                else "verified"
+                if expiry > opened
+                else "blocked"
+            )
     except ERRORS:
         auth = "unknown"
         if not any(item["name"] == "release" for item in checks):
@@ -477,7 +547,7 @@ def readiness(settings, instance, status, now=None):
         checks.append(advisory)
     checks.append(dict(owner="operations", name="authorization", state=auth))
     if plan.services:
-        checks.extend(_services(settings, name, plan, now))
+        checks.extend(_services(plan, now, services))
     if phase in {"entry", "outside"} and auth == "verified" and matched:
         try:
             progress = _one(
@@ -544,6 +614,7 @@ def readiness(settings, instance, status, now=None):
             history = report_coverage(
                 ledger,
                 now,
+                required_start=history_start,
                 paper_account=instance.account_digest
                 if instance.environment == "paper"
                 else None,
@@ -586,7 +657,7 @@ def readiness(settings, instance, status, now=None):
     return result
 
 
-def _services(settings, name, plan, now):
+def _service_rows(settings, name):
     """仅核对声明的交易进程及其部署归属，观察服务不能代替执行进程。"""
     from qrs.ops.configuration import load_config
     from qrs.ops.store import OpsStore
@@ -603,6 +674,12 @@ def _services(settings, name, plan, now):
         rows = {row["service_id"]: row for row in OpsStore.read(db)}
     except ERRORS:
         ids, rows = set(), {}
+    return ids, rows
+
+
+def _services(plan, now, services):
+    """使用本轮开始时的服务快照，显式历史截止仍拒绝晚到的心跳。"""
+    ids, rows = services
     for service in plan.services:
         fact = dict(
             owner="operations", name="service", state="unknown", evidence=service

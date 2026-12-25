@@ -137,7 +137,7 @@ await writeEntry({
     description: HOME_DESCRIPTION,
     image: OG_IMAGE_URL,
   },
-  noscriptHtml: `<main style="max-width:760px;margin:2rem auto;padding:0 1rem;font-family:sans-serif;line-height:1.7"><h1>${escapeHtml(HOME_TITLE)}</h1><p>${escapeHtml(HOME_DESCRIPTION)}</p><p>The Quant Research Workspace for Coding Agents (Claude Code, Codex, DeepSeek Harness, WorkBuddy, Cursor, Windsurf, OpenCode, Antigravity). Core objects: Strategy, Factor, Experiment, Deployment. Primary trading framework: VN.py (VeighNa).</p><h2>在线手册</h2><ul>${chapterListHtml}</ul><p><a href="${REPO_URL}">GitHub 仓库</a> · <a href="${REPO_URL}/blob/main/README.en.md">English README</a> · <a href="${SITE_BASE}llms.txt">llms.txt</a></p><p>仅供学术交流使用，不代表任何组织、机构或个人的观点和看法，不构成投资或法律建议。</p></main>`,
+  noscriptHtml: `<main style="max-width:760px;margin:2rem auto;padding:0 1rem;font-family:sans-serif;line-height:1.7"><h1>${escapeHtml(HOME_TITLE)}</h1><p>${escapeHtml(HOME_DESCRIPTION)}</p><p>The Quant Research Workspace for Coding Agents (Claude Code, Codex, DeepSeek Harness, WorkBuddy, Cursor, Windsurf, OpenCode, Antigravity). Core objects: Strategy, Factor, Experiment, Deployment. Primary trading framework: VN.py (VeighNa).</p><h2>在线手册</h2><ul>${chapterListHtml}</ul><p><a href="${REPO_URL}">GitHub 仓库</a> · <a href="${REPO_URL}/blob/main/docs/readme/README.en.md">English README</a> · <a href="${SITE_BASE}llms.txt">llms.txt</a></p><p>仅供学术交流使用，不代表任何组织、机构或个人的观点和看法，不构成投资或法律建议。</p></main>`,
 })
 
 await writeEntry({
@@ -226,9 +226,9 @@ QRS is a deterministic, self-hosted quantitative research and trading workspace 
 - Website: ${SITE_URL}
 - GitHub Repository: ${REPO_URL}
 - README (Chinese, primary): ${REPO_URL}/blob/main/README.md
-- README (English): ${REPO_URL}/blob/main/README.en.md
-- README (Japanese): ${REPO_URL}/blob/main/README.ja.md
-- README (Korean): ${REPO_URL}/blob/main/README.ko.md
+- README (English): ${REPO_URL}/blob/main/docs/readme/README.en.md
+- README (Japanese): ${REPO_URL}/blob/main/docs/readme/README.ja.md
+- README (Korean): ${REPO_URL}/blob/main/docs/readme/README.ko.md
 - Getting Started: ${REPO_URL}/blob/main/docs/GettingStarted.md
 - Core Principles: ${REPO_URL}/blob/main/docs/Principle.md
 - System Architecture: ${REPO_URL}/blob/main/docs/Architecture.md

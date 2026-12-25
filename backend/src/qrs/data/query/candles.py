@@ -14,11 +14,36 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
+from qrs.data.assets.feed_evidence import read_projection
+from qrs.data.assets.feed_index import visible_selection
 from qrs.data.assets.feed_merge import feed_root
+from qrs.data.assets.feed_read import read_feed_frame
+from qrs.data.assets.index import ReadonlyDataIndex
 from qrs.data.assets.paths import open_verified_dataset_file
 from qrs.data.research.input import frozen_feed_contract, research_calendar
 
 INTERVALS = ("1m", "5m", "10m", "15m", "1h", "4h", "1d")
+
+
+def daily_market_reference(
+    settings, *, calendar, timezone, currency, adjustment, through
+):
+    """为美股原价浏览选定观察截止前已发布的日线。与策略消费的分钟版本分开。"""
+    if (calendar, timezone, currency) != (
+        "XNYS",
+        "America/New_York",
+        "USD",
+    ) or adjustment not in {"none", "raw"}:
+        return None
+    feed_id = "alpaca.us_equity.1d.raw"
+    condition, permitted = visible_selection(settings, [feed_id])
+    rows = ReadonlyDataIndex(settings)._rows(
+        "SELECT revision FROM feed_revisions WHERE feed_id=? AND audit_state='passed' "
+        f"AND created_at<=? AND ({condition}) "
+        "ORDER BY created_at DESC, revision DESC LIMIT 1",
+        (feed_id, pd.Timestamp(through).tz_convert("UTC").isoformat(), *permitted),
+    )
+    return f"{feed_id}@{rows[0]['revision']}" if rows else None
 
 
 def interval_seconds(value):
@@ -475,6 +500,19 @@ def minute_price_caches(source, symbols, start, end):
     }
 
 
+_BAR_COLUMNS = (
+    "symbol",
+    "timestamp",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "available_at",
+)
+
+
+@read_projection
 def feed_candles(
     settings,
     source,
@@ -485,6 +523,7 @@ def feed_candles(
     limit=1000,
     direction="backward",
     _minute_cache=None,
+    _daily_cache=None,
 ):
     """读取有界视窗及同一聚合桶所需原生柱，返回可继续向两侧读取的边界。"""
     if not 1 <= limit <= 2000:
@@ -613,6 +652,31 @@ def feed_candles(
                     _minute_cache.update(start=scan_first, end=scan_last, frame=frame)
             if len(frame) > 1_000_000:
                 raise ValueError("K 线原生输入超过一百万条，请缩小查询窗口")
+        elif contract.frequency == "1d" and manifest.get("fact_batches"):
+            # 批次中的修订可能和原值共存，必须由数据池选择有效键和真实可知时刻。
+            cache = _daily_cache if _daily_cache is not None else {}
+            symbol = source["instrument_id"]
+            window = (version, local_first, local_last)
+            if cache.get("window") != window:
+                frame = read_feed_frame(
+                    ReadonlyDataIndex(settings),
+                    *version.split("@"),
+                    symbols=cache.get("symbols", [symbol]),
+                    start=local_first.isoformat(),
+                    end_exclusive=(local_last + timedelta(days=1)).isoformat(),
+                    fixed_membership=False,
+                    allow_missing_symbols=True,
+                    display_columns=_BAR_COLUMNS,
+                )
+                cache.update(window=window, frame=frame)
+            frame = cache["frame"]
+            if not frame.empty:
+                frame = frame.loc[frame.symbol.eq(symbol)]
+            if not frame.empty and source.get("through"):
+                frame = frame.loc[
+                    pd.to_datetime(frame.available_at, utc=True)
+                    <= pd.Timestamp(source["through"])
+                ]
         else:
             tables = []
             for entry in manifest["partitions"]:
@@ -628,19 +692,9 @@ def feed_candles(
                     entry["sha256"],
                     reuse_digest=True,
                 ) as handle:
-                    columns = [
-                        "symbol",
-                        "timestamp",
-                        "open",
-                        "high",
-                        "low",
-                        "close",
-                        "volume",
-                        "available_at",
-                    ]
                     frame = pq.read_table(
                         handle,
-                        columns=columns,
+                        columns=list(_BAR_COLUMNS),
                         filters=[
                             ("symbol", "=", source["instrument_id"]),
                             ("timestamp", ">=", scan_first),

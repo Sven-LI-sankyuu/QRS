@@ -11,6 +11,7 @@ import time
 from contextlib import closing
 from datetime import UTC, datetime
 
+from qrs.brokers.accounts.evidence import watermark
 from qrs.deployment.definition.deployment_registry import Deployments
 from qrs.storage.atomic import atomic_json
 
@@ -50,6 +51,7 @@ def pending(settings, instance, *, scheduled=False):
         latest = db.execute("SELECT MAX(rowid) FROM broker_observations").fetchone()[0]
         if not latest:
             return False
+        proof = watermark(db)
         fees = (
             db.execute("SELECT MAX(rowid) FROM broker_statement_entries").fetchone()[0]
             or 0
@@ -84,7 +86,8 @@ def pending(settings, instance, *, scheduled=False):
     if not scheduled and (latest < state["snapshots"] or fees < state["statements"]):
         raise ValueError("券商账本序号落后于已发布事实")
     return (
-        latest != state["snapshots"]
+        proof != state.get("execution_evidence", [0, 0])
+        or latest != state["snapshots"]
         or fees != state["statements"]
         or json.loads(status[0]).get("updated_at") != state.get("runtime_updated_at")
         or journal_pending(
@@ -126,6 +129,7 @@ def publish_pending(settings, key, *, external=False):
                 snapshots=state["snapshots"],
                 decision_journals=state.get("decision_journals", {}),
                 statements=state["statements"],
+                execution_evidence=state.get("execution_evidence", [0, 0]),
                 runtime_updated_at=runtime,
                 as_of=execution["as_of"],
             ),
