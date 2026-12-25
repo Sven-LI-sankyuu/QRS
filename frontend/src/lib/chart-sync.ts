@@ -274,6 +274,7 @@ export function useChartSync(options: ChartSyncOptions) {
       let applyingRange = false
       let applyingHover = false
       let displayedHover: string | null = null
+      let pointerX: number | null = null
       let lastRange: ChartTimeRange | null = null
       let gestureUntil = 0
       let commitTimer = 0
@@ -311,7 +312,14 @@ export function useChartSync(options: ChartSyncOptions) {
         commitTimer = 0
         if (group.driver === chart) {
           group.moving = false
-          if (pending) optionsRef.current.onVisibleTimeRangeChange?.(pending)
+          if (pending) {
+            // 触控板横滑时鼠标可以完全静止。按新视口重新命中一次，留白处没有日期。
+            if (timelineKey && pointerX !== null && optionsRef.current.onHoverDate) {
+              const date = formatChartTime(chart.timeScale().coordinateToTime(pointerX) ?? undefined)
+              syncHover(date, true)
+            }
+            optionsRef.current.onVisibleTimeRangeChange?.(pending)
+          }
         }
         pending = null
       }
@@ -351,7 +359,10 @@ export function useChartSync(options: ChartSyncOptions) {
           displayedHover = date
           const point = date ? resolveHover(date) : null
           guide?.set(point ? null : date)
-          if (point) chart.setCrosshairPosition(point.value, point.time, point.series)
+          // 库会把屏外时点钳到首尾可见柱，不能让它显示成另一天的读数。
+          const x = point && chart.timeScale().timeToCoordinate(point.time)
+          if (point && x !== null && x >= 0 && x < plotWidth(chart))
+            chart.setCrosshairPosition(point.value, point.time, point.series)
           else chart.clearCrosshairPosition()
         } finally {
           applyingHover = false
@@ -451,10 +462,21 @@ export function useChartSync(options: ChartSyncOptions) {
         optionsRef.current.onVisibleTimeRangeChange?.(null)
       }
       element.addEventListener('qrs-chart-reset', handleReset)
+      const syncHover = (date: string | null, includeSource: boolean) => {
+        if (!optionsRef.current.onHoverDate) return
+        group.cursor = date ?? undefined
+        for (const [peer, connection] of group.charts) {
+          if (includeSource || peer !== chart) connection.applyHover(date)
+        }
+        optionsRef.current.onHoverDate(date)
+      }
       const handleHover = (event: MouseEventParams<Time>) => {
         if (applyingHover) return
         const { hoveredDate, onHoverDate } = optionsRef.current
-        if (!event.point) group.cursor = undefined
+        if (!event.point) {
+          pointerX = null
+          group.cursor = undefined
+        } else if (event.sourceEvent) pointerX = event.point.x
         // 重排时图表库按旧像素重新命中。它只需复位到共享时刻，不能反向驱动其他图。
         if ((hoveredDate && !onHoverDate) || (timelineKey && event.point && !event.sourceEvent)) {
           displayedHover = formatChartTime(event.time)
@@ -465,14 +487,8 @@ export function useChartSync(options: ChartSyncOptions) {
         if (pressing) return
         guide?.set(null)
         displayedHover = formatChartTime(event.time)
-        if (onHoverDate) {
-          group.cursor = displayedHover ?? undefined
-          for (const [peer, connection] of group.charts) {
-            if (peer !== chart) connection.applyHover(displayedHover)
-          }
-        }
+        syncHover(displayedHover, false)
         onCrosshairMove?.(event)
-        onHoverDate?.(displayedHover)
       }
       chart.subscribeCrosshairMove(handleHover)
       const frame = requestAnimationFrame(() => {

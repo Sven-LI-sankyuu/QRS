@@ -3678,7 +3678,7 @@
     },
     {
       "path": "frontend/src/lib/chart-sync.ts",
-      "sha256": "5b82a855f134f401dbc1cd86689aecb0bb132a2ebce574984458aeb37501ffec"
+      "sha256": "2656fbc9630ffebec8d8b535ca3f858e92c2310abd38a4b2e64571caa83e7582"
     },
     {
       "path": "frontend/src/lib/chart-view.ts",
