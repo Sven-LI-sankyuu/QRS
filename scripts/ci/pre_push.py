@@ -124,7 +124,12 @@ def inspect_blob(path, data, syntax):
         elif path.endswith(".json") and not path.startswith(
             (".vscode/", "frontend/vendor/")
         ):
-            json.loads(data)
+            try:
+                json.loads(data)
+            except UnicodeDecodeError as exc:
+                # UTF-8 BOM 会先被解码器移除，位置应对应原文件。
+                position = len(data) - len(exc.object) + exc.start + 1
+                raise ValueError(f"JSON 编码错误 {path}:字节 {position}") from None
         elif path.endswith(".sh") or path.startswith(".githooks/"):
             shell = "sh" if data.startswith(b"#!/bin/sh\n") else "bash"
             if subprocess.run(

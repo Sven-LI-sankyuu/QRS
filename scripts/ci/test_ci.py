@@ -153,6 +153,26 @@ E   assert 'fixtures/private/hidden.csv' == 'token=example'
             with self.assertRaises(ValueError):
                 pre_push.inspect_blob(path, data, True)
 
+    def test_invalid_json_encoding_names_the_file(self):
+        """编码错误应报告文件位置，而非仅报告解码器异常。"""
+        for prefix in (b"", b"\xef\xbb\xbf"):
+            with (
+                self.subTest(prefix=prefix),
+                self.assertRaisesRegex(
+                    ValueError,
+                    rf"JSON 编码错误 配置/sample\.json:字节 {11 + len(prefix)}",
+                ),
+            ):
+                pre_push.inspect_blob(
+                    "配置/sample.json", prefix + b'{"field":"\xff"}', True
+                )
+        # JSON 支持的其他编码保持不变；历史对象仍只查凭据。
+        for encoding in ("utf-8", "utf-16"):
+            pre_push.inspect_blob(
+                "配置/sample.json", '{"field":"值"}'.encode(encoding), True
+            )
+        pre_push.inspect_blob("old.json", b'{"field":"\xff"}', False)
+
     def test_push(self):
         """第二个脚本的错误不能被工作树修复、其他引用或未跟踪文件掩盖。"""
         (ROOT / "temp").mkdir(exist_ok=True)
