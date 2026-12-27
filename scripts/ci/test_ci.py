@@ -156,8 +156,12 @@ E   assert 'fixtures/private/hidden.csv' == 'token=example'
     def test_invalid_json_encoding_names_the_file(self):
         """编码错误应报告文件位置，而非仅报告解码器异常。"""
         for prefix in (b"", b"\xef\xbb\xbf"):
-            with self.subTest(prefix=prefix), self.assertRaisesRegex(
-                ValueError, rf"JSON 编码错误 配置/sample\.json:字节 {11 + len(prefix)}"
+            with (
+                self.subTest(prefix=prefix),
+                self.assertRaisesRegex(
+                    ValueError,
+                    rf"JSON 编码错误 配置/sample\.json:字节 {11 + len(prefix)}",
+                ),
             ):
                 pre_push.inspect_blob(
                     "配置/sample.json", prefix + b'{"field":"\xff"}', True
