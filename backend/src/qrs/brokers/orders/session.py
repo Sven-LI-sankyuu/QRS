@@ -13,6 +13,7 @@ from qrs.brokers.contracts import (
     BrokerOrderStatus,
     HistoryClockGap,
     QuoteUnavailable,
+    WriteNotAttempted,
 )
 from qrs.brokers.orders.identity import OrderBook
 from qrs.brokers.risk.limits import check_broker_order
@@ -47,6 +48,7 @@ class AccountOrderSession:
         """绑定账户依赖，授权函数在每次实际发送前执行。"""
         self.armed = False
         self.shutdown_only = False
+        self._confirmed_exit = None
         self.broker = broker
         self.clock = clock
         self.limits = limits
@@ -141,6 +143,7 @@ class AccountOrderSession:
         *,
         allow_halted_reduction=False,
         withdrawn=None,
+        released_by=None,
     ):
         """发送前再次读取账户、行情及锁；所有超限整单拒绝。"""
         revision = (self.kill_switch.epoch, self.kill_switch.sequence())
@@ -173,6 +176,22 @@ class AccountOrderSession:
                 raise PermissionError(
                     "cancellation_outcome_unknown_requires_reconciliation"
                 )
+            paired = (
+                bool(released_by)
+                and self.broker.adapter_id == "ibkr"
+                and getattr(getattr(self.broker, "config", None), "environment", None)
+                == "paper"
+                and getattr(
+                    getattr(getattr(self, "manifest", None), "execution_policy", None),
+                    "protection_recheck_seconds",
+                    0,
+                )
+                and request.side == "sell"
+                and request.reduce_only
+                and not request.condition
+                and not request.arca_session
+            )
+            restoring = False
             if request.replaces_order_id:
                 with closing(sqlite3.connect(self.database)) as db:
                     book = OrderBook(db)
@@ -186,24 +205,82 @@ class AccountOrderSession:
                         )
                         for client, v in book.actions.items()
                     ):
-                        raise PermissionError(
-                            "IBKR 旧条款回报无法区分，不得重用已发版本"
-                        )
-                if self._working_order(prior.order_id, root, prior.request) is None:
-                    raise ValueError("改单缺少活动原票")
-            guard = getattr(self.broker, "submission_guard", None)
-            verify_account = guard() if callable(guard) else None
-            snapshot = self.broker.account_snapshot()
+                        if not (
+                            paired
+                            and released_by == prior.request.client_order_id
+                            and request.preserves_protection(prior.request)
+                            and request.quantity > prior.request.quantity
+                        ):
+                            raise PermissionError(
+                                "IBKR 旧条款回报无法区分，不得重用已发版本"
+                            )
+                        restoring = True
+            previous_terms = prior.request if request.replaces_order_id else None
+            strengthens = request.preserves_protection(previous_terms)
+            self._protecting_request = request if strengthens else None
+            manual = False
+            if allow_halted_reduction and request.reduce_only and withdrawn is not None:
+                with closing(sqlite3.connect(self.database)) as db:
+                    manual = (
+                        db.execute(
+                            "SELECT 1 FROM broker_manual_actions "
+                            "WHERE client_id=? AND request=?",
+                            (request.client_order_id, request_json),
+                        ).fetchone()
+                        is not None
+                    )
+            halted_permission = allow_halted_reduction and (
+                strengthens or manual or request is self._confirmed_exit
+            )
+            capture = getattr(type(self.broker), "protection_snapshot", None)
+            protection = None
+            if callable(capture) and request.persistent_protection:
+                protection = capture(self.broker, request)
+                (snapshot, positions, orders), verify_account, original = protection
+            else:
+                guard = getattr(self.broker, "submission_guard", None)
+                verify_account = guard() if callable(guard) else None
+                snapshot = self.broker.account_snapshot()
+            if restoring:
+                active = (
+                    [o for o in orders if o.request.symbol == request.symbol]
+                    if protection
+                    else []
+                )
+                if (
+                    len(active) != 1
+                    or active[0].order_id != request.replaces_order_id
+                    or not original
+                    or sum(p.quantity for p in positions if p.symbol == request.symbol)
+                    != request.quantity - active[0].filled_quantity
+                ):
+                    raise PermissionError(
+                        "同票恢复缺少唯一原票、实际余仓或无竞争委托证据"
+                    )
+            if (
+                request.replaces_order_id
+                and self._working_order(
+                    prior.order_id,
+                    root,
+                    prior.request,
+                    orders=orders if protection else None,
+                )
+                is None
+            ):
+                raise ValueError("改单缺少活动原票")
             self.check_account_risk(snapshot)
             halted = self.kill_switch.status().state == "halted"
-            if halted and not (allow_halted_reduction and request.reduce_only):
+            if halted and not (halted_permission):
                 raise PermissionError("kill_switch_halted")
             now = self.clock.now()
             if not self.armed and not (
                 self.shutdown_only
-                and allow_halted_reduction
+                and halted_permission
                 and request.reduce_only
-                and request.order_type == "stop"
+                and (
+                    request.order_type == "stop"
+                    or (halted and request is self._confirmed_exit)
+                )
             ):
                 raise PermissionError("deployment_not_armed")
             self.authorize(request, now)
@@ -247,7 +324,7 @@ class AccountOrderSession:
                             daily_buy_notional += (
                                 entry.quantity * entry.price * spec.contract_size
                             )
-            payment_inventory = None
+            payment_inventory = (positions, orders) if protection else None
             verify_payment = None
             payment_facts = None
             if (
@@ -303,6 +380,95 @@ class AccountOrderSession:
                     request.client_order_id, request_json, denial, blocked
                 )
                 raise
+            except (QuoteUnavailable, ValueError) as error:
+                # 报价触发条件在发送前失效。保留同一客户号和未发终态，禁止重发。
+                night_limit = (
+                    self.broker.adapter_id == "alpaca"
+                    and getattr(self.broker, "environment", None) == "paper"
+                    and getattr(self.broker, "overnight", None) is not None
+                    and request.order_type == "limit"
+                    and not request.replaces_order_id
+                )
+                conditional_buy = (
+                    request.condition
+                    and not request.reduce_only
+                    and not request.replaces_order_id
+                    and request.side == "buy"
+                    and self.broker.adapter_id == "ibkr"
+                    and getattr(
+                        getattr(self.broker, "config", None), "environment", None
+                    )
+                    == "paper"
+                )
+                paired_exit = (
+                    paired
+                    and request.order_type == "market"
+                    and not request.replaces_order_id
+                    and (
+                        isinstance(error, QuoteUnavailable)
+                        and error.symbol == request.symbol
+                        or type(error) is ValueError
+                        and str(error) == "stale_quote"
+                    )
+                )
+                if not (night_limit or conditional_buy or paired_exit) or not (
+                    isinstance(error, QuoteUnavailable) or str(error) == "stale_quote"
+                ):
+                    raise
+                blocked = BrokerOrderStatus(
+                    order_id="retired:" + request.client_order_id,
+                    request=request,
+                    state="canceled",
+                    broker_status="not_submitted"
+                    if night_limit or paired_exit
+                    else "condition_unavailable",
+                    reason="quote_unavailable_before_send"
+                    if night_limit or paired_exit
+                    else None,
+                )
+                self._record_check(
+                    request.client_order_id,
+                    request_json,
+                    dict(
+                        accepted=False,
+                        reason=str(error),
+                        at=self.clock.now().isoformat(),
+                        **({"released_by": released_by} if paired_exit else {}),
+                    ),
+                    blocked,
+                )
+                return blocked
+            if paired:
+                risk_receipt["released_by"] = released_by
+                risk_receipt["requires_fresh_readback"] = restoring
+            renewal = request.client_order_id in getattr(
+                self, "protection_renewals", ()
+            )
+            recheck = request.client_order_id in getattr(
+                self, "protection_rechecks", ()
+            )
+            if recheck:
+                if not protection or not strengthens or request.side != "sell":
+                    raise PermissionError("复核动作未补强原保护")
+                risk_receipt["rechecked_unwritten_stop"] = True
+            if renewal:
+                if (
+                    not protection
+                    or not request.preserves_protection()
+                    or request.side != "sell"
+                    or sum(p.quantity for p in positions if p.symbol == request.symbol)
+                    != request.quantity
+                    or any(ticket.request.symbol == request.symbol for ticket in orders)
+                ):
+                    raise PermissionError("过期重核时余仓不符或仍有竞争委托")
+                risk_receipt["renewed_unsent_stop"] = True
+            if protection:
+                risk_receipt["protection_snapshot"] = dict(
+                    at=snapshot.observed_at.isoformat(),
+                    account=snapshot.account_id,
+                    original=original,
+                    stage="prepared",
+                )
             if budget_proof:
                 risk_receipt["execution_evidence"] = {
                     "start": budget_proof[0].isoformat(),
@@ -312,9 +478,7 @@ class AccountOrderSession:
             if verify_payment:
                 verify_payment()
             self.authorize(request, self.clock.now())
-            if self.kill_switch.status().state == "halted" and not (
-                allow_halted_reduction and request.reduce_only
-            ):
+            if self.kill_switch.status().state == "halted" and not (halted_permission):
                 raise PermissionError("kill_switch_halted")
             self._record_check(request.client_order_id, request_json, risk_receipt)
             gate_failed = False
@@ -333,7 +497,7 @@ class AccountOrderSession:
                             raise PermissionError("order_expired_at_boundary")
                         self.kill_switch.permit(
                             revision,
-                            reduction=allow_halted_reduction and request.reduce_only,
+                            reduction=halted_permission,
                         )
                         if (
                             payment_inventory is not None
@@ -342,6 +506,42 @@ class AccountOrderSession:
                             <= self.limits.max_quote_age_seconds
                         ):
                             raise evidence.EvidenceChanged("currency_evidence_expired")
+                        if protection:
+                            if "protective_valuation" in risk_receipt:
+                                start, end = self.limits.paper_stop_mark_window
+                                if not start <= now < end:
+                                    raise evidence.EvidenceChanged(
+                                        "protection_valuation_expired"
+                                    )
+                            basis = datetime.fromisoformat(
+                                risk_receipt["price_observed_at"]
+                            )
+                            if (
+                                not 0
+                                <= (now - basis).total_seconds()
+                                <= self.limits.max_quote_age_seconds
+                            ):
+                                raise evidence.EvidenceChanged(
+                                    "protection_price_expired"
+                                )
+                        if renewal or recheck:
+                            price = self.broker.latest_quote(request.symbol)
+                            instant = self.clock.now()
+                            if (
+                                price.symbol != request.symbol
+                                or price.bid <= request.stop_price
+                                or not 0
+                                <= (instant - price.observed_at).total_seconds()
+                                <= self.limits.max_quote_age_seconds
+                                or instant >= request.submit_before
+                            ):
+                                raise PermissionError(
+                                    "保护重核时价格已穿越止损、过期或标的不符"
+                                )
+                            self.authorize(request, instant)
+                            self.kill_switch.permit(
+                                revision, reduction=halted_permission
+                            )
                         if verify_account:
                             verify_account()
                         guard = getattr(self, "intervention_guard", None)
@@ -394,9 +594,7 @@ class AccountOrderSession:
                         halted = self.kill_switch.status().state == "halted"
                         instant = self.clock.now()
                         self.authorize(request, instant)
-                        if halted and not (
-                            allow_halted_reduction and request.reduce_only
-                        ):
+                        if halted and not (halted_permission):
                             raise PermissionError("kill_switch_halted")
                         instant = self.clock.now()
                         if request.submit_before and instant >= request.submit_before:
@@ -435,7 +633,11 @@ class AccountOrderSession:
                 if callable(guarded):
                     token = _boundary.set(cross)
                     try:
-                        result = guarded(request, ready)
+                        result = (
+                            guarded(request, ready, protection=protection)
+                            if protection
+                            else guarded(request, ready)
+                        )
                     finally:
                         _boundary.reset(token)
                 elif not ready():
@@ -447,6 +649,20 @@ class AccountOrderSession:
                     )
                 else:
                     result = self.broker.submit_order(request)
+                if restoring and gate_passed:
+                    # 同样的数量和价格曾在本票出现。重新查询全部原票和逐笔，
+                    # 禁止将缓存的历史受理或先前版本的状态用作本次确认。
+                    result = self.broker.lookup_submission(
+                        request, now, self.clock.now(), original=original
+                    )
+                    if (
+                        not result
+                        or result.request != request
+                        or result.order_id != prior.order_id
+                        or result.state not in {"open", "partially_filled", "filled"}
+                        or result.filled_quantity < active[0].filled_quantity
+                    ):
+                        raise PermissionError("同票恢复写出后未获得完整新回读")
             except Exception as exc:
                 # 仅对提交前已拦截的请求保留账户减仓入口。
                 stopped_before_send = (
@@ -462,12 +678,15 @@ class AccountOrderSession:
                 )
                 if not stopped_before_send and not invalidated:
                     self.armed = False
-                if gate_failed and not gate_passed:
+                if (gate_failed and not gate_passed) or isinstance(
+                    exc, WriteNotAttempted
+                ):
                     blocked = BrokerOrderStatus(
                         order_id="retired:" + request.client_order_id,
                         request=request,
                         state="canceled",
                         broker_status="not_submitted",
+                        reason=str(exc),
                     )
                     with closing(sqlite3.connect(self.database)) as db, db:
                         db.execute(
@@ -540,6 +759,16 @@ class AccountOrderSession:
             else "recorded"
         )
 
+    def unknown_submissions(self):
+        """未知写出必须按可能成交的原数量计入在途，禁止用委托列表缺席解除责任。"""
+        with closing(sqlite3.connect(self.database)) as db:
+            return [
+                BrokerOrderRequest.model_validate_json(row[0])
+                for row in db.execute(
+                    "SELECT request FROM broker_submissions WHERE result IS NULL"
+                )
+            ]
+
     def require_known_outcomes(self):
         """正式停止只有在账户提交和撤单都已结清时才能签收。"""
         with closing(sqlite3.connect(self.database)) as db:
@@ -603,7 +832,13 @@ class AccountOrderSession:
                     db.commit()
 
             try:
-                result = lookup(request, start, end)
+                if request.replaces_order_id and self.broker.adapter_id == "ibkr":
+                    proof = json.loads(receipt[0]).get("protection_snapshot", {})
+                    if proof.get("account") != self.broker.config.account_digest:
+                        raise ValueError("缺少同一账户的原票修改前证据")
+                    result = lookup(request, start, end, original=proof.get("original"))
+                else:
+                    result = lookup(request, start, end)
                 if result is not None:
                     result = BrokerOrderStatus.model_validate(result)
                     if result.request != request or not result.order_id:
@@ -645,9 +880,13 @@ class AccountOrderSession:
             raise ValueError("原票查询返回了其他订单的条款")
         return result
 
-    def _working_order(self, ticket, root, request):
+    def _working_order(self, ticket, root, request, *, orders=None):
         """修改和撤单必须针对当前仍可控制且条款匹配的原票。"""
-        matches = [v for v in self.broker.open_orders() if v.order_id == ticket]
+        matches = [
+            v
+            for v in (orders if orders is not None else self.broker.open_orders())
+            if v.order_id == ticket
+        ]
         if not matches:
             return None
         if len(matches) != 1:
@@ -754,6 +993,16 @@ class AccountOrderSession:
                     if status.state not in {"filled", "canceled", "rejected"}:
                         raise ValueError("撤单已请求，终态仍未知")
                     result = status.model_dump(mode="json")
+            except WriteNotAttempted as exc:
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute(
+                        "UPDATE broker_cancellations SET result=? WHERE order_id=? AND "
+                        "result IS NULL",
+                        (json.dumps(dict(phase="not_submitted", reason=str(exc))), key),
+                    )
+                self.armed = False
+                self.kill_switch.halt("cancellation_preflight_failed")
+                raise
             except Exception:
                 self.armed = False
                 self.kill_switch.halt(

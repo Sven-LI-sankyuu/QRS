@@ -40,6 +40,7 @@ def test_mt5_ops_service_is_locked_on_crash(tmp_path):
         bridge_port=17851,
         magic=71,
         login=12345,
+        expected_server="Demo-A",
     )
     spec = mt5_service_spec(
         "demo-paper", Path("/tmp/deployment.yaml"), config, tmp_path
@@ -101,7 +102,7 @@ def test_registration_requires_fresh_output_and_binds_all_sources(
     reg = src / "registration.json"
     reg.write_text(json.dumps(record))
     main = src / (record["program"] + ".mq5")
-    main.write_text("#include <Rule.mqh>\nvoid OnTick() {}")
+    main.write_text('#include <Rule.mqh>\n#include "QrsBuild.mqh"\nvoid OnTick() {}')
     installation = tmp_path / "terminal"
     inc = installation / "MQL5/Include/Rule.mqh"
     inc.parent.mkdir(parents=True)
@@ -123,21 +124,34 @@ def test_registration_requires_fresh_output_and_binds_all_sources(
             not new.with_suffix(".ex5").exists() and not (cwd / "compile.log").exists()
         )
         path = build._windows(new)
+        producer = new.with_name("QrsBuild.mqh")
         log = (
             f"{path} : information: compiling {path}\n"
             f"{path} : information: including {build._windows(header)}\n"
+            f"{path} : information: including {build._windows(producer)}\n"
             "Result: 0 errors, 0 warnings, 12 ms elapsed\n"
         )
         (cwd / "compile.log").write_text(log)
         new.with_suffix(".ex5").write_bytes(
-            hashlib.sha256(new.read_bytes() + header.read_bytes()).digest()
+            hashlib.sha256(
+                new.read_bytes() + header.read_bytes() + producer.read_bytes()
+            ).digest()
         )
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(build.subprocess, "run", compile_sample)
     receipt = build.register_build(settings, reg, installation)
     archive = settings.storage_root / "native_models" / receipt["model_sha256"]
-    assert len(build.verify_build(archive, receipt["model_sha256"])) == 6
+    assert len(build.verify_build(archive, receipt["model_sha256"])) == 7
+    original = build.producer_build_id(archive, receipt["model_sha256"])
+    assert len(original) == 64
+    repeat = build.register_build(settings, reg, installation)
+    assert (
+        build.producer_build_id(
+            archive.parent / repeat["model_sha256"], repeat["model_sha256"]
+        )
+        != original
+    )
     for source in [main, inc]:
         source.write_text(source.read_text() + "\n// changed")
         (src / "compile.log").write_bytes((archive / "build/compiler.log").read_bytes())

@@ -1,6 +1,5 @@
 """无需策略的账户会话。复用券商连接、唯一写锁、风控、原单与停单账本。"""
 
-import hashlib
 import json
 import os
 import sqlite3
@@ -12,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from qrs.brokers.accounts.ownership import _transfer_locked, writer_lock
+from qrs.brokers.accounts.ownership import _transfer_locked, account_digest, writer_lock
 from qrs.brokers.accounts.valuation import valued_positions
 from qrs.brokers.configuration import BrokerConfiguration
 from qrs.brokers.orders.identity import OrderBook
@@ -57,11 +56,7 @@ class AccountProfile(BaseModel):
 
 def verified_identity(broker, snapshot, expected):
     """以实际券商身份校验连接，别名不参与所有权计算。"""
-    actual = (
-        snapshot.account_id
-        if broker.adapter_id == "ibkr"
-        else hashlib.sha256(snapshot.account_id.encode()).hexdigest()[:20]
-    )
+    actual = account_digest(broker, snapshot)
     if not actual or actual != expected:
         raise PermissionError("broker_account_identity_mismatch")
 
@@ -76,7 +71,7 @@ class DirectAccount(AccountOrderSession):
         self.writer_held = False
         self.closing = False
         if profile.writable and (
-            profile.broker.kind not in {"paper_sim", "ibkr", "alpaca"}
+            profile.broker.kind not in {"paper_sim", "ibkr", "alpaca", "mt5"}
             or profile.environment != "paper"
         ):
             raise PermissionError("独立写入尚未验收此券商或环境")
@@ -90,6 +85,14 @@ class DirectAccount(AccountOrderSession):
         if profile.writable:
             profile.risk_limits.require_payment_support(profile.broker)
         broker = profile.broker.open(settings, profile.environment, profile.writable)
+        if broker.adapter_id == "mt5":
+            broker.history_start = profile.history_start
+            if profile.writable and (
+                not broker.contract
+                or profile.symbols != (broker.contract.symbol,)
+                or profile.risk_limits.allow_equity_short
+            ):
+                raise PermissionError("MT5 独立账户只接受单品种净多头模拟合同")
         if broker.adapter_id == "alpaca" and profile.writable:
             broker.require_open_session = True
         super().__init__(
@@ -139,12 +142,28 @@ class DirectAccount(AccountOrderSession):
             or request.quantity > p.quantity_limit
         ):
             raise PermissionError("账户操作超出授权")
+        if self.broker.adapter_id == "mt5":
+            if not (
+                request.reduce_only
+                and request.side == "sell"
+                and request.position_id
+                and request.order_type == "market"
+            ):
+                raise PermissionError("MT5 人工入口仅允许明确按票市价减仓")
+            return
         if request.order_type != "limit":
             raise PermissionError("此入口只接受明确限价")
 
     def inventory(self):
         """同一连接读取真实持仓、全部可见挂单和余额。"""
         broker = self.broker
+        if broker.adapter_id == "mt5":
+            snapshot = broker.account_snapshot()
+            verified_identity(broker, snapshot, self.manifest.account_digest)
+            if self.manifest.writable:
+                broker.symbol_spec(self.manifest.symbols[0])
+                return snapshot, *broker.managed_inventory()
+            return snapshot, *broker.risk_inventory()
         if callable(getattr(broker, "portfolio_snapshot", None)):
             snapshot, positions, orders = broker.portfolio_snapshot()
             broker.require_portfolio_current()
@@ -204,7 +223,11 @@ class DirectAccount(AccountOrderSession):
             cash=str(snapshot.cash),
             equity=str(snapshot.equity),
             currency=snapshot.currency,
-            positions={p.symbol: str(p.quantity) for p in positions},
+            positions={
+                s: str(sum(p.quantity for p in positions if p.symbol == s))
+                for s in {p.symbol for p in positions}
+            },
+            tickets=records,
             orders=active,
             entries=len(entries),
         )

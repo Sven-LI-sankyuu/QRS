@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,7 +25,8 @@ class MovingAverageDistanceParameters(BaseModel):
 def moving_average_distance_series(prices: pd.Series, window: int) -> pd.Series:
     """计算价格相对同期简单移动平均线的距离。"""
     numeric = pd.to_numeric(prices, errors="raise")
-    average = numeric.rolling(window, min_periods=window).mean()
+    # 与只持有最后一个窗口的逐日策略使用同一求和次序。
+    average = numeric.rolling(window, min_periods=window).apply(np.mean, raw=True)
     return numeric / average - 1.0
 
 

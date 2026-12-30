@@ -17,11 +17,17 @@ from qrs.brokers.contracts import (
     BrokerQuote,
     BrokerStatementEntry,
     BrokerSymbolSpec,
+    QuoteUnavailable,
+    WriteNotAttempted,
     validate_interval,
     validate_order,
 )
 from qrs.config import Settings
 from qrs.data.transport.transport_policy import build_http_session
+
+
+class _OrderExpired(Exception):
+    """报价或授权在限流期间失效，订单尚未进入网络。"""
 
 
 class OvernightPaper(BaseModel):
@@ -62,6 +68,7 @@ class AlpacaBroker:
     """默认模拟端点；实盘须显式授权，密钥仅绑定本适配器会话。"""
 
     adapter_id = "alpaca"
+    _account_id: str | None = None
 
     def __init__(
         self,
@@ -100,6 +107,7 @@ class AlpacaBroker:
             {"APCA-API-KEY-ID": api_key, "APCA-API-SECRET-KEY": api_secret}
         )
         self.connected = False
+        self._account_id = None
 
     def _request(self, method, path, **kwargs):
         """委托已核验域名的共享限流会话，不把错误内容写入健康信息。"""
@@ -113,11 +121,12 @@ class AlpacaBroker:
 
     def connect(self):
         """核验账户可读后建立会话。"""
-        self.account_snapshot()
+        account = self.account_snapshot()
         if self.overnight:
             self._permissions()
             for symbol in self.overnight.symbols:
                 self.symbol_spec(symbol)
+        self._account_id = account.account_id
         self.connected = True
 
     def risk_day(self, moment, timezone):
@@ -160,6 +169,7 @@ class AlpacaBroker:
         """释放 HTTP 连接池。"""
         self.session.close()
         self.connected = False
+        self._account_id = None
 
     def health(self):
         """只报告已核验连接状态。"""
@@ -173,11 +183,17 @@ class AlpacaBroker:
         return (
             BrokerCapabilities(order_types=("limit",))
             if self.overnight
-            else BrokerCapabilities()
+            else BrokerCapabilities(
+                exit_types=("limit",) if self.require_open_session else ()
+            )
         )
 
     def symbol_spec(self, symbol):
         """核验资产可交易性，整数股和美股价格步长由真实报价决定。"""
+        return self.quoted_spec(symbol)[0]
+
+    def quoted_spec(self, symbol):
+        """在一次检查中用同一份真实报价核实价格阶梯和估值依据。"""
         asset = self._request("GET", "/v2/assets/" + quote(symbol, safe=""))
         if (
             asset["class"] != "us_equity"
@@ -192,9 +208,8 @@ class AlpacaBroker:
             or "overnight_halted" in asset.get("attributes", [])
         ):
             raise PermissionError("Alpaca 合约没有可用夜间权限")
-        tick = (
-            Decimal("0.01") if self.latest_quote(symbol).ask >= 1 else Decimal("0.0001")
-        )
+        current = self.latest_quote(symbol)
+        tick = Decimal("0.01") if current.ask >= 1 else Decimal("0.0001")
         return BrokerSymbolSpec(
             symbol=symbol,
             contract_size=1,
@@ -202,24 +217,40 @@ class AlpacaBroker:
             volume_step=1,
             price_tick=tick,
             currency="USD",
+        ), current
+
+    def decision_quotes(self, symbols):
+        """按同一行情源一次读取夜间双边。缺失项由组合逐项记录，不借用上一轮。"""
+        symbols = tuple(dict.fromkeys(symbols))
+        if not symbols:
+            return {}
+        if not self.overnight:
+            return {s: self.latest_quote(s) for s in symbols}
+        if not set(symbols) <= set(self.overnight.symbols):
+            raise ValueError("超出冻结夜间标的")
+        response = self.session.get(
+            "https://data.alpaca.markets/v2/stocks/quotes/latest",
+            params={"symbols": ",".join(symbols), "feed": self.overnight.feed},
+            allow_redirects=False,
+            timeout=(4, 5),
         )
+        response.raise_for_status()
+        rows = response.json()["quotes"]
+        if not isinstance(rows, dict) or not set(rows) <= set(symbols):
+            raise ValueError("夜盘报价响应范围错误")
+        return {
+            s: BrokerQuote(symbol=s, bid=row["bp"], ask=row["ap"], observed_at=row["t"])
+            for s, row in rows.items()
+            if row and 0 < row["bp"] <= row["ap"]
+        }
 
     def latest_quote(self, symbol):
         """读取最新实际双边报价，缺项及零价由模型拒绝。"""
         if self.overnight:
-            if symbol not in self.overnight.symbols:
-                raise ValueError("超出冻结夜间标的")
-            response = self.session.get(
-                "https://data.alpaca.markets/v2/stocks/quotes/latest",
-                params={"symbols": symbol, "feed": self.overnight.feed},
-                allow_redirects=False,
-                timeout=(4, 5),
-            )
-            response.raise_for_status()
-            row = response.json()["quotes"][symbol]
-            return BrokerQuote(
-                symbol=symbol, bid=row["bp"], ask=row["ap"], observed_at=row["t"]
-            )
+            current = self.decision_quotes((symbol,)).get(symbol)
+            if current is None:
+                raise QuoteUnavailable(symbol, "夜间有效双边缺失")
+            return current
         response = self.session.get(
             "https://data.alpaca.markets/v2/stocks/"
             + quote(symbol, safe="")
@@ -235,6 +266,8 @@ class AlpacaBroker:
     def account_snapshot(self):
         """读取账户真实现金、净资产与购买力。"""
         row = self._request("GET", "/v2/account")
+        if self._account_id is not None and row["id"] != self._account_id:
+            raise PermissionError("Alpaca 账户身份已改变")
         if (self.overnight or self.require_open_session) and (
             row["status"] != "ACTIVE"
             or row["currency"] != "USD"
@@ -323,14 +356,14 @@ class AlpacaBroker:
                 raise ValueError("Alpaca 委托分页时间边界不唯一")
             after = cursor
 
-    def _verified(self, row, request):
+    def _verified(self, row, request, *, extended=None):
         """只恢复本地时效和触发证据，核对券商持有的全部经济条款。"""
         result = self._order(row)
         expected = request.model_copy(update=dict(condition=None, submit_before=None))
         if self._local_exit(request):
             expected = expected.model_copy(update={"reduce_only": False})
-        if result.request != expected or row.get("extended_hours", False) != bool(
-            self.overnight
+        if result.request != expected or row.get("extended_hours", False) != (
+            bool(self.overnight) if extended is None else extended
         ):
             raise ValueError("Alpaca 原票条款或时段不符")
         if result.filled_quantity > request.quantity or (
@@ -355,6 +388,22 @@ class AlpacaBroker:
             return None
         return self._verified(row, request).model_copy(update={"submitted_at": at})
 
+    def settled_order(self, ticket, request, *, direct):
+        """只读查验历史原票。独立直控的普通票不能被后来的夜盘配置改写。"""
+        if self.allow_orders or self.environment != "paper":
+            raise PermissionError("历史交接要求只读模拟连接")
+        row = self._request("GET", "/v2/orders/" + quote(ticket, safe=""))
+        if row["id"] != ticket or row["status"] not in {
+            "filled",
+            "canceled",
+            "expired",
+            "rejected",
+        }:
+            raise ValueError("历史原票身份或终态未确认")
+        return self._verified(
+            row, request, extended=False if direct else bool(self.overnight)
+        )
+
     def order_status(self, ticket, request):
         """按原券商编号核查实时状态，不能用挂单消失推断成交。"""
         row = self._request("GET", "/v2/orders/" + quote(ticket, safe=""))
@@ -365,7 +414,7 @@ class AlpacaBroker:
     def _local_exit(self, request):
         """只有受管模拟会话可用本地净多头核验。交易所不提供原子只减仓。"""
         return (
-            self.require_open_session
+            (self.require_open_session or self.overnight is not None)
             and self.environment == "paper"
             and request.reduce_only
             and request.side == "sell"
@@ -392,7 +441,8 @@ class AlpacaBroker:
             raise ValueError("unsupported_order_capability")
         if not self.connected:
             raise RuntimeError("Alpaca 未连接")
-        validate_order(request, self.symbol_spec(request.symbol))
+        if not self.overnight:
+            validate_order(request, self.symbol_spec(request.symbol))
         if (
             request.reduce_only
             and not self._local_exit(request)
@@ -413,7 +463,64 @@ class AlpacaBroker:
         )
         body["type"] = request.order_type
         body["qty"] = body.pop("quantity")
-        ok = True
+        try:
+            latest = self._preflight(request, body)
+        except QuoteUnavailable:
+            return BrokerOrderStatus(
+                order_id="retired:" + request.client_order_id,
+                request=request,
+                state="canceled",
+                broker_status="not_submitted",
+                reason="quote_unavailable_before_send",
+            )
+        except PermissionError as exc:
+            raise WriteNotAttempted(str(exc)) from exc
+
+        def fresh():
+            """重用本次最终双边，只更新检验时钟，不在写出前新增网络查询。"""
+            at = datetime.now(UTC)
+            if request.submit_before is not None and at >= request.submit_before:
+                return False
+            return not self.overnight or (
+                self.overnight.start <= at < self.overnight.end
+                and 0
+                <= (at - latest.observed_at).total_seconds()
+                <= self.overnight.max_age
+            )
+
+        def boundary():
+            """共享限流结束后，复核本地控制和实际时限。"""
+            from qrs.brokers.risk.stop import cross_boundary
+
+            if not fresh():
+                raise _OrderExpired
+
+            try:
+                cross_boundary()
+            except Exception as exc:
+                raise WriteNotAttempted("发送前账户核验已改变") from exc
+            if not fresh():
+                raise _OrderExpired
+
+        if fresh() and ready() and fresh():
+            try:
+                row = self._request(
+                    "POST", "/v2/orders", json=body, before_write=boundary
+                )
+            except _OrderExpired:
+                pass
+            else:
+                return self._verified(row, request)
+        return BrokerOrderStatus(
+            order_id="retired:" + request.client_order_id,
+            request=request,
+            state="canceled",
+            broker_status="not_submitted",
+        )
+
+    def _preflight(self, request, body):
+        """发送前检查交易资格、当前账户和余量。仅夜盘返回最后取得的双边。"""
+        latest = None
         if self.overnight:
             scope = self.overnight
             if (
@@ -442,32 +549,24 @@ class AlpacaBroker:
                 or held[0].quantity < request.quantity
             ):
                 raise PermissionError("夜间独立模拟只可卖出已有数量")
-            latest = self.latest_quote(request.symbol)
-            at = datetime.now(UTC)
-            ok = (
-                scope.start <= at < scope.end
-                and 0 <= (at - latest.observed_at).total_seconds() <= scope.max_age
-            )
+            spec, latest = self.quoted_spec(request.symbol)
+            validate_order(request, spec)
             body["extended_hours"] = True
         elif self.require_open_session:
             if not self._request("GET", "/v2/clock")["is_open"]:
                 raise PermissionError("当前常规时段已关闭")
         if self._local_exit(request):
-            held = [p for p in self.positions() if p.symbol == request.symbol]
+            current = self.positions()
+            held = [p for p in current if p.symbol == request.symbol]
             if (
                 len(held) != 1
                 or held[0].quantity < request.quantity
+                or self.overnight
+                and (len(current) != 1 or held[0].quantity != request.quantity)
                 or self.open_orders()
             ):
                 raise PermissionError("模拟账户可卖余量或在途委托变化")
-        if not ok or not ready():
-            return BrokerOrderStatus(
-                order_id="retired:" + request.client_order_id,
-                request=request,
-                state="canceled",
-                broker_status="not_submitted",
-            )
-        return self._verified(self._request("POST", "/v2/orders", json=body), request)
+        return latest
 
     def cancel_order(self, order_id):
         """按券商订单编号撤单，错误继续暴露。"""
@@ -487,10 +586,10 @@ class AlpacaBroker:
             sleep(0.15)
         raise TimeoutError("Alpaca 撤单结果待核对")
 
-    def fetch_statement_entries(self, start, end_exclusive):
-        """按活动 ID 翻页，保留成交和全部非成交净现金事件。"""
+    def _activities(self, start, end_exclusive):
+        """按活动 ID 读取同一请求区间，保留日期精度和逐笔精度的原始区别。"""
         validate_interval(start, end_exclusive)
-        result, cursor, seen = [], None, set()
+        cursor, seen = None, set()
         while True:
             params = dict(
                 after=start.isoformat(),
@@ -505,52 +604,136 @@ class AlpacaBroker:
                 if row["id"] in seen:
                     raise ValueError("Alpaca 流水分页重复")
                 seen.add(row["id"])
-                at = (
-                    datetime.fromisoformat(row["transaction_time"])
-                    if row.get("transaction_time")
-                    else datetime.combine(
-                        datetime.fromisoformat(row["date"]).date(), time(), UTC
-                    )
-                )
-                if not start <= at < end_exclusive:
-                    continue
-                fill = row["activity_type"] == "FILL"
-                quantity = (
-                    Decimal(row["qty"]) * (1 if row["side"] == "buy" else -1)
-                    if fill
-                    else None
-                )
-                amount = (
-                    -quantity * Decimal(row["price"])
-                    if fill
-                    else Decimal(row["net_amount"])
-                )
-                kind = (
-                    "fill"
-                    if fill
-                    else {
-                        "DIV": "dividend",
-                        "INT": "interest",
-                        "FEE": "fee",
-                        "CSD": "cash",
-                        "CSW": "cash",
-                    }.get(row["activity_type"], "adjustment")
-                )
-                result.append(
-                    BrokerStatementEntry(
-                        entry_id=row["id"],
-                        occurred_at=at,
-                        kind=kind,
-                        currency="USD",
-                        cash_amount=amount,
-                        notional=abs(amount) if fill else None,
-                        symbol=row.get("symbol"),
-                        quantity=quantity,
-                        price=row.get("price") if fill else None,
-                        source="alpaca",
-                        order_id=row.get("order_id") if fill else None,
-                    )
-                )
+                yield row
             if len(rows) < 100:
-                return result
+                return
             cursor = rows[-1]["id"]
+
+    def fetch_statement_entries(self, start, end_exclusive):
+        """逐笔时钟沿用左闭右开区间，日期汇总另从同一来源核对。"""
+        result = []
+        for row in self._activities(start, end_exclusive):
+            at = (
+                datetime.fromisoformat(row["transaction_time"])
+                if row.get("transaction_time")
+                else datetime.combine(
+                    datetime.fromisoformat(row["date"]).date(), time(), UTC
+                )
+            )
+            if not start <= at < end_exclusive:
+                continue
+            fill = row["activity_type"] == "FILL"
+            quantity = (
+                Decimal(row["qty"]) * (1 if row["side"] == "buy" else -1)
+                if fill
+                else None
+            )
+            amount = (
+                -quantity * Decimal(row["price"])
+                if fill
+                else Decimal(row["net_amount"])
+            )
+            kind = (
+                "fill"
+                if fill
+                else {
+                    "DIV": "dividend",
+                    "INT": "interest",
+                    "FEE": "fee",
+                    "CSD": "cash",
+                    "CSW": "cash",
+                }.get(row["activity_type"], "adjustment")
+            )
+            result.append(
+                BrokerStatementEntry(
+                    entry_id=row["id"],
+                    occurred_at=at,
+                    kind=kind,
+                    currency="USD",
+                    cash_amount=amount,
+                    notional=abs(amount) if fill else None,
+                    symbol=row.get("symbol"),
+                    quantity=quantity,
+                    price=row.get("price") if fill else None,
+                    source="alpaca",
+                    order_id=row.get("order_id") if fill else None,
+                )
+            )
+        return result
+
+    def settled_cash(self, opening, start, end, entries):
+        """独立模拟交接核实历史整户现金。日期汇总留在交接原件，绝不向逐笔补零费用。"""
+        if (
+            self.allow_orders
+            or self.environment != "paper"
+            or opening["currency"] != "USD"
+        ):
+            raise PermissionError("日费核对只允许只读美元模拟账户")
+        closing = self.account_snapshot()
+        if closing.currency != "USD" or closing.account_id != opening["account_id"]:
+            raise ValueError("账户身份或币种变化")
+        fills = {
+            v.entry_id: v for v in entries if v.kind == "fill" and v.source == "alpaca"
+        }
+        if not fills or any(
+            v.kind not in {"fill", "fee"} or v.source != "alpaca" or v.currency != "USD"
+            for v in entries
+        ):
+            raise ValueError("整户现金含有未归属流水")
+        fees, matched = {}, set()
+        for row in self._activities(start, end):
+            key = row["id"]
+            if row["activity_type"] == "FEE":
+                day = datetime.fromisoformat(row["date"]).date()
+                if (
+                    not start.date() <= day < end.date()
+                    or Decimal(row["net_amount"]) >= 0
+                ):
+                    raise ValueError("日费日期或金额尚未核清")
+                fees[key] = dict(
+                    day=day.isoformat(),
+                    net_amount=row["net_amount"],
+                    description=row.get("description"),
+                )
+            elif row["activity_type"] == "FILL":
+                item = fills.get(key)
+                if (
+                    not item
+                    or item.cash_amount != -item.quantity * item.price
+                    or item.order_id != row["order_id"]
+                    or item.symbol != row["symbol"]
+                    or item.price != Decimal(row["price"])
+                    or item.quantity
+                    != Decimal(row["qty"]) * {"buy": 1, "sell": -1}[row["side"]]
+                    or item.occurred_at
+                    != datetime.fromisoformat(row["transaction_time"])
+                ):
+                    raise ValueError("历史逐笔与券商原件不符")
+                matched.add(key)
+            else:
+                raise ValueError("存在日费以外的非交易流水，需核对")
+        if (
+            matched != fills.keys()
+            or not fees
+            or any(
+                v.entry_id not in fees
+                or Decimal(fees[v.entry_id]["net_amount"]) != v.cash_amount
+                for v in entries
+                if v.kind == "fee"
+            )
+        ):
+            raise ValueError("逐笔或整户费用未收齐")
+        cash_flow = sum((v.cash_amount for v in fills.values()), Decimal(0))
+        charges = sum((Decimal(v["net_amount"]) for v in fees.values()), Decimal(0))
+        if Decimal(str(opening["cash"])) + cash_flow + charges != closing.cash:
+            raise ValueError("原币现金与逐笔及日费未对平")
+        return dict(
+            opening=str(opening["cash"]),
+            closing=str(closing.cash),
+            net_fills=str(cash_flow),
+            fees=fees,
+            charges=str(charges),
+            fills=sorted(matched),
+            currency="USD",
+            allocation="account",
+        )

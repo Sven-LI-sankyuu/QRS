@@ -16,6 +16,22 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+PROTOCOL_VERSION = "qrs-mt5-2"
+
+
+def account_identity(server, environment, login):
+    """终端账户命名空间不包含部署标识、目录或策略标签。"""
+    if not isinstance(server, str) or not server.strip() or server != server.strip():
+        raise ValueError("invalid_expected_server")
+    return json.dumps(["mt5", server, environment, login], separators=(",", ":"))
+
+
+def write_digest(path, body):
+    """回执同时绑定动作、账户和完整的原请求。"""
+    return hashlib.sha256(
+        json.dumps([path, body], sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+
 
 class ClockGap(ValueError):
     """仅为已通过参数检查的历史请求报告时钟证据范围。"""
@@ -54,6 +70,8 @@ class BridgeBackend:
         environment="paper",
         allow_live=False,
         server_clock=None,
+        *,
+        expected_server,
     ):
         """必须显式绑定账户及正整数魔术号。"""
         if type(magic) is not int or magic <= 0 or type(login) is not int or login <= 0:
@@ -68,6 +86,10 @@ class BridgeBackend:
         ):
             raise ValueError("invalid_or_unauthorized_environment")
         self.environment = environment
+        self.identity = account_identity(expected_server, environment, login)
+        self.expected_server = expected_server
+        self.called = False
+        self.submitted = set()
         self.clock_window = None
         if server_clock is not None:
             if set(server_clock) != {"offset_seconds", "valid_from", "valid_until"}:
@@ -124,16 +146,17 @@ class BridgeBackend:
     def account(self):
         """每次请求核对账户，防止终端被人工切换。"""
         row = self.call("account_info")
-        if row["login"] != self.login:
+        if row["login"] != self.login or row.get("server") != self.expected_server:
             raise PermissionError("account_identity_mismatch")
         if row["trade_mode"] not in ({0, 1} if self.environment == "paper" else {2}):
             raise PermissionError("account_environment_mismatch")
         return row
 
-    def owned_positions(self, symbol=None):
+    def owned_positions(self, symbol=None, *, rows=None):
         """净额仓位的全部开仓历史须归属当前 magic，对冲仓位保留独立票号。"""
         account = self.account()
-        rows = self.call("positions_get", **({"symbol": symbol} if symbol else {}))
+        if rows is None:
+            rows = self.call("positions_get", **({"symbol": symbol} if symbol else {}))
         if account["margin_mode"] != 2:
             for row in rows:
                 if row["magic"] != self.magic:
@@ -141,13 +164,25 @@ class BridgeBackend:
                         raise PermissionError("netting_symbol_owned_by_other_magic")
                     continue
                 history = self.call("history_deals_get", position=row["identifier"])
-                if not history or any(
-                    r["magic"] != self.magic for r in history if r["type"] in {0, 1}
+                trades = [r for r in history if r["type"] in {0, 1}]
+                if not trades or any(
+                    r["magic"] != self.magic
+                    or r["symbol"] != row["symbol"]
+                    or r["position_id"] != row["identifier"]
+                    for r in trades
                 ):
                     raise PermissionError("netting_position_mixed_magic")
+                net = sum(
+                    Decimal(str(r["volume"])) * (1 if r["type"] == 0 else -1)
+                    for r in trades
+                )
+                if len({r["ticket"] for r in trades}) != len(trades) or net != Decimal(
+                    str(row["volume"])
+                ) * (1 if row["type"] == 0 else -1):
+                    raise PermissionError("netting_position_history_mismatch")
         return [r for r in rows if r["magic"] == self.magic]
 
-    def dispatch(self, path, args):
+    def dispatch(self, path, args, *, contract=None):
         """限定端点及参数集合，所有读写首先校验账户。"""
         account = self.account()
         if (
@@ -158,7 +193,6 @@ class BridgeBackend:
                 "/terminal_info",
                 "/positions",
                 "/orders",
-                "/risk/inventory",
             }
             and args
         ):
@@ -199,21 +233,17 @@ class BridgeBackend:
                 raise ValueError("unverified_margin_requirement")
             return {"amount": str(amount), "currency": account["currency"]}
         if path == "/risk/inventory":
-            positions = self.owned_positions()
-            all_positions = self.call("positions_get")
+            if args and args != {"verify": "ownership"}:
+                raise ValueError("unexpected_query_parameters")
+            positions = self.call("positions_get")
             orders = self.call("orders_get")
-            if {p["ticket"] for p in positions} != {
-                p["ticket"] for p in all_positions
-            } or any(row["magic"] != self.magic for row in (*all_positions, *orders)):
-                raise ValueError("account_has_unmanaged_exposure")
-            sides = {}
-            for position in all_positions:
-                if (
-                    sides.setdefault(position["symbol"], position["type"])
-                    != position["type"]
-                ):
-                    raise ValueError("opposing_hedges_require_gross_ticket_valuation")
-            return {"positions": all_positions, "orders": orders}
+            result = {"positions": positions, "orders": orders}
+            if args:
+                result["owned"] = len(self.owned_positions(rows=positions)) == len(
+                    positions
+                )
+            self.account()
+            return result
         if path == "/positions":
             return self.owned_positions()
         if path == "/orders":
@@ -261,7 +291,7 @@ class BridgeBackend:
                 {"action": 8, "order": args["order_id"], "magic": self.magic},
             )
         if path == "/order/send":
-            return self.send(args)
+            return self.send(args, contract=contract)
         raise KeyError("unknown_endpoint")
 
     def authorize_write(self):
@@ -274,6 +304,8 @@ class BridgeBackend:
             arm = json.loads(Path(self.arm_file).read_text())
             if arm != {
                 "login": self.login,
+                "server": self.expected_server,
+                "environment": self.environment,
                 "magic": self.magic,
                 "allow_order_submission": True,
             }:
@@ -288,15 +320,24 @@ class BridgeBackend:
         ):
             raise PermissionError("terminal_trading_disabled")
 
-    def native_write(self, request):
+    def native_write(self, request, deadline=None):
         """同步记录调用边界及官方回执，从专属桥接日志核对未知提交。"""
         identity = str(request.get("comment") or request["order"])
         digest = hashlib.sha256(identity.encode()).hexdigest()
         logger = logging.getLogger("qrs.mt5")
         logger.warning(
-            "order_send begin id_sha256=%s action=%s", digest, request["action"]
+            "order_send preflight id_sha256=%s action=%s", digest, request["action"]
         )
+        self.authorize_write()
+        if deadline is not None and datetime.now(UTC) >= deadline:
+            raise PermissionError("order_expired_at_boundary")
+        if request["action"] != 8:
+            if identity in self.submitted:
+                raise PermissionError("client_order_identity_conflict")
+            self.submitted.add(identity)
+        self.called = True
         result = self.mt5.order_send(request)
+        self.account()
         if result is None:
             logger.error(
                 "order_send unknown id_sha256=%s sdk_code=%s",
@@ -314,7 +355,7 @@ class BridgeBackend:
         )
         return row
 
-    def send(self, request):
+    def send(self, request, *, contract=None):
         """重查实时交易规格与归属，禁止透传原生 magic 或 position 字段。"""
         fields = {
             "client_order_id",
@@ -328,12 +369,14 @@ class BridgeBackend:
             "position_id",
         }
         if (
-            set(request) != fields
+            set(request) != fields | {"submit_before"}
             or request["side"] not in {"buy", "sell"}
             or request["order_type"] not in {"market", "limit"}
             or request["time_in_force"] not in {"day", "gtc"}
             or type(request["reduce_only"]) is not bool
             or not isinstance(request["client_order_id"], str)
+            or not request["client_order_id"].isascii()
+            or not request["client_order_id"].isprintable()
             or not 1 <= len(request["client_order_id"]) <= 31
             or not isinstance(request["symbol"], str)
             or not request["symbol"]
@@ -345,6 +388,11 @@ class BridgeBackend:
             raise ValueError("invalid_order_request")
         self.authorize_write()
         account = self.account()
+        deadline = request["submit_before"]
+        if deadline is not None:
+            deadline = datetime.fromisoformat(deadline)
+            if deadline.utcoffset() is None:
+                raise ValueError("invalid_deadline")
         symbol = request["symbol"]
         spec = self.dispatch("/symbol_info", {"symbol": symbol})
         quantity = Decimal(str(request["quantity"]))
@@ -360,8 +408,14 @@ class BridgeBackend:
             raise ValueError("invalid_contract_size")
         buy = request["side"] == "buy"
         positions = self.owned_positions(symbol)
+        active = self.call("orders_get")
+        if any(
+            r["magic"] == self.magic and r.get("comment") == request["client_order_id"]
+            for r in active
+        ):
+            raise PermissionError("client_order_identity_conflict")
         if account["margin_mode"] != 2 and any(
-            row["magic"] != self.magic for row in self.call("orders_get", symbol=symbol)
+            row["magic"] != self.magic and row["symbol"] == symbol for row in active
         ):
             raise PermissionError("netting_symbol_has_foreign_order")
         native = {
@@ -369,7 +423,7 @@ class BridgeBackend:
             "symbol": symbol,
             "volume": float(quantity),
             "magic": self.magic,
-            "comment": str(request["client_order_id"])[:31],
+            "comment": request["client_order_id"],
             "type": (0 if buy else 1)
             if request["order_type"] == "market"
             else (2 if buy else 3),
@@ -417,7 +471,66 @@ class BridgeBackend:
                 native["type_filling"] = 2
             else:
                 raise ValueError("unsupported_filling_mode")
-        return self.native_write(native)
+        if contract is not None:
+            self.check_managed(contract, native, deadline)
+        return self.native_write(native, deadline)
+
+    def check_managed(self, contract, native, deadline):
+        """终端写入前重读整户与品种。受管模拟仅允许从空仓开多或按唯一原票减仓。"""
+        symbol = native["symbol"]
+        row = self.dispatch("/symbol_info", {"symbol": symbol})
+        account = self.account()
+        modes = [
+            value for flag, value in ((1, 0), (2, 1)) if row["filling_mode"] & flag
+        ]
+        if row["trade_exemode"] != 2:
+            modes.append(2)
+        fields = {
+            "contract_size": "trade_contract_size",
+            "volume_min": "volume_min",
+            "volume_step": "volume_step",
+            "price_tick": "trade_tick_size",
+        }
+        if (
+            self.environment != "paper"
+            or not deadline
+            or native["action"] != 1
+            or account["margin_mode"] not in (0, 1, 2)
+            or contract["account_mode"]
+            != ("hedging" if account["margin_mode"] == 2 else "netting")
+            or contract["symbol"] != symbol
+            or contract["volume_unit"] != "lot"
+            or not contract["currency"]
+            == account["currency"]
+            == row["currency_profit"]
+            == "USD"
+            or contract["filling_modes"] != modes
+            or native["type_filling"] not in modes
+            or row.get("trade_mode") != 4
+            or not row.get("order_mode", 0) & 1
+            or any(
+                Decimal(contract[k]) != Decimal(str(row[v])) for k, v in fields.items()
+            )
+            or Decimal(str(native["volume"])) > Decimal(str(row["volume_max"]))
+        ):
+            raise PermissionError("managed_contract_changed")
+        positions = self.call("positions_get")
+        if (
+            self.call("orders_get")
+            or len(positions) != len(self.owned_positions(rows=positions))
+            or (native["type"] == 0 and (positions or "position" in native))
+            or (
+                native["type"] == 1
+                and (
+                    len(positions) != 1
+                    or positions[0]["symbol"] != symbol
+                    or positions[0]["type"] != 0
+                    or native.get("position") != positions[0]["ticket"]
+                    or native["volume"] > positions[0]["volume"]
+                )
+            )
+        ):
+            raise PermissionError("managed_inventory_changed")
 
 
 def valid_token(token):
@@ -444,6 +557,8 @@ def create_server(backend, token, port=0, host="127.0.0.1"):
         def handle_request(self):
             """先鉴权再解析请求，查询和写入路径分别限制 HTTP 方法。"""
             status, result = 200, None
+            digest = None
+            backend.called = False
             try:
                 if not hmac.compare_digest(
                     self.headers.get("X-QRS-Bridge-Token", ""), token
@@ -459,7 +574,18 @@ def create_server(backend, token, port=0, host="127.0.0.1"):
                     length = int(self.headers.get("Content-Length", 0))
                     if not 0 < length <= 65536:
                         raise ValueError("invalid_body_size")
-                    args = json.loads(self.rfile.read(length))
+                    body = json.loads(self.rfile.read(length))
+                    digest = write_digest(parts.path, body)
+                    if (
+                        not isinstance(body, dict)
+                        or set(body)
+                        != {"version", "account", "magic", "request", "contract"}
+                        or body["version"] != PROTOCOL_VERSION
+                        or body["account"] != backend.identity
+                        or body["magic"] != backend.magic
+                    ):
+                        raise ValueError("invalid_write_binding")
+                    args = body["request"]
                 else:
                     if parts.path.startswith("/order/"):
                         raise ValueError("write_requires_post")
@@ -469,7 +595,11 @@ def create_server(backend, token, port=0, host="127.0.0.1"):
                     args = {k: v[0] for k, v in raw.items()}
                 if not isinstance(args, dict):
                     raise ValueError("object_required")
-                result = backend.dispatch(parts.path, args)
+                result = backend.dispatch(
+                    parts.path,
+                    args,
+                    contract=body["contract"] if self.command == "POST" else None,
+                )
             except PermissionError as error:
                 status, result = 403, {"error_code": str(error)}
             except ClockGap as gap:
@@ -478,8 +608,21 @@ def create_server(backend, token, port=0, host="127.0.0.1"):
                 status, result = 400, {"error_code": "invalid_request"}
             except (RuntimeError, OSError):
                 status, result = 503, {"error_code": "mt5_unavailable"}
+            envelope = {
+                "version": PROTOCOL_VERSION,
+                "magic": backend.magic,
+                "result": result,
+                "account_sha256": hashlib.sha256(backend.identity.encode()).hexdigest(),
+            }
+            if digest:
+                envelope["request_sha256"] = digest
+                envelope["phase"] = (
+                    ("returned" if status == 200 else "unknown")
+                    if backend.called
+                    else "not_submitted"
+                )
             body = json.dumps(
-                {"version": "qrs-mt5-1", "magic": backend.magic, "result": result},
+                envelope,
                 allow_nan=False,
             ).encode()
             self.send_response(status)
@@ -507,6 +650,7 @@ def main():
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--magic", type=int, required=True)
     parser.add_argument("--login", type=int, required=True)
+    parser.add_argument("--server", required=True)
     parser.add_argument("--terminal", required=True)
     parser.add_argument("--server-clock", type=json.loads)
     parser.add_argument("--allow-orders", action="store_true")
@@ -526,6 +670,7 @@ def main():
             args.environment,
             args.allow_live,
             args.server_clock,
+            expected_server=args.server,
         )
         backend.account()
         create_server(

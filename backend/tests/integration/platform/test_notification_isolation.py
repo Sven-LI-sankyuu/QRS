@@ -23,6 +23,7 @@ from qrs.notifications.contracts import (
     SendResult,
     timestamp,
 )
+from qrs.notifications.query.notifications import NotificationQuery
 from qrs.notifications.query.status import pipeline_status
 from qrs.notifications.settings import NotificationSettings, Subscription
 from qrs.notifications.store import NotificationStore
@@ -159,7 +160,17 @@ def test_control_revision_and_claim(tmp_path, monkeypatch):
     )
 
 
-def test_source_health(tmp_path):
+def local_routes(settings, monkeypatch):
+    """仅装配本地目标摘要，不打开网络。"""
+    directory = settings.config_root / "notifications"
+    write_json(
+        directory / "channels.yaml", dict(channels=[channel("local").model_dump()])
+    )
+    write_json(directory / "routes.yaml", dict(routes=[dict(channel_ids=["local"])]))
+    monkeypatch.setenv("TEST_URL", "http://localhost/offline")
+
+
+def test_source_health(tmp_path, monkeypatch):
     """全局启用边界不随查询移动，明确失败、未知、路由缺口各自留证。"""
     s = Settings(tmp_path, tmp_path / "storage")
     config = NotificationSettings(enabled=True, defaults=Subscription(enabled=False))
@@ -180,6 +191,13 @@ def test_source_health(tmp_path):
             process_instance=process_identity(os.getpid()),
         ),
     )
+    assert pipeline_status(s)["status"] == "degraded"
+    for name in ("service", "platform", "data"):
+        write_json(
+            root / (name + ".json"), dict(state="healthy", updated_at=timestamp())
+        )
+    assert pipeline_status(s)["configuration_error"]
+    local_routes(s, monkeypatch)
     assert pipeline_status(s)["status"] == "unknown"
     write_json(
         root / "activation.json",
@@ -198,6 +216,50 @@ def test_source_health(tmp_path):
     assert result["current_counts"] == dict(failed=1, unknown=1)
     assert result["disposition_counts"]["unmatched"] == 1
     assert store.claim_due("local", 0) is None
+
+
+@pytest.mark.parametrize("deployment", [None, "demo"])
+@pytest.mark.parametrize(
+    "age,expected", [(0, "healthy"), (45, "stale"), (-60, "stale")]
+)
+def test_probe_freshness(tmp_path, deployment, age, expected):
+    """平台和部署摘要校验巡检时间，保留原始采样时间和磁盘证据。"""
+    settings = Settings(tmp_path, tmp_path / "storage")
+    write_json(settings.config_root / "notifications/settings.yaml", dict(enabled=True))
+    root = settings.storage_root / "health_probes"
+    producer = "producer-demo" if deployment else "producers"
+    write_json(root / f"{producer}.json", dict(state="healthy", updated_at=timestamp()))
+    path = root / ("demo.json" if deployment else "service.json")
+    at = (datetime.now(UTC) - timedelta(seconds=age)).isoformat()
+    original = dict(state="healthy", updated_at=at, errors=[])
+    write_json(path, original)
+    page = NotificationQuery(settings).page(deployment_id=deployment, health_only=True)
+    assert page["health_probe"] == dict(state=expected, updated_at=at)
+    if not deployment:
+        check = page["pipeline"]["source"]["checks"]["service"]
+        assert check["state"] == expected and check["updated_at"] == at
+    assert json.loads(path.read_text()) == original
+
+
+@pytest.mark.parametrize("deployment", [None, "demo"])
+def test_unreadable_probe_keeps_history(tmp_path, deployment, monkeypatch):
+    """巡检原件损坏须明确报告，已持久化的通知仍可查阅。"""
+    settings = Settings(tmp_path, tmp_path / "storage")
+    write_json(settings.config_root / "notifications/settings.yaml", dict(enabled=True))
+    path = (
+        settings.storage_root
+        / "health_probes"
+        / ("demo.json" if deployment else "service.json")
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text("{broken")
+    local_routes(settings, monkeypatch)
+    store = NotificationStore(settings.storage_root / "notifications.db")
+    store.emit_event(event("order", "order", "L1"), ["local"])
+    page = NotificationQuery(settings).page(deployment_id=deployment)
+    assert page["health_probe"] is None
+    assert "JSONDecodeError" in page["pipeline"]["configuration_error"]
+    assert page["total"] == len(page["rows"]) == 1
 
 
 def test_changed_recipient(tmp_path, monkeypatch):
@@ -299,7 +361,12 @@ def test_supervisor_keeps_control_with_corrupt_incident(tmp_path):
             assert sup.rows["demo"].actual_state == "running"
             target.rename(target.with_suffix(".archive"))
             assert not check_services(s)
-            assert json.loads(target.read_text())["seq"] >= 2
+            assert (
+                json.loads(
+                    (s.storage_root / "notification-incidents/demo.json").read_text()
+                )["seq"]
+                >= 2
+            )
         finally:
             sup.stopping.set()
             await task
@@ -509,7 +576,7 @@ def test_service_edges_survive_poll_gap(tmp_path, monkeypatch):
             == 0
         )
     history = json.loads(
-        (s.runtime_root / "notification-incidents/demo.json").read_text()
+        (s.storage_root / "notification-incidents/demo.json").read_text()
     )["history"]
     assert len(history) == 1 and history[0]["closed_reason"] == "recovered"
 
@@ -702,3 +769,278 @@ def test_two_targets_across_sender_restart(tmp_path):
     }
     assert attempts == ["busy", "deny", "lost", "timeout", "busy"]
     assert restart().tick() == []
+
+
+def test_independent_notification_evidence(tmp_path, monkeypatch):
+    """进程、来源、配置和回执互不遮挡，读不到生产报告时其他巡检仍然可用。"""
+    from qrs.api.queries.alerts import project
+    from qrs.ops import query
+
+    s = Settings(tmp_path, tmp_path / "storage")
+    root = s.storage_root / "health_probes"
+    config = s.config_root / "notifications/settings.yaml"
+    write_json(config, dict(enabled=True))
+    local_routes(s, monkeypatch)
+    good = dict(state="healthy", updated_at=timestamp())
+    stale = dict(
+        state="healthy", updated_at=timestamp(datetime.now(UTC) - timedelta(minutes=1))
+    )
+    write_json(
+        root / "activation.json",
+        dict(activation_at=timestamp(datetime.now(UTC) - timedelta(minutes=3))),
+    )
+    for name in ("service", "platform"):
+        write_json(root / (name + ".json"), good)
+    write_json(root / "data.json", stale)
+    worker = s.runtime_root / "services/notification-worker.json"
+    write_json(worker, stale)
+    monkeypatch.setattr(
+        query,
+        "ops_status",
+        lambda _: [
+            dict(
+                service_id="notification_sources",
+                actual_state="unverified",
+                tier="infra",
+                desired_state="running",
+                last_error_summary="模拟故障",
+            )
+        ],
+    )
+    store = NotificationStore(s.storage_root / "notifications.db")
+    store.emit_event(event("pending"), ["demo"])
+    store.emit_event(event("unmatched"), [], reason="unmatched")
+    alerts = project(s, query.ops_alerts(s))
+    assert {a["source"] for a in alerts} == {
+        "ops:notification_sources",
+        "notifications:producers",
+        "notifications:data",
+        "notifications:routes",
+        "ops:notification_sender",
+    }
+    assert len({a["occurrence"] for a in alerts}) == 5
+    worker.unlink()
+    status = pipeline_status(s)
+    assert status["sender"]["queues"][0]["count"] == 1
+    assert status["sender"]["state"] == "missing"
+    write_json(
+        worker,
+        dict(**good, pid=os.getpid(), process_instance=process_identity(os.getpid())),
+    )
+    (root / "data.json").write_text("{")
+    write_json(config, dict(invalid=True))
+    status = pipeline_status(s)
+    assert status["configuration_error"] and status["sender"]["state"] == "healthy"
+    assert status["source"]["checks"]["data"]["state"] == "unreadable"
+    assert status["current_counts"] == {"pending": 1}
+    assert status["source"]["checks"]["platform"]["state"] == "healthy"
+    assert all(a["source"] != "ops:notification_sender" for a in query.ops_alerts(s))
+
+
+def test_receipt_matches_endpoint_tier_and_start(tmp_path, monkeypatch):
+    """未验路径只能由同址、同级、本次启动以来的新受理证实。"""
+    s = Settings(tmp_path, tmp_path / "storage")
+    directory = s.config_root / "notifications"
+    write_json(directory / "settings.yaml", dict(enabled=True))
+    write_json(
+        directory / "channels.yaml", dict(channels=[channel("local").model_dump()])
+    )
+    write_json(
+        directory / "routes.yaml",
+        dict(routes=[dict(alert_tier=["L1", "L2"], channel_ids=["local"])]),
+    )
+    started = timestamp(datetime.now(UTC) - timedelta(seconds=5))
+    write_json(
+        s.storage_root / "health_probes/activation.json", dict(activation_at=started)
+    )
+    worker = s.runtime_root / "services/notification-worker.json"
+    write_json(
+        worker,
+        dict(
+            state="healthy",
+            pid=os.getpid(),
+            process_instance=process_identity(os.getpid()),
+            updated_at=timestamp(),
+            started_at=started,
+        ),
+    )
+    store = NotificationStore(s.storage_root / "notifications.db")
+    monkeypatch.setenv("TEST_URL", "http://localhost/one")
+    for key, tier, outcome in [
+        ("uncertain", "L1", "unknown_timeout"),
+        ("accepted", "L2", "sent"),
+    ]:
+        emit_notification(event(key, tier=tier), settings=s)
+        store.finish(store.claim_due("local", 0), SendResult(state=outcome))
+    info = pipeline_status(s)["sender"]["channels"]["local"]
+    assert set(info["accepted_tiers"]) == {"L2"} and "L1" in info["unverified_tiers"]
+    monkeypatch.setenv("TEST_URL", "http://localhost/two")
+    info = pipeline_status(s)["sender"]["channels"]["local"]
+    assert not info["verified"] and not info["accepted_tiers"]
+    monkeypatch.setenv("TEST_URL", "http://localhost/one")
+    write_json(
+        worker,
+        dict(
+            state="healthy",
+            pid=os.getpid(),
+            process_instance=process_identity(os.getpid()),
+            updated_at=timestamp(),
+            started_at=timestamp(),
+        ),
+    )
+    assert not pipeline_status(s)["sender"]["channels"]["local"]["accepted_tiers"]
+
+
+def test_service_group_is_only_a_projection(tmp_path, monkeypatch):
+    """同一管家中断只建立可见关联，独立问题、历史与原投递责任保留。"""
+    from dataclasses import asdict
+    from unittest.mock import Mock
+
+    from qrs.api.queries.alerts import project, service_alerts
+    from qrs.ops import notifications, query
+    from qrs.ops.contracts import ServiceRuntimeRow, ServiceSpec
+
+    s = Settings(tmp_path, tmp_path / "storage")
+    write_json(s.config_root / "notifications/settings.yaml", dict(enabled=True))
+    monkeypatch.setattr(
+        "qrs.notifications.query.status.pipeline_status", lambda _: dict(enabled=False)
+    )
+    emit = Mock()
+    monkeypatch.setattr(notifications, "emit_notification", emit)
+    specs = {
+        f"infra_{i}": ServiceSpec(
+            service_id=f"infra_{i}",
+            tier="infra",
+            command=["example"],
+            cwd=str(tmp_path),
+        )
+        for i in range(8)
+    }
+    now = datetime.now(UTC)
+    rows = [
+        ServiceRuntimeRow(
+            name,
+            "infra",
+            desired_state="running",
+            actual_state="running",
+            supervisor_instance="former",
+            supervisor_pid=os.getpid(),
+            last_health_ok_at=now.isoformat(),
+            probe_interval="5",
+            launch_digest=query.launch_digest(spec),
+        )
+        for name, spec in specs.items()
+    ]
+    viewed = query.service_rows([asdict(r) for r in rows], specs)
+    monkeypatch.setattr(query, "ops_status", lambda _: viewed)
+    for seconds in (0, 70, 200):
+        for row in rows:
+            row.actual_state = "unverified"
+            notifications.emit_service_edge(
+                row,
+                s,
+                specs=specs,
+                runtime=s.runtime_root,
+                at=now + timedelta(seconds=seconds),
+            )
+    items = project(s, service_alerts(s, query.ops_alerts(s), []))
+    assert len(items) == 8 and len({r["cause_id"] for r in items}) == 1
+    assert len({r["issue_id"] for r in items}) == 8 and emit.call_count == 0
+    assert "cause_id" not in project(s, [items[0].copy()])[0]
+    rows[0].actual_state = "circuit_open"
+    notifications.emit_service_edge(
+        rows[0], s, specs=specs, runtime=s.runtime_root, at=now + timedelta(seconds=210)
+    )
+    viewed[0]["actual_state"] = "circuit_open"
+    viewed[1]["actual_state"] = "running"
+    items = project(s, service_alerts(s, query.ops_alerts(s), []))
+    assert sum(bool(r.get("cause_id")) for r in items) == 6
+    assert items[0]["source"] == "ops:infra_0" and emit.call_count == 1
+
+
+def test_deployment_alerts_stay_separate(tmp_path, monkeypatch):
+    """两份活动责任分别投递，暂停项无普通提醒，切换页面与重建发送器都不重投。"""
+    from unittest.mock import Mock
+
+    from qrs.deployment.observation import health_probe as hp
+    from qrs.ops.contracts import ServiceSpec
+    from qrs.ops.query import ops_alerts
+
+    s = Settings(tmp_path, tmp_path / "store")
+    write_json(s.config_root / "notifications/settings.yaml", dict(enabled=True))
+    box = NotificationStore(s.storage_root / "notifications.db")
+    names = ["alpha", "beta", "paused"]
+    probe = hp.HealthProbe(s, query=Mock())
+    probe.registry = SimpleNamespace(
+        get=lambda k: SimpleNamespace(
+            deployment_id=k, environment="paper", name=k, metadata={}
+        ),
+        control=lambda k: dict(state="paused" if k == "paused" else "active"),
+    )
+    probe.query.status.return_value = dict(
+        health=dict(active_issues=[]), execution_gate=dict(state="blocked")
+    )
+    specs = [
+        ServiceSpec(
+            service_id=k,
+            deployment_id=k,
+            tier="infra",
+            command=["test"],
+            cwd=str(tmp_path),
+        )
+        for k in names
+    ]
+    rows = [
+        dict(
+            service_id=k,
+            desired_state="running",
+            actual_state="unverified",
+            last_error_summary="管家待核实",
+            last_exit_code=None,
+        )
+        for k in names
+    ]
+    probe._ops_snapshot = specs, rows, tmp_path
+    events = []
+
+    def capture(item, **_):
+        """按各自部署交给两个隔离目标。"""
+        events.append(item)
+        return box.emit_event(item, [item.deployment_id])
+
+    monkeypatch.setattr(hp, "emit_notification", capture)
+    start = datetime.now(UTC)
+    for offset in [0, 61, 80]:
+        now = start + timedelta(seconds=offset)
+        for key in names:
+            write_json(
+                probe.root / f"producer-{key}.json",
+                dict(state="healthy", updated_at=now.isoformat()),
+            )
+            probe.tick(key, now)
+    assert [e.deployment_id for e in events] == names[:2]
+    assert len({e.event_id for e in events}) == 2
+    assert all("process_unverified" in str(e.payload.metadata) for e in events)
+    attempts = []
+
+    def send(item):
+        """以确定回执统计实际投递次数。"""
+        attempts.append(item.event_id)
+        return SendResult(state="sent")
+
+    for _ in range(2):
+        ops_alerts(s)
+        NotificationWorker(
+            box,
+            [channel(k) for k in names[:2]],
+            {k: SimpleNamespace(send=send) for k in names[:2]},
+            clock=lambda: now,
+        ).tick()
+    assert sorted(attempts) == sorted(e.event_id for e in events)
+    with box.connect(readonly=True) as db:
+        assert [
+            tuple(r)
+            for r in db.execute(
+                "select channel_id,state,attempt_count from deliveries order by 1"
+            )
+        ] == [(k, "sent", 1) for k in names[:2]]

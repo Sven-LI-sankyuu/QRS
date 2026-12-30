@@ -33,6 +33,7 @@ class MT5HeadlessConfig(BaseModel):
     display: int = Field(ge=1)
     bridge_port: int = Field(ge=1024, le=65535)
     magic: int = Field(gt=0, strict=True)
+    expected_server: str = Field(min_length=1)
     login: int = Field(gt=0, strict=True)
     wine_binary: str = "wine"
     xvfb_binary: str = "Xvfb"

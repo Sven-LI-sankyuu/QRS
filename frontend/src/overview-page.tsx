@@ -82,6 +82,9 @@ export function OverviewPage() {
         title={msg('terms.overview')}
         actions={
           <div className="flex items-center gap-2">
+            {local && !query.data && (
+              <span role="status" className="text-xs text-muted-foreground">{msg('common.alertsPending')}</span>
+            )}
             <AlertRibbon
               complete={!!query.data && !query.isError && !Object.keys(query.data.errors).length}
               alerts={alertEntries(query.data?.alerts ?? [])}

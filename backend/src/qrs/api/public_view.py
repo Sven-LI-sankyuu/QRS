@@ -251,6 +251,8 @@ def public_response(request):
     full_workspace = request.app.state.full_workspace
     if not public_query_allowed(request):
         return JSONResponse({"detail": "公开只读入口禁止业务写入"}, status_code=403)
+    if path == "/api/ops/status":
+        return JSONResponse({"detail": "local_only"}, status_code=403)
     if path.startswith("/api/market-watch/") and path.split("/")[3] in LOCAL:
         return JSONResponse({"detail": "local_only"}, status_code=403)
     if path.startswith("/api/terminal/") and not full_workspace:
@@ -476,7 +478,10 @@ _EMBEDDED = re.compile(
     r"(?i)(?:\b(?:DU|U|F|DF|I|DI)\d{5,}\b|(?:account[ _-]?(?:id|key|number)|账号|帐号|"
     r"账户号|password|secret|token|api[_-]?key|auth(?:orization)?|bearer)"
     r"\s*[:= ]\s*[^\s,;]+|"
-    r"(?:/home/|/hpc\w*/|/Users/|[A-Z]:[\\/])\S+|https?://[^\s/]+:[^\s/]+@\S+)"
+    # 按路径结构识别本地挂载点，保留站内导航、日期和普通网址。
+    r"(?:/(?:home|Users)/|(?<![a-z])[A-Z]:[\\/]|file:///|"
+    r"(?<![a-z0-9_./-])/(?!(?:api|docs|strategies|factors|experiments|runs|deployments)/)"
+    r"[a-z_.-][\w.-]*/)\S+|https?://[^\s/]+:[^\s/]+@\S+)"
 )
 
 

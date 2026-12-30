@@ -607,6 +607,12 @@ export const api = {
           frequency: z.string().nullable().optional(),
           source_name: z.string().nullish(),
           experiment_name: z.string().nullish(),
+          source_selection: z.object({
+            output: z.string(),
+            label: z.string(),
+            stage: z.enum(['raw', 'processed', 'combined']),
+            horizon: z.number(),
+          }).nullish(),
           source_run: z.string().nullable(),
           source_experiment: z.string().nullable(),
           version: z.string().nullable(),

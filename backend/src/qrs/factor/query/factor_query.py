@@ -459,7 +459,12 @@ class FactorQuery(RunTableReader):
                     raise ValueError("读取共享原始值需要明确 output_key")
                 references = read_json(references_path)["references"]
                 item = next(
-                    (item for item in references if item["factor_key"] == output_key),
+                    (
+                        item
+                        for item in references
+                        if item["factor_key"] == output_key
+                        and item["reference"]["stage"] == "raw"
+                    ),
                     None,
                 )
                 if item is not None:

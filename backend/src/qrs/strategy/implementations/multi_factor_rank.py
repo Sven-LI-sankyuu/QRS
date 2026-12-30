@@ -16,8 +16,15 @@ class MultiFactorRankParameters(BaseModel):
     exit_date: str | None = Field(
         default=None, description="事先声明的退出信号日，需留出下一成交日"
     )
+    score_factor_id: str | None = Field(
+        default=None, description="使用与本模板输入一致的登记线性分数。"
+    )
+    first_offset: int = Field(
+        default=0, ge=0, description="完整输入后额外等待的交易日数。"
+    )
     factor_values_refs: dict[str, dict[str, Any]] = Field(
-        default_factory=dict, description="逐实例精确原值引用；省略项显式同源重算"
+        default_factory=dict,
+        description="组件原值或最终合成值的精确版本，省略时同源计算。",
     )
     capital: float = Field(
         gt=0,
@@ -95,10 +102,15 @@ class MultiFactorRankParameters(BaseModel):
         allowed = {"momentum", "low_volatility"} | (
             {"trend"} if self.include_trend else set()
         )
-        if set(self.factor_values_refs) - allowed:
-            raise ValueError("原值引用包含配方外实例")
-        for value in self.factor_values_refs.values():
-            FactorValuesRef.model_validate(value)
+        score = self.score_factor_id or "multi_factor_score"
+        if self.score_factor_id and self.weighting != "equal":
+            raise ValueError("固定登记配方不能再滚动定权")
+        if score in allowed or set(self.factor_values_refs) - (allowed | {score}):
+            raise ValueError("引用包含配方外实例或重名")
+        for key, value in self.factor_values_refs.items():
+            ref = FactorValuesRef.model_validate(value)
+            if ref.stage != ("combined" if key == score else "raw"):
+                raise ValueError(f"{key} 引用阶段不符")
         if self.ic_min_periods > self.ic_lookback:
             raise ValueError("滚动最少期数超过窗口")
         if self.top_n is not None and self.top_fraction != 0.3:
@@ -207,6 +219,40 @@ class MultiFactorRankStrategy:
             reference = parameters.get("factor_values_refs", {}).get(item["factor_key"])
             if reference is not None:
                 item["values_ref"] = reference
+        score = parameters.get("score_factor_id") or "multi_factor_score"
+        result["evaluation"]["analyses"][0]["output_keys"] = [
+            x["factor_key"] for x in result["factors"]
+        ]
+        result["evaluation"]["analyses"].append(
+            dict(
+                result["evaluation"]["analyses"][0],
+                output_keys=[score],
+                stages=["combined"],
+            )
+        )
+        ref = parameters.get("factor_values_refs", {}).get(score)
+        if parameters.get("score_factor_id"):
+            from qrs.experiment.research.factor_parameters import FactorInstanceConfig
+            from qrs.factor.definition.linear import expand_linear
+            from qrs.factor.definition.registry import get_factor
+
+            definition = get_factor(score).definition
+            if "linear_recipe" not in definition.source_metadata:
+                raise ValueError(f"{score} 不是登记线性分数")
+            leaves, nodes = expand_linear(definition, score)
+            actual = {
+                x["factor_key"]: FactorInstanceConfig.model_validate(x).model_copy(
+                    update={"values_ref": None}
+                )
+                for x in result["factors"]
+            }
+            if leaves != actual:
+                raise ValueError(f"{score} 的窗口、方向或处理与排名策略不一致")
+            result["combinations"] = [
+                node.model_dump(mode="json") for node in nodes.values()
+            ]
+        if ref:
+            result["combinations"][-1]["values_ref"] = ref
         return result
 
 
@@ -223,8 +269,10 @@ class SpotRankParameters(MultiFactorRankParameters):
     @model_validator(mode="after")
     def spot_only(self):
         """本模板仅从确认的现货价格流计算，不接受股票日线原值。"""
-        if self.factor_values_refs or any(
-            i.product != "spot" for i in self.instruments
+        if (
+            self.factor_values_refs
+            or self.score_factor_id
+            or any(i.product != "spot" for i in self.instruments)
         ):
             raise ValueError("现货排名仅允许同源计算与现货规格")
         if len({i.identity for i in self.instruments}) != len(self.instruments):

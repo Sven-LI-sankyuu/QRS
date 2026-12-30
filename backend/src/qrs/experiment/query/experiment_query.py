@@ -18,10 +18,7 @@ from qrs.experiment.definition.contracts import (
     BacktestSelectionConfig,
 )
 from qrs.experiment.definition.index import Registry
-from qrs.experiment.definition.service import (
-    expand_run_configs,
-    load_contract,
-)
+from qrs.experiment.definition.service import load_contract
 from qrs.experiment.query.diagnostics_query import DiagnosticsQuery
 from qrs.experiment.query.models import (
     ExecutionSummary,
@@ -268,7 +265,10 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
         grouped: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(
             list
         )
-        expected: dict[str, dict[str, Any]] = {}
+        expected: dict[str, dict[str, Any]] = {
+            self._parameter_key(parameters): parameters
+            for parameters in contract.resolved_variants
+        }
         warnings: list[str] = []
         completed = [
             row["run_id"]
@@ -290,9 +290,12 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
             )
             engine["name"] = engine["engine_id"]
         warnings.extend(engine["notes"])
-        for config in expand_run_configs(contract):
-            key = self._parameter_key(config.strategy_parameters)
-            expected[key] = config.strategy_parameters
+        # 独立因子实验把方案保存在研究规格中，策略参数恒为空。
+        parameter_field = (
+            "research_specification"
+            if contract.factor_research is not None
+            else "strategy_parameters"
+        )
         for run_id, row in registry_rows.items():
             payload = row.get("record")
             if not isinstance(payload, dict):
@@ -302,8 +305,10 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
                 or payload["experiment_id"] != experiment_id
             ):
                 raise RuntimeError(f"Run 与所属实验的策略身份不一致: {run_id}")
-            parameters = payload["resolved_config"]["strategy_parameters"]
+            parameters = payload["resolved_config"][parameter_field]
             key = self._parameter_key(parameters)
+            if contract.factor_research is not None and key not in expected:
+                raise RuntimeError(f"Run 的因子研究规格与冻结方案不一致: {run_id}")
             expected.setdefault(key, parameters)
             grouped[key].append((payload, row))
 

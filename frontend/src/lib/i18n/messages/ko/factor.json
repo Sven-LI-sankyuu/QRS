@@ -1,4 +1,6 @@
 {
+  "factor.publishedRawValues": "게시된 팩터 값",
+  "factor.rawVersions": "개 값 버전",
   "factor.undeclared": "미지정",
   "factor.analysisPeriod": "분석 구간",
   "factor.configuration": "설정",

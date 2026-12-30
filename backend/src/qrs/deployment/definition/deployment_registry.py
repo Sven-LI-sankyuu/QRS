@@ -166,15 +166,20 @@ class Deployments:
             self, deployment_id, strategy_id, account_digest, registration
         )
 
+    def controlled(self, deployment_id: str) -> tuple[Deployment, dict[str, Any]]:
+        """每次核验各读一次正式登记与当前控制，下一次发送重新读取。"""
+        instance = self.get(deployment_id)
+        if instance.deployment_id != deployment_id:
+            raise ValueError("登记与部署目录身份不符")
+        return instance, read_json(self.directory(deployment_id) / "control.json")
+
     def control(self, deployment_id: str) -> dict[str, Any]:
         """读取用户意图，执行健康与订单授权单独核对。"""
-        self.get(deployment_id)
-        return read_json(self.directory(deployment_id) / "control.json")
+        return self.controlled(deployment_id)[1]
 
     def bounded(self, deployment_id: str) -> Deployment:
         """结束事件确定实际业务边界，原始用户登记保持不可变。"""
-        instance = self.get(deployment_id)
-        control = self.control(deployment_id)
+        instance, control = self.controlled(deployment_id)
         if control["state"] == "ended":
             ended = datetime.fromisoformat(control["updated_at"])
             instance = instance.model_copy(
@@ -190,9 +195,9 @@ class Deployments:
         """同时核对用户状态和业务时间边界，独立 ARM 仍由执行运行时检查。"""
         if at.tzinfo is None:
             raise ValueError("订单检查时刻必须包含时区")
-        instance = self.bounded(deployment_id)
+        instance, control = self.controlled(deployment_id)
         return bool(
-            self.control(deployment_id)["state"] == "active"
+            control["state"] == "active"
             and at >= instance.started_at
             and (instance.end_exclusive is None or at < instance.end_exclusive)
         )

@@ -615,7 +615,7 @@ def test_native_original_reference():
     )
     gateway.exchange = Exchange.SMART
     gateway.filled = defaultdict(Decimal)
-    gateway.on_trade = Mock()
+    gateway.on_trade = Mock(side_effect=lambda trade: trade.extra.update(consumed=True))
     receipt = BrokerOrderStatus(
         order_id="42:1", request=req, state="partially_filled", filled_quantity=1
     )
@@ -831,6 +831,7 @@ def test_identical_feedback_each_callback(template, runtime_factory, tmp_path):
     history = SignalBacktestingEngine(exchange="SMART", currency="USD")
     history.vt_symbols = ["A.SMART"]
     history.rates = {"A.SMART": 0.001}
+    history.sizes = {"A.SMART": 1}
     history.add_strategy(template, {})
     trace = []
 
@@ -954,3 +955,218 @@ def test_identical_feedback_each_callback(template, runtime_factory, tmp_path):
     finally:
         host.release_resources()
         session.disconnect()
+
+
+@pytest.mark.parametrize(
+    "length,fault",
+    [(20, None), (3, "pause"), (3, "missing"), (3, "veto"), (3, "prior_handoff")],
+)
+def test_cycle_loop(runtime_factory, template, tmp_path, monkeypatch, length, fault):
+    """一次启动、一个账本，跨年、周末和半日市，始终保留两张原止损。"""
+    from types import SimpleNamespace as NS
+
+    import exchange_calendars as calendars
+
+    from qrs import plugins
+    from qrs.deployment.controls import session_inputs
+    from qrs.deployment.definition import manifest as definition
+    from qrs.deployment.releases import releases
+
+    cal = calendars.get_calendar("XNYS")
+    days = [
+        row.date().isoformat()
+        for row in cal.sessions_in_range("2026-12-24", "2027-02-10")[:length]
+    ]
+    starts = [cal.session_open(d).to_pydatetime() for d in days]
+    ends = [cal.session_close(d).to_pydatetime() for d in days]
+    assert ends[0] == CLOSE and starts[1] == LAST
+    fixture = runtime_factory(template.rule_factory(), commission_bps="10")
+    session, clock = fixture.session, fixture.clock
+    session.disconnect()
+    registry = session.registry
+    dep = session.manifest.deployment_id
+    root = registry.directory(dep)
+    base = session.manifest.model_dump()
+    base.update(
+        symbols=["A", "B"],
+        deployment_hook="test_cycle",
+        execution_policy=dict(
+            allow_order_submission=True,
+            session_scoped=True,
+            cycle_sessions=days,
+            authorization_expires_at=ends[-1] + timedelta(minutes=2),
+            protection_expires_at=ends[-1] + timedelta(hours=2),
+        ),
+    )
+    manifest = session.manifest = type(session.manifest).model_validate(base)
+    with pytest.raises(ValueError):
+        type(manifest).model_validate(
+            dict(
+                base,
+                execution_policy=dict(
+                    base["execution_policy"], cycle_sessions=days[::2]
+                ),
+            )
+        )
+    publish_json(
+        root / "releases" / (manifest.release_id + ".json"),
+        dict(deployment_id=dep, release_id=manifest.release_id, sha256="a" * 64),
+    )
+    monkeypatch.setattr(
+        events_loop,
+        "get_strategy",
+        lambda key: (None, template, create_model("Parameters")),
+    )
+    monkeypatch.setattr(events_loop, "BrokerDeploymentSession", lambda *args: session)
+    # 这里只替代工件定位和隔离时钟。实际发布校验由冻结入口验收。
+    monkeypatch.setattr(releases, "verify_release", lambda release, sha: None)
+    monkeypatch.setattr(definition, "load_deployment_manifest", lambda path: manifest)
+
+    class PublishClock(datetime):
+        """盘前只签收实际已经可用的输入。"""
+
+        @classmethod
+        def now(cls, tz=None):
+            """读取统一模拟时钟。"""
+            return clock.now()
+
+    monkeypatch.setattr(input_revisions, "datetime", PublishClock)
+    clock.advance(FIRST - timedelta(minutes=30))
+    session_inputs.approve_cycle(
+        registry,
+        manifest,
+        tmp_path,
+        operator="tester",
+        handoff="supervised",
+        now=clock.now(),
+    )
+    seen = []
+
+    def publish(index):
+        """盘前生成新日包，后续日的证券清单不包含原 A 仓。"""
+        at = starts[index]
+        clock.advance(at - timedelta(minutes=10))
+        symbols = ["A", "B"] if index == 0 else ["B"]
+        source = tmp_path / (days[index] + ".json")
+        source.write_text(json.dumps(symbols))
+        input_revisions.publish_input_revision(
+            root / "session-inputs",
+            strategy_id=manifest.strategy_id,
+            source_revision=days[index],
+            symbols=symbols,
+            available_at=clock.now(),
+            inputs={"members": source},
+            publish_before=at,
+        )
+
+    class Feed:
+        """每场只推进已知的报价，时钟按离散事件跳到实际开收盘。"""
+
+        def __init__(self, rule):
+            """不重建账户或策略持仓。"""
+            self.tick = 0
+
+        def bind_session(self, terms, folder):
+            """只允许预热时签收一次本日数据。"""
+            self.idx = days.index(terms["session"])
+            assert clock.now() < starts[self.idx] and folder == root
+            self.version = terms["revision"]["digest"]
+            seen.append(self.version)
+
+        def dump_state(self):
+            """产生按日区分的分钟检查点。后续交易日不应加载昨日的行情状态。"""
+            return {"session": days[self.idx], "tick": self.tick}
+
+        def poll_inputs(self, now):
+            """首场成交后建立保护，后续日只核实持仓。"""
+            tick = self.tick
+            self.tick += 1
+            if fault == "prior_handoff" and self.idx == 0 and tick == 0:
+                # 只构造已完成接续后留在原日志的旧回执，账户行为仍走实际入口。
+                fixture.store.append(
+                    "protected_release_handoff",
+                    dict(to_release=manifest.release_id, revision=self.version),
+                    "protected:" + manifest.release_id,
+                )
+            at = (
+                starts[self.idx] + timedelta(seconds=tick)
+                if tick < 3
+                else ends[self.idx]
+            )
+            clock.advance(at)
+            event = dict(
+                event_id=at.isoformat(), quotes=quotes(at, 2 if tick == 1 else 0, 100)
+            )
+            if tick in (0, 3):
+                event["decision"] = dict(
+                    signal_at=at,
+                    available_at=at,
+                    input_version=self.version,
+                    features={},
+                )
+            return [event]
+
+    class Stop:
+        """把盘后长等待加速，保留同一连接的盘后账户核验。"""
+
+        def is_set(self):
+            """结束只依靠批准过的范围或主动停单。"""
+            return False
+
+        def wait(self, seconds):
+            """进入下一交易日，注入停单或缺失日包。"""
+            if clock.now() < ends[len(seen) - 1]:
+                return
+            if fault == "pause":
+                registry.transition(dep, "paused", "test")
+            elif fault == "veto":
+                session.kill_switch.halt("operator")
+            elif fault == "missing":
+                clock.advance(starts[len(seen)])
+            else:
+                publish(len(seen))
+
+    monkeypatch.setattr(
+        plugins,
+        "plugin_entries",
+        lambda namespace: {"test_cycle": NS(load=lambda: Feed)},
+    )
+    publish(0)
+    assert session_inputs.current_session(session) == session_inputs.current_session(
+        session
+    )
+
+    def run():
+        """从现有持续执行入口启动一次，直到最后授权时段。"""
+        events_loop.run_events(
+            session.settings, manifest, None, confirm=True, stop=Stop()
+        )
+
+    if fault and fault != "prior_handoff":
+        with pytest.raises(PermissionError):
+            run()
+        assert len(seen) == 1 and session.kill_switch.status().state == "halted"
+    else:
+        run()
+        assert len(set(seen)) == length
+        assert (
+            session.kill_switch.sequence() == 0
+            and registry.control(dep)["state"] == "active"
+        )
+        assert (
+            len(list(fixture.store.iter_kind_events({"session_authorization"})))
+            == length
+        )
+        assert (
+            len(list(fixture.store.iter_kind_events({"session_reconciled"}))) == length
+        )
+        assert len(list(fixture.store.iter_kind_events({"vnpy_submission"}))) == 4
+        assert fixture.store.latest_payload("vnpy_shutdown") == {"state": "verified"}
+        assert {p.symbol: p.quantity for p in session.broker.positions()} == {
+            "A": 2,
+            "B": 2,
+        }
+        assert {o.request.client_order_id for o in session.broker.open_orders()} == {
+            "protect-A",
+            "protect-B",
+        }

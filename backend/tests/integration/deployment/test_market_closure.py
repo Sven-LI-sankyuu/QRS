@@ -294,3 +294,149 @@ def test_shutdown_after_runtime_failure(sample):
         )
     with pytest.raises(ValueError, match="停单审计"):
         sample.history.read(SINCE, END, END, [], NOW, {})
+
+
+def test_calendar_with_holiday_report():
+    """只有日报已覆盖周五假期，才允许从周六起核验余下两天。"""
+    start = datetime(2026, 12, 26, 5, tzinfo=UTC)
+    end = start + timedelta(days=2)
+    assert closure_end(start, end) is None
+    assert closure_end(start, end, reported=True) == end
+    assert closure_end(start, end - timedelta(seconds=1), reported=True) is None
+    assert closure_end(end, end + timedelta(days=1), reported=True) is None
+
+
+def protected_sample(sample, *, stop=True):
+    """休市前记两股原票，券商只回显订单条款，不回显本地减仓标志。"""
+    from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+
+    request = BrokerOrderRequest(
+        client_order_id="s1",
+        symbol="A",
+        side="sell",
+        quantity=2,
+        order_type="stop",
+        stop_price=48,
+        time_in_force="gtc",
+        reduce_only=stop,
+    )
+    order = BrokerOrderStatus(
+        order_id="77:1", request=request, state="open", broker_status="PreSubmitted"
+    )
+    journal = EventJournal(
+        sample.journal.config.model_copy(update={"release_id": "prior"}),
+        sample.settings.storage_root / "deployments/demo/journals/prior",
+        clock=SimulationClock(START - timedelta(hours=8)),
+    )
+    journal.append("vnpy_submission", dict(request=request.model_dump(mode="json")))
+    native = order.model_dump(mode="json")
+    native["request"]["reduce_only"] = False
+    with closing(sqlite3.connect(sample.db)) as db, db:
+        db.execute(
+            "INSERT INTO broker_submissions VALUES(?,?,?)",
+            ("s1", request.model_dump_json(), order.model_dump_json()),
+        )
+        db.execute(
+            "UPDATE broker_observations SET "
+            "body=json_set(body,'$.open_orders',json(?))",
+            (json.dumps([native]),),
+        )
+
+
+def test_protected_closure(sample):
+    """仅承认两端和全部中间快照从未变动、按原票核实的全额止损。"""
+    protected_sample(sample)
+    assert certify(sample) == [(START.isoformat(), END.isoformat())]
+    assert sample.history.read(SINCE, END, END, [], NOW, {}) == []
+    with closing(sqlite3.connect(sample.db)) as db, db:
+        db.execute(
+            "UPDATE broker_observations SET body=json_set(body,"
+            "'$.open_orders[0].request.stop_price',47) WHERE rowid=2"
+        )
+    with pytest.raises(ValueError, match="保护"):
+        sample.history.read(SINCE, END, END, [], NOW, {})
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("request.stop_price", 49),
+        ("order_id", "77:2"),
+        ("request.quantity", 1),
+        ("request.time_in_force", "day"),
+        ("broker_status", "PendingCancel"),
+        ("filled_quantity", 1),
+        ("request.side", "buy"),
+        ("request.client_order_id", "other"),
+    ],
+)
+def test_closure_invalid_stop(sample, field, value):
+    """即使每份快照相同，原单身份、条款、数量或状态不符也拒绝。"""
+    protected_sample(sample)
+    with closing(sqlite3.connect(sample.db)) as db, db:
+        db.execute(
+            "UPDATE broker_observations SET body=json_set(body,?,?)",
+            ("$.open_orders[0]." + field, value),
+        )
+    with pytest.raises(ValueError):
+        certify(sample)
+
+
+def test_unowned_stop(sample):
+    """只有原始请求明确保护用途时才可延续。"""
+    protected_sample(sample, stop=False)
+    with pytest.raises(ValueError, match="原票"):
+        certify(sample)
+
+
+@pytest.mark.parametrize("receipt", ["matched", "wrong", "absent"])
+def test_settled_manual_order(sample, receipt):
+    """原始提交缺时刻时，要求早于休市的结清交接和独立、等量的终态记录。"""
+    from qrs.brokers.contracts import BrokerOrderRequest, BrokerOrderStatus
+
+    req = BrokerOrderRequest(
+        client_order_id="manual",
+        symbol="A",
+        side="buy",
+        quantity=1,
+        order_type="limit",
+        limit_price=46,
+    )
+    order = BrokerOrderStatus(order_id="2:7", request=req, state="open")
+    canceled = order.model_copy(update={"state": "canceled"})
+    t = START - timedelta(hours=7)
+    journal = EventJournal(
+        sample.journal.config.model_copy(update={"release_id": "next"}),
+        sample.settings.storage_root / "deployments/demo/journals/next",
+        clock=SimulationClock(t),
+    )
+    journal.append(
+        "settled_release_handoff",
+        dict(
+            to_release="next",
+            authorization="halted",
+            strategy_state="settled",
+            baseline="preserved",
+            verified_at=t.isoformat(),
+            terminal_orders={"manual": canceled.model_dump(mode="json")},
+        ),
+    )
+    with closing(sqlite3.connect(sample.db)) as db, db:
+        db.execute(
+            "INSERT INTO broker_submissions VALUES(?,?,?)",
+            ("manual", req.model_dump_json(), order.model_dump_json()),
+        )
+        if receipt != "absent":
+            db.execute(
+                "INSERT INTO broker_cancellations VALUES(?,?,?)",
+                (
+                    "2:7:manual",
+                    (t - timedelta(seconds=10)).isoformat(),
+                    (canceled if receipt == "matched" else order).model_dump_json(),
+                ),
+            )
+    if receipt == "matched":
+        assert certify(sample) == [(START.isoformat(), END.isoformat())]
+    else:
+        with pytest.raises(ValueError):
+            certify(sample)

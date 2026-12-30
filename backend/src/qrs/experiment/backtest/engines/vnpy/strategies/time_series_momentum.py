@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
-from vnpy.trader.object import BarData
 
-from qrs.experiment.backtest.engines.vnpy.history import DailyHistoryStrategy
-from qrs.strategy.decision_cores import time_series_momentum_weights
+from qrs.experiment.backtest.engines.vnpy.history import DailyComponentStrategy
+from qrs.strategy.composition.daily import DailyRule, momentum_rule
 
 
 class TimeSeriesMomentumParameters(BaseModel):
@@ -35,6 +34,9 @@ class TimeSeriesMomentumParameters(BaseModel):
     rebalance_interval: int = Field(
         default=5, ge=1, le=63, description="两次计划调仓之间的交易日数。"
     )
+    first_offset: int = Field(
+        default=0, ge=0, description="首次完整窗口后额外等待的交易日数。"
+    )
     price_add: float = Field(
         default=0.0,
         ge=0,
@@ -45,7 +47,7 @@ class TimeSeriesMomentumParameters(BaseModel):
     )
 
 
-class TimeSeriesMomentumStrategy(DailyHistoryStrategy):
+class TimeSeriesMomentumStrategy(DailyComponentStrategy):
     """等权持有自身观察期收益为正的标的。"""
 
     capital = 1_000_000.0
@@ -53,7 +55,9 @@ class TimeSeriesMomentumStrategy(DailyHistoryStrategy):
     lookback = 60
     rebalance_interval = 5
     price_add = 0.0
+    first_offset = 0
     parameters = [
+        "first_offset",
         "capital",
         "gross_exposure",
         "lookback",
@@ -61,20 +65,12 @@ class TimeSeriesMomentumStrategy(DailyHistoryStrategy):
         "price_add",
     ]
 
-    def history_window(self) -> int:
-        """使用收益观察窗口。"""
-        return int(self.lookback)
+    signal = "time_series_momentum_target"
 
-    def on_bars(self, bars: dict[str, BarData]) -> None:
-        """按各资产自身历史方向构造多头权重。"""
-        if not self.trading or not self.update_closes(bars):
-            return
-        component = time_series_momentum_weights(self.closes, int(self.lookback))
-        self.apply_weights(
-            bars,
-            {
-                symbol: self.gross_exposure * component[symbol]
-                for symbol in self.vt_symbols
-            },
-            "time_series_momentum_target",
-        )
+    def component_rules(self) -> dict[str, DailyRule]:
+        """为本次运行冻结窗口与调仓周期。"""
+        return {
+            "momentum": momentum_rule(
+                self.lookback, self.rebalance_interval, offset=self.first_offset
+            )
+        }

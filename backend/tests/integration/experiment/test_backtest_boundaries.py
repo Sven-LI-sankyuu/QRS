@@ -264,7 +264,7 @@ def test_fixed_budget_after_loss_stays_under_limit_price():
         rebalance_mode="signal_change",
     )
     config = _config("dual_moving_average", parameters.model_dump(), ["AAA"], 10000)
-    frames = {"AAA": _frame("AAA", [90, 91, 92, 93, 100, 100, 70, 70, 70, 71, 71])}
+    frames = {"AAA": _frame("AAA", [98, 99, 100, 100, 101, 101, 70, 70, 70, 71, 71])}
     with pytest.raises(BudgetError, match="未授权负现金") as caught:
         run_portfolio_backtest(config, frames)
     assert caught.value.diagnostic == dict(
@@ -423,10 +423,12 @@ def test_dual_average_rebalance_and_zero_trades(monkeypatch):
     assert len(daily.signals) > len(changed.signals) == 1
     assert daily.weights.target_weight.unique().tolist() == [0.8]
     # 权重变化表只记入选，实际重算的整股目标和成交另查。
-    assert daily.signals.value.tolist() == [74, 72, 71, 70]
-    assert daily.trades.volume.tolist() == [74, 2, 1]
+    assert daily.signals.value.tolist() == [76, 75, 74, 72, 71, 70]
+    assert daily.trades.volume.tolist() == [76, 1, 1, 2, 1]
     assert daily.trades.direction.tolist() == [
         Direction.LONG.value,
+        Direction.SHORT.value,
+        Direction.SHORT.value,
         Direction.SHORT.value,
         Direction.SHORT.value,
     ]
@@ -437,7 +439,11 @@ def test_dual_average_rebalance_and_zero_trades(monkeypatch):
         "reason": "orders_unfilled",
         "order_count": 1,
     }
-    assert _trade_diagnostic(run(rising[:3]), strategy)["reason"] == "unknown"
+    assert _trade_diagnostic(run(rising[:3]), strategy)["reason"] == "orders_unfilled"
+    assert (
+        _trade_diagnostic(run(rising[:3], first_offset=1), strategy)["reason"]
+        == "unknown"
+    )
     with pytest.raises(BudgetError) as failure:
         run(rising, capital=100)
     diagnostic = failure.value.diagnostic

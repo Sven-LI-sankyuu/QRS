@@ -151,6 +151,8 @@ TradingView의 SuperTrend와 Squeeze Momentum을 미래 참조 방지 Python 팩
 <details>
 <summary><strong>개발자 및 CLI 빠른 참조</strong></summary>
 
+Linux에서는 저장소 루트에서 `scripts/web/start-web-stack.sh prepare`를 실행한 다음 `scripts/web/start-web-stack.sh start`로 시작할 수 있습니다. 처음 준비할 때 새 작업 공간에 예제를 복사합니다. 각 구성 요소를 따로 설치하고 예제를 실행하려면 아래 절차를 따르세요.
+
 Python 3.13, `uv`, Git, Node.js / `pnpm`(버전은 `frontend/package.json` 참조)이 필요합니다:
 
 ```bash

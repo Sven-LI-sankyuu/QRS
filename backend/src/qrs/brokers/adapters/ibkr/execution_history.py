@@ -391,6 +391,48 @@ class ExecutionHistory:
         with closing(sqlite3.connect(self.database)) as db:
             return OrderBook(db).resolve(ticket, request)
 
+    def prior_fees(self, seen, consumed, boundary):
+        """只为已消费成交查找迟到费用。单笔证明不扩展历史报表的完整覆盖。"""
+        pending = {
+            key.replace("ibkr-execution:", "ibkr-fee:", 1): key
+            for key in seen
+            if key.startswith("ibkr-execution:")
+        }
+        missing = sorted(pending.keys() - consumed)
+        if not missing:
+            return []
+        result = []
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute("BEGIN")
+            for identity in missing:
+                pair = db.execute(
+                    "SELECT f.body, c.body FROM broker_statement_entries f "
+                    "JOIN broker_statement_entries c ON c.id=? WHERE f.id=?",
+                    (identity, pending[identity]),
+                ).fetchone()
+                if pair is None:
+                    continue
+                fill, fee = map(BrokerStatementEntry.model_validate_json, pair)
+                if (
+                    fill.kind != "fill"
+                    or fee.kind != "fee"
+                    or fee.entry_id != identity
+                    or pending[identity] != fill.entry_id
+                    or fee.linked_entry_id != fill.entry_id
+                    or fee.order_id != fill.order_id
+                    or fill.occurred_at != fee.occurred_at
+                ):
+                    raise ValueError("隔夜费用与原成交身份或时刻不符")
+                if fee.occurred_at < boundary:
+                    evidence.version(
+                        db,
+                        fee.occurred_at,
+                        fee.occurred_at + timedelta(microseconds=1),
+                        account=self.adapter.config.account_digest,
+                    )
+                    result.append(fee)
+        return result
+
     def completed_fill(self, ticket, request):
         """逐笔合计等于同一张已登记原票的全部数量时，返回可核实的全成回执。"""
         with closing(sqlite3.connect(self.database)) as db:

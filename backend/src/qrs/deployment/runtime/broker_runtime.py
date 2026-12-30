@@ -25,6 +25,7 @@ class BrokerDeploymentSession(AccountOrderSession):
     def __init__(self, settings, manifest, broker=None, *, clock=None):
         """核对正式部署身份后装配券商及账户状态存储。"""
         self.session_grant = None
+        self._recovering_transport = False
         self.shared_owner = None
         self._writer = None
         self.clock = clock or SystemClock()
@@ -138,15 +139,42 @@ class BrokerDeploymentSession(AccountOrderSession):
                     raise PermissionError("模拟账本与活动账户绑定不符")
         self.broker.connect()
         snapshot = self.broker.account_snapshot()
-        digest = (
-            snapshot.account_id
-            if self.broker.adapter_id == "ibkr"
-            else hashlib.sha256(snapshot.account_id.encode()).hexdigest()[:20]
-        )
+        from qrs.brokers.accounts.ownership import account_digest
+
+        digest = account_digest(self.broker, snapshot)
         if digest != self.manifest.account_digest:
             self.broker.disconnect()
             raise PermissionError("broker_account_identity_mismatch")
         self.observe()
+
+    def reconnect_carry(self, original, specs):
+        """保持原主机和账户写锁，只替换已经完全释放的模拟盘通信连接。"""
+        from qrs.brokers.accounts.ownership import account_digest
+
+        if not (
+            self._recovering_transport
+            and self._writer is not None
+            and self.shared_owner is None
+            and self.armed
+            and not self.shutdown_only
+            and not self.kill_switch.blocked
+            and self.manifest.environment == "paper"
+            and self.manifest.broker.kind == "ibkr"
+            and self.manifest.execution_policy.cycle_sessions
+        ):
+            raise PermissionError("隔夜重连不具备原账户写锁、周期或许可")
+        fresh = self.manifest.create_broker(self.settings)
+        if not fresh.same_carry(original):
+            raise PermissionError("隔夜重连身份或原客户号不符")
+        self.broker = fresh
+        fresh.bind_account_history(self.database, self.clock)
+        fresh.connect()
+        if (
+            account_digest(fresh, fresh.account_snapshot())
+            != self.manifest.account_digest
+        ):
+            raise PermissionError("隔夜重连账户身份变化")
+        fresh.verify_carry_contracts(original, specs)
 
     def _retry_allowed(self):
         """仅由持续观察安排和已核实的账户决定可否再读，永不改变停单。"""
@@ -365,6 +393,12 @@ class BrokerDeploymentSession(AccountOrderSession):
         from qrs.deployment.releases.maturity import require_admitted
 
         require_admitted(self.settings, self.manifest)
+        if (
+            self.manifest.broker.kind == "mt5"
+            and not self.manifest.native_model_sha256
+            and self.shared_owner is None
+        ):
+            raise PermissionError("MT5 组合策略须经受管账户提交")
         if self.shared_owner is not None:
             if (
                 not self.shared_owner.writer_held
@@ -533,14 +567,16 @@ class BrokerDeploymentSession(AccountOrderSession):
             snapshot,
             positions,
             orders,
-            scoped=scoped,
+            scoped=scoped and not full_inventory,
             full_inventory=full_inventory,
             statement_start=statement_start,
             statement_end=statement_end,
         )
 
-    def record_ordinary(self, batch):
-        """本轮已核验的完整整户可落账一次，强制独立观察不走该入口。"""
+    def record_ordinary(self, batch, *, scheduled=None):
+        """普通通知或无决策的到期巡查只落账一次，不能使用到期前或上轮的截面。"""
+        from datetime import datetime
+
         if (
             not callable(getattr(type(self.broker), "take_observation_proof", None))
             or self.broker.capabilities().positions_scoped
@@ -549,6 +585,25 @@ class BrokerDeploymentSession(AccountOrderSession):
         proof = self.broker.take_observation_proof(batch)
         if proof is None:
             return None
+        if scheduled is not None:
+            fields = (
+                "account",
+                "positions",
+                "orders",
+                "executions",
+                "completed_orders",
+            )
+            if (
+                batch[2]
+                or not all(proof.get(key) is True for key in fields)
+                or not proof.get("currencies")
+                or sorted(batch[0].cash_by_currency or {}) != proof["currencies"]
+                or not scheduled
+                <= datetime.fromisoformat(proof["started_at"])
+                <= datetime.fromisoformat(proof["completed_at"])
+                <= self.clock.now()
+            ):
+                return None
         self._record_observation(
             *batch,
             scoped=False,
@@ -605,7 +660,7 @@ class BrokerDeploymentSession(AccountOrderSession):
                 account=snapshot.model_dump(mode="json"),
                 release_id=self.manifest.release_id,
                 observer_pid=os.getpid() if self.manifest.observation_only else None,
-                symbols=self.manifest.symbols,
+                symbols=getattr(self, "contract_symbols", self.manifest.symbols),
                 position_view=position_view,
                 positions_complete=not scoped or full_inventory,
                 positions=[r.model_dump(mode="json") for r in positions],
@@ -705,17 +760,124 @@ class BrokerDeploymentSession(AccountOrderSession):
         """使用调用方持有的事务发布运行状态，不另开连接。"""
         db.execute("INSERT OR REPLACE INTO broker_runtime_status VALUES (1,?)", (body,))
 
+    def submit_confirmed_exit(self, request, *, operator, confirm=False):
+        """在原发送锁内核量。盈透模拟市价结清，独立夜盘仅允许窗口内单股限价退出。"""
+        now = self.clock.now()
+        control = self.registry.control(self.manifest.deployment_id)
+        gate = self.kill_switch.epoch, self.kill_switch.sequence()
+        night = getattr(self.broker, "overnight", None)
+        limit_exit = (
+            self.broker.adapter_id == self.manifest.broker.kind == "alpaca"
+            and night is not None
+            and request.order_type == "limit"
+            and request.quantity == night.max_quantity == 1
+            and request.symbol in night.symbols
+            and request.submit_before is not None
+            and night.start <= now < request.submit_before <= night.end
+            and night.end == self.manifest.execution_policy.authorization_expires_at
+        )
+        if not (
+            confirm is True
+            and operator.strip()
+            and self.shutdown_only
+            and not self.armed
+            and self._writer is not None
+            and self._confirmed_exit is None
+            and self.manifest.environment == "paper"
+            and (
+                limit_exit
+                or self.broker.adapter_id == "ibkr"
+                and request.order_type == "market"
+            )
+            and self.kill_switch.status().state == "halted"
+            and control["state"] == "paused"
+            and request.symbol in self.manifest.symbols
+            and request.symbol not in self.limits.allocation_excluded_symbols
+            and request.side == "sell"
+            and request.reduce_only
+            and request.time_in_force == "day"
+            and not request.replaces_order_id
+            and not request.original_client_id
+            and not request.condition
+            and not request.position_id
+            and request.submit_before
+            and 0 < (request.submit_before - now).total_seconds() <= 60
+        ):
+            raise PermissionError("人工结清需要原模拟部署持锁停单和限时确认")
+        self.require_known_outcomes()
+        if limit_exit:
+            positions, orders = self.broker.positions(), self.broker.open_orders()
+            if len(positions) != 1 or orders:
+                raise PermissionError("独立夜盘结清要求仅一笔净仓且无活动委托")
+        else:
+            _, positions, orders = self.broker.portfolio_snapshot()
+        if [p.quantity for p in positions if p.symbol == request.symbol] != [
+            request.quantity
+        ] or any(o.request.symbol == request.symbol for o in orders):
+            raise PermissionError("净仓或活动委托改变，禁止按旧数量结清")
+        if not limit_exit:
+            self.broker.require_portfolio_current()
+        self.kill_switch.permit(gate, reduction=True)
+        self._exit_revision = control["revision"], gate
+        self._confirmed_exit = request
+        try:
+            return self.submit_order(request, allow_halted_reduction=True)
+        finally:
+            self._confirmed_exit = None
+            self._exit_revision = None
+
     def _authorize_order(self, request, now):
         """每次发送前重新检查运行授权与维护窗口。"""
+        if getattr(self, "_recovering_transport", False):
+            raise PermissionError("隔夜重连尚未核清，禁止发送")
         if not self.manifest.execution_policy.allow_order_submission:
             raise PermissionError("无发送权限")
-        protecting = request.reduce_only and request.order_type == "stop"
+        protecting = request is getattr(self, "_protecting_request", None)
+        if request is self._confirmed_exit:
+            control = self.registry.control(self.manifest.deployment_id)
+            revision, gate = self._exit_revision
+            self.kill_switch.permit(gate, reduction=True)
+            if (
+                self._writer is None
+                or not self.shutdown_only
+                or self.armed
+                or self.kill_switch.status().state != "halted"
+                or control["state"] != "paused"
+                or control["revision"] != revision
+                or now >= request.submit_before
+            ):
+                raise PermissionError("人工结清授权或停单状态已改变")
+            protecting = True
+        policy = self.manifest.execution_policy
         if (not self.armed and not (self.shutdown_only and protecting)) or (
-            not self.registry.permits_submission(self.manifest.deployment_id, now)
-            and not protecting
+            not protecting
+            and not policy.cycle_sessions
+            and not self.registry.permits_submission(self.manifest.deployment_id, now)
         ):
             raise PermissionError("deployment_not_armed")
-        if self.manifest.execution_policy.session_scoped and not protecting:
+        if policy.cycle_sessions and request is not self._confirmed_exit:
+            from qrs.deployment.controls.session_inputs import _path, checked_cycle
+            from qrs.io import read_json
+
+            grant = self.session_grant
+            if (
+                not grant
+                or getattr(self, "verified_contracts", None)
+                and request.symbol not in self.verified_contracts
+                or grant["cycle"]
+                != checked_cycle(
+                    self.registry,
+                    self.manifest,
+                    switch=self.kill_switch,
+                    submit_at=None if protecting else now,
+                )
+                or grant
+                != read_json(
+                    _path(self.registry, self.manifest, grant["terms"]["session"])
+                )
+            ):
+                raise PermissionError("周期授权或当日绑定已改变")
+        if policy.session_scoped and not protecting:
             from datetime import datetime
 
             grant = self.session_grant
@@ -732,16 +894,16 @@ class BrokerDeploymentSession(AccountOrderSession):
             ):
                 raise PermissionError("订单超出模拟时段或当日标的")
         expires = self.manifest.execution_policy.authorization_expires_at
-        if (
-            expires is not None
-            and now >= expires
-            and (not request.reduce_only or request.condition is not None)
-        ):
+        if request is self._confirmed_exit:
+            return
+        protection_end = self.manifest.execution_policy.protection_expires_at
+        if protecting and protection_end is not None:
+            expires = protection_end
+        if expires is not None and now >= expires:
             raise PermissionError("execution_authorization_expired")
         if (
             self.manifest.daily_restart_window
             and self.manifest.daily_restart_window.contains(now)
-            and (not request.reduce_only or request.condition is not None)
         ):
             raise PermissionError("daily_restart_window")
 

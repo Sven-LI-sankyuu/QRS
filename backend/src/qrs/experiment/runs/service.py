@@ -152,7 +152,11 @@ def _write_factor_artifacts(
         ]
         if not results or not any(item.method == "numeric_quality" for item in results):
             raise RuntimeError("新研究必须交付真实的数值质量结果")
-    shared = {item["factor_key"] for item in factor.value_references}
+    shared = {
+        item["factor_key"]
+        for item in factor.value_references
+        if item["reference"]["stage"] == "raw"
+    }
     values = factor.values.loc[
         ~(factor.values["output_key"].isin(shared) & factor.values["stage"].eq("raw"))
     ]
@@ -500,7 +504,7 @@ def _calculate_run_artifacts(
     elif hasattr(implementation, "run_sparse_backtest"):
         if config.execution is None:
             raise ValueError("稀疏回测需要冻结执行配置")
-        config.execution.require_stock_units()
+        config.execution.require_strategy_units(implementation)
         result = implementation.run_sparse_backtest(settings, config)
     else:
         if not isinstance(config.data, DatasetRef):

@@ -137,6 +137,7 @@ class FactorRegistration:
     parameter_model: type[BaseModel]
     compute: FactorCompute
     warmup: FactorWarmup
+    validate_dependencies: Callable[[], None] | None = None
 
 
 def normalize_bar_keys(values: pd.Series) -> pd.Series:

@@ -240,6 +240,11 @@ def local_snapshot(settings, group, name, spec):
                     if group == "qrs.factor_plugins"
                     else definition.strategy_id
                 )
+                if (
+                    group == "qrs.factor_plugins"
+                    and result.validate_dependencies is not None
+                ):
+                    result.validate_dependencies()
                 if identity != name:
                     raise ValueError("声明身份与实现返回的登记身份不一致")
                 validate_parameter_descriptions(params)

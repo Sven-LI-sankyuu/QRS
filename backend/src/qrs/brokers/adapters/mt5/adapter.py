@@ -1,7 +1,8 @@
 """通过鉴权回环 HTTP 实现 MT5 券商协议；读取有限重试，写入结果未知时熔断。"""
 
+import hashlib
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import requests
@@ -18,11 +19,18 @@ from qrs.brokers.contracts import (
     BrokerStatementEntry,
     BrokerSymbolSpec,
     HistoryClockGap,
+    WriteNotAttempted,
     validate_interval,
     validate_order,
 )
 
-from .bridge_contract import TOKEN_HEADER, BridgeResponse, validate_bridge_url
+from .bridge_contract import (
+    PROTOCOL_VERSION,
+    TOKEN_HEADER,
+    BridgeResponse,
+    validate_bridge_url,
+)
+from .bridge_server import account_identity, write_digest
 
 
 class BridgeTransportError(ConnectionError):
@@ -53,6 +61,7 @@ class MT5Broker:
         allow_live=False,
         conversion_symbols=None,
         expected_server=None,
+        contract=None,
     ):
         """令牌只存在会话请求头；默认只读。"""
         self.url = validate_bridge_url(bridge_url)
@@ -63,6 +72,11 @@ class MT5Broker:
             or (environment == "live" and not allow_live)
         ):
             raise ValueError("MT5 环境无效或实盘未授权")
+        self.identity = account_identity(expected_server, environment, login)
+        self.contract = (
+            self.managed_contract(contract) if contract is not None else None
+        )
+        self.account_sha256 = hashlib.sha256(self.identity.encode()).hexdigest()
         self.expected_server = expected_server
         self.environment = environment
         self.conversion_symbols = dict(conversion_symbols or {})
@@ -92,6 +106,17 @@ class MT5Broker:
         """禁用重定向和隐式写重试，熔断只能由显式重新连接清除。"""
         if self.failures >= self.threshold:
             raise BridgeTransportError("circuit_open")
+        if write:
+            params = dict(
+                version=PROTOCOL_VERSION,
+                account=self.identity,
+                magic=self.magic,
+                request=params,
+                contract=self.contract.model_dump(mode="json")
+                if self.contract
+                else None,
+            )
+            digest = write_digest(path, params)
         for attempt in range(1 if write else self.attempts):
             try:
                 response = self.session.request(
@@ -102,6 +127,23 @@ class MT5Broker:
                     timeout=self.timeout,
                     allow_redirects=False,
                 )
+                if write:
+                    envelope = BridgeResponse.model_validate(response.json())
+                    if (
+                        envelope.magic != self.magic
+                        or envelope.account_sha256 != self.account_sha256
+                        or envelope.request_sha256 != digest
+                    ):
+                        raise ValueError("write_receipt_mismatch")
+                    if (
+                        envelope.phase == "not_submitted"
+                        and response.status_code in {400, 403, 503}
+                        and isinstance(envelope.result, dict)
+                        and set(envelope.result) == {"error_code"}
+                    ):
+                        raise WriteNotAttempted(envelope.result["error_code"])
+                    if envelope.phase != "returned" or response.status_code != 200:
+                        raise requests.ConnectionError("write_outcome_unknown")
                 if response.status_code >= 500:
                     raise requests.ConnectionError("bridge_unavailable")
                 if (
@@ -114,7 +156,10 @@ class MT5Broker:
                     except ValueError:
                         response.raise_for_status()
                         raise
-                    if envelope.magic != self.magic:
+                    if (
+                        envelope.magic != self.magic
+                        or envelope.account_sha256 != self.account_sha256
+                    ):
                         raise PermissionError("bridge_magic_mismatch")
                     detail = envelope.result
                     if (
@@ -137,10 +182,15 @@ class MT5Broker:
                 if response.status_code != 200:
                     raise ValueError("bridge_invalid_http_status")
                 envelope = BridgeResponse.model_validate(response.json())
-                if envelope.magic != self.magic:
+                if (
+                    envelope.magic != self.magic
+                    or envelope.account_sha256 != self.account_sha256
+                ):
                     raise PermissionError("bridge_magic_mismatch")
                 self.failures, self.error_code = 0, None
                 return envelope.result
+            except WriteNotAttempted:
+                raise
             except (requests.Timeout, requests.ConnectionError) as error:
                 self.failures += 1
                 self.error_code = (
@@ -167,6 +217,10 @@ class MT5Broker:
                 raise
             except (ValueError, PermissionError):
                 self.connected = False
+                if write:
+                    self.error_code = "write_outcome_unknown"
+                    self.failures = self.threshold
+                    raise BridgeTransportError(self.error_code, True) from None
                 self.error_code = "bridge_contract_or_identity_invalid"
                 self.failures = self.threshold
                 raise
@@ -200,13 +254,55 @@ class MT5Broker:
             consecutive_failures=self.failures,
         )
 
-    def capabilities(self):
-        """根据真实账户保证金模式声明净额或对冲语义。"""
+    @staticmethod
+    def managed_contract(contract):
+        """单合约模拟只接受明确的手数、乘数、币种、填充方式与账户模式。"""
+        spec = BrokerSymbolSpec.model_validate(contract)
+        if (
+            spec.volume_unit != "lot"
+            or spec.currency != "USD"
+            or not spec.filling_modes
+        ):
+            raise ValueError("MT5 受管模拟要求美元手数合约及支持的市价填充方式")
+        return spec
+
+    @staticmethod
+    def configured_capabilities(mode="netting", *, managed=True):
+        """市价按原票退出，持仓查询仍只代表策略范围。"""
         return BrokerCapabilities(
-            account_mode=self.account_snapshot().account_mode,
+            account_mode=mode,
+            order_types=("market",) if managed else ("market", "limit"),
             fractional=True,
             positions_scoped=True,
+            exit_types=("market",),
+            ticket_exit=True,
         )
+
+    def capabilities(self):
+        """根据真实账户保证金模式声明净额或对冲语义。"""
+        return self.configured_capabilities(
+            self.account_snapshot().account_mode, managed=self.contract is not None
+        )
+
+    def managed_inventory(self):
+        """仅在逐票核实独立单品种账户后，允许受管路径使用整户事实。"""
+        rows = self._rpc("/risk/inventory", {"verify": "ownership"})
+        positions, orders = (
+            self._position_rows(rows["positions"]),
+            self._order_rows(rows["orders"]),
+        )
+        if (
+            not self.contract
+            or self.environment != "paper"
+            or orders
+            or len(positions) > 1
+            or rows.get("owned") is not True
+            or any(
+                p.symbol != self.contract.symbol or p.quantity <= 0 for p in positions
+            )
+        ):
+            raise PermissionError("MT5 账户存在无法控制的敞口或在途订单")
+        return positions, orders
 
     def account_snapshot(self):
         """账户资金是整账户事实，持仓和订单按 magic 隔离。"""
@@ -221,7 +317,7 @@ class MT5Broker:
         if row["trade_mode"] not in ({0, 1} if self.environment == "paper" else {2}):
             raise PermissionError("MT5 账户环境不符")
         return BrokerAccountSnapshot(
-            account_id=str(self.login),
+            account_id=account_identity(row["server"], self.environment, row["login"]),
             currency=row["currency"],
             cash=str(row["balance"]),
             equity=str(row["equity"]),
@@ -239,7 +335,7 @@ class MT5Broker:
         ]
         if row["trade_exemode"] != 2:
             modes.append(2)
-        return BrokerSymbolSpec(
+        spec = BrokerSymbolSpec(
             symbol=symbol,
             contract_size=str(row["trade_contract_size"]),
             volume_min=str(row["volume_min"]),
@@ -250,6 +346,14 @@ class MT5Broker:
             filling_modes=tuple(modes),
             volume_unit="lot",
         )
+        if self.contract and (
+            spec != self.contract
+            or account.currency != spec.currency
+            or row.get("trade_mode") != 4
+            or not row.get("order_mode", 0) & 1
+        ):
+            raise PermissionError("MT5 实际品种、账户或市价权限与冻结合约不符")
+        return spec
 
     def initial_margin(self, symbol, side, quantity, price, account_currency):
         """按本次方向、手数和价格向原生终端取得账户币种保证金。"""
@@ -349,8 +453,20 @@ class MT5Broker:
             )
         return result
 
+    def order_status(self, order_id, request):
+        """以本次连接的核账起点和原客户号回查，缺少终态证据保持待核。"""
+        if not hasattr(self, "history_start"):
+            raise ValueError("缺少 MT5 原单历史覆盖起点")
+        result = self.lookup_submission(
+            request, self.history_start, datetime.now(UTC) + timedelta(microseconds=1)
+        )
+        if not result or result.order_id != order_id:
+            raise ValueError("MT5 原单缺失或票号不符")
+        return result
+
     def lookup_submission(self, request, start, end):
         """以当前及历史委托核对原客户身份，成交量和价格必须能逐笔对上。"""
+        validate_interval(start, end)
         interval = {"start": start.isoformat(), "end_exclusive": end.isoformat()}
         history = self._rpc("/history/orders", interval)
         current = self._rpc("/orders")
@@ -430,22 +546,102 @@ class MT5Broker:
         )
 
     def submit_order(self, request):
+        """无账户回调的直接调用仍使用相同协议。"""
+        return self.submit_checked(request, lambda: True)
+
+    def submit_checked(self, request, ready):
         """客户端和服务端双重校验，自动交易权限必须分别授权。"""
         if request.order_type == "stop" or request.replaces_order_id is not None:
             raise ValueError("unsupported_order_capability")
         if not self.connected or not self.allow_orders:
             raise PermissionError("MT5 未连接或处于 observation_only")
-        validate_order(request, self.symbol_spec(request.symbol))
-        if len(request.client_order_id) > 31:
-            raise ValueError("MT5 客户订单身份最多 31 字符")
-        row = self._rpc(
-            "/order/send",
-            request.model_dump(
-                mode="json", exclude={"stop_price", "replaces_order_id"}
-            ),
-            write=True,
+        if len(request.client_order_id) > 31 or not request.client_order_id.isascii():
+            raise WriteNotAttempted("MT5 客户订单身份最多 31 个 ASCII 字符")
+        if request.condition or request.arca_session:
+            raise WriteNotAttempted("unsupported_order_condition")
+        try:
+            spec = self.symbol_spec(request.symbol)
+            if self.contract:
+                positions, _ = self.managed_inventory()
+        except (
+            ValueError,
+            PermissionError,
+            ConnectionError,
+            requests.RequestException,
+        ) as exc:
+            raise WriteNotAttempted("MT5 发送前账户或合约复核失败") from exc
+        validate_order(request, spec)
+        if self.contract:
+            if (
+                request.order_type != "market"
+                or not request.submit_before
+                or (request.side == "sell") != request.reduce_only
+                or (
+                    request.reduce_only
+                    and (
+                        not positions or request.position_id != positions[0].position_id
+                    )
+                )
+                or (not request.reduce_only and (positions or request.position_id))
+            ):
+                raise WriteNotAttempted("unsupported_managed_order")
+        payload = request.model_dump(
+            mode="json", exclude={"stop_price", "replaces_order_id"}
         )
-        code = row["retcode"]
+        payload.setdefault("submit_before", None)
+        if not ready():
+            raise WriteNotAttempted("order_expired_or_condition_unavailable")
+        row = self._rpc("/order/send", payload, write=True)
+        code = row.get("retcode") if isinstance(row, dict) else None
+        if code not in {
+            10004,
+            10006,
+            10007,
+            10008,
+            10009,
+            10010,
+            10013,
+            10014,
+            10015,
+            10016,
+            10017,
+            10018,
+            10019,
+            10020,
+            10021,
+            10022,
+            10024,
+            10026,
+            10027,
+            10030,
+            10033,
+            10034,
+            10035,
+            10036,
+            10038,
+            10040,
+        } or (
+            code in {10008, 10009, 10010}
+            and (
+                type(row.get("order")) is not int
+                or row["order"] <= 0
+                or (
+                    code == 10009
+                    and request.order_type == "market"
+                    and Decimal(str(row.get("volume", 0))) != request.quantity
+                )
+                or (
+                    code == 10010
+                    and not 0 < Decimal(str(row.get("volume", 0))) < request.quantity
+                )
+            )
+        ):
+            self.failures, self.connected, self.error_code = (
+                self.threshold,
+                False,
+                "write_outcome_unknown",
+            )
+            raise BridgeTransportError(self.error_code, True)
         state = {
             10008: "open",
             10009: "filled" if request.order_type == "market" else "open",
@@ -492,6 +688,11 @@ class MT5Broker:
             result.append(
                 BrokerStatementEntry(
                     entry_id=str(row["ticket"]),
+                    order_id=str(row["order"]) if fill and row.get("order") else None,
+                    client_order_id=(row.get("comment") or None) if fill else None,
+                    position_id=str(row["position_id"])
+                    if fill and row.get("position_id")
+                    else None,
                     occurred_at=at,
                     kind="fill"
                     if fill

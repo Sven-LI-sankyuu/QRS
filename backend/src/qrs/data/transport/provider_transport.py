@@ -33,6 +33,10 @@ class AlpacaUnavailable(RuntimeError):
 
 def shared_proxy_environment(env_path: Path | None = None) -> dict[str, str]:
     """只读核验既有共享代理，供授权会话使用，不修改进程环境。"""
+    if env_path is None and (configured := os.environ.get("QRS_DATA_PROXY_ENV")):
+        env_path = Path(configured).expanduser()
+        if not env_path.is_absolute():
+            raise ValueError("QRS_DATA_PROXY_ENV 必须使用绝对路径")
     if env_path is None:
         runtime = os.environ.get("CODEX_INFRA_RUNTIME_DIR")
         if runtime:
@@ -41,8 +45,9 @@ def shared_proxy_environment(env_path: Path | None = None) -> dict[str, str]:
                 raise ValueError("共享代理当前环境目录必须是绝对路径")
             env_path = runtime_path / "codex-share-network-auth/proxy.env"
         else:
-            entry = (Path.home() / "bin/codex-official-auth.sh").resolve(strict=True)
-            env_path = entry.parent / ".runtime/codex-share-network-auth/proxy.env"
+            raise ValueError(
+                "已启用限额代理下载，请用 QRS_DATA_PROXY_ENV 指定本机认证代理配置"
+            )
     values: dict[str, str] = {}
     for line in env_path.read_text().splitlines():
         tokens = shlex.split(line, comments=True)
@@ -76,23 +81,6 @@ def shared_proxy_environment(env_path: Path | None = None) -> dict[str, str]:
     if any(values.get(name) != value for name, value in expected.items()):
         raise ValueError("共享代理变量不一致或直连范围不符合本机限制")
     return expected
-
-
-def install_shared_proxy(env_path: Path | None = None) -> None:
-    """尊重下载包装器的显式直连；其余请求严格读取共享认证代理。"""
-    if os.environ.get("NO_PROXY") == os.environ.get("no_proxy") == "*":
-        if any(
-            value
-            for key, value in os.environ.items()
-            if key.lower().endswith("_proxy") and key.lower() != "no_proxy"
-        ):
-            raise ValueError("显式直连与代理变量同时存在，拒绝改变下载路径")
-        return
-    expected = shared_proxy_environment(env_path)
-    for key in tuple(os.environ):
-        if key.lower().endswith("_proxy"):
-            del os.environ[key]
-    os.environ.update(expected)
 
 
 def credentials(settings: Settings) -> dict[str, str]:

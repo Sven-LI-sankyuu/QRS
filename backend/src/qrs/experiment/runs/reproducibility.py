@@ -26,8 +26,8 @@ def verify_backtest_inputs(settings: Settings, config: ResolvedRunConfig) -> Non
 
     if config.portfolio is None or config.cost is None or config.execution is None:
         raise ValueError("冻结回测缺少资金、成本或执行参数")
-    config.execution.require_stock_units()
     _, strategy, parameters = get_strategy(config.strategy_id)
+    config.execution.require_strategy_units(strategy)
     parameters.model_validate(config.strategy_parameters)
     data = config.data
     if isinstance(data, CrossFrequencyDatasetRef):
@@ -48,7 +48,15 @@ def verify_backtest_inputs(settings: Settings, config: ResolvedRunConfig) -> Non
                 built.model_dump(mode="json") if hasattr(built, "model_dump") else built
             )
     financial = []
-    for item in (specification or {}).get("factors", []):
+    from qrs.experiment.artifacts.factor_values import referenced_inputs
+
+    panel = (specification or {}).get("pit_panel")
+    if panel is not None and not isinstance(panel, dict):
+        raise ValueError("冻结的时点数据配置须为对象")
+    for item in referenced_inputs(
+        specification or {},
+        config.evaluation.model_dump(mode="json") if config.evaluation else None,
+    ):
         if item["factor_id"] == "sec_asset_growth":
             financial.append(ParameterModel.model_validate(item["parameters"]).sec_ref)
         if item.get("values_ref") is not None:
@@ -59,7 +67,8 @@ def verify_backtest_inputs(settings: Settings, config: ResolvedRunConfig) -> Non
                 item["parameters"],
                 data,
                 config.code_revision,
-                pit_panel=specification.get("pit_panel"),
+                processing=item.get("processing"),
+                pit_panel=panel,
             )
     checked = set()
     for reference in financial:

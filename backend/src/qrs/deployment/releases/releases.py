@@ -38,15 +38,32 @@ def _files(directory: Path) -> dict[str, str]:
     return files
 
 
+def _check_mt5_contract(manifest):
+    """原生目标与组合模板使用相同的模拟账户、合约与授权限制。"""
+    from qrs.brokers.adapters.mt5.adapter import MT5Broker
+
+    spec = MT5Broker.managed_contract(manifest.broker.parameters.get("contract"))
+    if (
+        manifest.environment != "paper"
+        or manifest.symbols != (spec.symbol,)
+        or manifest.risk_limits.allow_equity_short
+        or not manifest.deployment_hook
+        or not manifest.execution_policy.require_human_arm
+        or not manifest.execution_policy.authorization_expires_at
+    ):
+        raise ValueError("MT5 要求限时受管模拟、单品种和净多头")
+
+
 def _check_order_capabilities(settings, manifest):
     """仅对有静态能力声明的原生交易路径预检，运行时仍核实真实会话。"""
     if (
         manifest.observation_only
-        or manifest.native_model_sha256
         or not manifest.strategy_id
         or manifest.broker.kind not in {"ibkr", "paper_sim", "alpaca", "mt5", "binance"}
     ):
         return
+    if manifest.native_model_sha256:
+        return _check_mt5_contract(manifest)
     from qrs.config import settings_scope
     from qrs.strategy.definition.registry import get_strategy
 
@@ -56,14 +73,10 @@ def _check_order_capabilities(settings, manifest):
         factory = getattr(implementation, "vnpy_template", None)
         template = factory() if factory else implementation
     if manifest.broker.kind == "mt5":
-        from qrs.brokers.contracts import BrokerCapabilities
+        from qrs.brokers.adapters.mt5.adapter import MT5Broker
 
-        BrokerCapabilities(positions_scoped=True, fractional=True).require_portfolio(
-            template
-        )
-        raise ValueError(
-            "MT5 桥接仅核验指定标识，缺少原生组合所需的整户范围和按票终态接口"
-        )
+        MT5Broker.configured_capabilities().require_portfolio(template)
+        return _check_mt5_contract(manifest)
     if manifest.broker.kind == "binance":
         from qrs.brokers.adapters.binance.adapter import BinanceBroker
         from qrs.data.instruments.binance import BinanceInstrument
@@ -105,9 +118,12 @@ def _check_order_capabilities(settings, manifest):
                 or manifest.execution_policy.authorization_expires_at != scope.end
             ):
                 raise ValueError("Alpaca 夜间发布范围不一致")
+            check = getattr(validated, "validate_overnight", None)
+            if callable(check):
+                check(scope, manifest.risk_limits)
             BrokerCapabilities(order_types=("limit",)).require_portfolio(template)
         else:
-            BrokerCapabilities().require_portfolio(template)
+            BrokerCapabilities(exit_types=("limit",)).require_portfolio(template)
         return
     if manifest.broker.kind == "ibkr":
         from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
@@ -141,12 +157,28 @@ def _check_order_capabilities(settings, manifest):
     capabilities.require_portfolio(template)
 
 
-def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
+def prepare_release(
+    settings: Settings,
+    path: Path,
+    destination: Path,
+    *,
+    handoff_from: str | None = None,
+) -> dict:
     """核验已登记的账户和策略，将完整发布原子写入新目录。"""
     manifest = load_deployment_manifest(path)
     manifest.validate_strategy(settings)
-    deployment = Deployments(settings).get(manifest.deployment_id)
-    if (deployment.strategy_id, deployment.environment, deployment.account_digest) != (
+    registry = Deployments(settings)
+    deployment = registry.get(manifest.deployment_id)
+    succession = {}
+    if handoff_from is not None:
+        from qrs.deployment.controls.strategy_handoff import successor
+
+        succession = successor(registry, deployment, manifest, handoff_from)
+    elif (
+        deployment.strategy_id,
+        deployment.environment,
+        deployment.account_digest,
+    ) != (
         manifest.strategy_id,
         manifest.environment,
         manifest.account_digest,
@@ -219,6 +251,7 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
             from qrs.workspace_git import freeze_evidence
 
             receipt = dict(
+                **succession,
                 sender_protocol=2,
                 source=freeze_evidence(settings, path, plugins, destination=stage),
                 schema_version="1",
@@ -229,6 +262,7 @@ def prepare_release(settings: Settings, path: Path, destination: Path) -> dict:
             write_json(stage / "release.json", receipt)
             digest = sha256_file(stage / "release.json")
             identity = {
+                **succession,
                 "deployment_id": manifest.deployment_id,
                 "release_id": manifest.release_id,
                 "sha256": digest,
@@ -350,10 +384,32 @@ def start_release(
         registered["sha256"],
     ) != (deployment.deployment_id, manifest.release_id, sha256):
         raise ValueError("发布未在当前部署登记或摘要不符")
+    if execute and recorded.get("strategy_handoff"):
+        import sqlite3
+        from contextlib import closing
+
+        from qrs.deployment.controls.strategy_transfer import verify_transfer
+        from qrs.deployment.observation.broker_observation import account_database
+
+        if switch_from or via_account or not (continuous or repair_shutdown):
+            raise PermissionError("已交接发布仅支持同版连续运行或停机修复")
+        database = account_database(settings, deployment)
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            active = db.execute(
+                "SELECT deployment,release,journal,ledger FROM active_sender WHERE id=1"
+            ).fetchone()
+        verify_transfer(
+            binding.parent.parent,
+            manifest,
+            sha256,
+            recorded["strategy_handoff"],
+            active,
+        )
     if execute and not repair_shutdown:
         from .maturity import require_admitted
 
         require_admitted(settings, manifest)
+    prepare_market = False
     if wait_for_authorization:
         if not execute or manifest.observation_only:
             raise ValueError("只有交易运行可等待发送授权")
@@ -361,7 +417,16 @@ def start_release(
             wait_for_release_authorization,
         )
 
-        wait_for_release_authorization(settings, manifest, registry)
+        if preview and manifest.execution_policy.cycle_sessions:
+            from qrs.deployment.controls.session_inputs import _cycle_path
+
+            cycle = _cycle_path(registry, manifest)
+            prepare_market = (
+                cycle.with_name("prepared.json").is_file()
+                and not cycle.with_name("activated.json").exists()
+            )
+        if not prepare_market:
+            wait_for_release_authorization(settings, manifest, registry)
     source = directory / "backend/src"
     if repair_shutdown:
         source = settings.backend_root / "src"
@@ -376,6 +441,7 @@ def start_release(
     if settings.workspace_root:
         env["QRS_WORKSPACE"] = str(settings.workspace_root)
     env["QRS_RUNTIME_ROOT"] = str(settings.runtime_root)
+    env.pop("QRS_PREPARE_MARKET", None)
     env.pop("QRS_FROZEN_PLUGIN_SNAPSHOT", None)
     if repair_shutdown:
         snapshots = list(
@@ -408,6 +474,8 @@ def start_release(
             arguments.extend(["--switch-from", switch_from])
         if continuous:
             arguments.append("--continuous")
+        if prepare_market:
+            env["QRS_PREPARE_MARKET"] = sha256
         if repair_shutdown:
             arguments.append("--repair-shutdown")
     elif once:

@@ -2,18 +2,39 @@
 
 import json
 from contextlib import closing
+from datetime import UTC, datetime
 from typing import Any
 
 from qrs.config import Settings
 from qrs.io import read_json
 from qrs.notifications.store import NotificationStore
 
-from .status import pipeline_status
+from .status import check_heartbeat, pipeline_status
 
 
-def _read_status(path):
-    """读取中立 JSON 状态；缺失保留未知，损坏明确失败。"""
-    return read_json(path) if path.is_file() else None
+def _probe_status(
+    settings: Settings, deployment_id: str | None, pipeline: dict[str, Any]
+) -> dict[str, str] | None:
+    """复用同次查询的全局巡检，部署巡检与报告生产者各有独立心跳。"""
+    if not deployment_id and pipeline.get("source") is not None:
+        probe = pipeline["source"]["checks"].get("service")
+    else:
+        name = deployment_id or "service"
+        path = settings.storage_root / "health_probes" / f"{name}.json"
+        if not path.is_file():
+            return None
+        probe = read_json(path)
+        check_heartbeat(probe, datetime.now(UTC))
+    if probe and probe.get("state") == "unreadable":
+        pipeline["configuration_error"] = pipeline.get("configuration_error") or (
+            "巡检状态不可读：" + probe["error_type"]
+        )
+        return None
+    if not probe or probe.get("state") == "missing":
+        return None
+    if not all(isinstance(probe.get(k), str) for k in ("state", "updated_at")):
+        raise ValueError("巡检状态或时间缺失")
+    return {key: probe[key] for key in ("state", "updated_at")}
 
 
 class NotificationQuery:
@@ -32,7 +53,7 @@ class NotificationQuery:
         *,
         source: str = "all",
         health_only: bool = False,
-        overrides: dict | None = None,
+        overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """聚合和分页均在数据库完成，不读取历史投递目录。"""
         if (
@@ -42,7 +63,10 @@ class NotificationQuery:
         ):
             raise ValueError("通知分页或来源参数无效")
         counts, rows = {}, []
-        if self.path.exists():
+        pipeline = pipeline_status(self.settings, deployment_id, overrides)
+        if self.path.exists() and not (
+            health_only and (pipeline.get("sender") or {}).get("outbox_error")
+        ):
             clauses, args = ["1=1"], []
             if deployment_id is not None:
                 clauses.append(
@@ -117,18 +141,20 @@ class NotificationQuery:
                         )
                         rows.append(value)
         total = sum(counts.values())
-        pipeline = pipeline_status(self.settings, deployment_id, overrides)
         sender = pipeline.get("sender")
         service = (
             {key: sender[key] for key in ("state", "updated_at")} if sender else None
         )
-        probe = (
-            _read_status(
-                self.settings.storage_root / "health_probes" / f"{deployment_id}.json"
-            )
-            if deployment_id
-            else _read_status(self.settings.storage_root / "health_probes/service.json")
-        )
+        try:
+            probe = _probe_status(self.settings, deployment_id, pipeline)
+        except (OSError, TypeError, ValueError) as error:
+            probe = None
+            if pipeline["enabled"]:
+                pipeline["status"] = "degraded"
+            if not pipeline.get("configuration_error"):
+                pipeline["configuration_error"] = (
+                    "巡检状态不可读：" + type(error).__name__
+                )
         return {
             "pipeline": pipeline,
             "total": total,
@@ -138,9 +164,7 @@ class NotificationQuery:
             if not health_only and cursor + len(rows) < total
             else None,
             "service": service,
-            "health_probe": {key: probe[key] for key in ("state", "updated_at")}
-            if probe
-            else None,
+            "health_probe": probe,
         }
 
     def reports(self, deployment_id: str) -> list[dict[str, Any]]:

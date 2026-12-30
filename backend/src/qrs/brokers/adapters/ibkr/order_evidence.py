@@ -5,6 +5,31 @@ from decimal import Decimal
 from qrs.brokers.contracts import BrokerOrderStatus
 
 
+def effective_status(terms, report):
+    """同一份条款的状态只受较新否决约束。无条款的消息不能提升受理级别。"""
+    status = terms["status"]
+    if not report or report["sequence"] <= terms["sequence"]:
+        return status
+    if report["status"] in {"PendingCancel", "PendingSubmit", "ApiPending"}:
+        return report["status"]
+    if status in {"Submitted", "PreSubmitted"}:
+        if report["status"] in {
+            "Cancelled",
+            "ApiCancelled",
+            "Inactive",
+            "Rejected",
+            "Filled",
+        }:
+            return report["status"]
+        if (
+            report["status"] not in {"Submitted", "PreSubmitted"}
+            or report["filled_quantity"] + report["remaining_quantity"]
+            != terms["quantity"]
+        ):
+            return "unconfirmed"
+    return status
+
+
 def matches(row, request, con_id, *, completed=False):
     """完结回报数量为零只能用于后续独立核销，不能视为零股成交。"""
     return (
@@ -22,6 +47,46 @@ def matches(row, request, con_id, *, completed=False):
             for k in ("limit_price", "stop_price")
         )
     )
+
+
+def confirmed_change(snapshot, request, original, client, con_id):
+    """改单沿用原引用。必须唯一匹配新条款、原永久编号及完整逐笔，旧条款与缺行均不推断。"""
+    ticket = original["order_id"]
+    if (
+        request.replaces_order_id != f"{client}:{ticket}"
+        or original["client_id"] != client
+        or original["contract"]["conId"] != con_id
+        or original["perm_id"] <= 0
+        or not request.original_client_id
+        or original["order_ref"] != request.original_client_id
+        or original["status"] not in {"PreSubmitted", "Submitted"}
+        or matches(original, request, con_id)
+    ):
+        raise ValueError("IBKR 原票证据与请求不符或条款不可区分")
+    rows = [
+        row
+        for name in ("open_orders", "completed_orders")
+        for row in snapshot.get(name, ())
+        if row["client_id"] == client
+        and (row["order_id"] == ticket or row["order_ref"] == original["order_ref"])
+    ]
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if (
+        row["perm_id"] != original["perm_id"]
+        or row["order_ref"] != original["order_ref"]
+        or row["order_id"] != ticket
+        or row.get("outside_regular_hours") is not False
+        or not matches(row, request, con_id)
+    ):
+        return None
+    result = lookup(snapshot, request, client, con_id, ticket=ticket)
+    if result is not None and result.filled_quantity < Decimal(
+        str(original["quantity"])
+    ) - Decimal(str(original["remaining_quantity"])):
+        raise ValueError("IBKR 修改后累计成交倒退")
+    return result
 
 
 def lookup(snapshot, request, client, con_id, *, ticket=None):

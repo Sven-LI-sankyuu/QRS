@@ -1,6 +1,9 @@
 """独立样本核对买入止损的价格上界、部分成交剩余量和三种资金约束。"""
 
+from datetime import timedelta
 from decimal import Decimal as D
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from support.replay_fixtures import AT, quote, spec
@@ -11,6 +14,7 @@ from qrs.brokers.contracts import (
     BrokerOrderRequest,
     BrokerOrderStatus,
     BrokerPosition,
+    QuoteUnavailable,
 )
 from qrs.brokers.risk.limits import AccountRiskLimits, check_broker_order
 
@@ -53,6 +57,114 @@ class PendingStopBroker:
                 filled_quantity=2,
             )
         ]
+
+
+@pytest.mark.parametrize(
+    "environment,age,qty,mode,expected",
+    [
+        ("paper", 1, 183, "stale", "mark"),
+        ("paper", 1, 183, "absent", "mark"),
+        ("paper", 1, 183, "recover", "quote"),
+        ("paper", 1, 184, "stale", "invalid_reduce_only_position"),
+        ("paper", 11, 183, "stale", "stale_quote"),
+        ("paper", 1, 183, "unauthorized", "stale_quote"),
+        ("paper", 1, 183, "expired", "stale_quote"),
+        ("live", 1, 183, "stale", "stale_quote"),
+        ("paper", 1, 0, "stale", "stale_quote"),
+    ],
+)
+def test_fill_then_quote_expires(environment, age, qty, mode, expected):
+    """部分成交后同票改量。估值不能掩盖超卖、过期持仓、实盘或买入的报价缺口。"""
+    original = BrokerOrderRequest(
+        client_order_id="first",
+        symbol="A",
+        side="sell",
+        quantity=100,
+        order_type="stop",
+        reduce_only=True,
+        stop_price=98,
+        time_in_force="gtc",
+    )
+    action = (
+        original.model_copy(
+            update=dict(
+                quantity=D(qty), client_order_id="next", replaces_order_id="stop"
+            )
+        )
+        if qty
+        else BrokerOrderRequest(
+            symbol="A",
+            client_order_id="buy",
+            side="buy",
+            quantity=1,
+            order_type="market",
+        )
+    )
+    old = quote(at=AT - timedelta(seconds=11))
+    prices = [old, old, old]
+    if mode == "recover":
+        prices[1] = quote()
+    if mode == "absent":
+        prices = [QuoteUnavailable("A", "missing") for _ in range(3)]
+    broker = SimpleNamespace(
+        adapter_id="ibkr",
+        config=SimpleNamespace(environment=environment),
+        symbol_spec=spec,
+        latest_quote=Mock(side_effect=prices),
+        capabilities=lambda: BrokerCapabilities(
+            order_types=("market", "stop"), order_modification=True
+        ),
+        positions=lambda: [
+            BrokerPosition(
+                position_id="A",
+                symbol="A",
+                quantity=183,
+                average_price=100,
+                market_price=99,
+                market_value=18117,
+                valuation_at=AT - timedelta(seconds=age),
+                valuation_currency="USD",
+            )
+        ],
+        open_orders=lambda: [
+            BrokerOrderStatus(order_id="stop", request=original, state="open")
+        ],
+    )
+    args = dict(
+        broker=broker,
+        now=AT,
+        snapshot=BrokerAccountSnapshot(
+            account_id="fixture",
+            currency="USD",
+            cash=80000,
+            equity=100000,
+            available_funds=80000,
+            observed_at=AT,
+        ),
+        limits=AccountRiskLimits(
+            max_quote_age_seconds=10,
+            paper_stop_mark_window=None
+            if mode == "unauthorized"
+            else (
+                AT - timedelta(minutes=1),
+                AT if mode == "expired" else AT + timedelta(minutes=1),
+            ),
+            max_order_notional=25000,
+            max_order_equity_fraction=0.3,
+        ),
+    )
+    if expected in {"mark", "quote"}:
+        receipt = check_broker_order(action, **args)
+        assert receipt["accepted"] and ("protective_valuation" in receipt) == (
+            expected == "mark"
+        )
+        assert D(receipt["risk_price"]) == (99 if expected == "mark" else 100)
+    else:
+        with pytest.raises(ValueError, match=expected):
+            check_broker_order(action, **args)
+    assert broker.latest_quote.call_count == (
+        1 if environment == "live" or not qty else 2 if mode == "recover" else 3
+    )
 
 
 @pytest.mark.parametrize(

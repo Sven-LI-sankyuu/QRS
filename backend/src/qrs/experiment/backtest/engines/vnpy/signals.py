@@ -28,6 +28,7 @@ class HistoricalOrders:
         self.clock = self
         self.requests = {}
         self.tickets = {}
+        self.consumed = {}
 
     def now(self):
         """历史端以当前注入时间推进有效期。"""
@@ -73,9 +74,17 @@ class HistoricalOrders:
             )
         engine = self.engine
         symbol = engine.instrument_ids[request.symbol]
-        volume = int(request.quantity)
-        if volume != request.quantity:
-            raise ValueError("股票回测要求整股")
+        if getattr(engine, "contract_specs", None):
+            from qrs.brokers.contracts import validate_order
+
+            validate_order(request, engine.contract_specs[request.symbol])
+            volume = float(request.quantity)
+            if Decimal(str(volume)) != request.quantity:
+                raise ValueError("原生数量不可精确表示")
+        else:
+            volume = int(request.quantity)
+            if volume != request.quantity:
+                raise ValueError("股票回测要求整股")
         direction = Direction.LONG if request.side == "buy" else Direction.SHORT
         offset = Offset.CLOSE if request.reduce_only else Offset.OPEN
         ticket = request.replaces_order_id
@@ -212,13 +221,14 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         req = self.port.requests[trade.vt_orderid]
         qty = Decimal(str(trade.volume)) * (1 if req.side == "buy" else -1)
         price = Decimal(str(trade.price))
-        fee = abs(qty) * price * Decimal(str(self.rates[trade.vt_symbol]))
+        amount = qty * price * Decimal(str(self.sizes[trade.vt_symbol]))
+        fee = abs(amount) * Decimal(str(self.rates[trade.vt_symbol]))
         fact = BrokerStatementEntry(
             entry_id=trade.vt_tradeid,
             occurred_at=trade.datetime,
             kind="fill",
             currency=self.currency,
-            cash_amount=-qty * price - fee,
+            cash_amount=-amount - fee,
             symbol=req.symbol,
             quantity=qty,
             price=price,
@@ -227,6 +237,9 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
             client_order_id=req.original_client_id or req.client_order_id,
             order_id=trade.vt_orderid,
         )
+        # 历史撮合按顺序同步消费，回调失败会终止该次回放。
+        ticket = trade.vt_orderid
+        self.port.consumed[ticket] = self.port.consumed.get(ticket, 0) + abs(qty)
         return fact, self.datetime
 
     def _fill(self, order, price, reason, *, quantity=None):
@@ -370,7 +383,9 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
         symbols = {s.rsplit(".", 1)[0] for s in self.vt_symbols}
         self.working.expire(self.port, self.port.tickets)
         while True:
-            results = self.working.advance(self.port, self.port.tickets, symbols)
+            results = self.working.advance(
+                self.port, self.port.tickets, symbols, consumed=self.port.consumed
+            )
             result = next(results, None)
             results.close()
             if result is None:
@@ -410,7 +425,9 @@ class SignalBacktestingEngine(SparseIntradayBacktestingEngine):
             s.rsplit(".", 1)[0]: q for s, q in snapshot["positions"].items() if q
         }
         values = {
-            s: Decimal(str(self.bars[self.instrument_ids[s]].close_price)) * q
+            s: Decimal(str(self.bars[self.instrument_ids[s]].close_price))
+            * Decimal(str(q))
+            * Decimal(str(self.sizes[self.instrument_ids[s]]))
             for s, q in quantities.items()
         }
         balances = {self.currency: snapshot["cash"]}
@@ -554,7 +571,7 @@ def run_account_events(
     if (
         portfolio.allow_short
         or portfolio.allow_financing
-        or config.execution.contract_size != 1
+        or (config.execution.contract_size != 1 and not config.execution.contract)
     ):
         raise ValueError("该账户回放仅支持无融资的整股买入和持仓卖出")
     if config.cost.slippage and any(
@@ -563,17 +580,30 @@ def run_account_events(
         for symbol in item["bars"]
     ):
         raise ValueError("按实际价格计入滑点需要明确双边深度")
+    spec = getattr(config.execution, "contract", None)
+    interval = Interval(getattr(template, "bar_interval", Interval.MINUTE.value))
+    if spec is not None:
+        if (
+            symbols != [spec.symbol + "." + exchange.value]
+            or currency != spec.currency
+            or not hasattr(template, "execution_choices")
+            or arca_source
+            or any("currency_frame" in item for item in documents)
+        ):
+            raise ValueError("冻结合约与回放标的或账户不符")
+        engine.contract_specs = {spec.symbol: spec}
+        engine.execution_method = template.execution_choices[0]
     engine.price_impact = Decimal(str(config.cost.slippage))
     engine.set_parameters(
         vt_symbols=symbols,
-        interval=Interval.MINUTE,
+        interval=interval,
         start=moments.iloc[0].to_pydatetime(),
         end=moments.iloc[-1].to_pydatetime(),
         capital=portfolio.capital,
         rates=dict.fromkeys(symbols, config.cost.commission_rate),
         # 已反映在成交价格中，禁止在现金账再次扣除。
         slippages=dict.fromkeys(symbols, 0),
-        sizes=dict.fromkeys(symbols, 1),
+        sizes=dict.fromkeys(symbols, config.execution.contract_size),
         priceticks=dict.fromkeys(symbols, config.execution.price_tick),
     )
     engine.add_strategy(template, config.strategy_parameters)
@@ -590,7 +620,7 @@ def run_account_events(
                 symbol=s,
                 exchange=exchange,
                 datetime=at,
-                interval=Interval.MINUTE,
+                interval=interval,
                 open_price=v["open"],
                 low_price=v["low"],
                 high_price=v["high"],
@@ -615,7 +645,11 @@ def run_account_events(
                 cash=float(account.cash),
                 equity=float(account.equity),
                 positions=json.dumps(
-                    {s: int(q) for s, q in account.quantities.items()}, sort_keys=True
+                    {
+                        s: int(q) if q == int(q) else str(q)
+                        for s, q in account.quantities.items()
+                    },
+                    sort_keys=True,
                 ),
                 active=json.dumps(
                     [r.model_dump(mode="json") for r in account.open_orders],

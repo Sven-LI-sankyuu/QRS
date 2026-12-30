@@ -36,6 +36,11 @@ class StoredTradingEvent(BaseModel):
 
 
 SQLITE_SCHEMA_VERSION = "sqlite-zlib-json-1.0"
+# 分开计数与索引最大值，让 SQLite 直接使用 Count 操作码。两值仍在同一快照。
+EVENT_WATERMARK = (
+    "SELECT (SELECT COUNT(*) FROM events) AS count, "
+    "(SELECT COALESCE(MAX(sequence), 0) FROM events) AS maximum"
+)
 
 
 def _event_digest(values: dict[str, Any]) -> str:
@@ -85,6 +90,7 @@ class EventJournal:
         *,
         readonly: bool = False,
         clock=None,
+        reuse_rollback: bool = False,
     ) -> None:
         """建立 Run 目录并核对既有冻结配置。"""
         self.clock = clock or SystemClock()
@@ -95,6 +101,7 @@ class EventJournal:
         if self.events_directory.exists():
             raise ValueError("逐事件 JSON 日志需离线转换")
         self.readonly = readonly
+        self.reuse_rollback = reuse_rollback
         self.timings = None
         if not readonly:
             self.run_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -137,6 +144,13 @@ class EventJournal:
             )
         else:
             connection = sqlite3.connect(self.database_path, timeout=30)
+            if (
+                self.reuse_rollback
+                and connection.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+            ):
+                # 持续写者复用回滚日志文件。仍用完整同步及原有文件锁，
+                # 旧库若已有其他日志模式则保持原设置。
+                connection.execute("PRAGMA journal_mode=PERSIST").fetchone()
             connection.execute("PRAGMA synchronous=FULL")
         connection.row_factory = sqlite3.Row
         return connection
@@ -185,7 +199,7 @@ class EventJournal:
 
     def _initialize_database(self) -> None:
         """建立新格式事件表并固定数据库权限和格式版本。"""
-        with self._connect(readonly=False) as connection:
+        with closing(self._connect(readonly=False)) as connection, connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS metadata (
@@ -242,11 +256,8 @@ class EventJournal:
 
     def _database_signature(self) -> tuple[int, int]:
         """返回数据库当前事件数量和最后序号。"""
-        with self._connect(readonly=True) as connection:
-            row = connection.execute(
-                "SELECT COUNT(*) AS count, COALESCE(MAX(sequence), 0) AS maximum "
-                "FROM events"
-            ).fetchone()
+        with closing(self._connect(readonly=True)) as connection:
+            row = connection.execute(EVENT_WATERMARK).fetchone()
         return int(row["count"]), int(row["maximum"])
 
     def _initialize_database_head(self) -> None:
@@ -257,10 +268,7 @@ class EventJournal:
                 check = connection.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise RuntimeError(f"交易事件数据库完整性检查失败: {check}")
-            row = connection.execute(
-                "SELECT COUNT(*) AS count, "
-                "COALESCE(MAX(sequence), 0) AS maximum FROM events"
-            ).fetchone()
+            row = connection.execute(EVENT_WATERMARK).fetchone()
             signature = int(row["count"]), int(row["maximum"])
             if signature[0] != signature[1]:
                 raise RuntimeError("交易事件数据库序列存在缺口")
@@ -395,7 +403,10 @@ class EventJournal:
         return self.append_many([(kind, payload, event_id)])[0]
 
     def append_many(
-        self, entries: list[tuple[str, dict[str, Any], str | None]]
+        self,
+        entries: list[tuple[str, dict[str, Any], str | None]],
+        *,
+        expected_tail: tuple[int, str | None] | None = None,
     ) -> list[StoredTradingEvent]:
         """在同一 SQLite 事务提交互相依赖的事实，共享同一摘要链。"""
         if not entries:
@@ -408,6 +419,10 @@ class EventJournal:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
                 locked = perf_counter_ns()
+                if expected_tail is not None and self.read_batch(
+                    *expected_tail, limit=1
+                ):
+                    raise ValueError("待提交的交接日志已有后续事实")
                 elapsed = {}
                 result = self._append_database(entries, elapsed)
                 if self.timings is not None:

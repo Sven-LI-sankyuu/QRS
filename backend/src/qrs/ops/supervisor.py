@@ -1,7 +1,6 @@
 """单事件循环监督独立进程组，状态写入单表，业务动作仅通过显式命令调用。"""
 
 import asyncio
-import fcntl
 import json
 import os
 import signal
@@ -14,6 +13,8 @@ from typing import Any
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from dotenv import dotenv_values
+
+from qrs.storage.locking import exclusive_lock
 
 from .contracts import ServiceRuntimeRow, ServiceSpec
 from .logs import RotatingLog, last_error_line
@@ -149,6 +150,17 @@ class Supervisor:
     async def watch(self, spec: ServiceSpec) -> None:
         """监督一个服务，基础设施按窗口退避，有状态退出立即锁定。"""
         row, policy = self.rows[spec.service_id], spec.restart_policy
+        from .configuration import require_paths
+
+        try:
+            require_paths(spec)
+        except ValueError as exc:
+            self.save(
+                row,
+                "crashed_locked" if spec.tier == "trading_stateful" else "circuit_open",
+                str(exc),
+            )
+            return
         environment = {**os.environ}
         if spec.env_file:
             environment.update(
@@ -194,6 +206,7 @@ class Supervisor:
                             raise TimeoutError("服务启动包装器未执行目标命令")
                         await asyncio.sleep(0.01)
                 row.pid = process.pid
+                self.save(row, "starting")
                 log = RotatingLog(
                     self.runtime / "logs" / f"{spec.service_id}.log",
                     spec.log_rotation["bytes"],
@@ -299,17 +312,97 @@ class Supervisor:
         )
         self.save(row, state, row.last_error_summary if shutdown else None)
 
+    def attach(self, spec, prior):
+        """从原行接续运行，保留窗口内的失败预算。调用方已持有管家和控制锁。"""
+        name = spec.service_id
+        row = (
+            ServiceRuntimeRow(**prior) if prior else ServiceRuntimeRow(name, spec.tier)
+        )
+        if row.actual_state in {"circuit_open", "crashed_locked"} or (
+            prior and row.desired_state == "stopped"
+        ):
+            return False
+        if row.pid and Path("/proc", str(row.pid)).exists():
+            return False
+        if row.next_restart_at and datetime.fromisoformat(
+            row.next_restart_at
+        ) > datetime.now(UTC):
+            return False
+        if row.restart_count_window:
+            stamp = datetime.fromisoformat(row.updated_at).timestamp()
+            if time.time() - stamp < spec.restart_policy.window_seconds:
+                if (
+                    row.restart_count_window
+                    >= spec.restart_policy.max_restarts_in_window
+                ):
+                    return False
+                self.failures[name] = [stamp] * row.restart_count_window
+        row.pid = row.next_restart_at = None
+        row.tier = spec.tier
+        row.desired_state = "running"
+        self.rows[name] = row
+        self.specs[name] = spec
+        self.tasks[name] = asyncio.create_task(self.watch(spec))
+        return True
+
+    async def recover(self, settings, request):
+        """首次接管与补齐共用本入口。逐项复查，不调用会复位故障的 up。"""
+        from .recovery import inventory, plan
+
+        async with self.control_lock:
+            specs, database, runtime = inventory(settings)
+            if (
+                database != self.store.path
+                or runtime != self.runtime
+                or self.stopping.is_set()
+            ):
+                raise ValueError("管家工作区不符或正在退出")
+            choices = await asyncio.to_thread(
+                plan,
+                settings,
+                specs,
+                database,
+                request["allowed"],
+                only=request["only"],
+                active={key for key, task in self.tasks.items() if not task.done()},
+                disarmed=request["disarmed"],
+                apply=True,
+            )
+            old = {row["service_id"]: row for row in OpsStore.read(database)}
+            for spec in specs:
+                name = spec.service_id
+                item = choices[name]
+                if item["state"] == "ready":
+                    if self.attach(spec, old.get(name)):
+                        item.update(state="pending", reason="已接管，等待探针")
+                    else:
+                        item.update(
+                            state="blocked", reason="原进程、故障锁或重启预算待核实"
+                        )
+            return choices
+
     async def run(self, confirm_disarmed: bool = False) -> None:
         """持锁服务至退出信号；历史熔断和有状态锁态跨管家重启保留。"""
         self.runtime.mkdir(parents=True, exist_ok=True)
-        with (self.runtime / "ops-supervisor.lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (
+            exclusive_lock(self.store.path.with_suffix(".supervisor.lock")),
+            exclusive_lock(self.runtime / "ops-supervisor.lock"),
+        ):
             old = {row["service_id"]: row for row in OpsStore.read(self.store.path)}
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.add_signal_handler(sig, self.stopping.set)
             socket = self.runtime / "ops.sock"
-            socket.unlink(missing_ok=True)
+            if socket.exists():
+                if not socket.is_socket():
+                    raise ValueError("控制口路径被占用")
+                try:
+                    _, writer = await asyncio.open_unix_connection(socket)
+                except ConnectionRefusedError:
+                    socket.unlink()
+                else:
+                    writer.close()
+                    raise ValueError("已有控制口监听")
             server = await asyncio.start_unix_server(self.on_control, path=socket)
             socket.chmod(0o600)
             try:
@@ -319,38 +412,17 @@ class Supervisor:
                         if identity in old
                         else ServiceRuntimeRow(identity, spec.tier)
                     )
-                    if row.pid:
-                        try:
-                            os.kill(row.pid, 0)
-                        except ProcessLookupError:
-                            pass
-                        else:
-                            raise RuntimeError(
-                                f"{identity} 的旧进程仍存活，须先核对并停止"
-                            )
-                    row.tier = spec.tier
-                    self.rows[identity] = row
-                    locked = row.actual_state in {"circuit_open", "crashed_locked"}
-                    if (
-                        row.desired_state == "stopped"
-                        and identity in old
-                        and not locked
+                    if row.pid and Path("/proc", str(row.pid)).exists():
+                        continue
+                    if row.actual_state in {"circuit_open", "crashed_locked"} or (
+                        identity in old and row.desired_state == "stopped"
                     ):
                         continue
-                    if locked or (
-                        spec.tier == "trading_stateful" and not confirm_disarmed
-                    ):
+                    if spec.tier == "trading_stateful" and not confirm_disarmed:
                         row.pid = None
-                        self.save(
-                            row,
-                            "crashed_locked"
-                            if spec.tier == "trading_stateful"
-                            else "circuit_open",
-                            row.last_error_summary or "等待人工核对后显式恢复",
-                        )
-                    elif identity not in old or row.desired_state == "running":
-                        row.desired_state = "running"
-                        self.tasks[identity] = asyncio.create_task(self.watch(spec))
+                        self.save(row, "crashed_locked", "等待人工核对后显式恢复")
+                        continue
+                    self.attach(spec, old.get(identity))
                 await self.stopping.wait()
             finally:
                 server.close()

@@ -124,12 +124,14 @@ export function FactorContextBar({
         options={outputs}
         onChange={(output_key) => onChange({ output_key })}
       />
-      <SliceChoices
-        title={msg('factor.forecastHorizon')}
-        value={selection.label_key ?? ''}
-        options={predictionOptions(labels)}
-        onChange={(label_key) => onChange({ label_key })}
-      />
+      {labels.length > 0 && (
+        <SliceChoices
+          title={msg('factor.forecastHorizon')}
+          value={selection.label_key ?? ''}
+          options={predictionOptions(labels)}
+          onChange={(label_key) => onChange({ label_key })}
+        />
+      )}
       <SliceChoices
         title={msg('factor.sampleSegment')}
         value={selection.segment}

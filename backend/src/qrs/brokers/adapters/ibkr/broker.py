@@ -136,6 +136,7 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
         self.condition = threading.Condition(threading.RLock())
         self.ready: set[str] = set()
         self.failure: str | None = None
+        self.retiring_reader: threading.Thread | None = None
         self.values: dict[str, str] = {}
         self.positions: dict[int, dict[str, Any]] = {}
         self.open_orders: dict[str, dict[str, Any]] = {}
@@ -289,6 +290,9 @@ class SnapshotApi(IbApi):  # type: ignore[misc]  # 官方适配器尚无类型�
 
     def connectionClosed(self) -> None:
         """连接失效立即使当前读取失败。"""
+        # 官方库也能在消息循环里主动断线，回调返回后它会清除 reader。
+        if (reader := getattr(self.client, "reader", None)) is not None:
+            self.retiring_reader = reader
         self.status = False
         self.fail("IBKR 连接中断，保持 DISARMED")
 
@@ -473,6 +477,21 @@ class ReadOnlyGateway(IbGateway):  # type: ignore[misc]  # 官方适配器尚无
         raise RuntimeError("只读 Gateway 禁止撤单")
 
 
+def disconnect_reader(api: Any, *, client: Any | None = None) -> None:
+    """正常断开与对端先断都要等待读取结束，超时重试仍沿用原线程引用。"""
+    if client is None:
+        client = api.client
+    if (reader := getattr(client, "reader", None)) is not None:
+        api.retiring_reader = reader
+    client.disconnect()
+    reader = getattr(api, "retiring_reader", None)
+    if reader is not None and reader.ident is not None:
+        reader.join(timeout=5)
+        if reader.is_alive():
+            raise RuntimeError("IBKR 套接字读取线程未退出")
+        api.retiring_reader = None
+
+
 def read_broker_snapshot(
     config: IbkrConnectionConfig, timeout: float
 ) -> dict[str, Any]:
@@ -540,7 +559,7 @@ def _read_broker_snapshot(
                 "executions": copy.deepcopy(list(api.executions.values())),
             }
     finally:
-        api.client.disconnect()
+        disconnect_reader(api)
         if thread.ident is not None:
             thread.join(timeout=3)
             if thread.is_alive():
@@ -664,7 +683,7 @@ def identify_profile_account(
                 "env_output": str(env_output) if env_output is not None else None,
             }
         finally:
-            api.client.disconnect()
+            disconnect_reader(api)
             if thread.ident is not None:
                 thread.join(timeout=3)
                 if thread.is_alive():

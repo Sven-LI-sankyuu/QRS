@@ -23,6 +23,54 @@ ROOT = Path(__file__).resolve().parents[2]
 class Validation(unittest.TestCase):
     """公开仓只需要自身文件和现有开发环境。"""
 
+    def test_skill_document_links(self):
+        """白名单漏发、裁剪掉的章节和代码块中的伪标题都不能通过检查。"""
+        parent = ROOT / "temp"
+        parent.mkdir(exist_ok=True)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=parent)))
+        skill = root / ".agents/skills/example/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("[操作](../../../guide.md#21-接管账户)\n")
+        guide = root / "guide.md"
+        guide.write_text("## 2.1 接管账户\n")
+        files = {skill.relative_to(root).as_posix()}
+        with self.assertRaisesRegex(ValueError, "未公开的文件"):
+            inputs.check_skill_links(root, files)
+        inputs.check_skill_links(root, files | {"guide.md"})
+        guide.write_text("## 运行状态\n\n```md\n## 2.1 接管账户\n```\n")
+        with self.assertRaisesRegex(ValueError, "不存在的章节"):
+            inputs.check_skill_links(root)
+        guide.unlink()
+        with self.assertRaisesRegex(ValueError, "未公开的文件"):
+            inputs.check_skill_links(root)
+
+    def test_public_commands(self):
+        """主仓存在但白名单漏掉的启动器、共享脚本、案例和运维测试也必须失败。"""
+        files = set(
+            json.loads((ROOT / "release/public-manifest.yaml").read_text())["files"]
+        )
+        inputs.check_public_commands(ROOT, files)
+        for name in (
+            "scripts/web/start-web-stack.sh",
+            "scripts/web/web-start-common.sh",
+            "frontend/server/serve.mjs",
+            "workspaces/examples/classic_channel/run.py",
+            "backend/tests/integration/data/test_pit_real_slice_integration.py",
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                inputs.check_public_commands(ROOT, files - {name})
+        with patch.object(
+            Path, "stat", autospec=True, side_effect=self._mode_without_execute
+        ):
+            with self.assertRaisesRegex(ValueError, "启动器缺少执行权限"):
+                inputs.check_public_commands(ROOT, files)
+
+    @staticmethod
+    def _mode_without_execute(path, *args, **kwargs):
+        """保留文件类型，仅模拟检出时丢失执行位。"""
+        info = os.stat(path, *args, **kwargs)
+        return os.stat_result([info.st_mode & ~0o111, *info[1:]])
+
     def test_gateway_entry(self):
         """新打包的启动代码和构建入口不得依赖过渡脚本。"""
         previous = "scripts/" + "start-ibkr-gateway.sh"

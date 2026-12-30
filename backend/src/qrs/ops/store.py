@@ -18,6 +18,7 @@ class OpsStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("BEGIN IMMEDIATE")
             integers = {
                 "pid",
                 "supervisor_pid",
@@ -38,6 +39,18 @@ class OpsStore:
                 "CREATE INDEX IF NOT EXISTS service_changes ON "
                 "ops_changes(service_id,seq)"
             )
+            # 旧库已有服务必须先找到原事故文件。新服务才允许从第一条变化开始。
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='ops_incident_origins'"
+            ).fetchone():
+                connection.execute(
+                    "CREATE TABLE ops_incident_origins(service_id TEXT PRIMARY KEY)"
+                )
+                connection.execute(
+                    "INSERT INTO ops_incident_origins "
+                    "SELECT DISTINCT service_id FROM ops_changes"
+                )
             present = {
                 r[1] for r in connection.execute("PRAGMA table_info(ops_services)")
             }

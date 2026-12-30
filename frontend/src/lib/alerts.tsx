@@ -28,7 +28,7 @@ export function alertEntries(rows: components['schemas']['OverviewAlert'][]): Al
     reviewed: msg('common.alertReviewed'),
     missed: msg('common.alertImpact'),
   }
-  return rows.map((row) => {
+  const entries = rows.map((row) => {
     const missed = row.code === 'missed_delivery'
     const observer = row.source.endsWith(':observation')
     const action = states[row.condition] ?? (
@@ -49,6 +49,7 @@ export function alertEntries(rows: components['schemas']['OverviewAlert'][]): Al
           {action && <p className="text-sm">{action}</p>}
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {row.started_at && <><dt>{msg('common.alertStarted')}</dt><dd>{formatBeijingTime(row.started_at)}</dd></>}
+            {row.last_probe_at && <><dt>{msg('common.lastProbe')}</dt><dd>{formatBeijingTime(row.last_probe_at)}</dd></>}
             {row.checked_at && <><dt>{msg('common.alertChecked')}</dt><dd>{formatBeijingTime(row.checked_at)}</dd></>}
             {row.ended_at && <><dt>{msg('common.alertEnded')}</dt><dd>{formatBeijingTime(row.ended_at)}</dd></>}
           </dl>
@@ -66,5 +67,36 @@ export function alertEntries(rows: components['schemas']['OverviewAlert'][]): Al
         </>
       ),
     }
+  })
+  const groups = new Map<string, AlertEntry[]>()
+  rows.forEach(({ cause_id, phase }, index) => {
+    if (!cause_id || phase !== 'current') return
+    const group = groups.get(cause_id) ?? []
+    group.push(entries[index])
+    groups.set(cause_id, group)
+  })
+  return entries.flatMap<AlertEntry>((entry, index) => {
+    const cause = rows[index].cause_id
+    const group = cause && rows[index].phase === 'current' ? groups.get(cause) : undefined
+    if (!group || group.length < 2) return [entry]
+    if (entry !== group[0]) return []
+    return [{
+      ...entry,
+      id: JSON.stringify(group.map((item) => item.id)),
+      title: msg('common.supervisorUnverified'),
+      detail: msg('common.affectedServices', { v0: group.length }),
+      children: (
+        <details>
+          <summary className="cursor-pointer text-sm">{msg('common.viewDetails')}</summary>
+          {group.map((item) => (
+            <section className="space-y-1 border-t py-2 text-sm" key={item.id}>
+              <strong>{item.title}</strong>
+              <p>{item.detail}</p>
+              {item.children}
+            </section>
+          ))}
+        </details>
+      ),
+    }]
   })
 }

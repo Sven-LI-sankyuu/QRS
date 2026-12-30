@@ -7,8 +7,30 @@ import pytest
 from fastapi.testclient import TestClient
 
 from qrs.api.app import create_app
+from qrs.api.public_view import mask_workspace
 from qrs.config import Settings
 from qrs.deployment.definition.deployment_registry import Deployment, Deployments
+
+
+def test_portable_path_mask():
+    """隐藏任意卷下的本地文件，同时保留公共链接、登录和复盘路由。"""
+    paths = [
+        "/".join(("", volume, "research", "private.csv"))
+        for volume in ("home", "Users", "compute23", "data-drive", "mnt")
+    ] + [r"C:\research\private.csv", "file:///disk/secret.csv"]
+    urls = [
+        "/login",
+        "/experiments/demo",
+        "/api/runtime-config",
+        "https://example.org/a/b",
+        "2026/12/30",
+    ]
+    assert mask_workspace(urls) == urls
+    assert mask_workspace("https://sample:private@example.org/a") == "•••"
+    for path in paths:
+        assert mask_workspace({"detail": f"读入 {path} 失败"}) == {
+            "detail": "读入 ••• 失败"
+        }
 
 
 @pytest.fixture
@@ -130,6 +152,8 @@ def test_authenticated_workspace_scope(workspace, monkeypatch, tmp_path):
         assert digest not in control.text
         assert control.json()["account_digest"] == ""
         assert config["allow_review"]
+        assert client.get("/api/ops/status", headers=headers).status_code == 403
+        assert client.get("/api/overview", headers=headers).json()["alerts"] == []
         assert client.get("/api/runs/demo/logs", headers=headers).status_code == 403
         assert (
             client.get(

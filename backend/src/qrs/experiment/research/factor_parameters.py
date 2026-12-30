@@ -61,6 +61,10 @@ class StaticCombinationConfig(BaseModel):
         pattern=r"^[a-z][a-z0-9_]{0,63}$",
         description="实验内组合输出的唯一标识，不得与因子实例或其他输出重名。",
     )
+    factor_id: str | None = Field(default=None, description="登记的固定配方身份。")
+    values_ref: FactorValuesRef | None = Field(
+        default=None, description="精确合成值引用。"
+    )
     method: Literal["static_linear"] = Field(
         default="static_linear",
         description=("组合计算方法，固定为 static_linear，按声明权重线性合成。"),
@@ -138,6 +142,9 @@ class RollingCombinationConfig(BaseModel):
     output_key: str = Field(
         pattern=r"^[a-z][a-z0-9_]{0,63}$",
         description="实验内组合输出的唯一标识，不得与因子实例或其他输出重名。",
+    )
+    values_ref: FactorValuesRef | None = Field(
+        default=None, description="精确合成值引用。"
     )
     method: Literal["rolling_ic", "rolling_information_ratio"] = Field(
         description=(
@@ -224,6 +231,7 @@ class RollingCombinationConfig(BaseModel):
                             "output_key": f"{self.output_key}_without_{removed}",
                             "factor_keys": [key for key in keys if key != removed],
                             "ablation": "none",
+                            "values_ref": None,
                         }
                     )
                 )
@@ -292,6 +300,7 @@ class FactorEvaluationParameters(BaseModel):
     @model_validator(mode="after")
     def validate_identities(self) -> FactorEvaluationParameters:
         """拒绝实例、组合输出和组件引用冲突。"""
+        self.expand_formulas()
         factor_keys = [item.factor_key for item in self.factors]
         if self.ablation_baseline_keys and self.pit_panel is None:
             raise ValueError("增量消融需要冻结pit_panel")
@@ -314,6 +323,20 @@ class FactorEvaluationParameters(BaseModel):
             raise ValueError("output_keys 必须与声明的实际输出一致")
         self.output_keys = all_keys
         known = set(factor_keys)
+        processed_only = {
+            x.factor_key
+            for x in self.factors
+            if x.values_ref and x.values_ref.stage == "processed"
+        }
+        if processed_only and (
+            self.ablation_baseline_keys
+            or self.pit_panel
+            and (
+                isinstance(self.evaluation, FactorEvaluationConfig)
+                or self.evaluation.screening_cost_bps_grid is not None
+            )
+        ):
+            raise ValueError("深度筛选依赖原始输入，不能只传处理值")
         for combination in expanded:
             component_keys = (
                 set(combination.weights)
@@ -325,6 +348,7 @@ class FactorEvaluationParameters(BaseModel):
                 raise ValueError(
                     f"组合 {combination.output_key} 引用了未知实例: {unknown}"
                 )
+            known.add(combination.output_key)
         if self.outputs.combinations != bool(self.combinations):
             raise ValueError("outputs.combinations 必须与 combinations 配置一致")
         if isinstance(self.evaluation, ResearchEvaluationConfig):
@@ -383,6 +407,8 @@ class FactorEvaluationParameters(BaseModel):
                         allowed = (
                             {"combined"} if key in output_keys else {"raw", "processed"}
                         )
+                        if key in processed_only:
+                            allowed = {"processed"}
                         if set(analysis.stages) - allowed:
                             raise ValueError(f"输出 {key} 的分析阶段不适用")
             relations = any(
@@ -392,6 +418,85 @@ class FactorEvaluationParameters(BaseModel):
                 raise ValueError("新合同 outputs.relations 需要声明 feature_relations")
             self.outputs.relations = relations
         return self
+
+    def expand_formulas(self) -> None:
+        """把登记配方冻结为常规实例和组合列表，重读冻结规格时再次核对依赖。"""
+        from qrs.factor.definition.linear import expand_linear
+
+        if len({x.factor_key for x in self.factors}) != len(self.factors):
+            raise ValueError("factor_key 在同一 Run 内必须唯一")
+        leaves = {}
+        bound: dict[str, StaticCombinationConfig] = {}
+        registered = []
+        for item in self.factors:
+            definition = get_factor(item.factor_id).definition
+            if "linear_recipe" in definition.source_metadata:
+                if item.processing != FactorProcessingConfig():
+                    raise ValueError(f"{item.factor_key} 禁止重复处理合成分数")
+                registered.append((definition, item))
+            else:
+                if item.values_ref and item.values_ref.stage == "combined":
+                    raise ValueError(f"{item.factor_key} 合成值不能作为原值")
+                leaves[item.factor_key] = item
+        for definition, item in registered:
+            inputs, outputs = expand_linear(definition, item.factor_key)
+            for k, v in inputs.items():
+                if leaves.setdefault(k, v).model_copy(update={"values_ref": None}) != v:
+                    raise ValueError(f"同名输入 {k} 参数或处理不一致")
+            for k, output in outputs.items():
+                if bound.setdefault(k, output).factor_id != output.factor_id:
+                    raise ValueError(f"同名合成输出 {k}")
+            if item.values_ref:
+                bound[item.factor_key].values_ref = item.values_ref
+        if registered and "outputs" not in self.model_fields_set:
+            self.outputs.combinations = True
+        self.factors = list(leaves.values())
+        self.combinations = [*bound.values(), *self.combinations]
+        if len({x.output_key for x in self.combinations}) != len(self.combinations):
+            raise ValueError("组合 output_key 在同一 Run 内必须唯一")
+        pending = {x.output_key: x for x in self.combinations}
+        ordered = []
+
+        def visit(key: str, path: tuple[str, ...]) -> None:
+            """按输入排序并显示闭环路径。"""
+            if key in path:
+                raise ValueError("组合循环引用 " + " -> ".join((*path, key)))
+            if key not in pending:
+                return
+            node = pending[key]
+            if node.values_ref and node.values_ref.stage != "combined":
+                raise ValueError(f"{key} 必须引用 combined")
+            if isinstance(node, StaticCombinationConfig):
+                if node.factor_id:
+                    definition = get_factor(node.factor_id).definition
+                    if "linear_recipe" not in definition.source_metadata:
+                        raise ValueError(f"{key} 缺少登记配方")
+                    inputs, outputs = expand_linear(definition, key)
+                    for k, v in inputs.items():
+                        if (
+                            k not in leaves
+                            or leaves[k].model_copy(update={"values_ref": None}) != v
+                        ):
+                            raise ValueError(f"{key} 输入 {k} 的参数或处理不一致")
+                    for k, output in outputs.items():
+                        actual = next(
+                            (x for x in self.combinations if x.output_key == k), None
+                        )
+                        if (
+                            not actual
+                            or actual.model_copy(update={"values_ref": None}) != output
+                        ):
+                            raise ValueError(f"{key} 输入 {k} 的合成规则不一致")
+                children = list(node.weights)
+            else:
+                children = node.factor_keys
+            for child in children:
+                visit(child, (*path, key))
+            ordered.append(pending.pop(key))
+
+        for key in list(pending):
+            visit(key, ())
+        self.combinations = ordered
 
     def expanded_combinations(
         self,

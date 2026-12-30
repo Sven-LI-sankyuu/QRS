@@ -18,11 +18,15 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 
+from qrs.factor.engine.combination import (
+    process_cross_section,
+    rolling_ic_weights,
+    score_cross_section,
+)
 from qrs.factor.library.classic.momentum import momentum_series
 from qrs.factor.library.classic.moving_average import moving_average_distance_series
 from qrs.factor.library.classic.volatility import volatility_series
 from qrs.strategy.composition.cross_sectional import TopKBufferConstructor
-from qrs.strategy.composition.factors import equal_factor_weights, rolling_ic_weights
 from qrs.strategy.definition.core import ExecutionTimingContract, TargetDecision
 
 
@@ -31,6 +35,13 @@ class FactorRankRule:
 
     def __init__(self, parameters: MultiFactorRankParameters) -> None:
         """保存已校验参数和恢复所需历史。"""
+        from qrs.strategy.implementations.multi_factor_rank import (
+            MultiFactorRankStrategy,
+        )
+
+        self.recipe = MultiFactorRankStrategy.factor_research_parameters(
+            parameters.model_dump(), 3
+        )
         self.parameters = parameters
         self.history: dict[str, list[float]] = {}
         self.pending: list[dict[str, Any]] = []
@@ -57,7 +68,11 @@ class FactorRankRule:
         return pd.DataFrame.from_dict(result, orient="index")
 
     def decide(
-        self, context: StrategyContext, *, raw: pd.DataFrame | None = None
+        self,
+        context: StrategyContext,
+        *,
+        raw: pd.DataFrame | None = None,
+        score: pd.DataFrame | None = None,
     ) -> tuple[TargetDecision, dict[str, Any]] | None:
         """消费实际可知账户上下文，冻结完整目标、资金基数与执行有效期。"""
         if pd.Timestamp(context.features["bar_at"]) > pd.Timestamp(context.decision_at):
@@ -66,6 +81,7 @@ class FactorRankRule:
             {s: bar["close"] for s, bar in context.features["bars"].items()},
             context.features["bar_at"],
             raw=raw,
+            score=score,
             previous={
                 s: float(
                     context.portfolio.quantities.get(
@@ -109,7 +125,13 @@ class FactorRankRule:
         )
         return target, diagnostics
 
-    def _rolling(self, processed, closes, at, cutoff):
+    def _rolling(
+        self,
+        processed: pd.DataFrame,
+        closes: dict[str, float],
+        at: pd.Timestamp,
+        cutoff: pd.Timestamp,
+    ) -> dict[str, float] | None:
         """保留两个待到期截面。次期收盘入场，再下一期收盘确认标签。"""
         p = self.parameters
         if len(self.pending) == 2:
@@ -144,6 +166,7 @@ class FactorRankRule:
         at: str | datetime | pd.Timestamp,
         *,
         raw: pd.DataFrame | None = None,
+        score: pd.DataFrame | None = None,
         previous: dict[str, float] | None = None,
         decision_at: datetime | None = None,
         available_at: datetime | None = None,
@@ -168,7 +191,7 @@ class FactorRankRule:
         window = max(
             p.momentum_window,
             p.volatility_window,
-            p.trend_window if p.include_trend else 0,
+            p.trend_window - 1 if p.include_trend else 0,
         )
         self.count += 1
         self.last_at = at.isoformat()
@@ -188,44 +211,38 @@ class FactorRankRule:
                 "reason": "scheduled_exit",
                 "summary": "达到冻结退出日期，目标仓位归零",
             }
-        scheduled = (self.count - window) % p.rebalance_interval == 0
+        first = window + 1 + p.first_offset
+        if p.weighting != "equal":
+            first += p.ic_min_periods + 1
+        scheduled = (
+            self.count >= first and (self.count - first) % p.rebalance_interval == 0
+        )
         if self.count <= window or (not scheduled and p.weighting == "equal"):
             return None
-        computed = self.raw_values()
+        inputs = self.recipe["factors"]
+        nodes = self.recipe["combinations"]
         values = (
-            computed
+            self.raw_values()
             if raw is None
-            else raw.reindex(index=computed.index, columns=computed.columns)
+            else raw.reindex(
+                index=list(closes), columns=[x["factor_key"] for x in inputs]
+            )
         )
         if not np.isfinite(values.to_numpy()).all():
             raise ValueError("调仓缺少必要因子原值")
-        directed = values.copy()
-        directed["low_volatility"] *= -1
-        ranks = directed.rank(ascending=False)
-        processed = (
-            directed.rank(pct=True)
-            if p.normalization == "rank"
-            else (directed - directed.mean()) / directed.std(ddof=0)
-        )
-        if not np.isfinite(processed.to_numpy()).all():
-            raise ValueError("截面标准化缺少有效离散度")
-        factors = (
-            equal_factor_weights(list(processed))
-            if p.weighting == "equal"
-            else self._rolling(
+        ranks, processed = process_cross_section(values, inputs)
+        rolling = None
+        if p.weighting != "equal":
+            rolling = self._rolling(
                 processed,
                 closes,
                 pd.Timestamp(available_at or at),
                 pd.Timestamp(decision_at or at),
             )
-        )
-        if not scheduled or factors is None:
-            return None
-        contributions = processed.mul(pd.Series(factors), axis=1)
-        scores = (
-            processed.mean(axis=1)
-            if p.weighting == "equal"
-            else contributions.sum(axis=1)
+            if not scheduled or rolling is None:
+                return None
+        factors, contributions, scores = score_cross_section(
+            processed, nodes, rolling, score
         )
         count = p.top_n or max(1, math.ceil(len(scores) * p.top_fraction))
         if count > len(scores):
@@ -234,7 +251,8 @@ class FactorRankRule:
         if any(v < 0 for v in previous.values()):
             raise ValueError("多头配方不能接管空头旧仓")
         selected = TopKBufferConstructor(count, p.rank_buffer).select(
-            scores.to_dict(), [k for k, v in previous.items() if v > 0]
+            {symbol: float(scores[symbol]) for symbol in closes},
+            [k for k, v in previous.items() if v > 0],
         )
         ideal = {s: p.gross_exposure / count if s in selected else 0.0 for s in closes}
         if p.allocation == "inverse_volatility":
@@ -263,13 +281,23 @@ class FactorRankRule:
             weights = ideal
         return weights, dict(
             retained_json=json.dumps(sorted(retained)),
-            rank_components_json=ranks.sort_index().to_json(),
+            rank_components_json=json.dumps(
+                ranks.sort_index().to_dict(), sort_keys=True, allow_nan=False
+            ),
             factor_weights_json=json.dumps(factors, sort_keys=True),
-            contributions_json=contributions.sort_index().to_json(),
+            contributions_json=json.dumps(
+                contributions.sort_index().to_dict(), sort_keys=True, allow_nan=False
+            ),
             fit_maturities_json=json.dumps([v["mature_at"] for v in self.correlations]),
-            raw_components_json=values.sort_index().to_json(),
-            processed_components_json=processed.sort_index().to_json(),
-            scores_json=scores.sort_index().to_json(),
+            raw_components_json=json.dumps(
+                values.sort_index().to_dict(), sort_keys=True, allow_nan=False
+            ),
+            processed_components_json=json.dumps(
+                processed.sort_index().to_dict(), sort_keys=True, allow_nan=False
+            ),
+            scores_json=json.dumps(
+                scores.sort_index().to_dict(), sort_keys=True, allow_nan=False
+            ),
             selected_json=json.dumps(selected),
         )
 
@@ -308,7 +336,7 @@ class FactorRankRule:
         window = max(
             self.parameters.momentum_window,
             self.parameters.volatility_window,
-            self.parameters.trend_window if self.parameters.include_trend else 0,
+            self.parameters.trend_window - 1 if self.parameters.include_trend else 0,
         )
         if type(count) is not int or any(
             len(values) != min(count, window + 1)

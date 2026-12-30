@@ -57,7 +57,12 @@ class DataFeedQuery:
 
     @read_operation
     def revisions(
-        self, *, history: bool = False, feed_id: str | None = None, symbol=None
+        self,
+        *,
+        history: bool = False,
+        feed_id: str | None = None,
+        symbol=None,
+        coverage=False,
     ) -> list[dict]:
         """按最新发布时间排序，目录每源一行，标的反查使用完整版本序列。"""
         from qrs.data.assets.access import access_rule
@@ -136,7 +141,7 @@ class DataFeedQuery:
                 history or not has_scope,
             ),
         )
-        rows = visible_feed_revisions(self.registry, rows)
+        rows = visible_feed_revisions(self.registry, rows, coverage=coverage)
         if symbol is not None:
             rows = [
                 row

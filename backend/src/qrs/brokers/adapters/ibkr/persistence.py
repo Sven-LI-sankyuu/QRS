@@ -3,20 +3,28 @@
 from __future__ import annotations
 
 import fcntl
+import getpass
 import json
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from qrs.config import get_settings
 from qrs.io import publish_json as publish_json
+from qrs.io import sha256_file
 
 from .ibkr import IbkrConnectionConfig
 
+if TYPE_CHECKING:
+    from .connection_profiles import IbkrConnectionProfile
 
-def account_directory(config: IbkrConnectionConfig) -> Path:
+
+def account_directory(config: IbkrConnectionConfig | IbkrConnectionProfile) -> Path:
     """按环境和账户摘要定位长期交易事实。"""
     return (
         get_settings().storage_root
@@ -24,6 +32,75 @@ def account_directory(config: IbkrConnectionConfig) -> Path:
         / config.environment.value
         / config.account_digest
     )
+
+
+class PaperQuoteReview(BaseModel):
+    """操作人逐票核验的只读记录。只允许原模拟行情连接试订，不携带决策价格。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    profile_id: str = Field(min_length=1)
+    account_digest: str = Field(pattern=r"^[0-9a-f]{20}$")
+    connection: str = Field(pattern=r"^[0-9a-f]{32}$")
+    client_id: int = Field(gt=0)
+    request: int = Field(gt=0)
+    instrument_id: str = Field(min_length=1)
+    checked_at: AwareDatetime
+    recorded_at: AwareDatetime
+    operator: str = Field(min_length=1)
+    evidence_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    conflict_cleared: bool
+    entitlement_verified: bool
+
+    def verify(self, config, connection, client_id, now):
+        """拒绝跨账户、跨连接、预签、过期和不完整的确认。"""
+        if not (
+            config.environment.value == "paper"
+            and config.profile_id == self.profile_id
+            and config.account_digest == self.account_digest
+            and self.connection == connection
+            and self.client_id == client_id
+            and self.conflict_cleared
+            and self.entitlement_verified
+            and self.checked_at <= self.recorded_at <= now
+            and (now - self.checked_at).total_seconds() <= 30
+        ):
+            raise PermissionError("模拟行情核验身份、时刻或权限不符")
+
+
+def review_paper_quote(
+    profile,
+    *,
+    connection,
+    client_id,
+    request,
+    instrument_id,
+    checked_at,
+    evidence: Path,
+    conflict_cleared,
+    entitlement_verified,
+):
+    """保存操作人对原请求的复核原件。连接仍须在有效期内核实原拒绝及新回报。"""
+    if not evidence.is_file() or not evidence.stat().st_size:
+        raise ValueError("缺少本次核验依据")
+    row = PaperQuoteReview(
+        profile_id=profile.profile_id,
+        account_digest=profile.account_digest,
+        connection=connection,
+        client_id=client_id,
+        request=request,
+        instrument_id=instrument_id,
+        checked_at=checked_at,
+        recorded_at=datetime.now(UTC),
+        operator=getpass.getuser(),
+        evidence_sha256=sha256_file(evidence),
+        conflict_cleared=conflict_cleared,
+        entitlement_verified=entitlement_verified,
+    )
+    row.verify(profile, connection, client_id, datetime.now(UTC))
+    name = f"{request}-{row.checked_at.astimezone(UTC):%Y%m%dT%H%M%S%f}.json"
+    path = account_directory(profile) / "quote-reviews" / connection / name
+    publish_json(path, row.model_dump(mode="json"))
+    return dict(state="recorded", request=request, receipt=str(path))
 
 
 @contextmanager

@@ -515,6 +515,12 @@ def initialize_feed_tables(connection: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_feed_revisions_latest
             ON feed_revisions(feed_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS feed_coverage (
+            feed_id TEXT NOT NULL, revision TEXT NOT NULL,
+            manifest_sha256 TEXT NOT NULL,
+            header TEXT NOT NULL, checksum TEXT NOT NULL,
+            PRIMARY KEY (feed_id,revision)
+        );
         CREATE TABLE IF NOT EXISTS feed_subjects (
             feed_id TEXT NOT NULL, revision TEXT NOT NULL, symbol TEXT NOT NULL,
             first TEXT, last TEXT,

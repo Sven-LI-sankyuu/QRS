@@ -1,6 +1,8 @@
 # Factor Research
 
-Freeze a prediction target and test the ranking power or event response of a feature. Evaluate its information content before combining it with execution rules.
+Test a single feature, an event or a score built from several factors. Fix the prediction target and measure what the blend adds.
+
+> Blend 20-day momentum and low-volatility ranks equally. Compare both components and the blend as predictors of ten-day returns on the same stocks and dates. Report the sample size.
 
 ## Factor types and public libraries
 
@@ -64,6 +66,6 @@ Stable validation Rank IC and monotonic group returns suggest ranking informatio
 Use the reversal factor in a weekly US stock strategy. Backtest three years with realistic commissions and slippage.
 ```
 
-Publish raw values to share them across experiments. Change labels or statistics while keeping the input dates, instruments, frequency, time policy, auxiliary data and code identical. Recompute after scope changes. Independent studies support fixed universes and historical membership. Test daily events on one instrument separately. Event charts show statistical price paths. Distinguish triggers from samples with a complete outcome window.
+Switch the output, stage and sample period in the study. Open the distribution and detail tab under advanced diagnostics to check shared samples and contributions. Publish raw, processed or combined values separately. Specify the output, stage and exact version when reusing values. Use existing ranks directly. Keep processing and any labels used for fitting fixed. Change labels or statistics while keeping the input dates, instruments, frequency, time policy, auxiliary data and code identical. Recompute after scope changes. Independent studies support fixed universes and historical membership. Test daily events on one instrument separately. Event charts show statistical price paths. Distinguish triggers from samples with a complete outcome window.
 
 Continue to [Strategy Deployment](/docs/deployments-and-ops).

@@ -110,6 +110,23 @@ class KillSwitchStore:
                 "SELECT COALESCE(MAX(sequence),0) FROM deployment_kill_switch_events"
             ).fetchone()[0]
 
+    def current(self) -> tuple[KillSwitchState, int]:
+        """在同一个读取截面核对持久开关和水位，禁止跨两次查询拼接不同代次。"""
+        with closing(sqlite3.connect(self.database, timeout=30)) as db:
+            raw, sequence = db.execute(
+                "SELECT (SELECT body FROM deployment_kill_switches "
+                "WHERE scope='account'), "
+                "(SELECT COALESCE(MAX(sequence),0) FROM deployment_kill_switch_events)"
+            ).fetchone()
+        if raw is None and sequence:
+            raise ValueError("账户已记录控制事件但缺少当前停单状态")
+        return (
+            KillSwitchState.model_validate_json(raw)
+            if raw is not None
+            else KillSwitchState(),
+            sequence,
+        )
+
     def permit(self, start, *, reduction):
         """控制序号与本机即时否决同时匹配，才可将新风险交给客户端。"""
         sequence = self.sequence()

@@ -152,6 +152,8 @@ Dropping the ambiguous "alpha" layer, QRS organizes research into four orthogona
 <details>
 <summary><strong>Developer & Quick CLI Reference</strong></summary>
 
+On Linux, run `scripts/web/start-web-stack.sh prepare` from the repository root, then `scripts/web/start-web-stack.sh start`. The first command copies examples into a new workspace. To install each component separately and run the example, use the steps below instead.
+
 Requires Python 3.13, `uv`, Git, and Node.js / `pnpm` (versions specified in `frontend/package.json`):
 
 ```bash

@@ -30,6 +30,53 @@ def test_policy_precedence_and_direct_isolation(tmp_path, monkeypatch):
     assert download_launcher() == []
 
 
+def test_fresh_benchmark_session_uses_only_declared_transport(tmp_path, monkeypatch):
+    """独立安装能直连，显式限额代理缺配置时不能借用外层环境或改走直连。"""
+    import os
+
+    from qrs.io import write_json
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    for name in (
+        "QRS_DATA_APPROVED_PROXY_AUTH",
+        "QRS_TRANSPORT_YAHOO_FINANCE",
+        "QRS_DATA_PROXY_ENV",
+        "CODEX_INFRA_RUNTIME_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://localhost:1234")
+    with build_http_session("yahoo_finance", settings) as session:
+        assert not session.trust_env and not session.proxies
+    write_json(
+        settings.runtime_root / "yahoo-download-authorization.json",
+        {
+            "allowed_domains": ["query1.finance.yahoo.com"],
+            "max_bytes": 1024,
+            "used_bytes": 0,
+        },
+    )
+    with pytest.raises(ValueError, match="QRS_DATA_PROXY_ENV"):
+        build_http_session("yahoo_finance", settings)
+    config = tmp_path / "proxy.env"
+    proxy = "http://local:sample@127.0.0.1:18080"
+    values = {
+        name: proxy
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "WS_PROXY", "WSS_PROXY")
+    }
+    values["NO_PROXY"] = "localhost,127.0.0.1,::1"
+    config.write_text(
+        "".join(
+            f"export {key}={value}\n"
+            for key, value in values.items()
+            for key in (key, key.lower())
+        )
+    )
+    monkeypatch.setenv("QRS_DATA_PROXY_ENV", str(config))
+    with build_http_session("yahoo_finance", settings) as session:
+        assert not session.trust_env and session.proxies["https"] == proxy
+    assert os.environ["HTTPS_PROXY"] == "http://localhost:1234"
+
+
 def test_domain_guard_retry_and_timeout_are_effective(tmp_path, monkeypatch):
     """每次发送均消耗请求额度，暂时服务错误只重试到显式上限。"""
     settings = Settings(tmp_path, tmp_path / "storage")

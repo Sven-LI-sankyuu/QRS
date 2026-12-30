@@ -18,6 +18,54 @@ def output(value: object) -> None:
     typer.echo(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
 
 
+def _run_handoff(
+    directory: Path,
+    expected: str,
+    operation: Literal["stopped_activation", "startup_recovery"],
+    **payload,
+) -> None:
+    """仅从同一登记的完整冻结目录加载交接入口，不混用当前工作树里的策略。"""
+    import getpass
+    import os
+    import subprocess
+    import sys
+
+    from qrs.deployment.releases.releases import verify_release
+    from qrs.io import read_json
+
+    settings = get_settings()
+    release = directory.resolve()
+    meta = verify_release(release, expected)
+    root = settings.storage_root / "deployments" / meta["deployment_id"]
+    if (
+        release != root / "release_bundles" / meta["release_id"]
+        or read_json(root / "releases" / (meta["release_id"] + ".json"))["sha256"]
+        != expected
+    ):
+        raise typer.BadParameter("交接目录与原发布登记不符")
+    source = release / "backend/src"
+    env = dict(
+        os.environ,
+        PYTHONPATH=str(source),
+        PYTHONDONTWRITEBYTECODE="1",
+        QRS_RELEASE_ROOT=str(release),
+        QRS_PLUGIN_PATHS="",
+        QRS_STORAGE_ROOT=str(settings.storage_root),
+        QRS_RUNTIME_ROOT=str(settings.runtime_root),
+    )
+    if settings.workspace_root:
+        env["QRS_WORKSPACE"] = str(settings.workspace_root)
+    env.pop("QRS_FROZEN_PLUGIN_SNAPSHOT", None)
+    subprocess.run(
+        [sys.executable, "-m", f"qrs.deployment.controls.{operation}"],
+        input=json.dumps(dict(operator=getpass.getuser(), **payload)),
+        check=True,
+        text=True,
+        cwd=source,
+        env=env,
+    )
+
+
 def register_commands(app: typer.Typer) -> None:
     """注册实例控制面，生命周期操作始终不会调用券商。"""
 
@@ -333,7 +381,6 @@ def register_commands(app: typer.Typer) -> None:
         ] = "unknown",
     ) -> None:
         """只读核验券商并登记真实期初，初始暂停且禁止下单。"""
-        import hashlib
 
         from qrs.deployment.definition.deployment_registry import (
             Deployment,
@@ -349,11 +396,9 @@ def register_commands(app: typer.Typer) -> None:
         try:
             broker.connect()
             snapshot = broker.account_snapshot()
-            digest = (
-                snapshot.account_id
-                if broker.adapter_id == "ibkr"
-                else hashlib.sha256(snapshot.account_id.encode()).hexdigest()[:20]
-            )
+            from qrs.brokers.accounts.ownership import account_digest
+
+            digest = account_digest(broker, snapshot)
             if digest != config.account_digest:
                 raise ValueError("券商账户摘要与清单不符")
             deployment = Deployment(
@@ -455,6 +500,135 @@ def register_commands(app: typer.Typer) -> None:
             publish_input_revision(directory.resolve(), **raw).model_dump(mode="json")
         )
 
+    @app.command("authorize-paper-cycle")
+    def authorize_paper_cycle(
+        directory: Path,
+        sha256: str,
+        handoff: str,
+        confirm: bool = False,
+        preparation: Path | None = None,
+    ) -> None:
+        """一次核准已冻结的连续模拟交易日和到期接手安排，不解除停单。"""
+        import getpass
+        from datetime import UTC
+
+        from qrs.deployment.controls.session_inputs import approve_cycle
+        from qrs.deployment.definition.deployment_registry import Deployments
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.releases.releases import verify_release
+
+        if not confirm:
+            raise typer.BadParameter("周期批准需要 --confirm")
+        verify_release(directory, sha256)
+        manifest = load_deployment_manifest(directory / "deployment.yaml")
+        from qrs.io import read_json
+
+        approval = approve_cycle(
+            Deployments(get_settings()),
+            manifest,
+            directory,
+            operator=getpass.getuser(),
+            handoff=handoff,
+            now=datetime.now(UTC),
+            preparation=read_json(preparation) if preparation else None,
+        )
+        if preparation:
+            from qrs.deployment.controls.strategy_handoff import digest
+
+            output(
+                dict(
+                    release=manifest.release_id,
+                    approved_at=approval["approved_at"],
+                    preparation_sha256=digest(approval),
+                    orders_enabled=False,
+                )
+            )
+        else:
+            output(approval)
+
+    @app.command("revoke-paper-preparation")
+    def revoke_paper_preparation(
+        directory: Path, sha256: str, prepared: str, reason: str, confirm: bool = False
+    ) -> None:
+        """撤销开盘前指定的模拟准备批准，保留旧账、停单与日包。"""
+        import getpass
+
+        from qrs.deployment.controls.strategy_transfer import revoke_preparation
+        from qrs.deployment.definition.deployment_registry import Deployments
+        from qrs.deployment.definition.manifest import load_deployment_manifest
+        from qrs.deployment.releases.releases import verify_release
+
+        if not confirm:
+            raise typer.BadParameter("撤销盘前批准需要 --confirm")
+        verify_release(directory, sha256)
+        target = load_deployment_manifest(directory / "deployment.yaml")
+        registry = Deployments(get_settings())
+        root = registry.directory(target.deployment_id)
+        if (
+            directory.resolve()
+            != (root / "release_bundles" / target.release_id).resolve()
+        ):
+            raise typer.BadParameter("撤销目录与原发布登记不符")
+        output(
+            revoke_preparation(
+                registry,
+                target,
+                sha256,
+                prepared,
+                operator=getpass.getuser(),
+                reason=reason,
+            )
+        )
+
+    @app.command("activate-prepared-cycle")
+    def activate_prepared_cycle(
+        directory: Path, sha256: str, review: Path, confirm: bool = False
+    ) -> None:
+        """交接已在盘前准备的模拟周期。原任务必须已退出，实际原票和整户结算必须已核清。"""
+        from qrs.io import read_json
+
+        if not confirm:
+            raise typer.BadParameter("接管需要 --confirm 和原票核对凭证")
+        _run_handoff(
+            directory,
+            sha256,
+            "stopped_activation",
+            sha256=sha256,
+            review=read_json(review),
+        )
+
+    @app.command("resume-prepared-startup")
+    def resume_prepared_startup(
+        directory: Path,
+        sha256: str,
+        original: str,
+        sequence: int,
+        review_only: bool = False,
+        waiting_pid: int | None = None,
+        confirm: bool = False,
+    ) -> None:
+        """首个决策前客户号冲突。先核准已锁定的原进程，再单独核对受管等待进程并恢复。"""
+        if (
+            not confirm
+            or review_only == (waiting_pid is not None)
+            or sequence <= 0
+            or waiting_pid is not None
+            and waiting_pid <= 0
+        ):
+            raise typer.BadParameter(
+                "须明确确认，并且只选择原故障复核或已就绪的受管等待进程"
+            )
+        _run_handoff(
+            directory,
+            sha256,
+            "startup_recovery",
+            sha=sha256,
+            original=original,
+            sequence=sequence,
+            waiting_pid=waiting_pid,
+            confirm=True,
+        )
+
     @app.command("authorize-paper-session")
     def authorize_paper_session(
         directory: Path, sha256: str, day: str, digest: str, confirm: bool = False
@@ -490,11 +664,37 @@ def register_commands(app: typer.Typer) -> None:
         output(dict(session=day, digest=digest, granted_at=grant["granted_at"]))
 
     @app.command("prepare-release")
-    def prepare_release(path: Path, destination: Path) -> None:
+    def prepare_release(
+        path: Path, destination: Path, handoff_from: str | None = None
+    ) -> None:
         """将部署清单、代码及用户插件原子冻结，返回独立校验摘要。"""
         from qrs.deployment.releases.releases import prepare_release as freeze
 
-        output(freeze(get_settings(), path, destination))
+        output(freeze(get_settings(), path, destination, handoff_from=handoff_from))
+
+    @app.command("handoff-paper-strategy")
+    def strategy_handoff(
+        directory: Path,
+        sha256: str,
+        session: str,
+        close_feed: str,
+        confirm_review: str | None = None,
+        input_revision: str | None = None,
+    ) -> None:
+        """核验带仓换策略。观察包只能签收交接材料，交易包需另核日包，始终保持停单。"""
+        from qrs.deployment.controls.strategy_handoff import handoff
+
+        output(
+            handoff(
+                get_settings(),
+                directory,
+                sha256,
+                session,
+                close_feed,
+                confirm_review=confirm_review,
+                input_revision=input_revision,
+            )
+        )
 
     @app.command("observe-release")
     def observe_release(directory: Path, sha256: str, once: bool = False) -> None:
@@ -534,6 +734,24 @@ def register_commands(app: typer.Typer) -> None:
         finally:
             session.disconnect()
 
+    @app.command("recover-paper-owner")
+    def recover_paper_owner(
+        deployment_id: str,
+        destroyed_host: str,
+        confirm_review: Annotated[
+            str | None,
+            typer.Option(
+                help="确认旧节点已销毁、旧连接已失效，并提交预检摘要。仍保持停单。"
+            ),
+        ] = None,
+    ) -> None:
+        """核对盈透模拟账户的共享账本与原保护。默认只返回核对结果。"""
+        from qrs.deployment.controls.owner_recovery import recover_owner
+
+        output(
+            recover_owner(get_settings(), deployment_id, destroyed_host, confirm_review)
+        )
+
     @app.command("handoff-protected-paper")
     def handoff_protected(
         directory: Path, sha256: str, review: Path, confirm: bool = False
@@ -567,6 +785,7 @@ def register_commands(app: typer.Typer) -> None:
                 revision=v["revision"],
                 cash=v["cash"],
                 window=v.get("window"),
+                inline_review=v.get("inline_review"),
                 confirm=True,
             )
         )
@@ -595,6 +814,9 @@ def register_commands(app: typer.Typer) -> None:
         retained_positions: Path,
         confirm: bool = False,
         abort_input: Annotated[list[str] | None, typer.Option("--abort-input")] = None,
+        destroyed_host: str | None = None,
+        previous_workspace: Path | None = None,
+        confirm_review: str | None = None,
     ):
         """只读核对原订单及保留资产，显式交接空策略状态，账户继续暂停和停单。"""
         from qrs.deployment.controls.release_handoff import handoff_settled_release
@@ -612,6 +834,30 @@ def register_commands(app: typer.Typer) -> None:
         session = BrokerDeploymentSession(settings, manifest, broker=broker)
         try:
             session.connect()
+            if destroyed_host or previous_workspace or confirm_review:
+                from qrs.deployment.controls.release_handoff import (
+                    recover_settled_owner,
+                )
+
+                if (
+                    not destroyed_host
+                    or not previous_workspace
+                    or abort_input
+                    or read_json(retained_positions) != {}
+                ):
+                    raise ValueError(
+                        "失联交接须明确已销毁节点及原工作区，空仓且无放弃的输入"
+                    )
+                output(
+                    recover_settled_owner(
+                        session,
+                        from_release,
+                        destroyed_host,
+                        previous_workspace,
+                        confirm_review,
+                    )
+                )
+                return
             output(
                 handoff_settled_release(
                     session,

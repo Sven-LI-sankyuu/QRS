@@ -8,6 +8,7 @@ from typing import Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
+from qrs.brokers.contracts import BrokerSymbolSpec
 from qrs.contracts import JsonValue, RunMode, StrictModel
 from qrs.data.assets.contracts import (
     ExecutableDatasetRef,
@@ -68,6 +69,28 @@ class ExecutionConfig(StrictModel):
 
     contract_size: float = Field(default=1, gt=0)
     price_tick: float = Field(default=0.01, gt=0)
+
+    contract: BrokerSymbolSpec | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    def require_strategy_units(self, strategy):
+        """只有明确接收冻结合约的事件模板可以使用非整股数量。"""
+        if self.contract is None:
+            return self.require_stock_units()
+        spec = self.contract
+        if (
+            not getattr(strategy, "supports_linear_contract", False)
+            or not hasattr(strategy, "run_sparse_backtest")
+            or float(spec.contract_size) != self.contract_size
+            or float(spec.price_tick) != self.price_tick
+            or spec.currency != "USD"
+            or spec.binance
+            or spec.arca_segments
+            or spec.initial_margin_rate is not None
+            or spec.maintenance_margin_rate is not None
+        ):
+            raise ValueError("策略或全额现金回放与冻结合约不符")
 
     def require_stock_units(self) -> None:
         """拒绝未实现按非单位乘数定仓和核对现金的股票回测。"""

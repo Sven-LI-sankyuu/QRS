@@ -19,6 +19,10 @@ class SignalPortfolio(StrategyTemplate):
         self.decision_context = {}
         self.current_decision_id = None
         self.rule = self.rule_factory(**setting)
+        if hasattr(self, "execution_choices"):
+            self.rule.bind_execution(
+                strategy_engine.contract_specs, strategy_engine.execution_method
+            )
         for name in ("on_bar", "quote_symbols", "load_state", "dump_state"):
             signature(getattr(self.rule, name)).bind(
                 *(() if name == "dump_state" else (None,))

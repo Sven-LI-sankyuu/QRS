@@ -3,6 +3,7 @@
 from typing import Annotated
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -94,6 +95,22 @@ class AccountRiskLimits(BaseModel):
         default=(),
         description="明确独立管理的账户底仓；仍计入整账户毛敞口和净敞口。",
     )
+    paper_stop_mark_window: tuple[AwareDatetime, AwareDatetime] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="仅盈透模拟账户，可在冻结的半开区间内按同币种新鲜持仓估值核验长期减仓卖出止损。",
+    )
+
+    @model_validator(mode="after")
+    def validate_mark_window(self):
+        """过渡窗口必须有界且正向。"""
+        if (
+            self.paper_stop_mark_window
+            and self.paper_stop_mark_window[0] >= self.paper_stop_mark_window[1]
+        ):
+            raise ValueError("止损估值授权时段无效")
+        return self
+
     max_quote_age_seconds: float = Field(default=30, gt=0)
     max_daily_loss_fraction: float = Field(default=0.05, gt=0, le=1)
     max_drawdown_fraction: float = Field(default=0.15, gt=0, le=1)
@@ -113,11 +130,24 @@ def check_broker_order(
 ):
     """通用发送前检查：报价、在途占用、多空授权、净敞口和保证金同路径裁决。"""
     from decimal import Decimal
+    from functools import cache
 
     from qrs.brokers.accounts.funding import PaymentDenied, cash_payment, pending_cost
-    from qrs.brokers.contracts import validate_order
+    from qrs.brokers.contracts import QuoteUnavailable, validate_order
 
-    spec = broker.symbol_spec(request.symbol)
+    # 只在同一笔风险计算内复用合约规格。适配器发送前仍独立核验。
+    paired = getattr(type(broker), "quoted_spec", None)
+    paired_quotes = {}
+
+    @cache
+    def contract_spec(symbol):
+        """合约阶梯需要询价时，同时保留这一次报价的真实来源时间。"""
+        if paired is None:
+            return broker.symbol_spec(symbol)
+        contract, paired_quotes[symbol] = paired(broker, symbol)
+        return contract
+
+    spec = contract_spec(request.symbol)
     validate_order(request, spec, at=now)
     if request.order_type not in broker.capabilities().order_types:
         raise ValueError("unsupported_order_type")
@@ -126,11 +156,14 @@ def check_broker_order(
     def fresh_quote(symbol):
         """本次检查共用每个品种的一条真实双边报价。"""
         if symbol not in quotes:
-            observed = broker.latest_quote(symbol)
+            observed = paired_quotes.get(symbol) or broker.latest_quote(symbol)
             quote_now = clock.now() if clock is not None else now
+            if observed.symbol != symbol:
+                raise ValueError("quote_symbol_mismatch")
+            if observed.observed_at > quote_now:
+                raise ValueError("future_quote")
             if (
-                observed.symbol != symbol
-                or not 0
+                not 0
                 <= (quote_now - observed.observed_at).total_seconds()
                 <= limits.max_quote_age_seconds
             ):
@@ -138,7 +171,56 @@ def check_broker_order(
             quotes[symbol] = observed
         return quotes[symbol]
 
-    quote = fresh_quote(request.symbol)
+    # 模拟盘的减仓止损按已有持仓核价，不能因一侧盘口短暂静默而放弃保护。
+    protection_mark = None
+    if (
+        request.persistent_protection
+        and request.side == "sell"
+        and not request.condition
+        and not request.arca_session
+        and getattr(broker, "adapter_id", None) == "ibkr"
+        and getattr(getattr(broker, "config", None), "environment", None) == "paper"
+    ):
+        import time
+
+        for attempt in range(3):
+            try:
+                quote = fresh_quote(request.symbol)
+                break
+            except (QuoteUnavailable, ValueError) as exc:
+                if not isinstance(exc, QuoteUnavailable) and str(exc) != "stale_quote":
+                    raise
+                if attempt < 2:
+                    time.sleep(0.1)
+                    continue
+                instant = clock.now() if clock else now
+                window = limits.paper_stop_mark_window
+                if not window or not window[0] <= instant < window[1]:
+                    raise
+                if payment_inventory is None:
+                    payment_inventory = broker.positions(), broker.open_orders()
+                held_rows = [
+                    p for p in payment_inventory[0] if p.symbol == request.symbol
+                ]
+                instant = clock.now() if clock else now
+                if len(held_rows) != 1:
+                    raise
+                held_row = held_rows[0]
+                if not (
+                    held_row.quantity > 0
+                    and held_row.market_price
+                    and held_row.market_price > 0
+                    and held_row.valuation_at
+                    and held_row.valuation_currency == spec.currency
+                    and 0
+                    <= (instant - held_row.valuation_at).total_seconds()
+                    <= limits.max_quote_age_seconds
+                ):
+                    raise
+                protection_mark = held_row.market_price
+                quote = None
+    else:
+        quote = fresh_quote(request.symbol)
     if request.arca_session and not request.arca_session.executable(
         quote, clock.now() if clock else now
     ):
@@ -168,9 +250,8 @@ def check_broker_order(
             conversions[contract.currency] = fx
         return contract.contract_size * conversions[contract.currency].ask
 
-    price = max(
-        quote.ask, request.limit_price or quote.ask, request.stop_price or quote.ask
-    )
+    mark = protection_mark if protection_mark is not None else quote.ask
+    price = max(mark, request.limit_price or mark, request.stop_price or mark)
     quantities = {}
     inventory = getattr(broker, "risk_inventory", None)
     positions, orders = (
@@ -188,7 +269,7 @@ def check_broker_order(
     for position in positions:
         if position.market_price is None:
             continue
-        contract = broker.symbol_spec(position.symbol)
+        contract = contract_spec(position.symbol)
         observed = clock.now() if clock is not None else now
         if (
             position.valuation_currency != contract.currency
@@ -201,6 +282,8 @@ def check_broker_order(
 
     def risk_price(symbol, side):
         """其他持仓使用已核验账户估值，实际交易目标始终要求新鲜双边报价。"""
+        if symbol == request.symbol and protection_mark is not None:
+            return protection_mark
         if symbol != request.symbol and symbol in marks:
             return marks[symbol]
         current = fresh_quote(symbol)
@@ -241,11 +324,11 @@ def check_broker_order(
         raise ValueError("max_order_equity_fraction")
     allocated = sum(
         (
-            abs(quantity)
-            * risk_price(symbol, "buy")
-            * multiplier(broker.symbol_spec(symbol))
-            for symbol, quantity in quantities.items()
-            if symbol not in limits.allocation_excluded_symbols
+            abs(position.quantity)
+            * risk_price(position.symbol, "buy")
+            * multiplier(contract_spec(position.symbol))
+            for position in positions
+            if position.symbol not in limits.allocation_excluded_symbols
         ),
         Decimal(0),
     )
@@ -255,7 +338,7 @@ def check_broker_order(
     for order in orders:
         pending = order.request
         remaining = pending.quantity - order.filled_quantity
-        pending_spec = broker.symbol_spec(pending.symbol)
+        pending_spec = contract_spec(pending.symbol)
         pending_price_mark = risk_price(pending.symbol, "buy")
         pending_price = max(
             pending.limit_price or pending_price_mark,
@@ -306,6 +389,8 @@ def check_broker_order(
     held = quantities.get(request.symbol, Decimal(0))
     delta = effective_quantity * (1 if request.side == "buy" else -1)
     reduction = held * delta < 0 and abs(delta) <= abs(held)
+    if spec.account_mode == "hedging":
+        reduction = False
     if request.reduce_only:
         scoped = [
             p
@@ -331,6 +416,10 @@ def check_broker_order(
             )
         ):
             raise ValueError("invalid_reduce_only_position")
+        if spec.account_mode == "hedging":
+            if not request.position_id or len(scoped) != 1:
+                raise ValueError("invalid_reduce_only_position")
+            reduction = True
     new = held + delta
     actual_held = sum(
         (p.quantity for p in positions if p.symbol == request.symbol),
@@ -415,8 +504,34 @@ def check_broker_order(
             raise ValueError("minimum_available_funds")
     quantities[request.symbol] = new
     gross, net, short = Decimal(0), Decimal(0), Decimal(0)
-    for symbol, quantity in quantities.items():
-        s = broker.symbol_spec(symbol)
+    exposures = list(quantities.items())
+    if spec.account_mode == "hedging":
+        exposures = [
+            (
+                p.symbol,
+                p.quantity
+                + (
+                    delta
+                    if request.reduce_only
+                    and p.symbol == request.symbol
+                    and p.position_id == request.position_id
+                    else 0
+                ),
+            )
+            for p in positions
+        ]
+        exposures.extend(
+            (
+                o.request.symbol,
+                (o.request.quantity - o.filled_quantity)
+                * (1 if o.request.side == "buy" else -1),
+            )
+            for o in orders
+        )
+        if not request.reduce_only:
+            exposures.append((request.symbol, delta))
+    for symbol, quantity in exposures:
+        s = contract_spec(symbol)
         value = (
             quantity
             * risk_price(symbol, "sell" if quantity >= 0 else "buy")
@@ -436,7 +551,18 @@ def check_broker_order(
             raise ValueError("max_gross_exposure")
     return {
         "accepted": True,
+        **(
+            {
+                "protective_valuation": str(protection_mark),
+                "valuation_at": held_row.valuation_at.isoformat(),
+            }
+            if protection_mark is not None
+            else {}
+        ),
         **({"payment": payment} if payment else {}),
+        "price_observed_at": (
+            held_row.valuation_at if protection_mark is not None else quote.observed_at
+        ).isoformat(),
         "notional": str(notional),
         "reserved": str(reserved),
         "margin": str(required_margin),
@@ -444,6 +570,8 @@ def check_broker_order(
         "quote_amount": str(quote_amount),
         "quote_currency": spec.currency,
         "allocated_gross": str(allocated),
+        "projected_gross": str(gross),
+        "projected_net": str(net),
         "currency_quotes": [q.model_dump(mode="json") for q in conversions.values()],
         "at": now.isoformat(),
     }

@@ -15,10 +15,11 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from ci.inputs import READMES, SECRET_PATTERN, readme_targets
+from ci.inputs import READMES, SECRET_PATTERN, markdown_headings, readme_targets
 from ci.licenses import verify as verify_licenses
 
 PATTERNS = {
@@ -181,8 +182,8 @@ def audit_links(root: Path) -> list:
             else re.findall(r"\]\(([^)]+)\)", source)
         )
         for target in targets:
-            target = target.strip("<>").split("#")[0]
-            if not target or re.match(r"\w+://|mailto:", target):
+            target, _, fragment = target.strip("<>").partition("#")
+            if re.match(r"\w+://|mailto:", target):
                 continue
             if path.is_relative_to(manual) and target.startswith("/"):
                 route = target.split("?")[0].rstrip("/") or "/"
@@ -192,9 +193,20 @@ def audit_links(root: Path) -> list:
                     or route in {f"/docs/{slug}" for slug in chapters}
                 ):
                     continue
-            resolved = (path.parent / target).resolve()
+            resolved = (path.parent / unquote(target)).resolve() if target else path
             if not resolved.is_relative_to(root) or not resolved.exists():
                 issues.append({"file": str(path.relative_to(root)), "target": target})
+            elif (
+                fragment
+                and resolved.suffix == ".md"
+                and unquote(fragment) not in markdown_headings(resolved.read_text())
+            ):
+                issues.append(
+                    {
+                        "file": str(path.relative_to(root)),
+                        "target": f"{target}#{fragment}",
+                    }
+                )
     return issues
 
 

@@ -60,12 +60,6 @@ class AuthorizedDownloadSession(ProviderSession):
         self.domains = frozenset(config["allowed_domains"])
         validate_download_authorization(config)
         self.hooks["response"].append(self._consume)
-        environment = shared_proxy_environment()
-        self.trust_env = False
-        self.proxies = {
-            "http": environment["HTTP_PROXY"],
-            "https": environment["HTTPS_PROXY"],
-        }
 
     def send(self, request: requests.PreparedRequest, **kwargs):
         """发出网络请求前核对 HTTPS 域名，包括每一跳重定向。"""

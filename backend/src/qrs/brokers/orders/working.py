@@ -6,6 +6,14 @@ from qrs.brokers.contracts import BrokerOrderStatus
 from qrs.brokers.orders.intent import OrderIntent
 
 
+def account_read_pending(session):
+    """沿适配器原有的同连接查询屏障判断，不启动新查询。"""
+    pending = getattr(
+        getattr(session, "broker", None), "account_snapshot_pending", None
+    )
+    return callable(pending) and pending()
+
+
 class WorkingInstructions:
     """以券商票号确定当前条款，以稳定客户身份保留全部历史动作。"""
 
@@ -87,6 +95,8 @@ class WorkingInstructions:
             if session.clock.now() >= self.intents[
                 key
             ].expires_at and receipt.state in {"open", "partially_filled"}:
+                if account_read_pending(session):
+                    return changed
                 session.cancel_order(ticket, request=receipt.request)
                 result = session.order_status(ticket, receipt.request)
                 if result.state not in {"filled", "canceled"}:
@@ -101,17 +111,34 @@ class WorkingInstructions:
         for key, intent in self.intents.items():
             if key in self.done or key in self.retired:
                 continue
+            previous = self.intents.get(intent.target_client_order_id)
             if (
-                intent.reduce_only
-                and intent.order_type == "stop"
-                and intent.action in {"submit", "replace"}
+                intent.action in {"submit", "replace"}
+                and intent.preserves_protection(previous)
+                and intent.target_client_order_id not in self.retired
+                and not self.retired.intersection(intent.after_client_order_ids)
             ):
                 protection.append(intent)
             else:
                 self.retired.add(key)
+        # 后继动作可能先于父动作登记。依赖已退休动作的保护也不能再执行。
+        while any(
+            i.target_client_order_id in self.retired
+            or self.retired.intersection(i.after_client_order_ids)
+            for i in protection
+        ):
+            self.retired.update(
+                i.client_order_id
+                for i in protection
+                if i.target_client_order_id in self.retired
+                or self.retired.intersection(i.after_client_order_ids)
+            )
+            protection = [
+                i for i in protection if i.client_order_id not in self.retired
+            ]
         return protection
 
-    def _dependency_ready(self, parent, child, session, tickets):
+    def _dependency_ready(self, parent, child, session, tickets, consumed):
         """普通动作等成交，撤单等撤销，缩减保护等同票新条款获确认。"""
         if parent in self.retired:
             raise ValueError("先决动作已失效")
@@ -137,7 +164,7 @@ class WorkingInstructions:
                 or confirmed.filled_quantity >= confirmed.request.quantity
             ):
                 raise ValueError("保护修改后发生成交或失效，须重新核对净持仓")
-            return True
+            return consumed.get(ticket, 0) == confirmed.filled_quantity
         if receipt.state in {"open", "partially_filled"}:
             return False
         expected = "canceled" if predecessor.action == "cancel" else "filled"
@@ -151,7 +178,61 @@ class WorkingInstructions:
             and child.quantity > receipt.request.quantity - receipt.filled_quantity
         ):
             raise ValueError("撤保护前已有成交，禁止按旧数量退出")
-        return True
+        return consumed.get(ticket, 0) == receipt.filled_quantity
+
+    def _released_stop(self, intent, tickets, consumed):
+        """只关联同标的唯一一对释放和退出。恢复时额外核对卖出终态及已消费数量。"""
+        restoring = intent.action == "replace" and intent.persistent_protection
+        if restoring:
+            key = intent.target_client_order_id
+        elif intent.action == "submit" and len(intent.after_client_order_ids) == 1:
+            key = intent.after_client_order_ids[0]
+        else:
+            return None
+        change = self.intents[key]
+        if (
+            key not in self.done
+            or change.action not in {"replace", "cancel"}
+            or not change.persistent_protection
+            or change.side != "sell"
+            or change.symbol != intent.symbol
+        ):
+            return None
+        prior = self.intents[change.target_client_order_id]
+        if not prior.persistent_protection:
+            return None
+        exits = [i for i in self.intents.values() if key in i.after_client_order_ids]
+        if len(exits) != 1:
+            return None
+        sale = exits[0]
+        receipt = tickets[self.done[key]]
+        released = prior.quantity - (
+            change.quantity if change.action == "replace" else receipt.filled_quantity
+        )
+        if (
+            sale.action != "submit"
+            or sale.after_client_order_ids != (key,)
+            or not sale.reduce_only
+            or sale.order_type != "market"
+            or sale.side != "sell"
+            or sale.symbol != intent.symbol
+            or sale.quantity != released
+            or sale.position_id != prior.position_id
+        ):
+            return None
+        if not restoring:
+            return key if sale == intent else None
+        result = tickets.get(self.done.get(sale.client_order_id))
+        if (
+            change.action != "replace"
+            or not result
+            or result.request.client_order_id != sale.client_order_id
+            or result.state not in {"canceled", "rejected"}
+            or consumed.get(result.order_id, 0) != result.filled_quantity
+            or intent.quantity != prior.quantity - result.filled_quantity
+        ):
+            return None
+        return key
 
     def advance(
         self,
@@ -161,8 +242,11 @@ class WorkingInstructions:
         *,
         stopping=False,
         protection_only=False,
+        consumed=None,
         before_submit=None,
         on_error=None,
+        waiting_symbols=(),
+        block_increases=False,
     ):
         """按最新事实推进生效的动作，同票修改的控制权在成功回执后转移。"""
         if stopping:
@@ -172,12 +256,21 @@ class WorkingInstructions:
         ):
             if key in self.done or key in self.retired:
                 continue
+            if intent.symbol in waiting_symbols:
+                continue
             if protection_only and not (
                 intent.action in {"submit", "replace"}
                 and intent.reduce_only
                 and intent.order_type == "stop"
             ):
                 continue
+            if intent.action == "replace" and intent.persistent_protection:
+                ticket = self.done.get(intent.target_client_order_id)
+                if ticket and tickets[ticket].state == "filled":
+                    if session.submission_phase(key) != "not_submitted":
+                        raise ValueError("保护原票已成交，修改结果须核对")
+                    self.retired.add(key)
+                    continue
             now = session.clock.now()
             if intent.symbol not in symbols:
                 raise ValueError("订单标的越出冻结范围")
@@ -197,8 +290,28 @@ class WorkingInstructions:
                     state="canceled",
                 )
             else:
+                if (
+                    block_increases
+                    and not intent.reduce_only
+                    and intent.action != "cancel"
+                ):
+                    continue
+                if (
+                    intent.action == "replace"
+                    and intent.persistent_protection
+                    and ticket
+                    and consumed is not None
+                    and consumed.get(ticket, 0) != tickets[ticket].filled_quantity
+                ):
+                    # 原票成交与状态到达顺序不固定。等两者一致再决定改原票或按余仓另保。
+                    continue
+                # 普通推进、增量保护和停机都可能处理同一意图。原查询结束前
+                # 禁止发起依赖检查、撤改和提交，不占用身份或延长原期限。
+                if account_read_pending(session):
+                    return
                 if not all(
-                    self._dependency_ready(p, intent, session, tickets) for p in deps
+                    self._dependency_ready(p, intent, session, tickets, consumed or {})
+                    for p in deps
                 ):
                     continue
                 target = self.done.get(intent.target_client_order_id)
@@ -253,15 +366,34 @@ class WorkingInstructions:
                         )
                     if before_submit is not None:
                         before_submit(request)
+                    options = {}
+                    policy = getattr(
+                        getattr(session, "manifest", None), "execution_policy", None
+                    )
+                    if getattr(policy, "protection_recheck_seconds", 0):
+                        release = self._released_stop(intent, tickets, consumed or {})
+                        if release:
+                            options["released_by"] = release
                     try:
                         result = session.submit_order(
-                            request, allow_halted_reduction=stopping
+                            request, allow_halted_reduction=stopping, **options
                         )
                     except Exception as error:
-                        if on_error is not None:
-                            on_error(request, error)
+                        if on_error is not None and on_error(request, error) is True:
+                            return
                         raise
                     if target:
+                        if (
+                            result.request == request
+                            and result.state == "canceled"
+                            and result.broker_status == "not_submitted"
+                            and result.order_id == "retired:" + key
+                        ):
+                            self.retired.add(key)
+                            raise PermissionError(
+                                "保护或改单写出前已拦截，保留原票并核对缺口，"
+                                + (result.reason or "请查账户拦截记录")
+                            )
                         if result.order_id != target:
                             raise ValueError("同票修改返回不同票号，须核对账户")
                         if result.state in {"rejected", "canceled"}:

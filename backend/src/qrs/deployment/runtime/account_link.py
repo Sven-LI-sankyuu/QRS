@@ -6,6 +6,8 @@ import socket
 import sqlite3
 from contextlib import closing
 
+from requests import RequestException
+
 from qrs.brokers.contracts import BrokerOrderRequest
 from qrs.brokers.orders.identity import OrderBook
 
@@ -54,6 +56,7 @@ class StrategyLink:
         self.authority = None
         self.input = self.first_input = None
         self.members = set()
+        self.last_attempt = None
 
     def activate(self, *, recover=None, switch_from=None):
         """首次或换代沿用发布交接，恢复必须由受管方装配而非调用者声明成功。"""
@@ -180,6 +183,8 @@ class StrategyLink:
                     (request.client_order_id,),
                 ).fetchone():
                     raise PermissionError("策略订单引用与人工指令冲突")
+            # 已核验的本次请求允许查发送阶段，取得原票后才可撤改。
+            self.last_attempt = request.client_order_id
             status = self.session.submit_order(
                 request, allow_halted_reduction=request.reduce_only
             )
@@ -366,7 +371,14 @@ class StrategyLink:
                         else:
                             raise PermissionError("策略通道只接受自身决策")
                         reply = dict(ok=True, result=result)
-                    except (PermissionError, ValueError) as exc:
+                    except (
+                        PermissionError,
+                        ValueError,
+                        ConnectionError,
+                        TimeoutError,
+                        RequestException,
+                    ) as exc:
+                        # 仅回传错误类型，保留本代通道供策略核对原请求的提交阶段。
                         reply = dict(ok=False, error=type(exc).__name__)
                     channel.sendall(json.dumps(reply).encode() + b"\n")
         finally:

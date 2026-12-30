@@ -1,4 +1,4 @@
-"""登记派生原始特征的数据源能力，行情接口明确拒绝数值表。
+"""登记派生因子特征的数据源能力，行情接口明确拒绝数值表。
 
 发布由成功 Run 显式完成，审计复用标准数值合同；公式读取使用精确特征引用。
 """
@@ -33,8 +33,27 @@ def audit_factor_values(directory: Path) -> dict[str, Any]:
         raise ValueError("派生因子值内容哈希不一致")
     values = pd.read_parquet(path)
     validate_factor_frame(values)
-    if set(values["stage"]) != {"raw"} or values.empty:
-        raise ValueError("派生数据必须保存非空原始数值网格")
+    if (
+        manifest["stage"] not in {"raw", "processed", "combined"}
+        or set(values["stage"]) != {manifest["stage"]}
+        or set(values.output_key) != {manifest["output_key"]}
+        or values.empty
+    ):
+        raise ValueError("派生数据输出、阶段或数值网格无效")
+    if manifest["stage"] == "combined":
+        path = directory / "contributions.parquet"
+        if sha256_file(path) != manifest["files"][1]["sha256"]:
+            raise ValueError("合成贡献损坏")
+        import numpy as np
+
+        parts = pd.read_parquet(path)
+        keys = ["output_key", "decision_at", "instrument_id"]
+        sums = parts.groupby(keys).contribution.sum().sort_index()
+        scores = values.set_index(keys).value.sort_index()
+        if not sums.index.equals(scores.index) or not np.allclose(
+            sums, scores, rtol=0, atol=1e-12
+        ):
+            raise ValueError("合成贡献与数值不一致")
     report = {
         "schema_version": "1.0",
         "status": "passed",
@@ -54,8 +73,8 @@ class FactorValuesAdapter(DataSourceAdapter):
 
     definition = DataSourceDefinition(
         source_id="factor_values",
-        name="原始因子数值",
-        description="成功 Run 发布的 raw 特征；values_ref 读取，行情单独绑定。",
+        name="因子数值",
+        description="发布原值、处理值与合成值，行情单独绑定。",
         markets=["us_equity"],
         frequencies=["1d", "10m", "4h", "1h"],
         supports_incremental_update=False,

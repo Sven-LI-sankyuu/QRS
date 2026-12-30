@@ -256,6 +256,7 @@ export function FactorDefinitionsTable({
     <CollapsibleSection title={msg('factor.frozenFactorDefinitionsAndParameters', { v0: outputCount })}>
       <div className="space-y-4">
         {Object.entries(definitions).map(([key, item]) => {
+          if (combinations.some((node) => node.output_key === key)) return null
           const definition = (item.definition ?? {}) as Record<string, unknown>
           const title = `${String(definition.name ?? key)} · ${key}`
           return outputCount > 1 ? (

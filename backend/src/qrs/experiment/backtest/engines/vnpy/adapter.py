@@ -331,7 +331,9 @@ def position_frame(engine: CapturingBacktestingEngine) -> pd.DataFrame:
                     "vt_symbol": vt_symbol,
                     "position": position,
                     "close": daily.close_prices[vt_symbol],
-                    "market_value": position * daily.close_prices[vt_symbol],
+                    "market_value": position
+                    * daily.close_prices[vt_symbol]
+                    * engine.sizes[vt_symbol],
                 }
             )
     return pd.DataFrame(

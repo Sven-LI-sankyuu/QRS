@@ -214,13 +214,22 @@ def register_commands(app: typer.Typer) -> None:
         typer.echo(item.feed_id)
 
     @app.command("import-feeds")
-    def import_feeds(subjects_only: bool = False) -> None:
+    def import_feeds(subjects_only: bool = False, coverage_only: bool = False) -> None:
         """从磁盘清单登记标准源和已发布分区版本。"""
-        from qrs.data.assets.feed_index import index_feed_revisions, index_feed_subjects
+        from qrs.data.assets.feed_index import (
+            index_feed_coverage,
+            index_feed_revisions,
+            index_feed_subjects,
+        )
+
+        if subjects_only and coverage_only:
+            raise typer.BadParameter("只能指定一种索引范围")
 
         registry = Registry(get_settings())
         result = (
-            index_feed_subjects(registry)
+            index_feed_coverage(registry)
+            if coverage_only
+            else index_feed_subjects(registry)
             if subjects_only
             else index_feed_revisions(registry)
         )

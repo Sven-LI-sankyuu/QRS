@@ -10,7 +10,7 @@ import { useQuery } from '@tanstack/react-query'
 import { FactorContextBar } from '@/components/factor-context-bar'
 import { FactorScoreboard } from '@/components/factor-scoreboard'
 import { FactorCoreMetrics, FactorPredictionCharts } from '@/components/factor-prediction-charts'
-import { FactorDiagnostics } from '@/components/factor-diagnostics'
+import { FactorDiagnostics, QualityDiagnostic } from '@/components/factor-diagnostics'
 import { FactorDefinitionsTable } from '@/components/factor-definitions-table'
 import { LegacyFactorResult } from '@/components/factor-legacy-result'
 import { FactorDeepResearch } from '@/components/factor-deep-research'
@@ -21,7 +21,6 @@ import {
   declaredFactorReportSchema,
   factorDates,
   matchesSlice,
-  predictionOptions,
   predictionQuery,
   factorName,
   factorOptions,
@@ -95,6 +94,7 @@ export function FactorResearchResult(props: FactorResearchResultProps) {
       key={props.runId}
       {...props}
       report={parsed.data}
+      defaults={defaults}
       rows={query.data.scoreboard}
       selection={selection}
     />
@@ -128,6 +128,7 @@ function preferred(rows: FactorScore[], defaults: FactorSelection): FactorScore 
 function DeclaredFactorResult(
   props: FactorResearchResultProps & {
     report: DeclaredFactorReport
+    defaults: FactorSelection
     rows: FactorScore[]
     selection: FactorSelection
   },
@@ -208,13 +209,21 @@ function DeclaredFactorResult(
         Object.entries(patch).every(([key, value]) => row[key as keyof FactorScore] === value),
     )
     const requested = { ...selection, ...patch }
-    const exact = candidates.filter(
+    // 合成与单项的可用阶段不相交。只在主动换输出时选同段、同期限的有效阶段。
+    const compatible = candidates.filter(
       (row) =>
-        row.stage === requested.stage &&
+        (patch.output_key != null || row.stage === requested.stage) &&
         row.segment === requested.segment &&
         row.label_key === requested.label_key,
     )
-    props.onSelectionChange(preferred(exact, requested) ?? requested)
+    // 仅有质量检查的原值没有预测期限。显式切换阶段时按当前样本段取适用检验。
+    const sameSegment = candidates.filter((row) => row.segment === requested.segment)
+    const switchKind = patch.stage != null || patch.output_key != null
+    const qualityOnly = sameSegment.every((row) => row.method === 'numeric_quality')
+    const next = switchKind && (qualityOnly || selection.method === 'numeric_quality')
+      ? preferred(sameSegment, props.defaults)
+      : undefined
+    props.onSelectionChange(preferred(compatible, requested) ?? next ?? requested)
   }
   const available = rows.filter((row) => row.output_key === selection.output_key)
   const labels = [...new Set(available.flatMap((row) => (row.label_key ? [row.label_key] : [])))]
@@ -224,7 +233,7 @@ function DeclaredFactorResult(
         selection={selection}
         outputs={report.output_keys.map((value) => ({ value, label: factorName(report, value) }))}
         stages={[...new Set(available.map((row) => row.stage))]}
-        labels={labels}
+        labels={score?.method === 'numeric_quality' ? [] : labels}
         segments={[
           ...new Set(
             available.filter((row) => row.label_key === selection.label_key).map((row) => row.segment),
@@ -315,7 +324,7 @@ function DeclaredFactorResult(
           ]}
         />
       )}
-      <div hidden={!score || activeView !== 'ranking'}>
+      <div hidden={!score || score.method === 'numeric_quality' || activeView !== 'ranking'}>
         <FactorScoreboard
           key={[selection.method, selection.stage, selection.label_key, selection.segment].join(':')}
           report={report}
@@ -326,17 +335,19 @@ function DeclaredFactorResult(
       </div>
       {!score && (
         <EmptyState>
-          {msg('factor.selectedHorizonNotEvaluatedAtThisStage', {
-            v0:
-              predictionOptions(labels).find((o) => o.value === selection.label_key)?.label ??
-              msg('factor.undeclared'),
-          })}
-          <Button variant="outline" size="sm" className="ml-3" onClick={() => change({ stage: 'raw' })}>
-            {msg('factor.backToRawValues')}
+          {msg('factor.missingSelection')}
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-3"
+            onClick={() => props.onSelectionChange(props.defaults)}
+          >
+            {msg('factor.showDefaultSelection')}
           </Button>
         </EmptyState>
       )}
-      {score && (
+      {score?.method === 'numeric_quality' && <QualityDiagnostic context={context} />}
+      {score && score.method !== 'numeric_quality' && (
         <>
           <FactorCoreMetrics
             training={rows.find(
@@ -373,6 +384,7 @@ function DeclaredFactorResult(
         </>
       )}
       <details
+        hidden={!score}
         open={expanded}
         onToggle={(e) => setExpanded(e.currentTarget.open)}
         className="factor-advanced rounded-lg border p-3"
@@ -380,7 +392,7 @@ function DeclaredFactorResult(
         <summary className="cursor-pointer text-sm font-semibold">
           {msg('factor.advancedDiagnosticsAndDetails')}
         </summary>
-        {expanded && (
+        {score && expanded && (
           <div className="mt-2">
             <ViewTabs
               value={tab}

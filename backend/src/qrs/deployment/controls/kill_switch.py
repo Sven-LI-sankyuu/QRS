@@ -8,7 +8,12 @@ def deployment_kill_switch(settings, deployment_id: str) -> KillSwitchStore:
     from qrs.deployment.definition.deployment_registry import Deployments
 
     deployment = Deployments(settings).get(deployment_id)
-    return KillSwitchStore(
+    return KillSwitchStore(switch_database(settings, deployment))
+
+
+def switch_database(settings, deployment):
+    """用已核实的登记定位账户控制库。不得跨账户沿用连接或本机否决。"""
+    return (
         settings.storage_root
         / "broker_trading"
         / deployment.environment
@@ -26,6 +31,14 @@ def resume_paper_session(settings, deployment_id, path, operator):
 
     from qrs.deployment.definition.deployment_registry import Deployments
 
+    class FailureReview(BaseModel):
+        """明确签认本次原件，未保存专门故障类型的旧场次还须逐案说明。"""
+
+        model_config = ConfigDict(extra="forbid", strict=True)
+        operator: str = Field(min_length=1)
+        reason: str = Field(min_length=1)
+        evidence: dict
+
     class Guard(BaseModel):
         """封存调用方完成账户复核时的身份、版本和短时有效期。"""
 
@@ -40,6 +53,8 @@ def resume_paper_session(settings, deployment_id, path, operator):
         history_start: AwareDatetime | None = None
         history_end: AwareDatetime | None = None
         history_version: str | None = None
+        reviewed_failure_at: AwareDatetime | None = None
+        failure_review: FailureReview | None = None
 
     guard = Guard.model_validate_json(path.read_bytes())
     registry = Deployments(settings)
@@ -64,6 +79,8 @@ def resume_paper_session(settings, deployment_id, path, operator):
 
     def activate(db, previous):
         """取得账户锁且停单序号仍有效后，按原暂停意图切换。"""
+        from qrs.brokers.accounts.ownership import snapshot_digest
+
         events = control_chain(db)
         last_arm = max(
             (i for i, (_, item, _) in enumerate(events) if item.state == "armed"),
@@ -77,26 +94,76 @@ def resume_paper_session(settings, deployment_id, path, operator):
             "SELECT body FROM broker_observations ORDER BY at DESC LIMIT 1"
         ).fetchone()
         observation = json.loads(row[0]) if row else {}
+        identity = observation.get("account", {}).get("account_id")
+        reasons = {
+            "strategy_session_stopping",
+            "strategy_session_finished_requires_review",
+        }
+        expected = "strategy_session_stopping"
+        if guard.reviewed_failure_at is not None or guard.failure_review is not None:
+            review = guard.failure_review
+            if (
+                instance.metadata.get("broker_kind") != "alpaca"
+                or review is None
+                or not review.reason.strip()
+                or review.operator != operator
+                or not operator.strip()
+                or operator == "system"
+                or previous.triggered_at != guard.reviewed_failure_at
+                or not guard.history_version
+                or not guard.history_start
+                or not guard.history_end
+                or len(stops) < 3
+                or [row.reason for row in stops[1:3]]
+                != [
+                    "strategy_session_stopping",
+                    "strategy_session_finished_requires_review",
+                ]
+            ):
+                raise PermissionError("未核对独立模拟异常停机及后续结清")
+            from qrs.deployment.controls.release_handoff import (
+                interrupted_fill_evidence,
+            )
+
+            evidence = interrupted_fill_evidence(
+                registry, deployment_id, guard.release, db, last_arm + 2
+            )
+            if (
+                review.evidence != evidence
+                or datetime.fromisoformat(evidence["history_start"])
+                != guard.history_start
+                or datetime.fromisoformat(evidence["history_end"]) != guard.history_end
+            ):
+                raise PermissionError("原票、已核清逐笔、故障或目标交接与复核不符")
+            expected = "strategy_runtime_failed:ValueError"
+            reasons = {"unfinished_strategy_shutdown"}
+        if instance.metadata.get("broker_kind") == "alpaca":
+            if (
+                not isinstance(identity, str)
+                or not identity.strip()
+                or observation.get("release_id") != guard.release
+                or observation.get("positions") != []
+            ):
+                raise PermissionError("Alpaca 模拟接续需要目标发布的整户空仓快照")
+            identity = snapshot_digest("alpaca", identity)
         if (
             len(events) != guard.stop_event
             or last_arm < 0
             or not stops
             or stops[0] != previous
-            or previous.reason != "strategy_session_stopping"
+            or previous.reason != expected
             or any(
-                item.operator != "system"
-                or item.trigger_source != "manual"
-                or item.reason
-                not in {
-                    "strategy_session_stopping",
-                    "strategy_session_finished_requires_review",
-                }
+                item.operator != "system" or item.trigger_source != "manual"
                 for item in stops
+            )
+            or any(
+                item.reason not in reasons
+                for item in (stops[3:] if guard.reviewed_failure_at else stops)
             )
             or sender != (deployment_id, guard.release, guard.release)
             or observation.get("positions_complete") is not True
             or observation.get("open_orders") != []
-            or observation["account"]["account_id"] != instance.account_digest
+            or identity != instance.account_digest
             or datetime.fromisoformat(observation["account"]["observed_at"])
             != guard.observed_at
             or any(
@@ -110,7 +177,7 @@ def resume_paper_session(settings, deployment_id, path, operator):
             raise PermissionError("停单证据、账户观察、发送者或截止时间变化，保持停单")
         from qrs.brokers.accounts import evidence
 
-        if evidence.exists(db):
+        if evidence.exists(db) or guard.history_version is not None:
             if (
                 not guard.history_start
                 or not guard.history_end

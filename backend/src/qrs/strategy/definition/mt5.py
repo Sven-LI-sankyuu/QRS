@@ -77,14 +77,14 @@ def freeze_native_model(settings, manifest, stage):
         raise ValueError("原生模型摘要或源码缺失")
     target = stage / "native_model"
     target.mkdir()
-    from qrs.strategy.definition.mt5_build import verify_build
+    from qrs.strategy.definition.mt5_build import producer_build_id, verify_build
 
     files = verify_build(folder, digest)
     for name in [*files, "build/manifest.json"]:
         dest = target / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(folder / name, dest)
-    verify_build(target, digest)
+    producer_build_id(target, digest)
 
 
 class Mt5ImportedStrategy:

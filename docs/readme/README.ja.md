@@ -151,6 +151,8 @@ TradingView の SuperTrend と Squeeze Momentum を未来データ防止付き P
 <details>
 <summary><strong>開発者向け・CLI クイックリファレンス</strong></summary>
 
+Linux ではリポジトリのルートで `scripts/web/start-web-stack.sh prepare` を実行し、続いて `scripts/web/start-web-stack.sh start` で起動できます。初回の準備時に新規ワークスペースへサンプルをコピーします。個別に導入してサンプルを実行する場合は、以下の手順を使ってください。
+
 Python 3.13、`uv`、Git、Node.js / `pnpm`（バージョンは `frontend/package.json` を参照）が必要です：
 
 ```bash

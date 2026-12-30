@@ -12,7 +12,11 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from qrs.brokers.accounts.read_timing import measure_read
-from qrs.brokers.contracts import BrokerQuote, BrokerStatementEntry
+from qrs.brokers.contracts import (
+    AccountSnapshotChanged,
+    BrokerQuote,
+    BrokerStatementEntry,
+)
 
 from .execution_history import ExecutionHistory, commission
 from .ibkr_session import execution_time
@@ -140,7 +144,12 @@ class NativeIbkrFacts:
                 or session.transport_lost
                 or not session.client.isConnected()
             ):
-                raise ConnectionError("成交回报连接不可用")
+                reason = getattr(session, "transport_failure", None)
+                raise ConnectionError(
+                    reason
+                    if reason and reason == session.failure
+                    else "成交回报连接不可用"
+                )
             for identity, raw in session.executions.items():
                 if "ibkr-execution:" + identity in seen:
                     continue
@@ -203,7 +212,7 @@ class NativeIbkrFacts:
             )
         self._drain()
         if self.day_start(self.now()) != boundary:
-            raise ValueError("IBKR 查询跨过交易日边界，请按新窗口重新核对")
+            raise AccountSnapshotChanged("IBKR 查询跨过交易日边界，请按新窗口重新核对")
         for identity, fee in snapshot.get("execution_fees", {}).items():
             if self.fees.setdefault(identity, fee) != fee:
                 raise ValueError("IBKR 同一成交费用发生冲突")

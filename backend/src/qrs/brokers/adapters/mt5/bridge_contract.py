@@ -7,7 +7,7 @@ from pydantic import Field
 
 from qrs.brokers.contracts import BrokerModel, BrokerOrderRequest
 
-PROTOCOL_VERSION = "qrs-mt5-1"
+PROTOCOL_VERSION = "qrs-mt5-2"
 TOKEN_HEADER = "X-QRS-Bridge-Token"
 READ_ENDPOINTS = frozenset(
     {
@@ -53,8 +53,11 @@ class BridgeOrderRequest(BrokerOrderRequest):
 class BridgeResponse(BrokerModel):
     """所有端点共用的严格响应信封；原生结果保持完整字段。"""
 
-    version: Literal["qrs-mt5-1"]
+    version: Literal["qrs-mt5-2"]
+    account_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     magic: int = Field(strict=True, gt=0)
+    request_sha256: str | None = None
+    phase: Literal["not_submitted", "unknown", "returned"] | None = None
     result: dict[str, Any] | list[dict[str, Any]]
 
 

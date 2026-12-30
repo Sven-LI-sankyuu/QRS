@@ -36,7 +36,7 @@ A strategy turns prices or factors into entries, sizes, stops, profit targets an
 
 ### Factor
 
-Test a reusable feature for ranking future returns or for responses to events before using it in a strategy.
+A factor can combine several inputs. Equal weights on momentum and low volatility produce a score for each stock. Equal capital budgets for two stocks or two strategies belong to a strategy.
 
 - **State** factors such as momentum and volatility produce values at each observation. Review cross-sectional ranks and group returns. **Event** factors such as new highs and earnings releases mark triggers. Review average paths around the event.
 - Record the earliest time each value was knowable. Historical decisions can only use information available then.

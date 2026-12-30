@@ -3,11 +3,13 @@
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 
 from qrs.brokers.risk.stop import KillSwitchStore, control_chain
 from qrs.deployment.controls.protected_handoff import (
+    protected_positions,
     require_tail,
     reviewed_parameters,
     verify_stop,
@@ -15,6 +17,57 @@ from qrs.deployment.controls.protected_handoff import (
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.deployment.definition.manifest import DeploymentManifest
 from qrs.storage.event_journal import EventJournal
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["original", "latest", "unrelated", "wrong_ticket", "quantity", "price", "owner"],
+)
+def test_same_ticket_stop_after_fills(change):
+    """同票增量的原生引用仍为首单。每次改量均须归属同张票且券商数量等于全部持仓。"""
+    terms = dict(
+        symbol="TEST",
+        side="sell",
+        quantity="337",
+        order_type="stop",
+        stop_price="5.19",
+        time_in_force="gtc",
+    )
+    local = dict(
+        terms,
+        client_order_id="add-2",
+        original_client_id="first",
+        replaces_order_id="1:2" if change == "wrong_ticket" else "1:3",
+        reduce_only=True,
+    )
+    status = dict(order_id="1:3", state="open", broker_status="PreSubmitted")
+    done = dict(first="1:9" if change == "owner" else "1:3")
+    done.update({"add-1": "1:3", "add-2": "1:3"})
+    checkpoint = dict(
+        variables=dict(pos_data={"TEST.SMART": 337}),
+        tickets={"1:3": dict(status, request=local)},
+        instructions=dict(done=done),
+    )
+    observed = dict(
+        terms,
+        client_order_id={"latest": "add-2", "unrelated": "other"}.get(change, "first"),
+    )
+    if change == "quantity":
+        observed["quantity"] = "200"
+    if change == "price":
+        observed["stop_price"] = "5.18"
+    snapshot = dict(
+        positions_complete=True,
+        account=dict(account_id="paper"),
+        positions=[dict(symbol="TEST", quantity="337")],
+        open_orders=[dict(status, request=observed)],
+    )
+    if change == "original":
+        result = protected_positions(checkpoint, snapshot, "paper", {}, cycle=True)
+        assert Decimal(result["TEST"]) == 337
+    else:
+        with pytest.raises(ValueError, match="保护单与原票"):
+            protected_positions(checkpoint, snapshot, "paper", {}, cycle=True)
 
 
 def test_control_chain_preserves_stop_and_invalidates_reductions(tmp_path):

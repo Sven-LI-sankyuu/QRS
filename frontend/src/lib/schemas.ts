@@ -219,6 +219,8 @@ export const alertsSchema = z.array(
       pending_count: z.number().int().nonnegative().nullish(),
       issue_id: z.string(),
       occurrence: z.string(),
+      cause_id: z.string().nullish(),
+      last_probe_at: z.string().nullish(),
       phase: z.enum(['current', 'review', 'history']),
       condition: z.string(),
       evidence: z.array(z.string()),

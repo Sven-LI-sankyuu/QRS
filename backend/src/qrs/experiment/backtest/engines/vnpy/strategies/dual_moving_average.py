@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from vnpy.trader.object import BarData
 
-from qrs.experiment.backtest.engines.vnpy.history import DailyHistoryStrategy
-from qrs.strategy.decision_cores import dual_moving_average_weights
+from qrs.experiment.backtest.engines.vnpy.history import DailyComponentStrategy
+from qrs.strategy.composition.daily import DailyRule, trend_rule
 
 
 class DualMovingAverageParameters(BaseModel):
@@ -44,6 +43,9 @@ class DualMovingAverageParameters(BaseModel):
     rebalance_interval: int = Field(
         default=1, ge=1, le=63, description="两次计划调仓之间的交易日数。"
     )
+    first_offset: int = Field(
+        default=0, ge=0, description="首次完整窗口后额外等待的交易日数。"
+    )
     price_add: float = Field(
         default=0.0,
         ge=0,
@@ -63,7 +65,7 @@ class DualMovingAverageParameters(BaseModel):
         return self
 
 
-class DualMovingAverageStrategy(DailyHistoryStrategy):
+class DualMovingAverageStrategy(DailyComponentStrategy):
     """等权持有快均线高于慢均线的标的。"""
 
     capital = 1_000_000.0
@@ -71,13 +73,14 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
     fast_window = 20
     slow_window = 100
     rebalance_mode = "interval"
-    _selection: frozenset[str] | None = None
     rebalance_interval = 1
     price_add = 0.0
     decision_summary = (
         "快均线高于慢均线时等额持有，其他标的退出；无符合条件的标的时持有现金"
     )
+    first_offset = 0
     parameters = [
+        "first_offset",
         "capital",
         "gross_exposure",
         "fast_window",
@@ -87,25 +90,23 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
         "price_add",
     ]
 
-    def history_window(self) -> int:
-        """使用慢均线窗口作为最大历史长度。"""
-        return int(self.slow_window)
+    signal = "dual_moving_average_target"
 
-    def on_bars(self, bars: dict[str, BarData]) -> None:
-        """在收盘形成交叉状态，并生成下一根 Bar 执行的权重。"""
-        if not self.trading or not self.update_closes(bars):
-            return
-        histories = {symbol: list(values) for symbol, values in self.closes.items()}
-        component = dual_moving_average_weights(
-            histories, int(self.fast_window), int(self.slow_window)
-        )
-        if self.rebalance_mode == "signal_change":
-            selected = frozenset(
-                symbol for symbol, weight in component.items() if weight
+    def component_rules(self) -> dict[str, DailyRule]:
+        """为本次运行冻结窗口与调仓周期。"""
+        return {
+            "trend": trend_rule(
+                self.fast_window,
+                self.slow_window,
+                self.rebalance_interval,
+                offset=self.first_offset,
+                changes_only=self.rebalance_mode == "signal_change",
             )
-            if self._selection == selected:
-                return
-            self._selection = selected
+        }
+
+    def annotate(self, details: dict[str, dict[str, Any]]) -> None:
+        """保留单标的图表的双均线窗口。"""
+        histories = details["trend"]["inputs"]
         if len(self.vt_symbols) == 1:
             values = histories[self.vt_symbols[0]]
             self.decision_context["indicators"] = [
@@ -121,11 +122,3 @@ class DualMovingAverageStrategy(DailyHistoryStrategy):
                 "快线窗口": self.fast_window,
                 "慢线窗口": self.slow_window,
             }
-        self.apply_weights(
-            bars,
-            {
-                symbol: self.gross_exposure * component[symbol]
-                for symbol in self.vt_symbols
-            },
-            "dual_moving_average_target",
-        )

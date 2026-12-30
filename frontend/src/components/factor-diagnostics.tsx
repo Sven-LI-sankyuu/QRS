@@ -14,7 +14,7 @@ import { formatNumber, humanLabel } from '@/lib/format'
 
 const FactorEChart = lazy(() => import('@/components/factor-echart'))
 
-function QualityDiagnostic({ context }: { context: FactorContext }) {
+export function QualityDiagnostic({ context }: { context: FactorContext }) {
   useLocale()
   const options = { ...factorOptions(context), method: 'quality', label: undefined }
   const query = useQuery({

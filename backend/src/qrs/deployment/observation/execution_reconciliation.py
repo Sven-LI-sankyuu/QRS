@@ -22,10 +22,14 @@ from qrs.storage.locking import exclusive_lock
 
 def contract_map(root, instance):
     """只认已提交日包内的只读核验，观察服务升级不会改变历史原件的归属。"""
+    from datetime import date
+
+    from qrs.deployment.observation.decision_journals import prior_strategy_review
     from qrs.deployment.releases.input_revisions import read_input_revisions
 
     contracts = {}
     seen = set()
+    prior = None
     for revision in read_input_revisions(root / "session-inputs/input-updates"):
         ref = revision.inputs.get("broker_instruments")
         if not ref or not revision.publish_before or not revision.committed_at:
@@ -34,13 +38,9 @@ def contract_map(root, instance):
         row = read_json(path)
         if not row.get("session") or not row.get("release_id"):
             continue
-        if digest in seen:
-            continue
-        seen.add(digest)
         at = datetime.fromisoformat(row["completed_at"])
         if (
-            revision.strategy_id != instance.strategy_id
-            or row.get("account_digest") != instance.account_digest
+            row.get("account_digest") != instance.account_digest
             or row.get("environment") != instance.environment
             or row.get("session") != revision.publish_before.date().isoformat()
             or row.get("order_submission") is not False
@@ -49,6 +49,18 @@ def contract_map(root, instance):
             or sha256_file(path) != digest
         ):
             raise ValueError("已提交的证券证明与账户、交易日或提交时间不符")
+        if revision.strategy_id != instance.strategy_id:
+            prior = prior or prior_strategy_review(root, instance)
+            if (
+                revision.strategy_id != prior["from_strategy"]
+                or not prior.get("session")
+                or revision.publish_before.date()
+                >= date.fromisoformat(prior["session"])
+            ):
+                raise ValueError("历史证券证明不属于已核验交接前的原策略交易日")
+        if digest in seen:
+            continue
+        seen.add(digest)
         identifiers = set()
         for m in row["verified"]:
             if m["sec_type"] != "STK" or m["multiplier"] != 1 or m["currency"] != "USD":

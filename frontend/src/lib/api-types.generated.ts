@@ -2145,6 +2145,14 @@ export interface components {
              */
             minimum_available_funds: number;
             /**
+             * Paper Stop Mark Window
+             * @description 仅盈透模拟账户，可在冻结的半开区间内按同币种新鲜持仓估值核验长期减仓卖出止损。
+             */
+            paper_stop_mark_window?: [
+                string,
+                string
+            ] | null;
+            /**
              * Payment Fee Buffer
              * @default 0
              */
@@ -2657,7 +2665,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "score" | "raw" | "rank" | "contribution" | "weight" | "target" | "gross_target";
+            kind: "score" | "raw" | "rank" | "contribution" | "weight" | "target" | "gross_target" | "selected" | "budget" | "component" | "weighted" | "first_price" | "last_price" | "position" | "quantity";
         };
         /**
          * DecisionScores
@@ -3887,6 +3895,8 @@ export interface components {
         OverviewAlert: {
             /** Action */
             action?: string | null;
+            /** Cause Id */
+            cause_id?: string | null;
             /** Checked At */
             checked_at?: string | null;
             /** Code */
@@ -3907,6 +3917,8 @@ export interface components {
             evidence: string[];
             /** Issue Id */
             issue_id: string;
+            /** Last Probe At */
+            last_probe_at?: string | null;
             /**
              * Members
              * @default []

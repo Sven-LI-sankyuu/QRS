@@ -1,6 +1,10 @@
 # Strategy Research
 
-Test a complete trading rule after costs. Review net return, drawdowns over time, turnover and stability. QRS connects definitions, frozen experiments, several backtest engines and the web review.
+Test the trading rule after costs. Asset allocation sizes each holding. A strategy portfolio divides the budget among strategies and combines their targets in one account before execution.
+
+> Every ten trading days, pick the top four stocks from the same forecast. Compare equal and inverse-volatility weights. Show fills and costs.
+
+Daily momentum and moving averages first evaluate at the close of the first complete window by default. Each rule counts its own intervals from that point. Unused budget stays in cash. Open activity to check scores or strategy budgets, prior and target quantities, and linked fills. Follow the source link for a published score and check the forecast horizon in each report.
 
 ## The research process
 
@@ -31,7 +35,7 @@ Keep the original experiment. Test 20, 40 and 55 days for entry on the same data
 
 ### Machine learning and multiple factors
 
-A strategy can weight several factor scores or train a model such as LightGBM on rolling windows. Specify feature sources, training length and rebalancing frequency. Check that each prediction uses only information available at the time.
+A strategy can select stocks using a factor score or predictions from a model such as LightGBM. Specify inputs, training windows and rebalancing frequency. Use only predictions available at each decision. Test forecast accuracy in [factor research](../factor-research.md).
 
 ## Reconcile external backtests
 

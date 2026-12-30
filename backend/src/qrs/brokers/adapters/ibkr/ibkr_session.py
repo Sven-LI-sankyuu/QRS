@@ -31,7 +31,7 @@ from qrs.data.instruments.subscription import (
 )
 from qrs.io import write_json
 
-from .broker import account_summary, finite, order_record
+from .broker import account_summary, disconnect_reader, finite, order_record
 from .ibkr import (
     IbkrConnectionConfig,
     TradingEnvironment,
@@ -125,6 +125,7 @@ class BrokerSession(MarketApi):
         self.account_refreshing = False
         self.snapshot_failure: BaseException | None = None
         self.market_provider: Any = None
+        self.account_wakeup = None
         self.transport_lost = False
         self.transport_failure = None
         self.client_id_busy = False
@@ -135,6 +136,9 @@ class BrokerSession(MarketApi):
         self.terms: dict[int, dict[str, Any]] = {}
         self.completed_orders: list[dict[str, Any]] = []
         self.statuses: dict[int, str] = {}
+        self.order_sequence = 0
+        self.valuation_generation = 0
+        self.status_reports: dict[int, dict[str, Any]] = {}
         self.history_requests: dict[int, dict[str, Any]] = {}
         self.last_history_request_at = 0.0
         self.history_deadlines = {}
@@ -373,6 +377,10 @@ class BrokerSession(MarketApi):
 
     def _wake_market(self, *, account=False, reason="unknown"):
         """提示部署循环重新核对，回调不访问组合或主动查询。"""
+        forwarded = getattr(self, "account_wakeup", None)
+        if account and forwarded is not None:
+            forwarded(reason)
+            return
         wake = getattr(self.market_provider, "wake", None)
         if wake:
             if account and callable(
@@ -610,9 +618,27 @@ class BrokerSession(MarketApi):
             if not request.required <= self.ready:
                 raise RuntimeError("IBKR 账户快照缺少结束回报")
             self.account_refreshing = False
+            from .order_evidence import effective_status
+
             orders = copy.deepcopy(list(self.open_orders.values()))
             for row in orders:
                 if row["client_id"] == self.clientid:
+                    key = row["order_id"]
+                    terms = self.terms.get(key)
+                    if (
+                        terms
+                        and terms.get("perm_id") == row.get("perm_id")
+                        and row["status"] in {"Submitted", "PreSubmitted"}
+                    ):
+                        status = effective_status(terms, self.status_reports.get(key))
+                        if status not in {"Submitted", "PreSubmitted"}:
+                            # 开放清单与终态冲突时保留占用，待独立成交或完结证据核销。
+                            row["status"] = (
+                                status
+                                if status
+                                in {"PendingCancel", "PendingSubmit", "ApiPending"}
+                                else "unconfirmed"
+                            )
                     row["remaining_quantity"] = row["quantity"] - self.filled.get(
                         row["order_id"], 0
                     )
@@ -627,6 +653,7 @@ class BrokerSession(MarketApi):
                 }
             return {
                 "schema_version": "ibkr-snapshot-1.0",
+                "valuation_generation": self.valuation_generation,
                 "execution_request": self.execution_request,
                 "state": "DISARMED",
                 "environment": self.config.environment.value,
@@ -805,6 +832,7 @@ class BrokerSession(MarketApi):
                 }
                 and self.values.get(f"{key}:{currency}") != val
             ):
+                self.valuation_generation += 1
                 if key == "NetLiquidation":
                     self._wake_market(account=True, reason="valuation")
                 else:
@@ -826,6 +854,33 @@ class BrokerSession(MarketApi):
     def _emit_verified_status(self, order_id: int, payload: dict[str, Any]) -> None:
         """只把已经核验账户与持久身份的状态写入本账户队列。"""
         with self.condition:
+            if payload["filled_quantity"] < self.filled.get(order_id, 0):
+                # 迟到的旧累计不能释放卖出预留。
+                return
+            # 待撤等否决必须由带条款的新回报解除。无条款的旧受理重播不能清除否决。
+            previous = self.status_reports.get(order_id)
+            if (
+                previous
+                and previous["sequence"]
+                > self.terms.get(order_id, {}).get("sequence", 0)
+                and previous["status"]
+                in {
+                    "PendingCancel",
+                    "PendingSubmit",
+                    "ApiPending",
+                    "Cancelled",
+                    "ApiCancelled",
+                    "Rejected",
+                    "Inactive",
+                    "Filled",
+                }
+                and payload["status"] in {"Submitted", "PreSubmitted"}
+                and previous["filled_quantity"] == payload["filled_quantity"]
+            ):
+                return
+            self.order_sequence += 1
+            payload = dict(payload, sequence=self.order_sequence)
+            self.status_reports[order_id] = payload
             if (self.filled.get(order_id), self.statuses.get(order_id)) != (
                 payload["filled_quantity"],
                 payload["status"],
@@ -833,6 +888,7 @@ class BrokerSession(MarketApi):
                 self._changed("order")
             self.filled[order_id] = payload["filled_quantity"]
             self.statuses[order_id] = payload["status"]
+            self.condition.notify_all()
         self.emit("broker_order", {"intent_id": self.owned[order_id], **payload})
 
     def openOrder(
@@ -847,14 +903,26 @@ class BrokerSession(MarketApi):
             super().openOrder(orderId, contract, order, orderState)
             if "orders" in self.ready and previous != self.open_orders.get(key):
                 self._changed("order")
+        self._owned_terms(orderId, contract, order, orderState)
+
+    def _owned_terms(self, orderId, contract, order, orderState, *, completed=False):
+        """核实同一原票的条款。已结束委托重播不得回填开放清单或回退累计成交。"""
         if order.clientId != self.clientid or orderId not in self.owned:
             return
         if order.orderRef != self.owned[orderId]:
             raise ValueError("券商订单引用与登记意图不符")
-        self._verify_order(orderId, int(order.permId))
+        with self.condition:
+            self._verify_order(orderId, int(order.permId))
+            if completed:
+                quantity = finite(order.filledQuantity)
+                if quantity < self.filled.get(orderId, 0):
+                    return
+                self.filled[orderId] = quantity
         payload = {
             "intent_id": self.owned[orderId],
-            "status": self.statuses.get(orderId, orderState.status),
+            "status": orderState.status,
+            "con_id": contract.conId,
+            "side": order.action.lower(),
             "filled_quantity": self.filled.get(orderId, 0),
             "broker_at": datetime.now(UTC).isoformat(),
             "quantity": finite(order.totalQuantity),
@@ -871,13 +939,19 @@ class BrokerSession(MarketApi):
             if order.orderType in {"STP", "STP LMT"}
             else None,
         }
-        previous = self.terms.get(orderId)
-        if previous and any(
-            previous.get(k) != v for k, v in payload.items() if k != "broker_at"
-        ):
-            with self.condition:
+        with self.condition:
+            previous = self.terms.get(orderId)
+            if completed and previous is None:
+                self._changed("order")
+            elif previous and any(
+                previous.get(k) != v for k, v in payload.items() if k != "broker_at"
+            ):
                 self._changed("protection")
-        self.terms[orderId] = payload
+            self.order_sequence += 1
+            payload["received_ns"] = time.monotonic_ns()
+            payload["sequence"] = self.order_sequence
+            self.terms[orderId] = payload
+            self.condition.notify_all()
         self.emit("broker_order", payload)
 
     def orderStatus(
@@ -897,6 +971,7 @@ class BrokerSession(MarketApi):
             "status": status,
             "perm_id": perm_id,
             "filled_quantity": finite(filled),
+            "remaining_quantity": finite(remaining),
             "broker_at": datetime.now(UTC).isoformat(),
         }
         if self.verified_orders.get(orderId) != perm_id:
@@ -936,8 +1011,7 @@ class BrokerSession(MarketApi):
         identity = matches[0]
         if int(order.permId) <= 0 or finite(order.totalQuantity) == 0:
             return
-        self.filled[identity] = finite(order.filledQuantity)
-        self.openOrder(identity, contract, order, orderState)
+        self._owned_terms(identity, contract, order, orderState, completed=True)
 
     def completedOrdersEnd(self) -> None:
         """确认结束订单查询窗口完整返回。"""
@@ -1165,7 +1239,7 @@ class BrokerSession(MarketApi):
     def close(self) -> None:
         """确认接收线程退出，再释放客户号，失败时保持连接锁。"""
         self.closing = True
-        self.client.disconnect()
+        disconnect_reader(self)
         if self.thread is not None and self.thread.ident is not None:
             self.thread.join(5)
             if self.thread.is_alive():

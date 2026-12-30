@@ -171,6 +171,58 @@ def partial_native(runtime_factory, monkeypatch, tmp_path):
     return fixture, run
 
 
+def test_refresh_records_only_new_fills_before_protection(partial_native, monkeypatch):
+    """整户刷新先拿到成交时也要留痕。重启、重放和空轮询都不重复记时。"""
+    import time
+
+    fixture, run = partial_native
+    broker, clock = fixture.session.broker, fixture.clock
+    first = fixture.store.latest_payload("execution_protection")
+    assert first and first["source"] == "refresh"
+    assert first["execution_times"] == {} and len(first["fills"]) == 1
+    assert first["coverage"][0]["owned"] == "2.0"
+    assert not first["coverage"][0]["confirmed"]
+    received = time.monotonic_ns()
+    probes = []
+
+    def timestamps(self, entries):
+        """模拟券商原件只提供新增分笔的时刻。"""
+        assert self is broker
+        probes.extend(x.entry_id for x in entries)
+        return {x.entry_id: {"first_received_ns": received} for x in entries}
+
+    monkeypatch.setattr(type(broker), "execution_times", timestamps, raising=False)
+
+    def lines():
+        """第二笔补满原票，再经历两次无成交的读取。"""
+        for index, volume in enumerate([2, 0, 0]):
+            now = clock.now() + timedelta(seconds=1)
+            clock.advance(now)
+            yield DeploymentEvent(
+                event_id=f"continue-{index}",
+                quotes=(quote("A", at=now, volume=volume),),
+            ).model_dump_json()
+
+    run(lines())
+    records = [
+        e.payload for e in fixture.store.iter_kind_events({"execution_protection"})
+    ]
+    assert len(records) == 2 and records[0] == first
+    second = records[1]
+    assert second["source"] == "refresh"
+    assert len(probes) == 1 and probes == second["fills"] != first["fills"]
+    assert second["execution_times"][probes[0]]["first_received_ns"] == received
+    assert (
+        received
+        <= second["started_ns"]
+        <= second["persisted_ns"]
+        <= second["consumed_ns"]
+        <= second["checkpoint_started_ns"]
+    )
+    (stop,) = broker.open_orders()
+    assert stop.request.quantity == 4 and stop.request.order_type == "stop"
+
+
 @pytest.mark.parametrize("race", [False, True])
 def test_native_failed_exit_settles_partial_entry(partial_native, monkeypatch, race):
     """输入失败进入正式停机，撤单窗口内的额外成交获得同票保护。"""
@@ -616,12 +668,132 @@ def test_dependency_validation_precedes_submission_and_restore():
         WorkingInstructions(saved)
 
 
-@pytest.mark.parametrize("interrupt", [False, True])
+@pytest.mark.parametrize("path", ["protect", "advance", "finish"])
+def test_snapshot_wait_respects_protection_deadline(path):
+    """整户查询跨过保护期限时仍须报告过期。不能在查询结束后补发旧意图。"""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from qrs.brokers.orders.working import WorkingInstructions
+    from qrs.data.instruments.clock import SimulationClock
+
+    now = datetime(2026, 12, 22, 15, tzinfo=UTC)
+    clock = SimulationClock(now)
+    broker = SimpleNamespace(account_snapshot_pending=Mock(return_value=True))
+    session = SimpleNamespace(clock=clock, broker=broker, submit_order=Mock())
+    stop = OrderIntent(
+        symbol="A",
+        side="sell",
+        quantity=2,
+        order_type="stop",
+        stop_price=95,
+        client_order_id="only-stop",
+        time_in_force="gtc",
+        reduce_only=True,
+        effective_at=now,
+        expires_at=now + timedelta(seconds=30),
+    )
+    work = WorkingInstructions({})
+    work.add([stop])
+    flags = dict(protection_only=path == "protect", stopping=path == "finish")
+    assert list(work.advance(session, {}, {"A"}, **flags)) == []
+    broker.account_snapshot_pending.assert_called_once_with()
+    assert not work.done and not work.retired
+    clock.advance(stop.expires_at)
+    for busy in (True, False):
+        broker.account_snapshot_pending.return_value = busy
+        with pytest.raises(ValueError, match="保护或维护动作过期"):
+            list(work.advance(session, {}, {"A"}, **flags))
+    session.submit_order.assert_not_called()
+
+
+def _during_snapshot(host, broker, clock, patch, stopping):
+    """用盈透原始查询屏障和原生组合模拟成交抢在账户回执前到达。"""
+    from queue import Queue
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    pytest.importorskip("vnpy_ib")
+    from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+    from qrs.brokers.adapters.ibkr.ibkr import IbkrConnectionConfig
+    from qrs.brokers.adapters.ibkr.ibkr_session import BrokerSession
+    from qrs.deployment.runtime.events_loop import continuous_events
+    from qrs.deployment.runtime.input_resources import MarketInbox
+
+    cfg = IbkrConnectionConfig(
+        environment="paper", host="127.0.0.1", port=1, client_id=2, account="DUFIXTURE"
+    )
+    api = BrokerSession(cfg, Queue())
+    api.client = Mock()
+    api.account_subscription_lease = Mock()
+    adapter = IBKRBrokerAdapter(cfg, session=api)
+    original = broker.account_snapshot
+    inbox = MarketInbox(10, clock=clock)
+    request = api.begin_snapshot()
+
+    def snapshot():
+        """真实风控读账户会再次进入同一连接的快照入口。"""
+        if api.account_refreshing:
+            api.begin_snapshot()
+        return original()
+
+    def busy():
+        """使用真实连接的占用判断。"""
+        return adapter.account_snapshot_pending()
+
+    patch.setattr(broker, "account_snapshot", snapshot)
+    patch.setattr(broker, "account_snapshot_pending", busy, raising=False)
+    rounds = []
+
+    def collect():
+        """先收到成交并跨过保护生效时间，再完成原查询。"""
+        rounds.append(clock.now())
+        if len(rounds) == 1:
+            inbox.wake(account=True, reason="fill")
+            return False
+        if len(rounds) == 2:
+            clock.advance(clock.now() + timedelta(microseconds=2))
+            return False
+        assert host.strategy.rule.quantity == 2
+        assert not any(o.request.order_type == "stop" for o in broker.open_orders())
+        api.values.update(
+            {
+                "AccountReady:": "true",
+                "NetLiquidation:USD": "100",
+                "AvailableFunds:USD": "50",
+            }
+        )
+        api.ready.update(request.required)
+        assert api.poll_snapshot(request) is not None
+        return True
+
+    if stopping:
+        while not collect():
+            host.drain_protection()
+            host.drain_protection()
+    else:
+        inputs = SimpleNamespace(inbox=inbox, receive_pending=lambda now: None)
+        stream = continuous_events(
+            inputs, host.session, observations=[collect], protect=host.drain_protection
+        )
+        assert next(stream).event_id.startswith("account-")
+    assert not api.account_refreshing and len(rounds) == 3
+    host.drain_protection()
+    stops = [o for o in broker.open_orders() if o.request.order_type == "stop"]
+    assert [o.request.quantity for o in stops] == [2]
+
+
+@pytest.mark.parametrize(
+    "interrupt,overlap",
+    [(False, None), (True, None), (False, "running"), (False, "stopping")],
+)
 def test_protection_without_blocked_history(
-    runtime_factory, monkeypatch, tmp_path, interrupt
+    runtime_factory, monkeypatch, tmp_path, interrupt, overlap
 ):
     """在完整历史不可用时先反馈原票成交。重复投递和重启不能重复保护。"""
     import time
+    from hashlib import sha256
 
     from vnpy.trader import engine as trader
 
@@ -640,7 +812,9 @@ def test_protection_without_blocked_history(
     monkeypatch.chdir(state)
     monkeypatch.setattr(portfolio, "TRADER_DIR", state)
     monkeypatch.setattr(trader, "TRADER_DIR", state)
-    fixture = runtime_factory(ManagedCore())
+    # 同机并行比较两个冻结版本时，测试临时目录的末级名称相同。
+    suffix = sha256(str(tmp_path).encode()).hexdigest()[:12]
+    fixture = runtime_factory(ManagedCore(), name=f"paper-{suffix}")
     session, clock = fixture.session, fixture.clock
     session.manifest = session.manifest.model_copy(update={"symbols": ("A",)})
     broker = session.broker
@@ -685,7 +859,10 @@ def test_protection_without_blocked_history(
             patch.setattr(type(broker), "confirmed_executions", verified, raising=False)
             patch.setattr(broker, "fetch_statement_entries", unavailable)
             start = time.monotonic_ns()
-            host.drain_protection()
+            if overlap:
+                _during_snapshot(host, broker, clock, patch, overlap == "stopping")
+            else:
+                host.drain_protection()
             assert host.strategy.rule.quantity == 2
             clock.advance(clock.now() + timedelta(microseconds=2))
             if interrupt:

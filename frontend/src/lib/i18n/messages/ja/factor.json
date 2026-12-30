@@ -1,4 +1,6 @@
 {
+  "factor.publishedRawValues": "公開済み因子値",
+  "factor.rawVersions": " 件の値バージョン",
   "factor.undeclared": "未指定",
   "factor.analysisPeriod": "分析区間",
   "factor.configuration": "設定",

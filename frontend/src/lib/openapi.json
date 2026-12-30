@@ -606,6 +606,30 @@
             "title": "Minimum Available Funds",
             "type": "number"
           },
+          "paper_stop_mark_window": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅盈透模拟账户，可在冻结的半开区间内按同币种新鲜持仓估值核验长期减仓卖出止损。",
+            "title": "Paper Stop Mark Window"
+          },
           "payment_fee_buffer": {
             "default": 0,
             "minimum": 0.0,
@@ -2148,7 +2172,15 @@
               "contribution",
               "weight",
               "target",
-              "gross_target"
+              "gross_target",
+              "selected",
+              "budget",
+              "component",
+              "weighted",
+              "first_price",
+              "last_price",
+              "position",
+              "quantity"
             ],
             "title": "Kind",
             "type": "string"
@@ -5605,6 +5637,17 @@
             ],
             "title": "Action"
           },
+          "cause_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Id"
+          },
           "checked_at": {
             "anyOf": [
               {
@@ -5658,6 +5701,17 @@
           "issue_id": {
             "title": "Issue Id",
             "type": "string"
+          },
+          "last_probe_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Probe At"
           },
           "members": {
             "default": [],

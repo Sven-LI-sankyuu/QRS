@@ -29,7 +29,9 @@ def recorded_metrics(diagnostic, instrument, columns=None):
         return {}
     result = {}
 
-    def record(kind, value, legacy_name, factor=None):
+    def record(
+        kind: str, value: float | None, legacy_name: str, factor: str | None = None
+    ) -> None:
         """逐笔原文保留原标签，透视表以独立列身份和因子名关联。"""
         if columns is None:
             result[legacy_name] = value
@@ -43,6 +45,28 @@ def recorded_metrics(diagnostic, instrument, columns=None):
         values = json.loads(scores)
         if instrument in values:
             record("score", values[instrument], "score")
+    if isinstance(diagnostic.get("selected_json"), str):
+        record(
+            "selected",
+            int(instrument in json.loads(diagnostic["selected_json"])),
+            "入选",
+        )
+    if isinstance(diagnostic.get("components_json"), str):
+        for key, part in json.loads(diagnostic["components_json"]).items():
+            record("budget", part["contract"]["budget"], f"预算 · {key}", key)
+            if part["weights"] is not None:
+                record(
+                    "component", part["weights"][instrument], f"原始目标 · {key}", key
+                )
+                record(
+                    "weighted",
+                    part["contributions"][instrument],
+                    f"预算贡献 · {key}",
+                    key,
+                )
+                series = part["inputs"][instrument]
+                record("first_price", series[0], f"窗口起价 · {key}", key)
+                record("last_price", series[-1], f"窗口末价 · {key}", key)
     components = diagnostic.get("raw_components_json")
     if isinstance(components, str):
         for key, values in json.loads(components).items():
@@ -73,6 +97,15 @@ def recorded_metrics(diagnostic, instrument, columns=None):
                 sum(abs(float(v)) for v in targets.values()),
                 "目标总敞口",
             )
+    for field, kind, label in [
+        ("positions_before_json", "position", "调仓前数量"),
+        ("target_weights_json", "target", "目标仓位"),
+        ("target_positions_json", "quantity", "目标数量"),
+    ]:
+        if isinstance(diagnostic.get(field), str):
+            items = json.loads(diagnostic[field])
+            if instrument in items:
+                record(kind, items[instrument], label)
     return result
 
 
@@ -324,9 +357,14 @@ def activity_response(
                 linked[fill.decision_id][fill.instrument_id].append(fill)
         for key in relevant:
             snapshot = diagnostics.get(key, {})
-            if key not in decisions or not isinstance(snapshot.get("scores_json"), str):
+            source = snapshot.get("scores_json")
+            if not isinstance(source, str) and isinstance(
+                snapshot.get("components_json"), str
+            ):
+                source = snapshot.get("target_weights_json")
+            if key not in decisions or not isinstance(source, str):
                 continue
-            symbols = json.loads(snapshot["scores_json"])
+            symbols = json.loads(source)
             if not isinstance(symbols, dict) or not symbols:
                 continue
             columns = {}

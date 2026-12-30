@@ -157,6 +157,77 @@ def _verified_result(db, code, identity, result):
     )
 
 
+def _protection_evidence(journal, event, issues, checked, *, halted=False):
+    """按日志顺序核对覆盖。发送在途时不报瞬时差额，停机失败时保留最后的逐笔证据。"""
+    from datetime import UTC, datetime
+
+    from qrs.deployment.runtime.vnpy.protection import current_exposure
+
+    complete = journal.latest_event("deployment_complete")
+    execution = journal.latest_event("execution_protection")
+    state = journal.latest_event("protection_state")
+    active = state.payload["active"] if state else {}
+    now = datetime.now(UTC)
+    expired = any(
+        not item["submit_before"]
+        or datetime.fromisoformat(item["submit_before"]) <= now
+        for item in active.values()
+    )
+    latest = (
+        execution
+        if execution and (not complete or execution.sequence > complete.sequence)
+        else complete
+    )
+    if state and (not latest or state.sequence > latest.sequence):
+        latest = state
+    if not latest:
+        return
+    if event.payload["state"] == "running":
+        if latest.sequence <= event.sequence or (
+            latest is not complete and not expired and not halted
+        ):
+            return
+    elif not (event.payload.get("error") or event.payload.get("unresolved")):
+        return
+    rows = latest.payload.get("protection" if latest is complete else "coverage")
+    if rows is None:
+        return
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict)
+        or not {"symbol", "owned", "covered", "confirmed"} <= row.keys()
+        for row in rows
+    ):
+        raise ValueError("保护记录缺少标的、持仓、覆盖数量或确认结果")
+    gaps = [row for row in rows if row["confirmed"] is not True]
+    if event.payload["state"] == "running":
+        checked.update({"protection_gap", "protection_missing"})
+    if gaps:
+        summary = "、".join(
+            f"{row['symbol']} 持仓 {row['owned']}，已确认保护 {row['covered']}"
+            for row in gaps
+        )
+        issues.append(
+            dict(
+                source="runtime",
+                severity="error",
+                code="protection_gap",
+                message=f"最后一次核对尚未确认足额保护，{summary}",
+                scope="deployment",
+                observed_at=latest.recorded_at.isoformat(),
+                evidence=dict(
+                    affected=len(gaps),
+                    coverage=gaps,
+                    sequence=latest.sequence,
+                    exposure={
+                        k: current_exposure(v, now)
+                        for k, v in active.items()
+                        if any(r["symbol"] == k for r in gaps)
+                    },
+                ),
+            )
+        )
+
+
 def account_evidence(settings, deployment, registry, previous, *, market=None):
     """独立读取各表与活动日志。仅成功读取的事实可以解除对应事故。"""
     path = account_database(settings, deployment)
@@ -267,36 +338,55 @@ def account_evidence(settings, deployment, registry, previous, *, market=None):
                     market.update(fact, release=sender[0])
             if event:
                 shutdown = event.payload
+                halted = bool(control and control.state == "halted")
                 if shutdown.get("state") == "verified":
                     checked.update(
                         {"shutdown_pending", "protection_gap", "protection_missing"}
                     )
-                elif shutdown.get("state") == "running":
-                    complete = journal.latest_event("deployment_complete")
-                    if (
-                        complete
-                        and complete.sequence > event.sequence
-                        and "protection" in complete.payload
-                    ):
-                        gaps = [
-                            r
-                            for r in complete.payload["protection"]
-                            if r["confirmed"] is not True
-                        ]
-                        checked.update({"protection_gap", "protection_missing"})
-                        if gaps:
-                            issues.append(
-                                dict(
-                                    source="runtime",
-                                    severity="error",
-                                    code="protection_gap",
-                                    message="成交与有效保护尚未对平",
-                                    scope="deployment",
-                                    observed_at=complete.recorded_at.isoformat(),
-                                    evidence=dict(affected=len(gaps)),
-                                )
-                            )
-                elif shutdown.get("state") == "pending":
+                elif shutdown.get("state") in {"running", "pending"}:
+                    _protection_evidence(journal, event, issues, checked, halted=halted)
+                from qrs.deployment.observation.protection import pending_protection
+
+                checked.discard("protection_missing")
+                try:
+                    pending = pending_protection(
+                        path,
+                        journal,
+                        sender[0],
+                        deployment,
+                        shutdown,
+                        halted,
+                        previous.get("runtime:protection_missing:L0", {}),
+                    )
+                except (*READ_ERRORS, KeyError, TypeError, ArithmeticError) as exc:
+                    pending = None
+                    errors["protection_missing"] = (
+                        "保护原账不可核（" + type(exc).__name__ + "）"
+                    )
+                if pending is not None and (pending or "protection_gap" in checked):
+                    checked.add("protection_missing")
+                if pending:
+                    summary = "、".join(
+                        f"{r['symbol']} {r['quantity']} 股"
+                        + (
+                            "成交待核"
+                            if r["stage"] == "unconsumed_fill"
+                            else "缩量待核"
+                        )
+                        for r in pending
+                    )
+                    issues.append(
+                        dict(
+                            source="runtime",
+                            severity="error",
+                            code="protection_missing",
+                            message=f"原票与策略进度尚未对平，{summary}。请立即核对余仓与保护。",
+                            scope="deployment",
+                            observed_at=min(r["at"] for r in pending),
+                            evidence=dict(pending=pending),
+                        )
+                    )
+                if shutdown.get("state") == "pending":
                     issues.append(
                         dict(
                             source="runtime",

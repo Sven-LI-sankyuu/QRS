@@ -118,8 +118,9 @@ function ItemRationale({ item, showSummary = true }: { item: ActivityItem; showS
           {msg('review.decisionToFill', {
             v0: duration(item.execution_delay_seconds),
             v1:
-              item.reference_price_offset != null &&
-              msg('review.vsReferencePrice', { v0: formatTrade(item.reference_price_offset) }),
+              item.reference_price_offset != null
+                ? msg('review.vsReferencePrice', { v0: formatTrade(item.reference_price_offset) })
+                : '',
           })}
         </div>
       )}
@@ -177,6 +178,14 @@ function ScorePivot({ cards }: { cards: NonNullable<ActivityResponse['scorecards
   const rows = Object.entries(card.scores)
   const labels = {
     score: msg('review.compositeScore'),
+    selected: msg('review.cardSelected'),
+    budget: msg('review.cardBudget'),
+    component: msg('review.cardComponent'),
+    weighted: msg('review.cardWeighted'),
+    first_price: msg('review.cardFirstPrice'),
+    last_price: msg('review.cardLastPrice'),
+    position: msg('review.cardPosition'),
+    quantity: msg('review.cardQuantity'),
     raw: msg('common.rawValue'),
     rank: msg('common.rank'),
     contribution: msg('review.scoreContribution'),

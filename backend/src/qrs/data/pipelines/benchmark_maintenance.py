@@ -30,11 +30,7 @@ from qrs.data.sources.benchmark import (
     validate_update_request_evidence,
 )
 from qrs.data.sources.registry import get_data_source
-from qrs.data.transport.provider_transport import (
-    credentials,
-    install_shared_proxy,
-    safe_error,
-)
+from qrs.data.transport.provider_transport import credentials, safe_error
 from qrs.io import read_json, sha256_file
 
 SOURCE = "benchmark_library"
@@ -163,7 +159,6 @@ def refresh_benchmarks(
     if old_end == end:
         return {"updated": False, **parent}
     try:
-        install_shared_proxy()
         adapter = get_data_source(SOURCE)
         path, published = adapter.update(
             settings,

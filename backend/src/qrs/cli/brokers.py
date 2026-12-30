@@ -158,6 +158,42 @@ def register_commands(app: typer.Typer) -> None:
 
         _run(operation)
 
+    @app.command("review-paper-quote")
+    def review_quote(
+        profile: str,
+        connection: str,
+        client_id: int,
+        request: int,
+        instrument_id: str,
+        checked_at: str,
+        evidence: Path,
+        conflict_cleared: bool = False,
+        entitlement_verified: bool = False,
+    ) -> None:
+        """为已核实的模拟行情 10197 留存一次试订依据。无网关登录和交易权限变更。"""
+
+        def operation() -> object:
+            """按登记的模拟账户和被拒的行情连接记录，只返回登记结果。"""
+            from qrs.brokers.adapters.ibkr.connection_profiles import ConnectionProfiles
+            from qrs.brokers.adapters.ibkr.persistence import review_paper_quote
+
+            item = ConnectionProfiles().get(profile)
+            if item.environment.value != "paper" or item.login_mode != "independent":
+                raise PermissionError("仅支持独立模拟网关复核")
+            return review_paper_quote(
+                item,
+                connection=connection,
+                client_id=client_id,
+                request=request,
+                instrument_id=instrument_id,
+                checked_at=datetime.fromisoformat(checked_at),
+                evidence=evidence,
+                conflict_cleared=conflict_cleared,
+                entitlement_verified=entitlement_verified,
+            )
+
+        _run(operation)
+
     @app.command("connection-check")
     def connection_check(profile: str, env_file: Path | None = None) -> None:
         """只验证档案与账户环境身份，不建立网络连接。"""

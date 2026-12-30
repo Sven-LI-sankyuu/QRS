@@ -68,6 +68,7 @@ class FakeMT5:
     def __init__(self):
         """预置同账户两个 magic 的持仓、委托和成交。"""
         self.mode, self.login = 2, 12345
+        self.server = "Demo-A"
         self.trade_mode = 0
         self.now_ms = int(datetime.now(UTC).timestamp() * 1000)
         self.sent = []
@@ -166,6 +167,7 @@ class FakeMT5:
         """返回账户身份、模式和真实权限字段。"""
         return dict(
             login=self.login,
+            server=self.server,
             trade_mode=self.trade_mode,
             margin_mode=self.mode,
             currency="USD",

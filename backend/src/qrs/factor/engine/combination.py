@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -418,3 +419,51 @@ def combine_factor_values(
         output_key=output_key,
         require_all=True,
     ).values
+
+
+def process_cross_section(
+    values: pd.DataFrame, instances: list[dict[str, Any]]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """用研究声明的方向和标准化处理当时的一个完整截面。"""
+    from qrs.factor.engine.processing import (
+        FactorNormalization,
+        normalize_cross_section,
+    )
+
+    directed = values.copy()
+    processed = values.copy()
+    for item in instances:
+        key = item["factor_key"]
+        processing = item["processing"]
+        directed[key] = values[key] * processing.get("direction_multiplier", 1)
+        processed[key] = normalize_cross_section(
+            directed[key], FactorNormalization(processing["normalization"])
+        )
+    if not np.isfinite(processed.to_numpy()).all():
+        raise ValueError("截面标准化缺少有效离散度")
+    return directed.rank(ascending=False), processed
+
+
+def score_cross_section(
+    processed: pd.DataFrame,
+    combinations: list[dict[str, Any]],
+    rolling_weights: dict[str, float] | None = None,
+    frozen: pd.DataFrame | None = None,
+) -> tuple[dict[str, float], pd.DataFrame, pd.Series]:
+    """消费已发布或本次同源计算的分数。逐日模式只按依赖顺序计算一次。"""
+    scores = processed.copy()
+    for node in combinations:
+        key = node["output_key"]
+        actual = rolling_weights if rolling_weights is not None else node["weights"]
+        contributions = scores[list(actual)].mul(pd.Series(actual), axis=1)
+        if frozen is None:
+            scores[key] = contributions.sum(axis=1)
+        else:
+            if (
+                key not in frozen
+                or set(frozen.index) != set(processed.index)
+                or not np.isfinite(frozen[key]).all()
+            ):
+                raise ValueError(f"调仓缺少必要合成分数 {key}")
+            scores[key] = frozen[key]
+    return actual, contributions, scores[key]

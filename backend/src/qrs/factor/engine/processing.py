@@ -20,6 +20,7 @@ __all__ = [
     "FactorNormalization",
     "FactorProcessingConfig",
     "process_factor_values",
+    "normalize_cross_section",
     "build_pit_exposures",
 ]
 
@@ -104,7 +105,9 @@ class FactorProcessingConfig(BaseModel):
         return self
 
 
-def _normalize(values: pd.Series, method: FactorNormalization) -> pd.Series:
+def normalize_cross_section(
+    values: pd.Series, method: FactorNormalization
+) -> pd.Series:
     """在一个实例和决策时刻的横截面内执行选定标准化。"""
     if method is FactorNormalization.RAW:
         return values
@@ -228,7 +231,7 @@ def process_factor_values(
         valid = group.loc[valid_mask, "value"]
         if requested and config.neutralize_before_normalize:
             _neutralize(group, valid_mask, requested, config)
-        group.loc[valid.index, "value"] = _normalize(
+        group.loc[valid.index, "value"] = normalize_cross_section(
             group.loc[valid.index, "value"], config.normalization
         )
         if requested and not config.neutralize_before_normalize:

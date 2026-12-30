@@ -1043,7 +1043,9 @@ class Registry(FactorIndex, DataIndex):
                 '$.resolved_config.strategy_parameters.factor_values_refs') AS refs,
               json_extract(
                 runs.record_json,
-                '$.resolved_config.research_specification.factors') AS factors
+                '$.resolved_config.research_specification.factors') AS factors,
+              json_extract(runs.record_json,
+                '$.resolved_config.research_specification.combinations') AS combinations
             FROM runs JOIN experiments ON experiments.experiment_id = runs.experiment_id
             WHERE runs.status='completed' ORDER BY runs.created_at DESC
         """)

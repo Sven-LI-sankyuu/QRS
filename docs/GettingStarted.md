@@ -6,6 +6,25 @@
 
 从 [QRS 源码仓库](https://github.com/Sven-LI-sankyuu/QRS) 安装。后端要求 Python 3.13，使用 `uv` 管理环境；工作区初始化需要 Git。前端使用 Node.js 与 pnpm，支持版本分别以 `frontend/package.json` 的 `engines` 和 `packageManager` 为准。已有开发环境先核对实际路径，避免重复建立环境或覆盖工作区。
 
+Linux 上可选[一起启动前后端](#在-linux-一起启动前后端)。需要单独安装 Python 包、手动管理两个终端或使用 `qrs web open` 时，走[分开安装](#分开安装)流程。
+
+### 在 Linux 一起启动前后端
+
+在仓库根目录执行。需要 Bash、Python 3、Git、uv、Node.js、pnpm、curl 和常用 Linux 工具（含 flock、setsid、sha256sum）。已有工作区先将 `QRS_WORKSPACE` 设为它的绝对路径。
+
+```bash
+scripts/web/start-web-stack.sh prepare
+# 首次需要查看合成实验结果时执行一次。已有结果可直接启动。
+backend/.venv/bin/python workspaces/examples/classic_channel/run.py "${QRS_WORKSPACE:-$PWD/workspaces/local}"
+scripts/web/start-web-stack.sh start
+```
+
+`prepare` 按锁文件准备 `backend/.venv` 和前端，首次在空目录初始化独立 Git 并复制示例，默认目录为 `workspaces/local`。已有工作区沿用原登记。自有工作区缺少示例时，另选空目录试跑。只需要网页可省略中间的案例命令。该入口不启动券商、交易或公网隧道。
+
+看到同源代理已就绪后访问 `http://127.0.0.1:16888`。端口占用可在启动前指定 `QRS_FRONTEND_PORT` 和 `QRS_BACKEND_PORT`。按 Ctrl+C 关闭本次启动的前后端。拉取更新后若准备指纹失效，重新执行 `prepare`。启动过程不安装依赖。使用自定义下载工具时用 `QRS_DOWNLOAD_LAUNCHER` 指定可执行文件。
+
+### 分开安装
+
 以下命令在仓库根目录执行，为基础通道案例安装依赖：
 
 ```bash
@@ -87,6 +106,8 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 
 ## 打开网页
 
+本节适用于分开安装。使用上方脚本的用户直接运行 `scripts/web/start-web-stack.sh start`，无需再构建或启动第二套服务。
+
 进入 `frontend/` 目录准备前端（在子目录中执行可确保 Corepack 准确匹配 `frontend/package.json` 指定的 pnpm 版本）：
 
 ```bash
@@ -141,6 +162,10 @@ QRS_PAGES_BASE=/QRS/ pnpm preview:pages
 ## 开始自己的研究
 
 工作区登记与版本管理见[工作区的创建与接续](#工作区的创建与接续)。实验与部署以实际冻结内容为准，日常切换源码不自动改变正在运行的发布。
+
+普通基准更新使用工作区的数据源网络配置。仅在启用了 Yahoo 限额代理下载时，才需要通过 `QRS_DATA_PROXY_ENV` 指定本机认证代理配置文件的绝对路径。缺少授权所需的配置会停止该次请求。
+
+接入盈透时，请先在自己的机器上启动官方 TWS（交易工作站）或 IB Gateway（盈透网关）并配置接口。开源仓不分发维护者的图形会话、登录脚本和账户配置。若自动登录返回 `gateway_launcher_unavailable`，请手动启动已授权的网关并核对连接。网页和合成案例均不需要这些服务。
 
 真实数据按需配置，初始化生成的 `.env.example` 提供凭据引用与申请入口。沿 [数据接入设计](design/DataFeed.md) 使用统一数据池，自有 CSV／Parquet 也通过正式数据入口导入。因子来源库、计算后端和评价口径见 [因子研究设计](design/FactorResearch.md)。
 

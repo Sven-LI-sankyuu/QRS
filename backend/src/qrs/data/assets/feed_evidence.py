@@ -97,12 +97,26 @@ class _FeedHeader(BaseModel, frozen=True, strict=True):
     created_at: str
 
 
+class _CoverageHeader(_FeedHeader):
+    """概览保留资格、归属和标的水位，受限范围另读完整分区。"""
+
+    dataset_id: str
+    source_id: str
+    authorization_scope: str | None = None
+    eligibility: str
+    subject_count: int
+    row_count: int
+    symbols: list[str]
+    contract: dict
+    symbol_freshness: dict = {}
+
+
 @lru_cache(maxsize=64)
-def _verified_header(path, identity, digest):
+def _verified_header(path, identity, digest, model, indexed):
     """文件替换、原地改写或登记摘要变化均须重读并校验整份原件。"""
     cached = _lookup(path, identity)
     if cached is not None:
-        value, actual, _ = cached
+        value, actual = cached
     else:
         raw = path.read_bytes()
         actual = hashlib.sha256(raw).hexdigest()
@@ -110,15 +124,19 @@ def _verified_header(path, identity, digest):
         raise DatasetIntegrityError(f"证据 SHA-256 摘要不匹配: {path.name}")
     if file_identity(path) != identity:
         raise ValueError("读取期间证据文件变化")
+    if indexed is not None:
+        return model.model_validate_json(indexed)
     if cached is not None:
-        return _FeedHeader.model_validate(value)
-    return _FeedHeader.model_validate_json(raw)
+        return model.model_validate(value)
+    return model.model_validate_json(raw)
 
 
-def feed_header(path, digest):
+def feed_header(path, digest, *, coverage=False, indexed=None):
     """只复用核验过的不可变字段，授权、时效和登记内容仍由当前请求判断。"""
     identity = file_identity(path)
-    header = _verified_header(path, identity, digest)
+    header = _verified_header(
+        path, identity, digest, _CoverageHeader if coverage else _FeedHeader, indexed
+    )
     if file_identity(path) != identity:
         raise ValueError("读取期间证据文件变化")
     if (context := _operation.get()) is not None:
@@ -143,7 +161,7 @@ def _lookup(path, identity):
 
 
 def _decode_manifest(path, identity):
-    """按文件身份保存原件和摘要，已验明的字符串数组可独立浅复制。"""
+    """按文件身份保存原件和摘要，只在请求可变副本时检查字符串数组。"""
     key = path, identity
     with _decode_locks[hash(key) % len(_decode_locks)]:
         cached = _lookup(path, identity)
@@ -151,15 +169,9 @@ def _decode_manifest(path, identity):
             return cached
         raw = path.read_bytes()
         value = json.loads(raw)
-        vectors = []
-        if isinstance(value, dict) and isinstance(value.get("partitions"), list):
-            for entry in value["partitions"]:
-                keys = entry.get("selected_keys") if isinstance(entry, dict) else None
-                if isinstance(keys, list) and all(isinstance(k, str) for k in keys):
-                    vectors.append(keys)
         if file_identity(path) != identity:
             raise ValueError("读取期间证据文件变化")
-        decoded = value, hashlib.sha256(raw).hexdigest(), vectors
+        decoded = value, hashlib.sha256(raw).hexdigest()
         with _manifest_lock:
             _manifests[key] = decoded
             while (
@@ -177,8 +189,16 @@ def _parse_evidence(path, identity, shared):
         and (shared or size >= 64 * 1024**2)
         and 256 * 1024 <= size <= 192 * 1024**2
     ):
-        value, actual, vectors = _decode_manifest(path, identity)
+        value, actual = _decode_manifest(path, identity)
         if not shared:
+            vectors = []
+            if isinstance(value, dict) and isinstance(value.get("partitions"), list):
+                for entry in value["partitions"]:
+                    keys = (
+                        entry.get("selected_keys") if isinstance(entry, dict) else None
+                    )
+                    if isinstance(keys, list) and all(isinstance(k, str) for k in keys):
+                        vectors.append(keys)
             value = deepcopy(value, {id(keys): keys.copy() for keys in vectors})
         return value, actual
     raw = path.read_bytes()
@@ -205,12 +225,36 @@ def evidence_json(path, digest=None):
     return value
 
 
-def feed_manifest(row):
+def coverage_record(header, digest):
+    """把覆盖字段、口径版本和原件摘要绑定在同一校验值中。"""
+    payload = _CoverageHeader.model_validate(header).model_dump_json()
+    return (
+        header["feed_id"],
+        header["revision"],
+        digest,
+        payload,
+        coverage_checksum(payload, digest),
+    )
+
+
+def coverage_checksum(payload, digest):
+    """口径变化自动淘汰旧投影，读取端仍核对原件。"""
+    return hashlib.sha256(
+        ("coverage-v1:" + digest + ":" + payload).encode()
+    ).hexdigest()
+
+
+def feed_manifest(row, *, coverage=False):
     """索引只定位证据，清单必须与原登记摘要相符。"""
     from pathlib import Path
 
-    manifest = evidence_json(
-        Path(row["path"]) / "manifest.json", row["manifest_sha256"]
+    path = Path(row["path"]) / "manifest.json"
+    manifest = (
+        feed_header(
+            path, row["manifest_sha256"], coverage=True, indexed=row.get("_coverage")
+        )
+        if coverage
+        else evidence_json(path, row["manifest_sha256"])
     )
     if (
         manifest.get("feed_id") != row["feed_id"]

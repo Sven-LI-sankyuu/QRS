@@ -1,5 +1,6 @@
 """将原生委托交给已取得发送权的账户会话，并把真实回报送入 VN.py 订单管理引擎。"""
 
+import time
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -30,6 +31,7 @@ class AccountGateway(BaseGateway):
         self.store = setting["store"]
         self.tickets = {}
         self.filled = defaultdict(Decimal)
+        self.progress = {}
         self.reported = {}
         self.position_symbols = set()
         self.event_id = None
@@ -40,9 +42,15 @@ class AccountGateway(BaseGateway):
             e.payload["client_id"]: e.payload.get("decision_id")
             for e in self.store.iter_kind_events({"vnpy_action"})
         }
-        self.symbols = set(self.session.manifest.symbols)
-        spot = self.session.manifest.strategy_id == "binance_spot_rank"
-        self.exchange = Exchange.LOCAL if spot else Exchange.SMART
+        self.symbols = set(
+            getattr(self.session, "contract_symbols", self.session.manifest.symbols)
+        )
+        if not self.symbols or not self.symbols <= set(self.session.manifest.symbols):
+            raise ValueError("会话合约为空或超出发布范围")
+        self.specs = {s: self.session.broker.symbol_spec(s) for s in self.symbols}
+        spot = self.spot = any(s.binance for s in self.specs.values())
+        lots = any(s.volume_unit == "lot" for s in self.specs.values())
+        self.exchange = Exchange.LOCAL if spot or lots else Exchange.SMART
         rules = {}
         if spot:
             from qrs.strategy.implementations.multi_factor_rank import (
@@ -56,13 +64,21 @@ class AccountGateway(BaseGateway):
             if set(rules) != self.symbols:
                 raise ValueError("现货部署标的与冻结规格不符")
         for symbol in self.symbols:
-            spec = self.session.broker.symbol_spec(symbol)
+            spec = self.specs[symbol]
             if spot:
                 if (
                     spec.binance != rules[symbol]
                     or not self.session.broker.capabilities().fractional
                 ):
                     raise ValueError("现货券商步长或规格与冻结版本不符")
+            elif lots:
+                if (
+                    not self.session.broker.capabilities().fractional
+                    or spec.volume_unit != "lot"
+                    or spec.currency != "USD"
+                    or len(self.specs) != 1
+                ):
+                    raise ValueError("缺少已冻结单品种手数合同")
             elif (
                 spec.currency != "USD"
                 or spec.contract_size != 1
@@ -74,8 +90,12 @@ class AccountGateway(BaseGateway):
                     symbol=symbol,
                     exchange=self.exchange,
                     name=symbol,
-                    product=Product.SPOT if spot else Product.EQUITY,
-                    size=1,
+                    product=Product.SPOT
+                    if spot
+                    else Product.CFD
+                    if lots
+                    else Product.EQUITY,
+                    size=float(spec.contract_size),
                     pricetick=float(spec.price_tick),
                     min_volume=float(spec.volume_step),
                     gateway_name=self.gateway_name,
@@ -170,9 +190,12 @@ class AccountGateway(BaseGateway):
 
     def record_order_result(self, receipt, *, client_id=None):
         """保留每次已知条款与状态，历史查询不读取未来的最终状态。"""
+        reader = getattr(type(self.session.broker), "order_times", None)
+        timing = reader(self.session.broker, receipt) if callable(reader) else {}
         self.store.append(
             "order_processing_result",
             dict(
+                **({"order_timing": timing} if timing else {}),
                 client_id=client_id or receipt.request.client_order_id,
                 at=self.session.clock.now().isoformat(),
                 status=receipt.state,
@@ -227,8 +250,9 @@ class AccountGateway(BaseGateway):
         order.extra = {"fact": receipt, "at": self.session.clock.now()}
         return order
 
-    def refresh(self, since, seen, *, decision_batch=None):
+    def refresh(self, since, seen, *, decision_batch=None, on_fills=None):
         """以持久票号和逐笔成交核对策略归属，重复回执不会重复更新仓位。"""
+        started = time.monotonic_ns()
         if decision_batch is not None:
             _, until, entries = decision_batch
         else:
@@ -242,6 +266,7 @@ class AccountGateway(BaseGateway):
                 else ()
             )
         self.session.record_statements(entries)
+        persisted = time.monotonic_ns()
         for ticket, prior in self.tickets.items():
             if prior.state in {"open", "partially_filled"}:
                 from qrs.brokers.accounts.read_timing import measure_read
@@ -257,21 +282,38 @@ class AccountGateway(BaseGateway):
                         ticket, prior.request
                     )
 
-        self.deliver(entries, seen, until, complete=True)
+        delivered = self.deliver(entries, seen, until, complete=True)
+        if delivered and on_fills:
+            on_fills(
+                delivered, started, persisted, time.monotonic_ns(), source="refresh"
+            )
+        changes = {}
         for ticket, receipt in self.tickets.items():
             if self.reported.get(ticket) != receipt:
                 self.record_order_result(receipt)
-                self.on_order(self.order_data(receipt))
-                self.reported[ticket] = receipt
+                order = self.order_data(receipt)
+                self.on_order(order)
+                changes[ticket] = order
+        self._require_consumed(changes.values())
+        for ticket in changes:
+            self.reported[ticket] = self.tickets[ticket]
         return [
             row for row in entries if row.kind == "fee" and row.linked_entry_id in seen
         ]
 
+    def _require_consumed(self, events):
+        """原生引擎会忽略缺少策略路由的消息，队列清空后仍须核对回调是否成功。"""
+        if any(not item.extra.get("consumed") for item in events):
+            self.event_engine.call(lambda: None)
+            if any(not item.extra.get("consumed") for item in events):
+                raise ValueError("原生订单或成交尚未被所属策略消费")
+
     def deliver(self, entries, seen, until, *, complete):
-        """使用同一原生交易回调。部分回报只增加未消费的累计量，完整查询重新核对。"""
-        if complete:
-            self.filled = defaultdict(Decimal)
+        """逐笔只在策略回调成功后计入累计。晚到的整户回读不能抹掉已交付的增量。"""
         batch = {}
+        pending = {}
+        trades = []
+        amounts = defaultdict(Decimal)
         for entry in entries:
             if entry.kind != "fill" or entry.order_id not in self.tickets:
                 continue
@@ -301,10 +343,28 @@ class AccountGateway(BaseGateway):
                 or (entry.quantity > 0) != (order.direction == Direction.LONG)
             ):
                 raise ValueError("成交回报缺少核验所需的标的、数量或价格")
-            if complete or entry.entry_id not in seen:
-                self.filled[entry.order_id] += abs(entry.quantity)
-            if self.filled[entry.order_id] > request.quantity:
+            identity = request.original_client_id or request.client_order_id
+            record = [entry.order_id, identity, str(entry.quantity), str(entry.price)]
+            if entry.entry_id in self.progress:
+                prior = self.progress[entry.entry_id]
+                if (
+                    prior[:2] != record[:2]
+                    or Decimal(prior[2]) != entry.quantity
+                    or Decimal(prior[3]) != entry.price
+                    or entry.entry_id not in seen
+                ):
+                    raise ValueError("成交执行编号与已消费原件冲突")
+                continue
+            amounts[entry.order_id] += abs(entry.quantity)
+            total = self.filled.get(entry.order_id, 0) + amounts[entry.order_id]
+            if total > request.quantity:
                 raise ValueError("累计成交超过原票数量")
+            if (
+                status.state in {"canceled", "rejected", "filled"}
+                and total > status.filled_quantity
+            ):
+                raise ValueError("逐笔数量与原票终态冲突")
+            pending[entry.entry_id] = record
             if entry.entry_id in seen:
                 continue
             if entry.source == "ibkr_flex_execution":
@@ -322,23 +382,99 @@ class AccountGateway(BaseGateway):
                 gateway_name=self.gateway_name,
             )
             # 保留原始流水，策略只消费该票首次提交的稳定身份。
-            fact = entry.model_copy(
-                update={
-                    "client_order_id": request.original_client_id
-                    or request.client_order_id
-                }
-            )
+            fact = entry.model_copy(update={"client_order_id": identity})
             trade.extra = {"fact": fact, "source_fact": entry, "at": until}
+            trades.append(trade)
+        if complete and seen - self.progress.keys() - pending.keys():
+            raise ValueError("无法从整户原件重建已消费逐笔归属")
+        for trade in trades:
             self.on_trade(trade)
-            seen.add(entry.entry_id)
+        self._require_consumed(trades)
+        self.progress.update(pending)
+        for ticket, amount in amounts.items():
+            self.filled[ticket] += amount
+        seen.update(pending)
+        return [trade.extra["source_fact"] for trade in trades]
 
-    def restore(self, receipts):
-        """重建已知委托归属，用券商查询恢复活动票号。"""
+    def restore(self, receipts, *, progress=None, seen=(), unreported=()):
+        """还原已消费逐笔。上一版检查点须在首次完整读取时核清原始流水。"""
         self.tickets = {
             k: BrokerOrderStatus.model_validate(v) for k, v in receipts.items()
         }
+        self.progress = dict(progress or {})
+        self.filled = defaultdict(Decimal)
+        if progress is not None and self.progress.keys() != set(seen):
+            raise ValueError("逐笔消费进度与检查点编号不符")
+        for ticket, root, quantity, price in self.progress.values():
+            receipt = self.tickets[ticket]
+            request = receipt.request
+            amount = Decimal(quantity)
+            self.filled[ticket] += abs(amount)
+            if (
+                receipt.order_id != ticket
+                or (request.original_client_id or request.client_order_id) != root
+                or not amount
+                or (amount > 0) != (request.side == "buy")
+                or Decimal(price) <= 0
+                or self.filled[ticket] > request.quantity
+                or receipt.state in {"canceled", "rejected", "filled"}
+                and self.filled[ticket] > receipt.filled_quantity
+            ):
+                raise ValueError("逐笔消费进度与原票冲突")
+        if (
+            len(set(unreported)) != len(unreported)
+            or set(unreported) - self.tickets.keys()
+        ):
+            raise ValueError("未投递订单缺少唯一原票")
+        self.reported = {k: v for k, v in self.tickets.items() if k not in unreported}
 
-        self.reported = self.tickets.copy()
+    def unreported(self):
+        """原票状态可能先于回调消费进入检查点，重启时只补尚未投递的状态。"""
+        return sorted(k for k, v in self.tickets.items() if self.reported.get(k) != v)
+
+    def reconcile_unreported_cancel(self, checkpoint):
+        """旧检查点停机修复。只补有未结回报和原账撤单终态双重证据的普通单。"""
+        if not self.session.shutdown_only or self.session.armed:
+            raise PermissionError("撤单回报核对要求原发布停机")
+        terminal = {
+            k: v
+            for k, v in self.tickets.items()
+            if v.state == "canceled"
+            and v.broker_status in {"Cancelled", "ApiCancelled"}
+            and not v.request.persistent_protection
+        }
+        if not terminal:
+            return
+        last = {}
+        for event in self.store.iter_kind_events(
+            {"order_processing_result"}, through_sequence=checkpoint.sequence
+        ):
+            row = event.payload
+            key = row.get("order_id")
+            if key in terminal and row.get("receipt"):
+                last[key] = BrokerOrderStatus.model_validate(row["receipt"])
+        for key, prior in last.items():
+            if prior.state not in {"open", "partially_filled"}:
+                continue
+            saved = terminal[key]
+            if (
+                prior.request != saved.request
+                or prior.order_id != key
+                or saved.filled_quantity != prior.filled_quantity
+                or self.filled[key] != saved.filled_quantity
+            ):
+                raise ValueError("已撤普通单和原回报或已消费逐笔不符")
+            actual = self.session.reconcile_cancellation(
+                key, client_id=saved.request.client_order_id
+            )
+            if (
+                actual.state != saved.state
+                or actual.request != saved.request
+                or actual.order_id != key
+                or actual.filled_quantity != saved.filled_quantity
+            ):
+                raise ValueError("原账未确认普通单已撤")
+            del self.reported[key]
 
     def refresh_portfolio(self, *, decision_batch=None):
         """支持整户核验的券商用同一次请求更新资金和持仓。"""
@@ -367,21 +503,25 @@ class AccountGateway(BaseGateway):
 
     def query_position(self, rows=None):
         """推送券商实际持仓，策略自己的仓位只由所属成交更新。"""
-        positions = {
-            p.symbol: p.quantity
-            for p in (self.session.broker.positions() if rows is None else rows)
-            if p.symbol in self.symbols
-        }
+        positions = defaultdict(Decimal)
+        tickets = defaultdict(list)
+        for p in self.session.broker.positions() if rows is None else rows:
+            if p.symbol in self.symbols:
+                positions[p.symbol] += p.quantity
+                tickets[p.symbol].append(p)
         for symbol in self.position_symbols | positions.keys():
-            self.on_position(
-                PositionData(
-                    symbol=symbol,
-                    exchange=self.exchange,
-                    direction=Direction.NET,
-                    volume=float(positions.get(symbol, 0)),
-                    gateway_name=self.gateway_name,
-                )
+            row = PositionData(
+                symbol=symbol,
+                exchange=self.exchange,
+                direction=Direction.NET,
+                volume=float(positions.get(symbol, 0)),
+                gateway_name=self.gateway_name,
             )
+            row.extra = dict(
+                tickets=tuple(tickets[symbol]),
+                gross=sum((abs(p.quantity) for p in tickets[symbol]), Decimal(0)),
+            )
+            self.on_position(row)
         self.position_symbols = set(positions)
 
     def close(self):

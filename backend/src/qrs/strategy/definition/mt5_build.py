@@ -2,6 +2,7 @@
 
 import os
 import re
+import secrets
 import shutil
 import struct
 import subprocess
@@ -97,6 +98,12 @@ def register_build(settings, registration, installation):
                 target = dest / header.relative_to(directory)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(header, target)
+        header = experts / "QrsBuild.mqh"
+        if any(p.name.casefold() == "qrsbuild.mqh" for p in experts.iterdir()):
+            raise ValueError("构建标识只能由受控编译生成")
+        header.write_text(
+            f'#define QRS_BUILD_ID "{secrets.token_hex(32)}"\n', encoding="ascii"
+        )
         editor = work / "MetaEditor64.exe"
         shutil.copyfile(installation / editor.name, editor)
         tools = {
@@ -282,3 +289,17 @@ def verify_build(directory, digest):
     ):
         raise ValueError("编译回执与归档的实际输入不符")
     return files
+
+
+def producer_build_id(directory, digest):
+    """只认实际编译包含的构建标识。测试器历史构建仍按原回执核验。"""
+    name = "build/MQL5/Experts/QrsBuild.mqh"
+    if name not in verify_build(directory, digest):
+        raise ValueError("原生目标程序必须包含受控构建标识")
+    match = re.fullmatch(
+        r'#define QRS_BUILD_ID "([0-9a-f]{64})"',
+        (directory / name).read_text(encoding="ascii").strip(),
+    )
+    if not match:
+        raise ValueError("无效的原生构建标识")
+    return match[1]

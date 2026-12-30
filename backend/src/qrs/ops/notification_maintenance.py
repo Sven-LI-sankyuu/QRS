@@ -14,31 +14,49 @@ def _check(settings, name):
     """只更新本来源的心跳，失败时保留上次进度和其他来源的处理机会。"""
     root = settings.storage_root / "health_probes"
     path = root / (name + ".json")
+    from qrs.io import read_json
+
+    try:
+        previous = read_json(path) if path.is_file() else {}
+        if not isinstance(previous, dict):
+            raise ValueError("巡检记录格式异常")
+    except (ValueError, TypeError):
+        if name == "data":
+            raise
+        logging.getLogger(__name__).exception(
+            "摘要不可读，从各自原记录重新核实 %s", name
+        )
+        previous = {}
     try:
         if name == "service":
-            return HealthProbe(settings).tick_all()
-        if name == "producers":
-            return DeploymentEventProducer(settings).tick_all()
-        if name == "data":
+            result = HealthProbe(settings).tick_all()
+        elif name == "producers":
+            result = DeploymentEventProducer(settings).tick_all()
+        elif name == "data":
             from qrs.data.pipelines.notifications import check_data
 
-            return check_data(settings)
-        from .notifications import check_services
+            result = check_data(settings)
+        else:
+            from .notifications import check_services
 
-        errors = check_services(settings)
-        result = dict(state="failed" if errors else "healthy", errors=errors)
+            errors = check_services(settings)
+            result = dict(state="failed" if errors else "healthy", errors=errors)
     except Exception as exc:
         logging.getLogger(__name__).exception("通知巡检失败 %s", name)
         result = dict(state="failed", error_type=type(exc).__name__)
         if name == "data" and path.exists():
-            from qrs.io import read_json
-
             try:
                 result = {**read_json(path), **result}
             except (ValueError, TypeError, OSError):
                 logging.getLogger(__name__).exception("数据巡检进度不可读，保留原件")
                 raise
-    result["updated_at"] = datetime.now(UTC).isoformat()
+    completed = datetime.now(UTC).isoformat()
+    result["updated_at"] = completed
+    result["last_success_at"] = (
+        completed
+        if result["state"] == "healthy" and not result.get("late_reports")
+        else previous.get("last_success_at")
+    )
     atomic_json(path, result)
     return result
 

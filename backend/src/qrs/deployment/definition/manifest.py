@@ -68,9 +68,24 @@ class DeploymentManifest(BaseModel):
             )
         ):
             raise ValueError("Binance 实盘只允许关闭发送的观察部署")
-        if self.execution_policy.session_scoped and (
+        policy = self.execution_policy
+        if policy.protection_recheck_seconds and (
+            not policy.cycle_sessions
+            or self.environment != "paper"
+            or self.broker.kind != "ibkr"
+            or self.risk_limits.paper_stop_mark_window
+        ):
+            raise ValueError("止损过期重核要求明确周期、盈透模拟和新鲜双边报价")
+        if policy.cycle_sessions:
+            from qrs.deployment.controls.session_inputs import validate_cycle
+
+            validate_cycle(self)
+        if policy.session_scoped and (
             self.environment != "paper"
-            or self.broker.kind != "paper_sim"
+            or (
+                self.broker.kind != "paper_sim"
+                and not (self.broker.kind == "ibkr" and policy.cycle_sessions)
+            )
             or self.observation_only
             or self.fixed_replay_run_id
             or not (
@@ -79,7 +94,7 @@ class DeploymentManifest(BaseModel):
             or not self.execution_policy.require_human_arm
             or self.execution_policy.authorization_expires_at is None
         ):
-            raise ValueError("按时段运行仅开放给有明确授权上界的本地模拟事件流")
+            raise ValueError("按时段运行要求有界的模拟发布和兼容的账户入口")
         if self.reference_run_id and self.fixed_replay_run_id:
             raise ValueError("参考回测与固定回放只能选择一种用途")
         if self.reference_differences and (
@@ -230,7 +245,7 @@ def find_deployment_manifest(settings: Settings, deployment_id: str) -> Path:
 
 def manifest_services(paths: list[Path], settings: Settings):
     """仅生成明确登记清单的 MT5 服务，冲突在加载时拒绝。"""
-    specs, prefixes, ports, displays, identities, magics = (
+    specs, prefixes, ports, displays, identities, accounts = (
         [],
         set(),
         set(),
@@ -245,18 +260,18 @@ def manifest_services(paths: list[Path], settings: Settings):
         identities.add(manifest.deployment_id)
         config = manifest.broker.headless
         if config:
-            key = (config.login, config.magic)
+            key = (config.expected_server, manifest.environment, config.login)
             if (
                 config.wine_prefix in prefixes
                 or config.bridge_port in ports
                 or config.display in displays
-                or key in magics
+                or key in accounts
             ):
-                raise ValueError("MT5 前缀、端口、显示或账户魔术号重复")
+                raise ValueError("MT5 前缀、端口、显示或账户身份重复")
             prefixes.add(config.wine_prefix)
             ports.add(config.bridge_port)
             displays.add(config.display)
-            magics.add(key)
+            accounts.add(key)
             specs.append(
                 mt5_service_spec(
                     manifest.deployment_id,

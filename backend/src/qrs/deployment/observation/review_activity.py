@@ -60,6 +60,51 @@ def _fill_ownership(original, value, submissions, ticket_links, terms):
     return submissions[ordered[0]], True
 
 
+def _inherited_receipt(marks, term, parent, event):
+    """只接受从原提交至回执逐次签收的同一张止损，核对时间与每一代的原票。"""
+    from qrs.deployment.controls.strategy_handoff import digest
+
+    body = event["payload"]
+    receipt = body.get("receipt") or {}
+    ticket = body.get("order_id")
+    current = event.get("source_run_id", "")
+    if (
+        not ticket
+        or not current.startswith("journal:")
+        or event.get("journal_id") != current.removeprefix("journal:")
+        or parent.get("order_id") != ticket
+        or parent["status"] not in {"open", "partially_filled"}
+        or receipt.get("order_id") != ticket
+        or receipt.get("state") != body["status"]
+        or receipt.get("request") != term["request"]
+        or term["request"].get("client_order_id") != body["client_id"]
+    ):
+        return False
+    proof = digest(term["request"])
+    seen = set()
+    until = datetime.fromisoformat(body["at"])
+    while current != term["source_run_id"]:
+        mark = marks.get(current, {})
+        link = mark.get("inherited_stops")
+        if (
+            not link
+            or current in seen
+            or link["tickets"].get(ticket) != proof
+            or marks.get(link["source"], {}).get("digest") != link["tip"]
+            or link["sequence"] > mark["sequence"]
+            or (
+                not seen
+                and not link["sequence"] < event["source_sequence"] <= mark["sequence"]
+            )
+            or datetime.fromisoformat(link["at"]) > until
+        ):
+            return False
+        seen.add(current)
+        current = link["source"]
+        until = datetime.fromisoformat(link["at"])
+    return datetime.fromisoformat(parent["at"]) <= until
+
+
 def activity_facts(deployment_id, instance, published, cutoff, raw, official, filters):
     """按观察截止核对委托和成交归属，再应用所选窗口。"""
     events = []
@@ -183,6 +228,7 @@ def activity_facts(deployment_id, instance, published, cutoff, raw, official, fi
             terms[client] = dict(
                 release_id=release,
                 source_run_id=event.get("source_run_id", ""),
+                request=body["request"],
                 replaces_order_id=body["request"].get("replaces_order_id"),
             )
         elif kind == "order_processing_result":
@@ -197,10 +243,12 @@ def activity_facts(deployment_id, instance, published, cutoff, raw, official, fi
         parent = submissions.get(body["client_id"]) or staged.get(body["client_id"])
         if parent is None:
             continue
-        if body["client_id"] in terms and terms[body["client_id"]][
-            "source_run_id"
-        ] != event.get("source_run_id", ""):
-            raise ValueError("委托回执跨策略发布，归属冲突")
+        term = terms.get(body["client_id"])
+        if term and term["source_run_id"] != event.get("source_run_id", ""):
+            if instance.environment != "paper" or not _inherited_receipt(
+                published.get("source_watermarks", {}), term, parent, event
+            ):
+                raise ValueError("委托回执跨策略发布，归属冲突")
         parent["status"] = body["status"]
         parent["processing_reason"] = body.get("processing_reason")
         if body.get("order_id"):

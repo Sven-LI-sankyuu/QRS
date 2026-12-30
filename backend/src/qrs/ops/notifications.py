@@ -39,7 +39,7 @@ def emit_service_edge(
         return
     settings = settings or get_settings()
     at = at or datetime.now(UTC)
-    path = runtime / "notification-incidents" / f"{row.service_id}.json"
+    path = settings.storage_root / "notification-incidents" / f"{row.service_id}.json"
     previous = read_json(path) if path.exists() else {}
     if seq is not None:
         previous["seq"] = seq
@@ -129,6 +129,51 @@ def emit_service_edge(
         atomic_json(path, value)
 
 
+def _incident_cursor(settings, runtime, database, name):
+    """在已有巡检锁内一次性接续原件，缺少记录时保留缺口，不重放历史。"""
+    path = settings.storage_root / "notification-incidents" / (name + ".json")
+    legacy = runtime / "notification-incidents" / path.name
+    marker = path.with_suffix(".registered")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        maximum = db.execute(
+            "SELECT coalesce(max(seq),0) FROM ops_changes WHERE service_id=?", (name,)
+        ).fetchone()[0]
+        if not path.exists():
+            if marker.exists():
+                raise FileNotFoundError("持久事故记录缺失")
+            if legacy.exists():
+                prior = read_json(legacy)
+                if "seq" not in prior or not prior.get("state"):
+                    raise ValueError("原事故记录不完整")
+            else:
+                migrated = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='ops_incident_origins'"
+                ).fetchone()
+                if (
+                    not migrated
+                    or db.execute(
+                        "SELECT 1 FROM ops_incident_origins WHERE service_id=?", (name,)
+                    ).fetchone()
+                ):
+                    raise FileNotFoundError("缺少迁移前事故记录")
+                prior = {"seq": 0}
+            if not 0 <= prior["seq"] <= maximum:
+                raise ValueError("原事故位置不符")
+            atomic_json(path, prior)
+        cursor = read_json(path)["seq"]
+        if not 0 <= cursor <= maximum or (
+            cursor
+            and not db.execute(
+                "SELECT 1 FROM ops_changes WHERE service_id=? AND seq=?", (name, cursor)
+            ).fetchone()
+        ):
+            raise ValueError("事故位置与原服务不符")
+    if not marker.exists():
+        atomic_json(marker, {"service_id": name})
+    return cursor
+
+
 def check_services(settings):
     """每个服务单独追赶已提交变化，损坏的事故文件只阻断本服务。"""
     from .configuration import load_config
@@ -146,8 +191,7 @@ def check_services(settings):
         if specs[name].deployment_id:
             continue
         try:
-            incident = runtime / "notification-incidents" / (name + ".json")
-            cursor = read_json(incident).get("seq", 0) if incident.exists() else 0
+            cursor = _incident_cursor(settings, runtime, database, name)
             with closing(
                 sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
             ) as db:
@@ -167,7 +211,11 @@ def check_services(settings):
                     at=datetime.fromisoformat(fact.updated_at),
                 )
             if len(changes) < 128:
-                row.pop("reported_state", None)
+                row = {
+                    k: v
+                    for k, v in row.items()
+                    if k in ServiceRuntimeRow.__dataclass_fields__
+                }
                 emit_service_edge(
                     ServiceRuntimeRow(**row), settings, specs=specs, runtime=runtime
                 )

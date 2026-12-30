@@ -203,7 +203,7 @@ class DataOperationsQuery:
                 row
                 for selected in sorted(selected_feeds)
                 for row in DataFeedQuery(self.settings, self.registry).revisions(
-                    feed_id=selected
+                    feed_id=selected, coverage=True
                 )
             ]
         feed_rows = [row for row in versions if row["audit_state"] == "passed"]

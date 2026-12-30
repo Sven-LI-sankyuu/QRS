@@ -152,6 +152,8 @@ QRS 停用语义混杂的 “Alpha” 层，用四个正交对象串联完整研
 <details>
 <summary><strong>开发者安装、CLI 速查与本地 CI 验证</strong></summary>
 
+Linux 用户可在仓库根目录执行 [`scripts/web/start-web-stack.sh prepare`](docs/GettingStarted.md#在-linux-一起启动前后端)，再执行 `scripts/web/start-web-stack.sh start`。首次准备会在空工作区复制示例。下方是分别安装和运行案例的方式，两种方式任选一种。
+
 要求 Python 3.13、`uv`、Git，前端 Node.js 与 `pnpm` 版本以 `frontend/package.json` 为准：
 
 ```bash
@@ -191,7 +193,7 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 | `qrs strategy` / `factor` | `list` / `show` / `validate` / `show-run` | 浏览策略与因子目录、校验纯计算与因果时间 |
 | `qrs experiment` / `run` | `register` / `run` / `verify-bundle` / `ingest-bundle` | 冻结并运行实验、验账导入 MT5 等外部标准回测包 |
 | `qrs deployment` / `broker` | `create` / `prepare-release` / `set-state` / `view` | 管理模拟与实盘部署、冻结发布版本与账户状态 |
-| `qrs storage` / `ops` | `report` / `prune` / `supervise` | 热温冷存储管理与常驻进程托管 |
+| `qrs storage` / `ops` | `report` / `prune` / `supervise` / `recover` | 存储管理、常驻托管及[换容器只读盘点与恢复](docs/design/RuntimeOps.md#换容器后恢复) |
 | `qrs notifications` | `alerts` / `misses` / `preview-routes` / `preview` / `status` / `sources` / `serve` | 查询告警与漏投、核对收件范围、预览卡片、检查进度、巡检来源与发送 |
 
 进阶公开示例与数据入口：

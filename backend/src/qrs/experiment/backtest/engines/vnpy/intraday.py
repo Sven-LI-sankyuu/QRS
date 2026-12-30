@@ -698,7 +698,7 @@ class SparseIntradayBacktestingEngine(CapturingBacktestingEngine):
     def account_snapshot(self) -> dict[str, Any]:
         """返回当前权益、现金、总敞口和持仓，供风险定仓使用。"""
         positions = {
-            symbol: int(self.strategy.get_pos(symbol)) for symbol in self.vt_symbols
+            symbol: self.strategy.get_pos(symbol) for symbol in self.vt_symbols
         }
         cash = float(self.capital)
         for trade in self.trades.values():

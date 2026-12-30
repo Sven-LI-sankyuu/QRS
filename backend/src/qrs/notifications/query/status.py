@@ -3,19 +3,32 @@
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
+from typing import Any
 
+from qrs.config import Settings
 from qrs.io import read_json
 from qrs.notifications.settings import load_settings
 from qrs.notifications.store import NotificationStore
 
 
-def _sender_health(sender, overdue):
+def check_heartbeat(value: dict[str, Any] | None, now: datetime) -> None:
+    """只在查询副本上标记过期，缺少时间或来自未来的心跳也不能证明健康。"""
+    if value:
+        at = value.get("updated_at")
+        age = (now - datetime.fromisoformat(at)).total_seconds() if at else None
+        if age is None or not 0 <= age < 45:
+            value["state"] = "stale"
+
+
+def _sender_health(
+    sender: dict[str, Any] | None, overdue: int
+) -> dict[str, Any] | None:
     """心跳须属于本次实际进程，过期待投或已过租约均为积压，不在查询侧处置。"""
     from qrs.ops.query import process_identity
 
     if not sender:
         return None
-    if sender["state"] == "healthy":
+    if sender["state"] in {"healthy", "degraded"}:
         pid = sender.get("pid")
         identity = process_identity(pid) if type(pid) is int else None
         if not identity or identity != sender.get("process_instance"):
@@ -28,94 +41,47 @@ def _sender_health(sender, overdue):
     return sender
 
 
-def pipeline_status(settings, deployment_id=None, overrides=None):
-    """损坏的本地通知事实只影响通知状态，不中断账户和概览查询。"""
-    import sqlite3
-
+def _evidence(path, *, marker=False):
+    """独立校验一份心跳，缺失、格式错误和过期分别保留。"""
     try:
-        return _pipeline_status(settings, deployment_id, overrides)
-    except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as error:
-        return dict(
-            status="degraded",
-            enabled=True,
-            as_of=None,
-            source=None,
-            sender=None,
-            current_counts={},
-            historical_counts={},
-            configuration_error="通知状态不可读：" + type(error).__name__,
-        )
+        value = read_json(path)
+        if not isinstance(value, dict):
+            raise TypeError
+        if not marker and not isinstance(value.get("state"), str):
+            raise ValueError
+        for field in ("activation_at", "last_success_at", "started_at", "updated_at"):
+            stamp = value.get(field)
+            if stamp is not None and not datetime.fromisoformat(stamp).tzinfo:
+                raise ValueError
+        for field in ("channels", "configuration_errors", "extension"):
+            if value.get(field) is not None and not isinstance(value[field], dict):
+                raise TypeError
+        if not all(isinstance(v, dict) for v in (value.get("channels") or {}).values()):
+            raise TypeError
+        if "pipelines" in value and (
+            not isinstance(value["pipelines"], dict)
+            or not all(isinstance(v, dict) for v in value["pipelines"].values())
+        ):
+            raise TypeError
+        for field in ("pending", "statements", "errors"):
+            if field in value and not isinstance(value[field], list):
+                raise TypeError
+        return value
+    except FileNotFoundError:
+        return dict(state="missing")
+    except (OSError, ValueError, TypeError) as error:
+        return dict(state="unreadable", error_type=type(error).__name__)
 
 
-def _pipeline_status(
-    settings, deployment_id: str | None = None, overrides: dict | None = None
-) -> dict:
-    """缺少首次心跳明确失败；历史未知单独保留，不冒充当前来源故障。"""
-    try:
-        config = load_settings(settings.config_root / "notifications")
-        subscription = config.subscription(overrides, deployment_id=deployment_id)
-    except Exception as exc:
-        return dict(
-            status="degraded",
-            enabled=True,
-            as_of=None,
-            source=None,
-            sender=None,
-            current_counts={},
-            historical_counts={},
-            configuration_error="通知配置无效：" + type(exc).__name__,
-        )
-    enabled = config.enabled and (not deployment_id or subscription.enabled)
-    root = settings.storage_root / "health_probes"
-    source_path = root / (
-        f"producer-{deployment_id}.json" if deployment_id else "producers.json"
-    )
-    sender_path = settings.runtime_root / "services/notification-worker.json"
-    source = read_json(source_path) if source_path.is_file() else None
-    if source is None and deployment_id:
-        global_path = root / "producers.json"
-        global_state = read_json(global_path) if global_path.is_file() else {}
-        failure = next(
-            (
-                row
-                for row in global_state.get("errors", [])
-                if row["deployment_id"] == deployment_id
-            ),
-            None,
-        )
-        if failure:
-            source = dict(
-                state="failed",
-                updated_at=global_state["updated_at"],
-                error_type=failure["error_type"],
-                last_error=failure["message"],
-            )
-    marker = root / "activation.json"
-    activation = (source or {}).get("activation_at")
-    if not deployment_id:
-        activation = read_json(marker).get("activation_at") if marker.exists() else None
-    checks = {}
-    if not deployment_id:
-        for key in ("service", "platform", "data"):
-            path = root / (key + ".json")
-            if path.exists():
-                checks[key] = read_json(path)
-    sender = read_json(sender_path) if sender_path.is_file() else None
-    # 先读完两份心跳，再取核对时刻，避免并发更新被误判为未来时间。
-    now = datetime.now(UTC)
-    for value in (source, sender, *checks.values()):
-        if value:
-            at = value.get("updated_at")
-            age = (now - datetime.fromisoformat(at)).total_seconds() if at else None
-            if age is None or not 0 <= age < 45:
-                value["state"] = "stale"
-    current, historical = Counter(), Counter()
+def _outbox(settings, deployment_id, activation, now):
+    """只读汇总队列及原始目标回执，不依赖发送进程。"""
+    current: Counter[str] = Counter()
+    historical: Counter[str] = Counter()
     queues = []
-    channels = {}
+    channels: dict[str, dict[str, Any]] = {}
     disposition = {}
-    problems = {}
-    successes = {}
-    actionable = 0
+    problems: dict[tuple[str, str | None, str], str] = {}
+    successes: dict[tuple[str, str | None, str], str] = {}
     overdue = 0
     path = settings.storage_root / "notifications.db"
     if path.is_file():
@@ -173,6 +139,9 @@ def _pipeline_status(
             for row in db.execute(
                 query, [now.isoformat(), now.isoformat(), *params, since, since]
             ):
+                for stamp in (row["oldest"], row["latest"], row["attempted"]):
+                    if stamp is not None and not datetime.fromisoformat(stamp).tzinfo:
+                        raise ValueError("回执时间无时区")
                 outcome = row["outcome"]
                 (current if row["recent"] else historical)[outcome] += row["n"]
                 overdue += row["late"] or 0
@@ -228,37 +197,176 @@ def _pipeline_status(
                     [*params, since],
                 )
             )
-            for key, last in problems.items():
-                if successes.get(key, "") <= last:
-                    actionable += 1
-                    channels[key[0]].setdefault("unverified_tiers", {})[key[2]] = last
-            for key, accepted in successes.items():
-                channels[key[0]].setdefault("accepted_tiers", {})[key[2]] = accepted
-    if sender:
-        for name in sender.get("channels", {}):
-            if not deployment_id or name in channels:
-                channels.setdefault(name, {}).update(sender["channels"][name])
-        for info in channels.values():
-            info["verified"] = bool(
-                info.get("last_accepted")
-                and (
-                    not config.delivery_since
-                    or datetime.fromisoformat(info["last_accepted"])
-                    >= config.delivery_since
+    return (
+        current,
+        historical,
+        queues,
+        channels,
+        disposition,
+        problems,
+        successes,
+        overdue,
+    )
+
+
+def pipeline_status(
+    settings: Settings,
+    deployment_id: str | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """每条来源、配置、进程与收件证据独立读取，查询不推进检查或投递。"""
+    import sqlite3
+
+    from qrs.notifications import channel_digests, channel_environment
+    from qrs.notifications.router import load_routes
+
+    directory = settings.config_root / "notifications"
+    config = None
+    enabled = True
+    errors = []
+    targets = {}
+    tiers = {}
+    try:
+        config = load_settings(directory)
+        subscription = config.subscription(overrides, deployment_id=deployment_id)
+        enabled = config.enabled and (not deployment_id or subscription.enabled)
+        if enabled and (directory / "settings.yaml").exists():
+            destinations, routes = load_routes(directory)
+            targets = channel_digests(destinations, channel_environment(settings))
+            for rule in routes:
+                for key in rule.channel_ids:
+                    levels = rule.alert_tier or ["L0", "L1", "L2"]
+                    tiers.setdefault(key, set()).update(
+                        [levels] if isinstance(levels, str) else levels
+                    )
+            if set(tiers) - targets.keys():
+                errors.append("渠道地址缺失")
+    except Exception as exc:
+        errors.append("通知配置无效：" + type(exc).__name__)
+    root = settings.storage_root / "health_probes"
+    source = _evidence(
+        root / (f"producer-{deployment_id}.json" if deployment_id else "producers.json")
+    )
+    checks = {}
+    activation = source.get("activation_at")
+    if deployment_id and source["state"] == "missing":
+        global_state = _evidence(root / "producers.json")
+        for row in global_state.get("errors", []):
+            if isinstance(row, dict) and row.get("deployment_id") == deployment_id:
+                source = dict(
+                    state="failed",
+                    updated_at=global_state.get("updated_at"),
+                    error_type=row.get("error_type"),
+                    last_error=row.get("message"),
                 )
+                break
+    if not deployment_id:
+        marker = _evidence(root / "activation.json", marker=True)
+        activation = marker.get("activation_at")
+        if marker.get("error_type"):
+            errors.append("通知启用边界不可读：" + marker["error_type"])
+        for name in ("service", "platform", "data"):
+            check = _evidence(root / (name + ".json"))
+            if config and (
+                (name == "platform" and not getattr(config, "service_alerts", True))
+                or (
+                    name == "data"
+                    and not (
+                        getattr(config, "data_alerts", True)
+                        or getattr(config, "market_watch", True)
+                    )
+                )
+            ):
+                check["state"] = "inactive"
+                check["disabled"] = True
+            checks[name] = check
+    sender = _evidence(settings.runtime_root / "services/notification-worker.json")
+    now = datetime.now(UTC)
+    for value in (source, sender, *checks.values()):
+        if (
+            not value.get("disabled")
+            and value["state"] not in {"missing", "unreadable"}
+            and (value.get("updated_at") or value["state"] != "inactive")
+        ):
+            check_heartbeat(value, now)
+    outbox_error = None
+    try:
+        (
+            current,
+            historical,
+            queues,
+            channels,
+            disposition,
+            problems,
+            successes,
+            overdue,
+        ) = _outbox(settings, deployment_id, activation, now)
+    except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as error:
+        outbox_error = type(error).__name__
+        (
+            current,
+            historical,
+            queues,
+            channels,
+            disposition,
+            problems,
+            successes,
+            overdue,
+        ) = {}, {}, [], {}, {}, {}, {}, 0
+    actionable = 0
+    for key, last in problems.items():
+        name, target, tier = key
+        if successes.get(key, "") <= last and name in channels:
+            actionable += 1
+            levels = channels[name].setdefault("unverified_tiers", {})
+            levels[tier] = max(last, levels.get(tier, ""))
+    for name, progress in (sender.get("channels") or {}).items():
+        if not deployment_id or name in channels:
+            channels.setdefault(name, {}).update(
+                {
+                    k: progress[k]
+                    for k in ("busy_seconds", "last_result_at", "result")
+                    if k in progress
+                }
             )
-        if deployment_id and sender.get("configuration_errors"):
-            errors = {
-                key: v
-                for key, v in sender["configuration_errors"].items()
-                if key in channels
-            }
-            sender["configuration_errors"] = errors
-            if not errors and sender["state"] == "degraded":
-                sender["state"] = "healthy"
+    if not deployment_id:
+        for name in tiers:
+            channels.setdefault(name, {})
+    since = getattr(config, "delivery_since", None)
+    started = sender.get("started_at")
+    for name, info in channels.items():
+        accepted = {}
+        for level in sorted(tiers.get(name, ())):
+            stamp = successes.get((name, targets.get(name), level))
+            if (
+                stamp
+                and started
+                and datetime.fromisoformat(stamp) <= now
+                and datetime.fromisoformat(stamp) >= datetime.fromisoformat(started)
+                and (not since or datetime.fromisoformat(stamp) >= since)
+            ):
+                accepted[level] = stamp
+        info.update(
+            accepted_tiers=accepted,
+            unverified_levels=sorted(tiers.get(name, set()) - accepted.keys()),
+            verified=bool(accepted)
+            and not info.get("unverified_tiers")
+            and not (tiers.get(name, set()) - accepted.keys()),
+        )
+    if deployment_id and sender.get("configuration_errors"):
+        sender["configuration_errors"] = {
+            k: v for k, v in sender["configuration_errors"].items() if k in channels
+        }
+        if not sender["configuration_errors"] and sender["state"] == "degraded":
+            sender["state"] = "healthy"
+    if sender.get("configuration_errors"):
+        errors.append(
+            "渠道配置无效：" + ",".join(sorted(sender["configuration_errors"]))
+        )
     sender = _sender_health(sender, overdue)
     good = (
-        source
+        not errors
+        and not outbox_error
         and source.get("state") == "healthy"
         and not source.get("late_reports")
         and all(check["state"] in {"healthy", "inactive"} for check in checks.values())
@@ -282,6 +390,7 @@ def _pipeline_status(
                 for key in (
                     "state",
                     "updated_at",
+                    "last_success_at",
                     "activation_at",
                     "cursor",
                     "last_error",
@@ -305,12 +414,13 @@ def _pipeline_status(
                 "updated_at",
                 "error_type",
                 "message",
+                "started_at",
                 "tick_seconds",
                 "overdue_count",
                 "configuration_errors",
             )
         }
-        sender.update(channels=channels, queues=queues)
+        sender.update(channels=channels, queues=queues, outbox_error=outbox_error)
     return dict(
         status=status,
         enabled=enabled,
@@ -320,9 +430,5 @@ def _pipeline_status(
         current_counts=current,
         historical_counts=historical,
         disposition_counts=disposition,
-        configuration_error=(
-            "渠道配置无效：" + ",".join(sorted(sender.get("configuration_errors", {})))
-        )
-        if sender and sender.get("configuration_errors")
-        else None,
+        configuration_error="，".join(errors) or None,
     )

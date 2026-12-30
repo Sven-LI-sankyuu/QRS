@@ -9,6 +9,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from qrs.data.instruments.binance import BinanceInstrument
 
 
+class WriteNotAttempted(PermissionError):
+    """适配器已证明本请求没有进入原生写入。"""
+
+
 class HistoryClockGap(ValueError):
     """桥接时钟未覆盖原查询，报告首段缺失范围，不移动原起点。"""
 
@@ -54,8 +58,14 @@ class BrokerCapabilities(BrokerModel):
     positions_scoped: bool = False
     order_modification: bool = False
 
+    exit_types: tuple[Literal["market", "limit"], ...] = ("limit", "market")
+    ticket_exit: bool = False
+    atomic_reduce_only: bool = False
+
     def require_portfolio(self, template):
         """按所选原生模板核对全生命周期，包含成交后的保护和撤改。"""
+        if self.ticket_exit and not getattr(template, "supports_ticket_exit", False):
+            raise ValueError("整户范围核验后仍须声明按原票退出能力")
         required = set(getattr(template, "required_order_types", ("limit",)))
         missing = required.difference(self.order_types)
         if missing:
@@ -69,6 +79,19 @@ class BrokerCapabilities(BrokerModel):
             and not self.order_modification
         ):
             raise ValueError("券商尚未实现策略必需的同票修改")
+        if (
+            getattr(template, "requires_atomic_reduce_only", False)
+            and not self.atomic_reduce_only
+        ):
+            raise ValueError("缺少券商原子只减仓能力")
+        choices = getattr(template, "execution_choices", None)
+        if choices is None:
+            choices = tuple(t for t in ("limit", "market") if t in required)
+        for method in choices:
+            if method in self.order_types and method in self.exit_types:
+                return method
+        if choices or self.ticket_exit:
+            raise ValueError("策略缺少可用的入场和退出组合")
 
 
 class BrokerCurrencyQuote(BrokerModel):
@@ -139,6 +162,19 @@ class BrokerSymbolSpec(BrokerModel):
     arca_source: str | None = Field(
         default=None, min_length=1, exclude_if=lambda v: v is None
     )
+
+    def native_quantity(self, units: Decimal, *, exact=True) -> Decimal:
+        """按标的单位换算手数。固定目标必须精确，预算定仓允许向零取整。"""
+        if not units.is_finite():
+            raise ValueError("无效的目标数量")
+        lots = (
+            abs(units) // (self.contract_size * self.volume_step)
+        ) * self.volume_step
+        if lots < self.volume_min:
+            lots = Decimal(0)
+        if exact and lots * self.contract_size != abs(units):
+            raise ValueError("目标数量不能由最小量、步长和乘数精确表达")
+        return lots if units >= 0 else -lots
 
     @model_validator(mode="after")
     def check_arca(self):
@@ -354,6 +390,24 @@ class BrokerOrderRequest(BrokerModel):
             and self.time_in_force == "gtc"
         )
 
+    def preserves_protection(self, prior=None):
+        """收尾只可建立持续止损或补足原票，不能减少覆盖、放宽触发价或切换方向。"""
+        if not self.persistent_protection or self.condition or self.arca_session:
+            return False
+        if prior is None:
+            return not self.replaces_order_id
+        return (
+            prior.persistent_protection
+            and (prior.symbol, prior.side, prior.position_id)
+            == (self.symbol, self.side, self.position_id)
+            and self.quantity >= prior.quantity
+            and (
+                self.stop_price >= prior.stop_price
+                if self.side == "sell"
+                else self.stop_price <= prior.stop_price
+            )
+        )
+
     @model_validator(mode="after")
     def valid_price(self):
         """只接受与订单类型一致的价格参数。"""
@@ -379,6 +433,7 @@ class BrokerOrderStatus(BrokerModel):
     filled_quantity: Decimal = Field(default=Decimal(0), ge=0)
     average_price: Decimal | None = None
     broker_status: str | None = None
+    reason: str | None = Field(default=None, exclude_if=lambda v: v is None)
     submitted_at: AwareDatetime | None = None
 
 
@@ -415,6 +470,7 @@ class BrokerStatementEntry(BrokerModel):
     source: str
     client_order_id: str | None = None
     order_id: str | None = None
+    position_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
     linked_entry_id: str | None = None
 
 

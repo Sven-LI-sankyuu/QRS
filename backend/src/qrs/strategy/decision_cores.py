@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from itertools import islice
 
 
 def time_series_momentum_weights(
@@ -26,8 +27,8 @@ def dual_moving_average_weights(
     for symbol, values in histories.items():
         if len(values) < slow_window:
             continue
-        fast = sum(values[-fast_window:]) / fast_window
-        slow = sum(values[-slow_window:]) / slow_window
+        fast = sum(islice(values, len(values) - fast_window, None)) / fast_window
+        slow = sum(islice(values, len(values) - slow_window, None)) / slow_window
         if fast > slow:
             selected.append(symbol)
     weight = 1.0 / len(selected) if selected else 0.0

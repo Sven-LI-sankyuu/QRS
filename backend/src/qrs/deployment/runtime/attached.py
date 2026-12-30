@@ -25,7 +25,7 @@ def require_account_input(manifest, *, continuous):
     if manifest.broker.kind == "alpaca" and manifest.risk_limits.allow_equity_short:
         raise PermissionError("Alpaca 账户接入只允许核验净多头的模拟发布")
     local = manifest.broker.kind == "paper_sim"
-    external = manifest.broker.kind in {"ibkr", "alpaca"}
+    external = manifest.broker.kind in {"ibkr", "alpaca", "mt5"}
     if (
         manifest.environment != "paper"
         or not manifest.strategy_id
@@ -214,10 +214,14 @@ def query(link, row):
             return value.model_dump(mode="json")
         if action in {"status", "cancel", "recorded", "phase"}:
             client = row["client"]
+            if (
+                action == "phase"
+                and client
+                and (client == link.last_attempt or client in link.members)
+            ):
+                return link.session.submission_phase(client)
             if client not in link.members:
                 raise PermissionError("缺少本代自动订单归属")
-            if action == "phase":
-                return link.session.submission_phase(client)
             prior = link.session.recorded_submission(client)
             if prior is None:
                 raise ValueError("自动订单尚未核实")

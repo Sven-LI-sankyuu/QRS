@@ -566,6 +566,7 @@ def test_expiry_and_late_execution(sample):
 
     session = SimpleNamespace(
         armed=True,
+        _confirmed_exit=None,
         registry=Mock(),
         manifest=SimpleNamespace(
             deployment_id="demo",
@@ -641,6 +642,11 @@ def test_concurrent_heartbeat(tmp_path, monkeypatch):
     write_json(
         source.with_name("activation.json"), dict(activation_at=start.isoformat())
     )
+    for name in ("service", "data", "platform"):
+        write_json(
+            source.with_name(name + ".json"),
+            dict(state="healthy", updated_at=start.isoformat()),
+        )
     later = start + timedelta(seconds=1)
     import os
 
@@ -711,6 +717,63 @@ def test_shutdown_grace_and_protection():
     for code in ("protection_gap", "protection_missing", "risk_halt"):
         assert hp.account_responsibility(dict(code=code), start)
     assert not hp.account_responsibility(dict(code="process_exit"), start)
+
+
+def test_fill_after_complete_before_failed_shutdown(tmp_path, monkeypatch):
+    """成交后的未保护数量不能被旧快照清除，正常发送中的短暂差额不触发停机告警。"""
+    import sqlite3
+    from contextlib import closing
+
+    from qrs.deployment.controls import controls
+
+    path = tmp_path / "account.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE active_sender(id, deployment, journal)")
+        db.execute("INSERT INTO active_sender VALUES(1, 'paper', 'test')")
+        db.commit()
+    monkeypatch.setattr(controls, "account_database", lambda *_: path)
+    records = {}
+    journal = SimpleNamespace(latest_event=records.get)
+    monkeypatch.setattr(controls, "_active_journal", lambda *_: journal)
+    instance = SimpleNamespace(metadata={}, deployment_id="paper")
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    gap = dict(symbol="TEST", owned="7", covered="2", confirmed=False)
+    full = dict(gap, covered="7", confirmed=True)
+
+    def add(kind, seq, **payload):
+        """按事件顺序模拟同一秒内多份日志。"""
+        records[kind] = SimpleNamespace(
+            sequence=seq, recorded_at=start, payload=payload
+        )
+
+    def inspect():
+        """只通过巡检入口验证保护责任及可解除项。"""
+        _, issues, checked, errors = controls.account_evidence(None, instance, None, {})
+        assert not errors
+        return {item["code"]: item for item in issues}, checked
+
+    add("vnpy_shutdown", 1, state="running")
+    add("deployment_complete", 2, protection=[])
+    add("execution_protection", 3, coverage=[gap])
+    issues, checked = inspect()
+    assert not issues and "protection_gap" not in checked
+    add("vnpy_shutdown", 4, state="pending", error="RuntimeError")
+    issues, checked = inspect()
+    assert set(issues) == {"shutdown_pending", "protection_gap"}
+    warning = issues["protection_gap"]
+    assert hp.account_responsibility(warning, start)
+    assert warning["evidence"]["coverage"] == [gap]
+    assert "TEST" in warning["message"] and "7" in warning["message"]
+    assert "2" in warning["message"]
+    add("deployment_complete", 5, protection=[full])
+    issues, checked = inspect()
+    assert set(issues) == {"shutdown_pending"} and "protection_gap" not in checked
+    add("vnpy_shutdown", 6, state="running")
+    assert "protection_gap" not in inspect()[1]
+    add("deployment_complete", 7, protection=[full])
+    assert "protection_gap" in inspect()[1]
+    add("vnpy_shutdown", 8, state="verified")
+    assert "shutdown_pending" in inspect()[1]
 
 
 @pytest.mark.parametrize(
@@ -946,6 +1009,35 @@ def test_observation_service_evidence(monkeypatch):
     assert state() == "unknown"
     row["desired_state"] = "stopped"
     assert state() == "stopped"
+
+
+def test_selective_supervision(tmp_path, monkeypatch):
+    """先校验整批服务名，再按清单顺序接管，未选服务不进入启动和退出流程。"""
+    import typer
+    from typer.testing import CliRunner
+
+    from qrs.cli import ops
+
+    specs = [SimpleNamespace(service_id=k) for k in ("data", "sender", "web")]
+    database = tmp_path / "ops.db"
+    monkeypatch.setattr(ops, "load_config", lambda _: (specs, database, tmp_path))
+    supervisor = Mock(spec=ops.Supervisor)
+    create = Mock(return_value=supervisor)
+    monkeypatch.setattr(ops, "Supervisor", create)
+    app = typer.Typer()
+    ops.register_commands(app)
+    args = ["ops", "supervise", "--config", str(tmp_path / "services.yaml")]
+    runner = CliRunner()
+    result = runner.invoke(app, [*args, "--only", "data", "--only", "absent"])
+    assert result.exit_code == 2 and "absent" in result.output
+    create.assert_not_called()
+    result = runner.invoke(app, [*args, "--only", "web", "--only", "data"])
+    assert result.exit_code == 0, result.output
+    create.assert_called_once_with([specs[0], specs[2]], database, tmp_path)
+    supervisor.run.assert_awaited_once_with(False)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    create.assert_called_with(specs, database, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -1565,7 +1657,19 @@ def test_sender_exit_rebuild_and_overdue_are_one_platform_alert(tmp_path, monkey
         ),
     )
     assert status.pipeline_status(s)["sender"]["state"] == "unverified"
-    assert len(query.ops_alerts(s)) == 1
+    assert {a["source"] for a in query.ops_alerts(s)} == {
+        "ops:notification_sender",
+        "notifications:activation",
+        "notifications:producers",
+        "notifications:data",
+        "notifications:platform",
+        "notifications:service",
+    }
+    for name in ("service", "data", "platform"):
+        write_json(
+            s.storage_root / f"health_probes/{name}.json",
+            dict(state="healthy", updated_at=now.isoformat()),
+        )
     monkeypatch.setattr(query, "ops_status", lambda _: [])
     write_json(
         path,
@@ -1576,7 +1680,7 @@ def test_sender_exit_rebuild_and_overdue_are_one_platform_alert(tmp_path, monkey
             updated_at=now.isoformat(),
         ),
     )
-    assert query.ops_alerts(s)[0]["source"] == "ops:notification_sources"
+    assert query.ops_alerts(s)[0]["source"] == "notifications:producers"
     write_json(
         s.storage_root / "health_probes/producers.json",
         dict(
@@ -1629,6 +1733,11 @@ def test_duplicate_sender_cannot_claim(tmp_path, monkeypatch):
     start = Mock(side_effect=AssertionError("duplicate worker started"))
     monkeypatch.setattr("qrs.cli.notification_events.build_worker", start)
     with exclusive_lock(tmp_path / "services/notification-worker.lock"):
+        result = CliRunner().invoke(app, ["notifications", "serve", "--once"])
+    assert isinstance(result.exception, ResourceBusy)
+    start.assert_not_called()
+    monkeypatch.setenv("QRS_RUNTIME_ROOT", str(tmp_path / "new"))
+    with exclusive_lock(tmp_path / "store/notification-worker.lock"):
         result = CliRunner().invoke(app, ["notifications", "serve", "--once"])
     assert isinstance(result.exception, ResourceBusy)
     start.assert_not_called()

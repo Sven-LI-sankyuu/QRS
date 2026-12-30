@@ -55,15 +55,21 @@ def alpha_series(
         expression = f"ts_delay(close, {skip}) / ts_delay(close, {lookback}) - 1"
         result = utility.calculate_by_expression(panel, expression)
     elif method == "rolling_volatility":
-        window = int(parameters["window"])
-        panel = panel.with_columns(
-            (pl.col("close") / pl.col("close").shift(1) - 1).alias("returns")
+        from qrs.factor.library.classic.volatility import volatility_series
+
+        def volatility(batch: pl.Series) -> pl.Series:
+            """整个价格列共用逐窗算子，保持切片前后的原值一致。"""
+            values = volatility_series(
+                pd.Series(batch.to_numpy()),
+                int(parameters["window"]),
+                int(parameters["annualization_days"]),
+            )
+            return pl.Series(values.to_numpy(), nan_to_null=True)
+
+        expression_volatility = pl.col("close").map_batches(
+            volatility, return_dtype=pl.Float64
         )
-        polars_expression = pl.col("returns").rolling_std(
-            window, min_samples=window, ddof=1
-        )
-        polars_expression *= int(parameters["annualization_days"]) ** 0.5
-        result = utility.calculate_by_polars(panel, polars_expression)
+        result = utility.calculate_by_polars(panel, expression_volatility)
     else:
         raise ValueError(f"未验收的 Alpha 方法: {method}")
     return pd.Series(result["data"].to_numpy(), index=prices.index, dtype=float)

@@ -7,6 +7,7 @@ VN.py 提供连接与事件基础设施，订单字段在本模块显式构造�
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
@@ -168,5 +169,8 @@ class VnpyIbkrOrderExecutor:
 
         with measure_read("native_write"):
             cross_boundary()
+            binding = self.bindings[command.intent_id]
+            binding["client_called_ns"] = time.monotonic_ns()
             self.api.client.placeOrder(row["order_id"], command.contract, command.order)
+            binding["client_returned_ns"] = time.monotonic_ns()
         return dict(row)

@@ -466,3 +466,79 @@ def test_execution_priority_during_slow_observation():
     )
     assert next(stream).event_id.startswith("account-")
     assert log == ["observe", "protect", "observe"]
+
+
+@pytest.mark.parametrize("reason", ["fill", "order", "protection", "balance"])
+def test_urgent_protection_before_next_input(reason):
+    """原生逐笔优先于账户唤醒落盘。普通余额变化不能触发保护读取。"""
+    h = sample()
+    now = END + timedelta(seconds=2)
+    h.inbox.clock = NS(now=lambda: now)
+    log = []
+    h.inbox.wake(account=True, reason=reason)
+    stream = continuous_events(
+        h, session_at(h.inbox.clock), protect=lambda: log.append("protect")
+    )
+    next(stream)
+    assert log == ([] if reason == "balance" else ["protect"])
+
+
+def test_protection_recheck_without_new_fill():
+    """单次延迟只靠冻结重查时间唤醒，期间无第二条回报也能处理。"""
+    h = sample()
+    now = END + timedelta(seconds=2)
+    h.inbox.clock = NS(now=lambda: now)
+    log = []
+    due = now + timedelta(milliseconds=250)
+
+    def wait(sequence, timeout):
+        """推进同一合成时钟。"""
+        nonlocal now
+        assert timeout > 0
+        now += timedelta(seconds=timeout)
+
+    def protect():
+        """复核一次，之后不再唤醒。"""
+        log.append(now)
+        h.inbox.wake(account=True, reason="balance")
+
+    h.inbox.wait = wait
+    stream = continuous_events(
+        h,
+        session_at(h.inbox.clock),
+        protect=protect,
+        protection_deadline=lambda: due if not log else None,
+    )
+    next(stream)
+    assert not log
+    for _ in range(5):
+        next(stream)
+        if log:
+            break
+    assert log == [due]
+
+
+def test_urgent_fill_during_pending_snapshot():
+    """查询尚未归还连接时，先收成交和行情，普通事件等原请求完成。"""
+    h = sample()
+    now = END + timedelta(seconds=2)
+    h.inbox.clock = NS(now=lambda: now)
+    session = session_at(h.inbox.clock)
+    log = []
+    pending = True
+
+    def wait(sequence, timeout):
+        """模拟先收到逐笔，原请求稍后才解除收集状态。"""
+        nonlocal pending, now
+        assert pending
+        log.append("snapshot_done")
+        pending = False
+        now += timedelta(seconds=timeout)
+
+    h.inbox.wait = wait
+    h.receive_pending = lambda stamp: log.append("market")
+    session.broker = NS(account_snapshot_pending=lambda: pending)
+    h.inbox.wake(account=True, reason="fill")
+    stream = continuous_events(h, session, protect=lambda: log.append("protect"))
+    assert next(stream).event_id.startswith("account-")
+    assert log == ["protect", "market", "snapshot_done"]

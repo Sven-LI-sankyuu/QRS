@@ -118,7 +118,11 @@ def register_experiment(
         experiment_input.mode is RunMode.BACKTEST
         and experiment_input.execution is not None
     ):
-        experiment_input.execution.require_stock_units()
+        experiment_input.execution.require_strategy_units(
+            get_strategy(experiment_input.strategy_id)[1]
+            if experiment_input.strategy_id
+            else None
+        )
     pit_research = (
         experiment_input.mode is RunMode.RESEARCH
         and experiment_input.factor_research is not None
@@ -298,7 +302,14 @@ def register_experiment(
     )
 
     for specification in specifications:
-        for instance in specification.get("factors", []):
+        from qrs.experiment.artifacts.factor_values import referenced_inputs
+
+        for instance in referenced_inputs(
+            specification,
+            experiment_input.evaluation.model_dump(mode="json")
+            if experiment_input.evaluation
+            else None,
+        ):
             if instance["factor_id"] == "sec_asset_growth":
                 if isinstance(experiment_input.data, CrossFrequencyDatasetRef):
                     raise ValueError("跨频 Dataset 不支持 SEC 横截面辅助因子")
@@ -339,6 +350,7 @@ def register_experiment(
                     instance["parameters"],
                     experiment_input.data,
                     code_revision,
+                    processing=instance.get("processing"),
                     pit_panel=specification.get("pit_panel"),
                     auxiliary_inputs=experiment_input.auxiliary_fred.model_dump(
                         mode="json"

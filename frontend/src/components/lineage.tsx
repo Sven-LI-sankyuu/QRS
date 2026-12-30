@@ -1,5 +1,5 @@
 import { msg, useLocale } from '@/lib/i18n'
-/** 按冻结身份归组。同一原值可用于多次回测，回放关系始终挂在实际来源运行下。 */
+/** 按冻结身份归组。同一因子值可用于多次回测，回放关系始终挂在实际来源运行下。 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { GitFork } from 'lucide-react'
@@ -12,16 +12,25 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 type Row = Awaited<ReturnType<typeof api.lineage>>[number]
 type Props = { kind: 'run' | 'strategy' | 'deployment'; identity: string; inline?: boolean }
 
-function RunLink({ id, name, run }: { id: string; name?: string | null; run?: string | null }) {
+function RunLink({ id, name, run, selection }: {
+  id: string
+  name?: string | null
+  run?: string | null
+  selection?: Row['source_selection']
+}) {
+  const search = selection
+    ? { run: run ?? undefined, output: selection.output, stage: selection.stage, label: selection.label }
+    : { run: run ?? undefined }
   return (
     <Link
       className="text-primary hover:underline"
       to="/experiments/$experimentId"
       params={{ experimentId: id }}
-      search={run ? { run } : {}}
+      search={search}
       title={[id, run].filter(Boolean).join(' · ')}
     >
       {name || id}
+      {selection && <span className="ml-1">{selection.output} · {selection.label}</span>}
       {name && <span className="ml-1 font-mono text-muted-foreground">#{id.slice(-4)}</span>}
       {run && <span className="ml-1 font-mono text-muted-foreground">/{run.slice(-6)}</span>}
     </Link>
@@ -80,7 +89,7 @@ export function Lineage({ kind, identity, inline = false }: Props) {
           <h4 className="font-semibold">{msg('factor.upstreamSources')}</h4>
           {[...sources].map(([run, row]) => (
             <div key={run}>
-              <RunLink id={row.source_experiment!} name={row.source_name} run={run} />
+              <RunLink id={row.source_experiment!} name={row.source_name} run={run} selection={row.source_selection} />
             </div>
           ))}
         </section>

@@ -465,6 +465,11 @@ def compute_factor(
     registration = get_factor(factor_id)
     parsed = validate_factor_parameters(factor_id, parameters or {})
     result = registration.compute(frames, parsed, context).copy()
+    if "linear_recipe" in registration.definition.source_metadata:
+        if factor_key is not None:
+            result["factor_key"] = result["output_key"] = factor_key
+        validate_factor_frame(result)
+        return result
     timing_parts: list[pd.DataFrame] = []
     dependency_window = int(registration.warmup(parsed)) + 1
     for symbol, frame in frames.items():

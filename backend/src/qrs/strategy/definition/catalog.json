@@ -827,9 +827,16 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "description": "逐实例精确原值引用；省略项显式同源重算",
+          "description": "组件原值或最终合成值的精确版本，省略时同源计算。",
           "title": "Factor Values Refs",
           "type": "object"
+        },
+        "first_offset": {
+          "default": 0,
+          "description": "完整输入后额外等待的交易日数。",
+          "minimum": 0,
+          "title": "First Offset",
+          "type": "integer"
         },
         "frequency": {
           "description": "决策周期，4h 使用 1h 聚合",
@@ -916,6 +923,19 @@
           "minimum": 1,
           "title": "Rebalance Interval",
           "type": "integer"
+        },
+        "score_factor_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "使用与本模板输入一致的登记线性分数。",
+          "title": "Score Factor Id"
         },
         "top_fraction": {
           "default": 0.3,
@@ -1106,6 +1126,13 @@
           "title": "Fast Window",
           "type": "integer"
         },
+        "first_offset": {
+          "default": 0,
+          "description": "首次完整窗口后额外等待的交易日数。",
+          "minimum": 0,
+          "title": "First Offset",
+          "type": "integer"
+        },
         "gross_exposure": {
           "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
           "exclusiveMinimum": 0,
@@ -1187,6 +1214,13 @@
           "title": "Momentum Budget",
           "type": "number"
         },
+        "momentum_first_offset": {
+          "default": 0,
+          "description": "首次完整窗口后额外等待的交易日数。",
+          "minimum": 0,
+          "title": "Momentum First Offset",
+          "type": "integer"
+        },
         "momentum_lookback": {
           "default": 60,
           "description": "动量组件使用的交易日回看窗口。",
@@ -1240,6 +1274,13 @@
           "minimum": 0,
           "title": "Trend Budget",
           "type": "number"
+        },
+        "trend_first_offset": {
+          "default": 0,
+          "description": "首次完整窗口后额外等待的交易日数。",
+          "minimum": 0,
+          "title": "Trend First Offset",
+          "type": "integer"
         },
         "trend_rebalance_interval": {
           "anyOf": [
@@ -1452,9 +1493,16 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "description": "逐实例精确原值引用；省略项显式同源重算",
+          "description": "组件原值或最终合成值的精确版本，省略时同源计算。",
           "title": "Factor Values Refs",
           "type": "object"
+        },
+        "first_offset": {
+          "default": 0,
+          "description": "完整输入后额外等待的交易日数。",
+          "minimum": 0,
+          "title": "First Offset",
+          "type": "integer"
         },
         "gross_exposure": {
           "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",
@@ -1522,6 +1570,19 @@
           "minimum": 1,
           "title": "Rebalance Interval",
           "type": "integer"
+        },
+        "score_factor_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "使用与本模板输入一致的登记线性分数。",
+          "title": "Score Factor Id"
         },
         "top_fraction": {
           "default": 0.3,
@@ -1653,6 +1714,13 @@
           "exclusiveMinimum": 0,
           "title": "Capital",
           "type": "number"
+        },
+        "first_offset": {
+          "default": 0,
+          "description": "首次完整窗口后额外等待的交易日数。",
+          "minimum": 0,
+          "title": "First Offset",
+          "type": "integer"
         },
         "gross_exposure": {
           "description": "目标总敞口与资金基数的比例，由冻结的组合配置提供；资金基数按 portfolio.sizing_basis 选择初始资金或当前权益，实际持仓还受策略规则与整股成交约束。",

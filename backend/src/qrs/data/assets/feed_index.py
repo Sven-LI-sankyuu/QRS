@@ -7,7 +7,14 @@ from pathlib import Path
 
 from qrs.io import read_json, sha256_file
 
-from .feed_evidence import feed_manifest, read_operation
+from .feed_evidence import (
+    coverage_checksum,
+    coverage_record,
+    feed_header,
+    feed_manifest,
+    read_operation,
+    verify_operation_inputs,
+)
 from .feeds import PIPELINE_FEEDS, get_feed, register_feed_definitions
 
 
@@ -135,6 +142,38 @@ def _register_verified(connection, registry, manifest, path, *, digest=None):
         ),
     )
     _register_subjects(connection, manifest)
+    connection.execute(
+        "INSERT OR REPLACE INTO feed_coverage VALUES(?,?,?,?,?)",
+        coverage_record(
+            feed_header(path / "manifest.json", digest, coverage=True), digest
+        ),
+    )
+
+
+@read_operation
+def index_feed_coverage(registry):
+    """在短事务外核验当前可见原件，提交时复核登记和输入，旧版本仍可直接核验。"""
+    from qrs.data.query.data_feeds import DataFeedQuery
+
+    rows = DataFeedQuery(registry.settings, registry).revisions(coverage=True)
+    records = []
+    for row in rows:
+        original = feed_manifest(
+            {k: v for k, v in row.items() if k != "_coverage"}, coverage=True
+        )
+        records.append(coverage_record(original, row["manifest_sha256"]))
+    with registry._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        for record in records:
+            if not db.execute(
+                "SELECT 1 FROM feed_revisions WHERE feed_id=? AND revision=? "
+                "AND manifest_sha256=?",
+                record[:3],
+            ).fetchone():
+                raise ValueError("重建期间版本登记变化")
+            db.execute("INSERT OR REPLACE INTO feed_coverage VALUES(?,?,?,?,?)", record)
+        verify_operation_inputs()
+    return {"indexed_coverage_versions": len(records)}
 
 
 def _register_subjects(connection, manifest):
@@ -318,13 +357,43 @@ def feed_version(registry, feed_id: str, revision: str | None = None) -> dict:
     return row
 
 
-def visible_feed_revisions(registry, rows):
+def visible_feed_revisions(registry, rows, *, coverage=False):
     """目录在取最新版本前按当前授权过滤，避免暴露其他工作区的版本。"""
     from .access import check_feed_access
 
     visible = []
+    summaries = {}
+    if (
+        coverage
+        and rows
+        and registry._rows(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='feed_coverage'"
+        )
+    ):
+        for offset in range(0, len(rows), 300):
+            chunk = rows[offset : offset + 300]
+            params = tuple(
+                k for row in chunk for k in (row["feed_id"], row["revision"])
+            )
+            pairs = ",".join("(?,?)" for _ in chunk)
+            for item in registry._rows(
+                "SELECT * FROM feed_coverage WHERE (feed_id,revision) IN (VALUES "
+                + pairs
+                + ")",
+                params,
+            ):
+                summaries[item["feed_id"], item["revision"]] = item
     for row in rows:
-        manifest = feed_manifest(row)
+        item = summaries.get((row["feed_id"], row["revision"]))
+        if (
+            item
+            and item["manifest_sha256"] == row["manifest_sha256"]
+            and isinstance(item["header"], str)
+            and coverage_checksum(item["header"], row["manifest_sha256"])
+            == item["checksum"]
+        ):
+            row = dict(row, _coverage=item["header"])
+        manifest = feed_manifest(row, coverage=coverage)
         try:
             check_feed_access(
                 registry.settings,

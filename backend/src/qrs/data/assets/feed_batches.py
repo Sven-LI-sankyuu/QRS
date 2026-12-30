@@ -303,6 +303,7 @@ def partition_bounds(definition, start, end_exclusive):
 
 def matching_entries(manifest, *, symbols=None, start=None, end=None, history=False):
     """在解码前按证券、UTC边界及有效记录数收窄分块。"""
+    selected = set(symbols) if symbols is not None else None
     for entry in manifest["partitions"]:
         if not history and entry["rows"] == 0:
             continue
@@ -315,7 +316,7 @@ def matching_entries(manifest, *, symbols=None, start=None, end=None, history=Fa
             entry.get("history_start", entry["start"]) if history else entry["start"]
         )
         last = entry.get("history_last", entry["last"]) if history else entry["last"]
-        if symbols is not None and not set(symbols).intersection(subjects):
+        if selected is not None and selected.isdisjoint(subjects):
             continue
         if start is not None and pd.Timestamp(last) < pd.Timestamp(start):
             continue
@@ -523,21 +524,27 @@ def merge_batches(
     incoming = key_tokens(frame, keys)
     needed = set(incoming)
     old_tables = []
+    subjects = set(frame.symbol.unique())
+    lower = frame.timestamp.min()
+    upper = frame.timestamp.max() + pd.Timedelta(nanoseconds=1)
     for entry in matching_entries(
         {"partitions": entries},
-        symbols=list(frame.symbol.unique()),
-        start=frame.timestamp.min(),
-        end=frame.timestamp.max() + pd.Timedelta(nanoseconds=1),
+        symbols=subjects,
+        start=lower,
+        end=upper,
     ):
         old = partition_frame(
             root,
             entry,
-            symbols=list(frame.symbol.unique()),
-            start=frame.timestamp.min(),
-            end=frame.timestamp.max() + pd.Timedelta(nanoseconds=1),
+            symbols=sorted(subjects.intersection(entry["symbols"])),
+            start=lower,
+            end=upper,
         )
         if not old.empty:
-            old_tables.append(old.loc[key_tokens(old, keys).isin(needed)])
+            # 单证券分块很小，逐块重建整批业务键的查找表会拖慢盘前发布。
+            mask = key_tokens(old, keys).map(needed.__contains__)
+            if mask.any():
+                old_tables.append(old.loc[mask])
     old = (
         pd.concat(old_tables, ignore_index=True)
         if old_tables
@@ -698,12 +705,14 @@ def merge_batches(
         )
         for item in changes
     }
-    old_tokens = set(key_tokens(old, keys)) if not old.empty else set()
-    actual = frame.loc[~incoming.isin(old_tokens) | incoming.isin(changed)].copy()
+    old_tokens = key_tokens(old, keys) if not old.empty else pd.Series(dtype=str)
+    changed_mask = incoming.isin(changed)
+    changed_symbols = set(frame.loc[changed_mask, "symbol"])
+    actual = frame.loc[~incoming.isin(old_tokens) | changed_mask].copy()
     if changes:
         old_times = dict(
             zip(
-                key_tokens(old, keys),
+                old_tokens,
                 pd.to_datetime(old.available_at, utc=True),
                 strict=True,
             )
@@ -725,12 +734,14 @@ def merge_batches(
             None,
         )
     for entry in entries:
-        if not changed.intersection(entry.get("selected_keys", changed)) or not set(
-            frame.symbol
-        ).intersection(entry["symbols"]):
+        affected = changed_symbols.intersection(entry["symbols"])
+        if not affected or (
+            "selected_keys" in entry and changed.isdisjoint(entry["selected_keys"])
+        ):
             continue
-        current = partition_frame(root, entry, symbols=list(frame.symbol.unique()))
-        removed = set(key_tokens(current, keys)).intersection(changed)
+        current = partition_frame(root, entry, symbols=sorted(affected))
+        tokens = key_tokens(current, keys)
+        removed = changed.intersection(tokens)
         if removed:
             for name in ("symbols", "start", "last"):
                 entry.setdefault("history_" + name, deepcopy(entry[name]))
@@ -738,9 +749,9 @@ def merge_batches(
                 set(entry.get("excluded_keys", [])) | removed
             )
             entry["rows"] -= len(removed)
-            remaining = current.loc[~key_tokens(current, keys).isin(removed)]
+            remaining = current.loc[~tokens.isin(removed)]
             bounds = entry["symbol_ranges"]
-            for symbol in frame.symbol.unique():
+            for symbol in affected:
                 bounds.pop(symbol, None)
             bounds.update(partition_ranges(definition, remaining))
             entry["symbols"] = sorted(bounds)

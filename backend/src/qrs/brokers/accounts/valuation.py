@@ -1,33 +1,20 @@
-"""由整户持仓构建估值事实，保留价格来源、币种和时点。"""
+"""仅用本次已取得的持仓及本地合约事实生成兼容视图。不得为展示发起券商查询。"""
 
 
 def valued_positions(broker, snapshot, positions, *, scoped):
-    """优先使用券商估值，只有不含估值的持仓需要额外报价。"""
+    """保留账户给出的估值。无来源时间的价格及无法计算的敞口保持未知。"""
     position_view = []
+    local = getattr(type(broker), "recorded_spec", None)
     for position in positions:
-        spec = broker.symbol_spec(position.symbol)
-        if position.market_price is not None:
-            if position.valuation_currency != spec.currency:
-                raise ValueError("持仓账户估值与合约币种不符")
-            price = position.market_price
-            price_at = position.valuation_at
-            value = (
-                position.market_value if spec.currency == snapshot.currency else None
-            )
-            valuation_source = "broker_account"
-        else:
-            quote = broker.latest_quote(position.symbol)
-            price = quote.bid if position.quantity >= 0 else quote.ask
-            price_at = quote.observed_at
-            value = (
-                position.quantity * price * spec.contract_size
-                if spec.currency == snapshot.currency
-                else None
-            )
-            valuation_source = "broker_quote"
+        spec = local(broker, position.symbol) if local else None
+        currency = position.valuation_currency
+        if spec and currency and currency != spec.currency:
+            raise ValueError("持仓账户估值与合约币种不符")
+        price = position.market_price
+        value = position.market_value if currency == snapshot.currency else None
         exposure = (
             position.quantity * price * spec.contract_size
-            if spec.currency == snapshot.currency
+            if spec and price is not None and currency == snapshot.currency
             else None
         )
         position_view.append(
@@ -35,7 +22,7 @@ def valued_positions(broker, snapshot, positions, *, scoped):
                 instrument_id=position.symbol,
                 position_id=position.position_id,
                 ownership="strategy" if scoped else "unknown",
-                quantity_unit="手" if spec.volume_unit == "lot" else "单位",
+                quantity_unit="手" if spec and spec.volume_unit == "lot" else "单位",
                 unrealized_pnl=float(position.unrealized_pnl)
                 if position.unrealized_pnl is not None
                 else None,
@@ -44,11 +31,13 @@ def valued_positions(broker, snapshot, positions, *, scoped):
                 average_cost=float(position.average_price)
                 if position.average_price is not None
                 else None,
-                price=float(price),
-                price_at=price_at.isoformat(),
-                valuation_source=valuation_source,
-                currency=spec.currency,
-                multiplier=float(spec.contract_size),
+                price=float(price) if price is not None else None,
+                price_at=position.valuation_at.isoformat()
+                if position.valuation_at
+                else None,
+                valuation_source="broker_account" if price is not None else None,
+                currency=currency or (spec.currency if spec else None),
+                multiplier=float(spec.contract_size) if spec else None,
                 market_value=float(value) if value is not None else None,
                 notional_exposure=float(exposure) if exposure is not None else None,
                 weight_percent=float(exposure / snapshot.equity * 100)

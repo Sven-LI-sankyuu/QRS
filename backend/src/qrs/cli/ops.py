@@ -2,21 +2,22 @@
 
 import asyncio
 import json
+import os
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
-from qrs.config import get_settings
+from qrs.config import Settings, get_settings
 from qrs.ops.client import request_control
-from qrs.ops.configuration import load_config
+from qrs.ops.configuration import load_config, require_paths
 from qrs.ops.contracts import ServiceRuntimeRow, ServiceSpec
 from qrs.ops.store import OpsStore
 from qrs.ops.supervisor import Supervisor
 
 
-def control_specs(request):
+def control_specs(request: dict[str, Any]) -> dict[str, ServiceSpec]:
     """进程清单和观察责任按服务身份一一合并，并重新执行全部验证。"""
     duties = dict(request.get("observation_releases", {}))
     specs = {}
@@ -42,8 +43,22 @@ async def control(
     try:
         request = json.loads(await asyncio.wait_for(reader.readline(), 5))
         action, identity = request["action"], request.get("service_id")
-        if action == "ping":
-            writer.write(b'{"ok":true}\n')
+        if action in {"ping", "recover"}:
+            from qrs.ops.query import process_identity
+
+            result = {
+                "ok": True,
+                "pid": os.getpid(),
+                "instance": process_identity(os.getpid()),
+                "database": str(supervisor.store.path),
+            }
+            if action == "recover":
+                if request.get("instance") != result["instance"]:
+                    raise ValueError("接管前管家已变化")
+                result["services"] = await supervisor.recover(
+                    get_settings(read_only=True), request
+                )
+            writer.write(json.dumps(result).encode() + b"\n")
             await writer.drain()
             writer.close()
             return
@@ -109,7 +124,9 @@ async def control(
     writer.close()
 
 
-def launch_specs(settings, specs, service_id):
+def launch_specs(
+    settings: Settings, specs: list[ServiceSpec], service_id: str | None
+) -> list[ServiceSpec]:
     """控制请求发出前核对当前清单及观察发布，避免先停旧进程才发现部署已退场。"""
     from qrs.deployment.definition.deployment_registry import Deployments
     from qrs.deployment.observation.observation_duty import frozen_observer
@@ -121,6 +138,8 @@ def launch_specs(settings, specs, service_id):
     for spec in selected:
         if not spec.observation_release:
             continue
+        if not spec.deployment_id:
+            raise ValueError("观察发布缺少部署标识")
         instance = registry.get(spec.deployment_id)
         digest = frozen_observer(settings, instance, spec.observation_release)
         directory = (
@@ -140,14 +159,65 @@ def register_commands(parent: typer.Typer) -> None:
     def supervise(
         config: Annotated[Path | None, typer.Option("--config")] = None,
         confirm_disarmed: bool = False,
+        standby: bool = False,
+        only: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--only", help="仅接管指定服务，可重复传入，其他服务记录保持原样"
+            ),
+        ] = None,
     ) -> None:
         """启动唯一管家，有状态服务需明确确认门禁已关闭。"""
         specs, database, runtime = load_config(
             config or get_settings().config_root / "ops/services.yaml"
         )
+        if only:
+            selected = set(only)
+            unknown = selected.difference(spec.service_id for spec in specs)
+            if unknown:
+                raise typer.BadParameter(
+                    "清单未声明服务 " + ", ".join(sorted(unknown)), param_hint="--only"
+                )
+            specs = [spec for spec in specs if spec.service_id in selected]
+        if standby:
+            specs = []
+        elif confirm_disarmed and any(spec.observation_release for spec in specs):
+            launch_specs(get_settings(read_only=True), specs, None)
         supervisor = Supervisor(specs, database, runtime)
         supervisor.on_control = partial(control, supervisor)
         asyncio.run(supervisor.run(confirm_disarmed))
+
+    @app.command()
+    def availability(role: str) -> None:
+        """供站外固定命令读取最小信号。"""
+        from qrs.ops.query import available
+
+        if not available(get_settings(read_only=True), role):
+            raise typer.Exit(2)
+        typer.echo("OK")
+
+    @app.command()
+    def recover(
+        apply: bool = typer.Option(False, "--apply"),
+        only: Annotated[list[str] | None, typer.Option("--only")] = None,
+        authorized: Annotated[list[str] | None, typer.Option("--authorized")] = None,
+        confirm_disarmed: bool = False,
+    ) -> None:
+        """默认只读盘点。仅在核实原授权、资源交接和禁单后逐项传入 --authorized。"""
+        from qrs.ops.recovery import recover_services
+
+        report = asyncio.run(
+            recover_services(
+                get_settings(read_only=True),
+                only or [],
+                authorized or [],
+                confirm_disarmed,
+                apply,
+            )
+        )
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+        if apply and report["partial"]:
+            raise typer.Exit(3)
 
     @app.command()
     def status(
@@ -193,6 +263,8 @@ def register_commands(parent: typer.Typer) -> None:
         selected = (
             [] if action == "down" else launch_specs(get_settings(), specs, service_id)
         )
+        for spec in selected:
+            require_paths(spec)
         if action == "restart":
             from qrs.ops.web_check import check_web_release
 

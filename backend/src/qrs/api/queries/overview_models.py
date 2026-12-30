@@ -60,6 +60,8 @@ class OverviewAlert(QueryModel):
     pending_count: int | None = None
     issue_id: str
     occurrence: str
+    cause_id: str | None = None
+    last_probe_at: str | None = None
     related_path: str | None = None
     phase: Literal["current", "review", "history"] = "current"
     condition: str = "open"

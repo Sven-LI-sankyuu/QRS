@@ -78,7 +78,21 @@ class DecisionScoreColumn(BaseModel):
 
     key: str
     kind: Literal[
-        "score", "raw", "rank", "contribution", "weight", "target", "gross_target"
+        "score",
+        "raw",
+        "rank",
+        "contribution",
+        "weight",
+        "target",
+        "gross_target",
+        "selected",
+        "budget",
+        "component",
+        "weighted",
+        "first_price",
+        "last_price",
+        "position",
+        "quantity",
     ]
     factor: str | None
 

@@ -39,6 +39,9 @@ class Command(BaseModel):
     deadline: AwareDatetime
     symbol: str | None = None
     quantity: Decimal | None = Field(default=None, gt=0)
+    position_id: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda v: v is None
+    )
     price: Decimal | None = Field(default=None, gt=0)
     prices: dict[str, Decimal] = Field(default_factory=dict)
     fraction: Decimal | None = Field(default=None, gt=0, lt=1)
@@ -378,24 +381,27 @@ class ManualControl:
         finally:
             self.mutex.release()
 
-    def review(self):
-        """复核故障先停单，后续仍按原票收件。恢复复核不会恢复发送。"""
+    def review(self, *, failure=None):
+        """策略断开时清理失败或定期复核失败均先停单。恢复复核不会恢复发送。"""
         import logging
 
         with self.mutex:
             switch = self.account.kill_switch
-            try:
-                self.refresh()
-                if self.review_error:
-                    self.account.require_known_outcomes()
-                    self.account.reconcile()
-                    if not self.review_stop_pending:
-                        self.review_error = None
-            except Exception as error:
+            if failure is None:
+                try:
+                    self.refresh()
+                    if self.review_error:
+                        self.account.require_known_outcomes()
+                        self.account.reconcile()
+                        if not self.review_stop_pending:
+                            self.review_error = None
+                except Exception as error:
+                    failure = error
+            if failure is not None:
                 switch.inhibit()
                 if not self.review_error:
                     self.review_stop_pending = True
-                detail = type(error).__name__
+                detail = type(failure).__name__
                 if self.review_error != detail:
                     logging.error("账户复核失败 %s", detail)
                 self.review_error = detail
@@ -656,6 +662,17 @@ class ManualControl:
                 original,
             )
             return
+        if cmd.position_id is not None:
+            if (
+                account.broker.adapter_id != "mt5"
+                or cmd.action != "sell"
+                or cmd.price is not None
+                or not cmd.symbol
+                or not cmd.quantity
+            ):
+                raise ValueError("按票市价减仓需要标的、原票和数量")
+            self._submit(cmd, out, cmd.symbol, cmd.action, cmd.quantity, None)
+            return
         if cmd.action in {"buy", "sell"}:
             if not cmd.symbol or not cmd.price or not cmd.quantity:
                 raise ValueError("需要标的、数量与限价")
@@ -675,7 +692,7 @@ class ManualControl:
             "manual-"
             + hashlib.sha256(
                 json.dumps([cmd.id, symbol, len(out["orders"])]).encode()
-            ).hexdigest()[:36]
+            ).hexdigest()[: 24 if a.broker.adapter_id == "mt5" else 36]
         )
         reduce = side == "sell" or cmd.action in {"trim", "flatten"}
         if original:
@@ -699,7 +716,8 @@ class ManualControl:
             symbol=symbol,
             quantity=qty,
             side=side,
-            order_type="limit",
+            order_type="market" if cmd.position_id else "limit",
+            position_id=cmd.position_id,
             limit_price=price,
             reduce_only=reduce,
             submit_before=cmd.deadline,

@@ -173,7 +173,7 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         *,
         timing: ExecutionTimingContract | None = None,
     ) -> None:
-        """把完整账户权重转换为整数股目标，并保留组合诊断。"""
+        """按合约乘数和步长把完整账户权重转换为目标数量，并保留组合诊断。"""
         if timing is not None:
             self.strategy_engine.validate_target_timing(timing)
         if set(weights) != set(self.vt_symbols):
@@ -205,9 +205,20 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
         for vt_symbol in self.vt_symbols:
             price = bars[vt_symbol].close_price
             notional = base_equity * weights[vt_symbol]
-            target = int(abs(notional) // price)
-            if notional < 0:
-                target = -target
+            from decimal import Decimal
+
+            spec = getattr(
+                getattr(self, "strategy_engine", None), "contract_specs", {}
+            ).get(vt_symbol.rsplit(".", 1)[0])
+            if spec is not None:
+                native = spec.native_quantity(
+                    Decimal(str(notional)) / Decimal(str(price)), exact=False
+                )
+                target = int(native) if native == int(native) else float(native)
+            else:
+                target = int(abs(notional) // price)
+                if notional < 0:
+                    target = -target
             if vt_symbol in retained:
                 target = self.get_pos(vt_symbol)
             targets[vt_symbol] = target
@@ -259,6 +270,16 @@ class AuditedTargetStrategy(StrategyTemplate):  # type: ignore[misc]
             )
             self._last_recorded_weights = normalized_weights
         if diagnostics is not None:
+            diagnostics = dict(
+                diagnostics,
+                positions_before_json=json.dumps({s: self.get_pos(s) for s in targets}),
+                target_positions_json=json.dumps(targets),
+                target_weights_json=json.dumps(weights),
+                sizing_equity=base_equity,
+                sizing_reason="retain_or_round_toward_zero"
+                if retained
+                else "round_toward_zero",
+            )
             row = {
                 "datetime": min(bar.datetime for bar in bars.values()),
                 **diagnostics,

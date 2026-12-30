@@ -6,18 +6,10 @@
 
 from __future__ import annotations
 
-import json
-from collections import deque
-from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from vnpy.trader.object import BarData
 
-from qrs.strategy.adapters.vnpy.targets import AuditedTargetStrategy
-from qrs.strategy.decision_cores import (
-    dual_moving_average_weights,
-    time_series_momentum_weights,
-)
+from qrs.experiment.backtest.engines.vnpy.history import DailyComponentStrategy
+from qrs.strategy.composition.daily import DailyRule, momentum_rule, trend_rule
 
 
 class EqualStrategyCombinationParameters(BaseModel):
@@ -77,6 +69,12 @@ class EqualStrategyCombinationParameters(BaseModel):
         le=126,
         description="趋势组件独立调仓的交易日周期；缺省时沿用公共周期。",
     )
+    momentum_first_offset: int = Field(
+        default=0, ge=0, description="首次完整窗口后额外等待的交易日数。"
+    )
+    trend_first_offset: int = Field(
+        default=0, ge=0, description="首次完整窗口后额外等待的交易日数。"
+    )
     price_add: float = Field(
         default=0.0,
         ge=0,
@@ -100,7 +98,7 @@ class EqualStrategyCombinationParameters(BaseModel):
         return self
 
 
-class EqualStrategyCombinationStrategy(AuditedTargetStrategy):
+class EqualStrategyCombinationStrategy(DailyComponentStrategy):
     """等预算合成时间序列动量和双均线组件目标。"""
 
     capital = 1_000_000.0
@@ -112,9 +110,13 @@ class EqualStrategyCombinationStrategy(AuditedTargetStrategy):
     trend_budget = 0.5
     rebalance_interval = 5
     momentum_rebalance_interval = 5
-    trend_rebalance_interval = 1
+    trend_rebalance_interval = 5
     price_add = 0.0
+    momentum_first_offset = 0
+    trend_first_offset = 0
     parameters = [
+        "trend_first_offset",
+        "momentum_first_offset",
         "capital",
         "gross_exposure",
         "momentum_lookback",
@@ -128,80 +130,22 @@ class EqualStrategyCombinationStrategy(AuditedTargetStrategy):
         "price_add",
     ]
 
-    def __init__(
-        self,
-        strategy_engine: Any,
-        strategy_name: str,
-        vt_symbols: list[str],
-        setting: dict[str, Any],
-    ) -> None:
-        """为两个组件建立独立历史、时钟和最近目标。"""
-        super().__init__(strategy_engine, strategy_name, vt_symbols, setting)
-        window = max(int(self.momentum_lookback) + 1, int(self.slow_window))
-        self.component_bar_count = 0
-        self.component_closes: dict[str, deque[float]] = {
-            symbol: deque(maxlen=window) for symbol in self.vt_symbols
-        }
-        self.momentum_component: dict[str, float] | None = None
-        self.trend_component: dict[str, float] | None = None
+    signal = "equal_strategy_combination_target"
 
-    def on_bars(self, bars: dict[str, BarData]) -> None:
-        """独立计算两个组件目标并按冻结预算合成。"""
-        if not self.trading:
-            return
-        missing = sorted(set(self.vt_symbols) - set(bars))
-        if missing:
-            raise RuntimeError(f"日线切片缺少标的: {missing}")
-        self.component_bar_count += 1
-        for symbol in self.vt_symbols:
-            self.component_closes[symbol].append(bars[symbol].close_price)
-        momentum_due = (
-            all(
-                len(values) >= int(self.momentum_lookback) + 1
-                for values in self.component_closes.values()
-            )
-            and (self.component_bar_count - int(self.momentum_lookback) - 1)
-            % int(self.momentum_rebalance_interval)
-            == 0
-        )
-        trend_due = (
-            all(
-                len(values) >= int(self.slow_window)
-                for values in self.component_closes.values()
-            )
-            and (self.component_bar_count - int(self.slow_window))
-            % int(self.trend_rebalance_interval)
-            == 0
-        )
-        if momentum_due:
-            self.momentum_component = time_series_momentum_weights(
-                self.component_closes, int(self.momentum_lookback)
-            )
-        if trend_due:
-            self.trend_component = dual_moving_average_weights(
-                self.component_closes, int(self.fast_window), int(self.slow_window)
-            )
-        if not (momentum_due or trend_due):
-            return
-        momentum = self.momentum_component or {
-            symbol: 0.0 for symbol in self.vt_symbols
+    def component_rules(self) -> dict[str, DailyRule]:
+        """为本次运行冻结窗口与调仓周期。"""
+        return {
+            "momentum": momentum_rule(
+                self.momentum_lookback,
+                self.momentum_rebalance_interval,
+                self.momentum_budget,
+                self.momentum_first_offset,
+            ),
+            "trend": trend_rule(
+                self.fast_window,
+                self.slow_window,
+                self.trend_rebalance_interval,
+                self.trend_budget,
+                self.trend_first_offset,
+            ),
         }
-        trend = self.trend_component or {symbol: 0.0 for symbol in self.vt_symbols}
-        weights = {
-            symbol: self.gross_exposure
-            * (
-                self.momentum_budget * momentum[symbol]
-                + self.trend_budget * trend[symbol]
-            )
-            for symbol in self.vt_symbols
-        }
-        self.apply_weights(
-            bars,
-            weights,
-            "equal_strategy_combination_target",
-            {
-                "method": "equal_strategy_budget",
-                "momentum_weights_json": json.dumps(momentum, sort_keys=True),
-                "trend_weights_json": json.dumps(trend, sort_keys=True),
-            },
-        )

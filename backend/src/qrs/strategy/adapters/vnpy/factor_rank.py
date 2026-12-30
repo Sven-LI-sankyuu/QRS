@@ -46,6 +46,7 @@ class FactorRankTemplate(AuditedTargetStrategy):
         super().__init__(strategy_engine, strategy_name, vt_symbols, setting)
         self.rule = FactorRankRule(self.parameter_type.model_validate(setting))
         self.requires_canonical_bundle = bool(self.rule.parameters.exit_date)
+        self.score_inputs: pd.DataFrame | None = None
         self.factor_inputs: pd.DataFrame | None = None
         self.input_context: StrategyContext | None = None
 
@@ -54,7 +55,11 @@ class FactorRankTemplate(AuditedTargetStrategy):
         self.input_context = context
 
     def bind_factor_inputs(self, factor: StrategyFactorArtifacts) -> None:
-        """只接受同次运行的实际原值，逐决策检查可知时间。"""
+        """绑定同次运行的原值与合成值，逐决策检查可知时间。"""
+        key = self.rule.parameters.score_factor_id or "multi_factor_score"
+        self.score_inputs = factor.values.loc[factor.values.stage.eq("combined")]
+        if key not in set(self.score_inputs.output_key):
+            raise ValueError(f"缺少已冻结的合成输出 {key}")
         self.factor_inputs = factor.observations
         if self.factor_inputs.empty:
             raise ValueError("多因子交易缺少同次运行原值")
@@ -81,6 +86,7 @@ class FactorRankTemplate(AuditedTargetStrategy):
             raise ValueError("因子策略要求同刻完整行情")
         at = next(iter(bars.values())).datetime
         raw = None
+        score = None
         if self.factor_inputs is not None:
             rows = self.factor_inputs.loc[
                 pd.to_datetime(self.factor_inputs.decision_at, utc=True).eq(at)
@@ -93,6 +99,19 @@ class FactorRankTemplate(AuditedTargetStrategy):
             raw.index = [
                 s.split(":", 1)[-1] + ".SMART" if not s.endswith(".SMART") else s
                 for s in raw.index
+            ]
+            frozen = self.score_inputs
+            if frozen is None:
+                raise ValueError("交易缺少合成分数表")
+            current = frozen.loc[pd.to_datetime(frozen.decision_at, utc=True).eq(at)]
+            if pd.to_datetime(current.available_at, utc=True).gt(at).any():
+                raise ValueError("合成值尚不可知")
+            score = current.pivot(
+                index="instrument_id", columns="output_key", values="value"
+            )
+            score.index = [
+                s.split(":", 1)[-1] + ".SMART" if not s.endswith(".SMART") else s
+                for s in score.index
             ]
         elif self.factor_values_refs:
             raise ValueError("持续部署须显式选择同源计算，不能读取历史未来表")
@@ -107,13 +126,20 @@ class FactorRankTemplate(AuditedTargetStrategy):
             }
         )
         self.input_context = None
-        result = self.rule.decide(context, raw=raw)
+        result = self.rule.decide(context, raw=raw, score=score)
         if result is not None and self.trading:
             target, diagnostics = result
             weights = {s: float(w) for s, w in target.weights.items()}
             diagnostics.update(
                 input_at=pd.Timestamp(at).isoformat(),
-                input_mode="frozen_raw" if raw is not None else "stream_compute",
+                input_mode=(
+                    "published_combined"
+                    if (self.score_factor_id or "multi_factor_score")
+                    in self.factor_values_refs
+                    else "frozen_raw"
+                )
+                if raw is not None
+                else "stream_compute",
             )
             self.apply_weights(
                 bars,

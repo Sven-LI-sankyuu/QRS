@@ -39,6 +39,7 @@ class ScheduledMarketInputs:
             raise ValueError("轮换间隔不足一微秒")
         self.core = core
         self.provider = None
+        self.reserved_quotes = 0
         self.inbox = MarketInbox(maxsize=100000)
         self.connection = uuid4().hex
         self.live_bars, self.inflight, self.gaps, self.retry = {}, {}, {}, {}
@@ -220,9 +221,15 @@ class ScheduledMarketInputs:
         requested = (retained + [k for k in planned if k not in pinned])[
             : self.config.max_symbols
         ]
+        desired = state["quotes"]
+        if self.reserved_quotes:
+            free = self.rotation.config.slots - self.reserved_quotes
+            if free < len(state["protected"]):
+                raise ValueError("预留后无法覆盖必要的报价请求")
+            desired = list(dict.fromkeys([*state["protected"], *desired]))[:free]
         self.provider.advance_subscriptions(
             [self.instruments[k] for k in requested],
-            quotes=[self.instruments[k] for k in state["quotes"]],
+            quotes=[self.instruments[k] for k in desired],
             priority=state["protected"],
             version=state["version"],
         )

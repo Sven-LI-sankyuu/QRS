@@ -79,7 +79,7 @@ def check_sources():
 def docker_rules():
     """Docker 仅发送公开清单中构建会读取的文件，目录下新增文件默认排除。"""
     files = json.loads((PLATFORM / "release/public-manifest.yaml").read_text())["files"]
-    names = {"release/docs-navigation.json"}
+    names = set()
     manual = PLATFORM / "docs/manual/manifest.json"
     if manual.is_file():
         check_path(manual)

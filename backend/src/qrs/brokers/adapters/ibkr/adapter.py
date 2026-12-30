@@ -4,6 +4,7 @@ import queue
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from qrs.brokers.accounts.read_timing import measure_read
 from qrs.brokers.contracts import (
@@ -17,12 +18,13 @@ from qrs.brokers.contracts import (
     BrokerQuote,
     BrokerStatementEntry,
     BrokerSymbolSpec,
+    QuoteUnavailable,
     validate_interval,
     validate_order,
 )
 
 from .ibkr import IbkrConnectionConfig
-from .ibkr_session import BrokerSession
+from .ibkr_session import BrokerSession, stock_symbol
 from .order_evidence import lookup, matches
 from .vnpy_order_execution import VnpyIbkrOrderExecutor
 
@@ -72,6 +74,7 @@ class IBKRBrokerAdapter:
         self.quote_source = quote_source or self.native.quote
         self.statement_source = statement_source or self.native.statements
         self.market_stream = None
+        self.market_reader = None
         self.allow_orders = allow_orders
         self.executor = VnpyIbkrOrderExecutor(self.session, {})
         self.specs, self.instruments = {}, {}
@@ -90,8 +93,7 @@ class IBKRBrokerAdapter:
     def disconnect(self):
         """释放原会话持有的连接及锁。"""
         try:
-            if self.market_stream is not None:
-                self.market_stream.close()
+            self.close_market_stream()
         finally:
             self.market_stream = None
             try:
@@ -112,6 +114,63 @@ class IBKRBrokerAdapter:
             and self.session is not prior.session
             and self.config == prior.config
         )
+
+    def same_carry(self, prior):
+        """隔夜只重建原模拟账户连接。账户合同、客户号、报表口径和网关均须保持。"""
+        return (
+            self.allow_orders
+            and prior.allow_orders
+            and self.config.environment == "paper"
+            and self.config == prior.config
+            and self.session is not prior.session
+            and self.execution_timezone == prior.execution_timezone
+            and self.execution_reports == prior.execution_reports
+            and self.report_timezone == prior.report_timezone
+            and self.statement_source == self.native.statements
+            and self.quote_source == self.native.quote
+            and self.market_reader is None
+            and self.market_stream is None
+            and prior.session.connection_lease is None
+            and prior.session.account_subscription_lease is None
+        )
+
+    def carry_reconnectable(self, error):
+        """无活动行情的模拟盘隔夜只接续已定位的传输中断或本次整户超时。"""
+        session = self.session
+        if (
+            self.config.environment != "paper"
+            or not self.allow_orders
+            or session.read_only_observer
+            or session.callback_invalid
+            or session.client_id_busy
+            or self.market_stream is not None
+            or self.market_reader is not None
+            or self.statement_source != self.native.statements
+            or self.quote_source != self.native.quote
+            or getattr(error, "outcome_unknown", False)
+        ):
+            return False
+        if not session.failure and session.snapshot_failure is error:
+            return isinstance(error, TimeoutError)
+        return bool(
+            session.transport_lost
+            and session.transport_failure
+            and "code=1300," not in session.transport_failure
+            and session.failure == session.transport_failure
+            and (
+                str(error) == session.transport_failure
+                or error is session.snapshot_failure
+            )
+        )
+
+    def verify_carry_contracts(self, prior, specs):
+        """重核原组合的身份和交易阶梯。滚动日期的开闭表留给次日授权单独复验。"""
+        dates = {"trading_hours", "liquid_hours"}
+        for symbol, spec in specs.items():
+            if self.symbol_spec(symbol) != spec or self.instruments[symbol].model_dump(
+                exclude=dates
+            ) != prior.instruments[symbol].model_dump(exclude=dates):
+                raise PermissionError("隔夜原票合约、价格阶梯或标的变化")
 
     def observation_recovery(self, error):
         """仅给标准只读连接分类。无编号的账户屏障失败必须换会话。"""
@@ -176,6 +235,10 @@ class IBKRBrokerAdapter:
             else "disconnected",
         )
 
+    def recorded_spec(self, symbol):
+        """只给账户展示提供已有合约事实，不为未知标的发起查询。"""
+        return self.specs.get(symbol)
+
     def symbol_spec(self, symbol):
         """使用原合约资格查询，冻结真实合约及完整价格阶梯。"""
         if symbol not in self.specs:
@@ -213,6 +276,138 @@ class IBKRBrokerAdapter:
             self.symbol_spec(symbol)
         return tuple(self.instruments[symbol] for symbol in symbols)
 
+    def require_regular_session(self, symbols, opened, closed, template):
+        """用本次资格原件核对每只美股的常规时段、路由、订单类型及存续条件。"""
+        self.capabilities().require_portfolio(template)
+        names = {"market": "MKT", "limit": "LMT", "stop": "STP"}
+        required = {"DAY"} | {
+            names[key] for key in getattr(template, "required_order_types", ("limit",))
+        }
+        if "STP" in required:
+            required.add("GTC")
+        if (
+            not symbols
+            or opened.tzinfo is None
+            or closed.tzinfo is None
+            or not opened < closed
+        ):
+            raise ValueError("缺少当日合约或明确常规时段")
+        evidence = {}
+        ids = set()
+        for symbol in symbols:
+            if symbol in self.specs:
+                new, contract, rules = self.session.qualify(symbol)
+                if new.with_market_rule(rules) != self.instruments[symbol]:
+                    raise ValueError(f"{symbol} 合约或价格阶梯已改变")
+            else:
+                self.symbol_spec(symbol)
+                contract = self.executor.contracts[self.instruments[symbol].con_id]
+            (original,) = self.session.details[self.session.request_sequence]
+            zone = ZoneInfo(original.timeZoneId)
+            local = opened.astimezone(zone)
+            span = f"{local:%Y%m%d:%H%M}-{closed.astimezone(zone):%Y%m%d:%H%M}"
+            hours = [
+                item
+                for item in original.liquidHours.split(";")
+                if item.startswith(f"{local:%Y%m%d}:")
+            ]
+            if (
+                original.contract is not contract
+                or symbol in evidence
+                or contract.conId != self.instruments[symbol].con_id
+                or contract.conId in ids
+                or contract.conId <= 0
+                or contract.symbol != stock_symbol(symbol)
+                or (contract.exchange, contract.secType, contract.currency)
+                != ("SMART", "STK", "USD")
+                or "SMART" not in original.validExchanges.split(",")
+                or not required <= set(original.orderTypes.split(","))
+                or hours != [span]
+                or any(t.second or t.microsecond for t in (opened, closed))
+            ):
+                raise ValueError(f"{symbol} 合约身份、时段、路由或订单能力不符")
+            ids.add(contract.conId)
+            evidence[symbol] = dict(
+                contract=contract.conId,
+                time_zone=original.timeZoneId,
+                liquid=span,
+                order_types=original.orderTypes,
+                venue=contract.primaryExchange,
+            )
+        return evidence
+
+    def open_market_reader(self, client_id):
+        """在同一模拟登录内以单独客户号只收行情，不进入账户订阅、订单与恢复流程。"""
+        from .connection_profiles import ConnectionProfiles
+
+        config = self.config
+        if (
+            config.environment.value != "paper"
+            or not config.gateway_id
+            or not config.profile_id
+            or type(client_id) is not int
+            or not 0 < client_id < 2**31
+            or client_id == config.client_id
+            or self.market_stream is not None
+            or any(
+                p.gateway_id == config.gateway_id and p.client_id == client_id
+                for p in ConnectionProfiles().all()
+            )
+        ):
+            raise PermissionError("盘前行情需要同一模拟网关未占用的专属客户号")
+        config.verify_identity(config.environment, config.account_digest)
+        reader = type(self)(
+            config=config.model_copy(update={"client_id": client_id}),
+            environment="paper",
+            allow_orders=False,
+        )
+        reader.begin_observation()
+        reader.session.start()
+        return reader
+
+    def attach_market_reader(self, reader):
+        """接手同一持续行情。只转发账户唤醒，两个客户号的行情请求和委托号分别管理。"""
+        if (
+            self.market_stream is not None
+            or self.session.market_provider is not None
+            or self.config.environment.value != "paper"
+            or reader.config.client_id == self.config.client_id
+            or reader.config.model_copy(update={"client_id": self.config.client_id})
+            != self.config
+            or reader.allow_orders
+            or not reader.session.read_only_observer
+            or reader.session.account_subscription_lease is not None
+            or reader.session.owned
+            or reader.market_stream is None
+            or reader.market_stream is not reader.session.market_provider
+            or not reader.health().healthy
+            or not self.health().healthy
+            or not reader.instruments
+            or any(
+                self.instruments.get(k) != item
+                for k, item in reader.instruments.items()
+            )
+        ):
+            raise PermissionError("行情与发送连接的账户、核验合约、权限或进度不匹配")
+        self.market_reader = reader
+        self.market_stream = reader.market_stream
+        self.session.account_wakeup = reader.market_stream.wake_account
+
+    def close_market_stream(self):
+        """只撤当日行情并解绑接收者，保留原生账户连接。"""
+        if getattr(self, "market_reader", None) is not None:
+            reader, self.market_reader = self.market_reader, None
+            self.session.account_wakeup = None
+            self.market_stream = None
+            reader.disconnect()
+            return
+        stream = self.market_stream
+        if stream is not None:
+            stream.close()
+            if self.session.market_provider is stream:
+                self.session.market_provider = None
+            self.market_stream = None
+
     def open_market_stream(self, config, output):
         """切换到同连接的轮转订阅，报价与行情共用该订阅直到断开。"""
         from .ibkr_market_data import IbkrMarketData
@@ -237,9 +432,36 @@ class IBKRBrokerAdapter:
             raise ValueError("IBKR 报价身份不符")
         return result
 
+    def prioritize_protection_quote(self, symbol, max_age):
+        """模拟盘只有原行情连接能刷新保护所需的报价，不另借席位。"""
+        if self.config.environment.value == "paper" and self.market_stream is not None:
+            self.market_stream.prioritize_protection_quote(symbol, max_age)
+
+    def protection_quote_ready(self, symbol, since, now, max_age):
+        """仅检查原行情连接上的新双边。复核仍须经过完整发送检查。"""
+        stream = self.market_stream
+        if self.config.environment.value != "paper" or stream is None:
+            return False
+        try:
+            quote = stream.broker_quote(symbol)
+        except QuoteUnavailable:
+            return False
+        return (
+            self.market_stream is stream
+            and quote.symbol == symbol
+            and since < quote.observed_at <= now
+            and (now - quote.observed_at).total_seconds() <= max_age
+        )
+
     def account_snapshot(self):
         """资金来自原账户完整快照，缺少基币现金时失败。"""
         return self._account_from(self.session.snapshot())
+
+    def account_snapshot_pending(self) -> bool:
+        """同一连接有未结束的整户查询时，发送风控还不能发起下一次读取。"""
+        session = self.session
+        with session.condition:
+            return session.account_refreshing
 
     def submission_guard(self):
         """绑定风控开始时的连接及外部变化水位，允许同一次提交完成必要独立查询。"""
@@ -261,6 +483,44 @@ class IBKRBrokerAdapter:
                     raise RuntimeError("IBKR 风控期间账户状态发生变化")
 
         return verify
+
+    def protection_snapshot(self, request):
+        """为单次保护提交取得一批净仓、在途和现金，返回只对本次尝试有效的复核函数。"""
+        batch, version, raw = self._read_snapshot(with_evidence=True)
+        session = self.session
+
+        def current():
+            """连接、订单、逐笔、资金、估值或查询代次改变均使本次证据失效。"""
+            with session.condition:
+                if (
+                    session is not self.session
+                    or version
+                    != (
+                        session,
+                        session.observation_generation,
+                        session.execution_request,
+                    )
+                    or session.valuation_generation != raw["valuation_generation"]
+                    or session.transport_lost
+                    or session.failure
+                    or session.account_refreshing
+                    or not session.client.isConnected()
+                ):
+                    raise AccountSnapshotChanged("保护核验期间账户改变")
+
+        current()
+        prior = None
+        for row in raw["open_orders"]:
+            if request.replaces_order_id == f"{row['client_id']}:{row['order_id']}":
+                if prior is not None or row["status"] not in {
+                    "Submitted",
+                    "PreSubmitted",
+                }:
+                    raise ValueError("IBKR 修改缺少唯一已受理的原票")
+                prior = row
+        if request.replaces_order_id and not prior:
+            raise ValueError("IBKR 修改缺少原票")
+        return batch, current, prior
 
     def portfolio_snapshot(self):
         """原生刷新和策略视图各取独立整户，返回所属连接和变化序号。"""
@@ -304,6 +564,12 @@ class IBKRBrokerAdapter:
             return []
         return self.native.confirmed_executions(tickets, seen)
 
+    def prior_fees(self, seen, consumed, boundary):
+        """从当前账户原件投递尚未核销的隔夜费用。"""
+        if self.statement_source != self.native.statements or not self.native.history:
+            raise PermissionError("跨日实收需原生账户流水")
+        return self.native.history.prior_fees(seen, consumed, boundary)
+
     def decision_batch(self, since, clock):
         """一次完整下载同时提供原生组合和逐笔回报，只授权给本轮空闲决策。"""
         if (
@@ -319,7 +585,7 @@ class IBKRBrokerAdapter:
         self.require_portfolio_current()
         until = clock.now()
         if self.native.day_start(until) != self.native.day_start(start):
-            raise ValueError("决策整户核验跨过交易日")
+            raise AccountSnapshotChanged("决策整户核验跨过交易日")
         entries = self.native.statements(
             since, until + timedelta(microseconds=1), complete_snapshot=raw
         )
@@ -412,7 +678,11 @@ class IBKRBrokerAdapter:
         ):
             raise ValueError("IBKR 账户观察身份或请求时间不符")
         account = self._account_from(batch)
-        positions = self._positions_from(batch)
+        try:
+            positions = self._positions_from(batch)
+        except AccountSnapshotChanged:
+            # 持仓和估值由独立回调提供。整批作废，沿用同步与轮询共有的有限重读。
+            return None
         with session.condition:
             if (
                 session is not self.session
@@ -564,7 +834,7 @@ class IBKRBrokerAdapter:
                 continue
             valuation = portfolio.get(row["contract"]["conId"])
             if not valuation or Decimal(str(valuation["quantity"])) != quantity:
-                raise ValueError("IBKR 持仓数量与账户估值未对齐")
+                raise AccountSnapshotChanged("IBKR 持仓数量与账户估值未对齐")
             result.append(
                 BrokerPosition(
                     position_id=str(row["contract"]["conId"]),
@@ -621,7 +891,7 @@ class IBKRBrokerAdapter:
             raise PermissionError("依赖报价的订单必须经账户会话核验")
         return self.submit_checked(request, None)
 
-    def submit_checked(self, request, ready):
+    def submit_checked(self, request, ready, *, protection=None):
         """耗时的持仓及订单检查结束后，发包前复核时限。"""
         if not self.allow_orders or (request.condition and not callable(ready)):
             raise PermissionError("IBKR 只读连接禁止下单")
@@ -630,7 +900,7 @@ class IBKRBrokerAdapter:
         if request.replaces_order_id:
             previous = [
                 order
-                for order in self.open_orders()
+                for order in (protection[0][2] if protection else self.open_orders())
                 if order.order_id == request.replaces_order_id
             ]
             if len(previous) != 1:
@@ -642,7 +912,7 @@ class IBKRBrokerAdapter:
             held = sum(
                 (
                     p.quantity
-                    for p in self.positions()
+                    for p in (protection[0][1] if protection else self.positions())
                     if p.symbol == request.symbol
                     and (
                         request.position_id is None
@@ -662,7 +932,11 @@ class IBKRBrokerAdapter:
                 raise ValueError("IBKR 修改客户号不符")
             matches = [
                 row
-                for row in self.session.snapshot()["open_orders"]
+                for row in (
+                    [protection[2]]
+                    if protection
+                    else self.session.snapshot()["open_orders"]
+                )
                 if row["order_id"] == ticket and row["client_id"] == client
             ]
             if len(matches) != 1:
@@ -706,10 +980,27 @@ class IBKRBrokerAdapter:
             broker_status="submitted",
         )
 
-    def lookup_submission(self, request, start, end):
-        """原会话只读查询丢失的发送回执；修改缺少新版本确认时保持未知。"""
+    def lookup_submission(self, request, start, end, *, original=None):
+        """只认写前登记的同一原票和新条款，缺席或仍见旧条款均保留未知。"""
         if request.replaces_order_id:
-            return None
+            from .order_evidence import confirmed_change
+
+            if not original:
+                return None
+            self.symbol_spec(request.symbol)
+            snapshot = self.session.snapshot()
+            if (
+                snapshot["account_digest"] != self.config.account_digest
+                or snapshot["client_id"] != self.config.client_id
+            ):
+                raise ValueError("IBKR 改单核对账户或连接身份不符")
+            return confirmed_change(
+                snapshot,
+                request,
+                original,
+                self.config.client_id,
+                self.instruments[request.symbol].con_id,
+            )
         self.symbol_spec(request.symbol)
         return lookup(
             self.session.snapshot(),
@@ -760,6 +1051,49 @@ class IBKRBrokerAdapter:
             raise ValueError("IBKR 撤单缺少当前账户开放委托证据")
         self.session.client.cancelOrder(ticket, OrderCancel())
 
+    def execution_times(self, entries):
+        """只引用当前连接收到的原始逐笔时刻，历史报表缺失的时钟保持未知。"""
+        with self.session.condition:
+            return {
+                entry.entry_id: dict(
+                    broker_at=entry.occurred_at.isoformat(),
+                    first_received_ns=self.session.execution_origins[identity][1],
+                )
+                for entry in entries
+                if entry.entry_id.startswith("ibkr-execution:")
+                and (identity := entry.entry_id.removeprefix("ibkr-execution:"))
+                in self.session.execution_origins
+            }
+
+    def order_times(self, receipt):
+        """实际客户端写入与同一票、同一版已受理条款的回调分别保留时间。"""
+        row = self.executor.bindings.get(receipt.request.client_order_id, {})
+        if not row or not row.get("client_called_ns"):
+            return {}
+        result = {
+            k: row[k] for k in ("client_called_ns", "client_returned_ns") if k in row
+        }
+        with self.session.condition:
+            terms = self.session.terms.get(row["order_id"])
+            if (
+                terms
+                and terms.get("received_ns", 0) >= row["client_called_ns"]
+                and terms["status"] in {"Submitted", "PreSubmitted"}
+                and terms["intent_id"] == row["order_ref"]
+                and terms["con_id"] == row["con_id"]
+                and terms["order_type"] == row["order_type"]
+                and terms["side"] == row["side"]
+                and terms["time_in_force"] == row["time_in_force"]
+                and terms["outside_regular_hours"] == row["outside_regular_hours"]
+                and all(
+                    (Decimal(str(terms[k])) if terms.get(k) is not None else None)
+                    == getattr(receipt.request, k)
+                    for k in ("quantity", "stop_price", "limit_price")
+                )
+            ):
+                result["accepted_terms_ns"] = terms["received_ns"]
+        return result
+
     def wait_for_order(
         self, order_id, *, statuses, timeout=15, stop_price=None, quantity=None
     ):
@@ -771,9 +1105,12 @@ class IBKRBrokerAdapter:
         with self.session.condition:
             while True:
                 terms = self.session.terms.get(ticket)
-                status = self.session.statuses.get(ticket)
                 if terms is not None:
-                    status = status or terms["status"]
+                    from .order_evidence import effective_status
+
+                    status = effective_status(
+                        terms, self.session.status_reports.get(ticket)
+                    )
                     price_matches = stop_price is None or Decimal(
                         str(terms.get("stop_price"))
                     ) == Decimal(str(stop_price))
@@ -854,7 +1191,13 @@ class IBKRBrokerAdapter:
         if row.get("intent_id") != root or row.get("perm_id", 0) <= 0:
             raise ValueError("IBKR 回执客户引用或永久编号不符")
         if (
-            row["order_type"]
+            row.get("side") != request.side
+            or row.get("outside_regular_hours") is not False
+            or (
+                request.symbol in self.instruments
+                and row["con_id"] != self.instruments[request.symbol].con_id
+            )
+            or row["order_type"]
             != {"market": "MKT", "limit": "LMT", "stop": "STP"}[request.order_type]
             or row["time_in_force"].lower() != request.time_in_force
             or (

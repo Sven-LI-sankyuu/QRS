@@ -12,7 +12,11 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from qrs.brokers.adapters.simulated.accounting import account_values, position_change
+from qrs.brokers.adapters.simulated.accounting import (
+    account_values,
+    liquidation_mark,
+    position_change,
+)
 from qrs.brokers.contracts import (
     BrokerAccountSnapshot,
     BrokerCapabilities,
@@ -27,6 +31,45 @@ from qrs.brokers.contracts import (
     validate_order,
 )
 from qrs.data.instruments.clock import SimulationClock, SystemClock, aware
+
+_ACTIVE = "json_extract(body, '$.state') IN ('open', 'partially_filled')"
+
+
+def _active_orders(db, symbol=None):
+    """活动索引只筛选候选行。成交先后仍按原始入库顺序，改单保留同一票。"""
+    sql = (
+        f"SELECT body FROM paper_orders INDEXED BY paper_active_orders WHERE {_ACTIVE}"
+    )
+    params = ()
+    if symbol is not None:
+        sql += " AND json_extract(body, '$.request.symbol')=?"
+        params = (symbol,)
+    return db.execute(sql + " ORDER BY rowid", params).fetchall()
+
+
+def _submitted(db, request, *, lookup=False):
+    """查本次请求或已替换身份。旧条款不能作为当前保护，也不得重新开票。"""
+    client_id = request.client_order_id
+    row = db.execute(
+        "SELECT body FROM paper_orders WHERE client_id=?", (client_id,)
+    ).fetchone()
+    if row:
+        current = BrokerOrderStatus.model_validate_json(row[0])
+        if current.request != request:
+            if lookup:
+                raise ValueError("paper_order_receipt_mismatch")
+            raise ValueError("客户订单身份重复且内容不符")
+        return current
+    # 已有账本可能只有最新条款，保留其中可核实的原始客户号。
+    previous = db.execute(
+        "SELECT 1 FROM paper_replaced_orders WHERE client_id=? "
+        "UNION ALL SELECT 1 FROM paper_orders "
+        "WHERE json_extract(body, '$.request.original_client_id')=? LIMIT 1",
+        (client_id, client_id),
+    ).fetchone()
+    if previous:
+        raise ValueError("paper_order_superseded")
+    return None
 
 
 class PaperSimBroker:
@@ -191,6 +234,13 @@ class PaperSimBroker:
                 "quantity TEXT NOT NULL, average TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS paper_orders (id TEXT PRIMARY KEY, "
                 "client_id TEXT UNIQUE NOT NULL, body TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS paper_replaced_orders ("
+                "client_id TEXT PRIMARY KEY, body TEXT NOT NULL);"
+                "CREATE INDEX IF NOT EXISTS paper_active_orders ON paper_orders("
+                f"json_extract(body, '$.request.symbol')) WHERE {_ACTIVE};"
+                "CREATE INDEX IF NOT EXISTS paper_order_origins ON paper_orders("
+                "json_extract(body, '$.request.original_client_id')) "
+                "WHERE json_extract(body, '$.request.original_client_id') IS NOT NULL;"
                 "CREATE TABLE IF NOT EXISTS paper_fills "
                 "(id TEXT PRIMARY KEY, body TEXT);"
                 "CREATE TABLE IF NOT EXISTS paper_statements "
@@ -315,6 +365,10 @@ class PaperSimBroker:
                 rate = Decimal(str(entry["commission_bps"]))
         return rate
 
+    def recorded_spec(self, symbol):
+        """只给账户展示提供已有合约事实，不为未知标的发起查询。"""
+        return self.symbols.get(symbol)
+
     def symbol_spec(self, symbol):
         """未知标的明确拒绝。"""
         from datetime import datetime
@@ -338,9 +392,14 @@ class PaperSimBroker:
                 raise ValueError("模拟报价回调标的身份不符")
             self.process_quote(quote)
         with self._db() as db:
-            row = db.execute(
-                "SELECT body FROM paper_quotes WHERE symbol=?", (symbol,)
-            ).fetchone()
+            return self._recorded_quote(db, symbol)
+
+    @staticmethod
+    def _recorded_quote(db, symbol):
+        """从同一事务读取撮合价格，确保与分配流动性时看到的是同一条报价。"""
+        row = db.execute(
+            "SELECT body FROM paper_quotes WHERE symbol=?", (symbol,)
+        ).fetchone()
         if row is None:
             raise ValueError(f"缺少模拟报价: {symbol}")
         return BrokerQuote.model_validate_json(row[0])
@@ -385,7 +444,7 @@ class PaperSimBroker:
                     else str(quote.available_volume),
                 ),
             )
-            rows = db.execute("SELECT body FROM paper_orders ORDER BY rowid").fetchall()
+            rows = _active_orders(db, quote.symbol)
             for (body,) in rows:
                 order = BrokerOrderStatus.model_validate_json(body)
                 if order.request.symbol == quote.symbol and order.state in {
@@ -421,21 +480,22 @@ class PaperSimBroker:
         validate_order(request, self.symbol_spec(request.symbol), at=self.clock.now())
         if request.position_id is not None:
             raise ValueError("净额模拟账户不接受 position_id")
-        quote = self.latest_quote(request.symbol)
-        if request.arca_session and not request.arca_session.executable(
-            quote, self.clock.now()
-        ):
-            raise ValueError("arca_quote_unavailable")
+        if self.quote_source is not None:
+            # 回调能推进撮合。重复请求先查重，外部取价不得持有账本写锁。
+            with self._db() as db:
+                existing = _submitted(db, request)
+                if existing is not None:
+                    return existing
+            self.latest_quote(request.symbol)
         with self._db() as db:
-            row = db.execute(
-                "SELECT body FROM paper_orders WHERE client_id=?",
-                (request.client_order_id,),
-            ).fetchone()
-            if row:
-                existing = BrokerOrderStatus.model_validate_json(row[0])
-                if existing.request != request:
-                    raise ValueError("客户订单身份重复且内容不符")
+            existing = _submitted(db, request)
+            if existing is not None:
                 return existing
+            quote = self._recorded_quote(db, request.symbol)
+            if request.arca_session and not request.arca_session.executable(
+                quote, self.clock.now()
+            ):
+                raise ValueError("arca_quote_unavailable")
             if request.replaces_order_id is not None:
                 previous = db.execute(
                     "SELECT body FROM paper_orders WHERE id=?",
@@ -446,7 +506,11 @@ class PaperSimBroker:
                 original = BrokerOrderStatus.model_validate_json(previous[0])
                 if original.state not in {"open", "partially_filled"}:
                     raise ValueError("replace_order_terminal")
-                if any(
+                root = (
+                    original.request.original_client_id
+                    or original.request.client_order_id
+                )
+                if request.original_client_id not in (None, root) or any(
                     getattr(original.request, key) != getattr(request, key)
                     for key in (
                         "symbol",
@@ -460,6 +524,10 @@ class PaperSimBroker:
                     raise ValueError("replace_order_terms_conflict")
                 if request.quantity <= original.filled_quantity:
                     raise ValueError("replace_quantity_below_fills")
+                db.execute(
+                    "INSERT INTO paper_replaced_orders VALUES (?,?)",
+                    (original.request.client_order_id, previous[0]),
+                )
                 order = original.model_copy(update={"request": request})
                 db.execute(
                     "UPDATE paper_orders SET client_id=?,body=? WHERE id=?",
@@ -665,32 +733,44 @@ class PaperSimBroker:
         return result
 
     def positions(self):
-        """返回净持仓及实际成交成本。"""
+        """同一读数返回净仓、成本和已入账的估值。查询持仓不调用报价源或触发撮合。"""
         with self._db() as db:
             rows = db.execute(
-                "SELECT symbol,quantity,average FROM paper_positions"
+                "SELECT p.symbol,p.quantity,p.average,q.body FROM paper_positions p "
+                "LEFT JOIN paper_quotes q ON q.symbol=p.symbol"
             ).fetchall()
-        return [
-            BrokerPosition(
-                position_id=symbol,
-                symbol=symbol,
-                quantity=quantity,
-                average_price=average,
+        positions = []
+        for symbol, quantity, average, body in rows:
+            qty = Decimal(quantity)
+            if not qty:
+                continue
+            valuation = {}
+            if body is not None:
+                quote = BrokerQuote.model_validate_json(body)
+                price = liquidation_mark(symbol, qty, quote)
+                spec = self.symbols[symbol]
+                valuation = dict(
+                    market_price=price,
+                    market_value=qty * price * spec.contract_size,
+                    valuation_currency=spec.currency,
+                    valuation_at=quote.observed_at,
+                )
+            positions.append(
+                BrokerPosition(
+                    position_id=symbol,
+                    symbol=symbol,
+                    quantity=qty,
+                    average_price=average,
+                    **valuation,
+                )
             )
-            for symbol, quantity, average in rows
-            if Decimal(quantity)
-        ]
+        return positions
 
     def open_orders(self):
         """只返回仍可成交的委托。"""
         with self._db() as db:
-            rows = db.execute("SELECT body FROM paper_orders ORDER BY rowid").fetchall()
-        return [
-            order
-            for (body,) in rows
-            if (order := BrokerOrderStatus.model_validate_json(body)).state
-            in {"open", "partially_filled"}
-        ]
+            rows = _active_orders(db)
+        return [BrokerOrderStatus.model_validate_json(body) for (body,) in rows]
 
     def order_history(self):
         """只读完整原生订单事实，供回放工件冻结。"""
@@ -703,16 +783,10 @@ class PaperSimBroker:
     def lookup_submission(self, request, start, end):
         """按唯一客户号读取原生账本。同票修改保留初次提交时刻，仍须完整匹配新条款。"""
         with self._db() as db:
-            row = db.execute(
-                "SELECT body FROM paper_orders WHERE client_id=?",
-                (request.client_order_id,),
-            ).fetchone()
-        if not row:
+            actual = _submitted(db, request, lookup=True)
+        if actual is None:
             return None
-        actual = BrokerOrderStatus.model_validate_json(row[0])
-        if actual.request != request or (
-            request.replaces_order_id and request.replaces_order_id != actual.order_id
-        ):
+        if request.replaces_order_id and request.replaces_order_id != actual.order_id:
             raise ValueError("paper_order_receipt_mismatch")
         if not request.replaces_order_id and (
             not actual.submitted_at or not start <= actual.submitted_at <= end
@@ -722,10 +796,18 @@ class PaperSimBroker:
 
     def order_status(self, order_id, request):
         """按已持久化的原票返回完整终态，核对当前条款。"""
-        matches = [row for row in self.order_history() if row.order_id == order_id]
-        if len(matches) != 1 or matches[0].request != request:
+        with self._db() as db:
+            row = db.execute(
+                "SELECT body FROM paper_orders WHERE id=?", (order_id,)
+            ).fetchone()
+        current = BrokerOrderStatus.model_validate_json(row[0]) if row else None
+        if (
+            current is None
+            or current.order_id != order_id
+            or current.request != request
+        ):
             raise ValueError("paper_order_receipt_mismatch")
-        return matches[0]
+        return current
 
     def cancel_order(self, order_id):
         """撤单保留历史和已完成部分。"""
@@ -803,7 +885,7 @@ class PaperSimBroker:
                 if not quantity:
                     continue
                 spec = self.symbol_spec(symbol)
-                price = marks[symbol].bid if quantity > 0 else marks[symbol].ask
+                price = liquidation_mark(symbol, quantity, marks[symbol])
                 notional = abs(quantity) * price * spec.contract_size
                 charge = (
                     notional
@@ -881,7 +963,7 @@ class PaperSimBroker:
             )
             if not self._accounting_event(db, event_id, body):
                 return
-            for (order_body,) in db.execute("SELECT body FROM paper_orders").fetchall():
+            for (order_body,) in _active_orders(db, symbol):
                 order = BrokerOrderStatus.model_validate_json(order_body)
                 if order.request.symbol == symbol and order.state in {
                     "open",

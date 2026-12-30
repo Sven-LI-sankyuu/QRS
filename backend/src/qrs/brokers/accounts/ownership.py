@@ -8,8 +8,10 @@ import platform
 import re
 import secrets
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import Any
 
 from qrs.io import read_json, write_private_bytes
 from qrs.storage.atomic import atomic_json
@@ -35,6 +37,18 @@ def recipient_id():
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
+def account_digest(broker, snapshot):
+    """所有入口复用券商核验后的命名范围，盈透已返回摘要。"""
+    return snapshot_digest(broker.adapter_id, snapshot.account_id)
+
+
+def snapshot_digest(adapter_id: str, account_id: str) -> str:
+    """按同一券商约定核对实时快照和已持久化的原始账户字段。"""
+    if adapter_id == "ibkr":
+        return account_id
+    return hashlib.sha256(account_id.encode()).hexdigest()[:20]
+
+
 def owner_file(session):
     """相同操作系统用户下，实际账户跨工作区共享同一把锁。"""
     identity = [
@@ -44,6 +58,19 @@ def owner_file(session):
     ]
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     state = host_state_root()
+    if identity[0] == "mt5":
+        broker = session.broker
+        actual = hashlib.sha256(broker.identity.encode()).hexdigest()[:20]
+        if actual != identity[2] or broker.environment != identity[1]:
+            raise PermissionError("broker_account_identity_mismatch")
+        legacy = hashlib.sha256(str(broker.login).encode()).hexdigest()[:20]
+        old_key = hashlib.sha256(
+            json.dumps([*identity[:2], legacy]).encode()
+        ).hexdigest()
+        if (state / "qrs/account-owners" / (old_key + ".json")).exists() or (
+            session.database.parent.parent / legacy / "state.sqlite3"
+        ).exists():
+            raise PermissionError("旧 MT5 登录号账本需先核实归属和未结责任")
     if session.settings.workspace_root and state.is_relative_to(
         session.settings.workspace_root
     ):
@@ -89,11 +116,14 @@ def writer_lock(session, *, manage=False):
         exclusive_lock(file.with_suffix(".lock")),
         exclusive_lock(session.database.with_suffix(".writer.lock")),
     ):
-        if not manage:
-            with closing(sqlite3.connect(session.database)) as db:
-                row = db.execute(
-                    "SELECT binding FROM account_owner WHERE id=1"
-                ).fetchone()
+        if manage:
+            yield
+            return
+        # 持锁期间保留这一个登记查询连接，避免每次提交都成为最后关闭日志的连接。
+        # 不跨越 yield 持有事务。独立停单、回报、核账仍使用各自的短事务。
+        with closing(sqlite3.connect(session.database, check_same_thread=False)) as db:
+            db.execute("PRAGMA query_only=ON")
+            row = db.execute("SELECT binding FROM account_owner WHERE id=1").fetchone()
             if (
                 not row
                 or not file.exists()
@@ -103,7 +133,7 @@ def writer_lock(session, *, manage=False):
                 )
             ):
                 raise PermissionError("此工作区没有账户发送权，请先显式认领或完成交接")
-        yield
+            yield
 
 
 def ledger_digest(session):
@@ -129,6 +159,91 @@ def transfer(
         return _transfer_locked(
             session, action, ticket, verify=verify, recipient=recipient
         )
+
+
+def recover_paper_owner(
+    session: Any,
+    destroyed_host: str,
+    *,
+    verify: Callable[[sqlite3.Connection], dict[str, Any]],
+    confirm_review: str | None = None,
+    previous_workspace: Path | None = None,
+) -> dict[str, Any]:
+    """仅在原节点销毁、共享登记和原账本仍在时更换模拟账户的主机绑定。"""
+    manifest = session.manifest
+    if (
+        manifest.environment != "paper"
+        or manifest.broker.kind not in {"ibkr", "alpaca"}
+        or (manifest.broker.kind == "alpaca") != (previous_workspace is not None)
+        or not destroyed_host
+        or destroyed_host == platform.node()
+        or not session.database.is_file()
+    ):
+        raise PermissionError("失联交接仅限原主机已销毁且有相应核对证据的模拟账户")
+    file = owner_file(session)
+    with (
+        writer_lock(session, manage=True),
+        closing(
+            sqlite3.connect(session.database.as_uri() + "?mode=rw", uri=True)
+        ) as db,
+        db,
+    ):
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT binding FROM account_owner WHERE id=1").fetchone()
+        if not row or file.is_symlink() or not file.is_file():
+            raise PermissionError("缺少原账户登记")
+        old, local, here = json.loads(row[0]), read_json(file), location(session)
+        prior = old.get("location", {})
+        if (
+            prior.get("host") != destroyed_host
+            or not old.get("generation")
+            or prior.get("workspace")
+            != (
+                str(previous_workspace.resolve(strict=True))
+                if previous_workspace
+                else here["workspace"]
+            )
+            or any(prior.get(k) != here[k] for k in ("database", "inode"))
+        ):
+            raise PermissionError("旧主机、工作区或共享账本不符，禁止接管副本")
+        previous = hashlib.sha256(json.dumps(old, sort_keys=True).encode()).hexdigest()
+        review = dict(
+            destroyed_host=destroyed_host,
+            previous=previous,
+            recipient=recipient_id(),
+            account_digest=manifest.account_digest,
+            **verify(db),
+        )
+        if previous_workspace:
+            if not review.get("flat_cash_evidence") or not review.get("shutdown"):
+                raise PermissionError("空仓模拟迁移缺少完整停机和整户对账")
+            review.update(
+                source_workspace=prior["workspace"], target_workspace=here["workspace"]
+            )
+        digest = hashlib.sha256(json.dumps(review, sort_keys=True).encode()).hexdigest()
+        if old != local and not (
+            local.get("previous") == previous
+            and local.get("location") == here
+            and local.get("recovery") == review
+            and local.get("generation")
+        ):
+            raise PermissionError("共享登记与账本不一致，无法核实原交接")
+        if confirm_review is None:
+            return dict(status="review", sha256=digest, **review)
+        if confirm_review != digest:
+            raise PermissionError("交接核对内容变化，请重新核实")
+        if old == local:
+            local = dict(
+                location=here,
+                generation=secrets.token_hex(32),
+                previous=previous,
+                recovery=review,
+            )
+            atomic_json(file, local)
+        db.execute(
+            "UPDATE account_owner SET binding=? WHERE id=1", (json.dumps(local),)
+        )
+        return dict(status="recovered_halted", sha256=digest, **review)
 
 
 def _transfer_locked(session, action, ticket, *, verify, recipient=None):

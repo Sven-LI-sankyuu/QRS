@@ -65,6 +65,8 @@ class _ProbeClient(EWrapper, EClient):  # type: ignore[misc]  # 官方 API 未�
         EWrapper.__init__(self)
         EClient.__init__(self, self)
         self.expected_digest = digest
+        self.retiring_reader: threading.Thread | None = None
+        self.closing = threading.Event()
         self.ready = threading.Event()
         self.summary_end = threading.Event()
         self.current_time = threading.Event()
@@ -127,13 +129,17 @@ class _ProbeClient(EWrapper, EClient):  # type: ignore[misc]  # 官方 API 未�
 
     def connectionClosed(self) -> None:
         """记录本次连接的关闭回调。"""
+        if (reader := getattr(self, "reader", None)) is not None:
+            self.retiring_reader = reader
         self.closed = True
 
     def receive(self, host: str, port: int, client_id: int) -> None:
         """隔离官方阻塞握手并将解码线程故障转为不可用证据。"""
         try:
             self.connect(host, port, client_id)
-            if self.isConnected():
+            if self.closing.is_set():
+                self.disconnect()
+            elif self.isConnected():
                 self.run()
         except OSError:
             self.codes.append(502)
@@ -259,6 +265,14 @@ def probe_gateway_session(
                 if client.summary_requested and client.isConnected():
                     client.cancelAccountSummary(client.summary_id)
             finally:
-                client.disconnect()
-                if thread is not None:
+                from .broker import disconnect_reader
+
+                client.closing.set()
+                disconnect_reader(client, client=client)
+                if thread is not None and thread.ident is not None:
                     thread.join(timeout=2)
+                    if thread.is_alive():
+                        raise RuntimeError("IBKR 网关探测线程未退出")
+                    # 关闭时仍在阻塞握手的线程，可能在首次断开之后才创建读取线程。
+                    if client.retiring_reader is not None:
+                        disconnect_reader(client, client=client)

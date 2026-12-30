@@ -21,9 +21,22 @@ class FactorIndex:
     ) -> list[tuple[object, ...]]:
         """从纯研究冻结参数提取局部实例索引行。"""
         if contract.research_specifications:
-            raw = contract.research_specifications[0].get("factors", [])
+            spec: dict[str, Any] = dict(contract.research_specifications[0])
+            raw: list[dict[str, Any]] = [
+                *spec.get("factors", []),
+                *(
+                    dict(
+                        factor_key=x["output_key"],
+                        factor_id=x["factor_id"],
+                        parameters={"weights": x["weights"]},
+                    )
+                    for x in spec.get("combinations", [])
+                    if x.get("factor_id")
+                ),
+            ]
         elif "factors" in contract.strategy_parameters:
-            raw = contract.strategy_parameters.get("factors", [])
+            parameters: dict[str, Any] = dict(contract.strategy_parameters)
+            raw = parameters.get("factors", [])
         else:
             raw = []
             directory = self.settings.experiments_root / contract.experiment_id

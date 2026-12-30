@@ -5,6 +5,13 @@ from decimal import Decimal
 ZERO = Decimal(0)
 
 
+def liquidation_mark(symbol, quantity, quote):
+    """模拟权益、持仓与结算都用同一标的的清仓侧报价。"""
+    if quote.symbol != symbol:
+        raise ValueError("模拟估值报价的标的与持仓不符")
+    return quote.bid if quantity > 0 else quote.ask
+
+
 def position_change(held, average, delta, price, multiplier):
     """计算加减仓后的均价和已实现盈亏，穿零时按剩余新仓重建成本。"""
     new = held + delta
@@ -28,7 +35,7 @@ def account_values(cash, positions, marks, specs, account_type, short_collateral
         if not quantity:
             continue
         spec = specs[symbol]
-        price = marks[symbol].bid if quantity > 0 else marks[symbol].ask
+        price = liquidation_mark(symbol, quantity, marks[symbol])
         notional = abs(quantity) * price * spec.contract_size
         if account_type == "margin_netting":
             equity += quantity * (price - average) * spec.contract_size

@@ -90,10 +90,13 @@ def register_commands(app: typer.Typer) -> None:
             )
             return
         with (
+            exclusive_lock(settings.storage_root / "notification-worker.lock"),
             exclusive_lock(settings.runtime_root / "services/notification-worker.lock"),
             exclusive_lock(settings.storage_root / "health_probes/service.lock"),
         ):
             page = NotificationQuery(settings).page(source="current", health_only=True)
+            if (page["pipeline"].get("sender") or {}).get("outbox_error"):
+                raise typer.BadParameter("发件箱不可核实，禁止测试发送")
             if page["counts"].get("pending") or page["counts"].get("sending"):
                 raise typer.BadParameter("已有待发通知，请由常驻发送器处理")
             identities = emit_notification(
@@ -143,11 +146,13 @@ def register_commands(app: typer.Typer) -> None:
             stopping.set()
 
         with (
+            exclusive_lock(settings.storage_root / "notification-worker.lock"),
             exclusive_lock(root / "notification-worker.lock"),
             ThreadPoolExecutor(max_workers=16, thread_name_prefix="channel") as pool,
         ):
             from qrs.ops.query import process_identity
 
+            started_at = datetime.now(UTC).isoformat()
             identity_at_start = process_identity(os.getpid())
             previous_handlers = {
                 number: signal.signal(number, request_stop)
@@ -224,6 +229,7 @@ def register_commands(app: typer.Typer) -> None:
                             else "healthy",
                             "configuration_errors": errors,
                             "channels": worker.progress,
+                            "started_at": started_at,
                             "updated_at": datetime.now(UTC).isoformat(),
                             "pid": os.getpid(),
                             "process_instance": identity_at_start,
@@ -328,6 +334,7 @@ def register_commands(app: typer.Typer) -> None:
         settings = get_settings()
         with (
             exclusive_lock(settings.storage_root / "health_probes/service.lock"),
+            exclusive_lock(settings.storage_root / "notification-worker.lock"),
             exclusive_lock(settings.runtime_root / "services/notification-worker.lock"),
         ):
             typer.echo(

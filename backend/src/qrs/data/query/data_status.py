@@ -198,10 +198,13 @@ def _source(identity, name, contract, failed):
     )
 
 
-def _version(row, name, issues, current, symbol, failed, settings):
+def _version(row, name, issues, current, symbol, failed, settings, *, coverage=False):
     """核验冻结口径、版本资格和标的覆盖，当前失败不改变历史版本资格。"""
     identity = row["feed_id"]
-    manifest = feed_manifest(row)
+    from qrs.data.assets.access import access_rule
+
+    header_only = coverage and access_rule(settings, identity).symbols is None
+    manifest = feed_manifest(row, coverage=header_only)
     for key in (
         "feed_id",
         "revision",
@@ -211,6 +214,7 @@ def _version(row, name, issues, current, symbol, failed, settings):
         "audit_state",
         "subject_count",
         "row_count",
+        "created_at",
     ):
         if row[key] != manifest[key]:
             raise ValueError("标准源清单与登记字段不一致")
@@ -230,11 +234,11 @@ def _version(row, name, issues, current, symbol, failed, settings):
     )
     ranges = [
         p["symbol_ranges"][symbol]
-        for p in manifest["partitions"]
-        if symbol is not None and p["rows"] and symbol in p["symbol_ranges"]
+        for p in ([] if symbol is None else manifest["partitions"])
+        if p["rows"] and symbol in p["symbol_ranges"]
     ]
     bounds = None
-    if symbol in visible_symbols(settings, identity, manifest) and ranges:
+    if ranges and symbol in visible_symbols(settings, identity, manifest):
         bounds = (
             min(r["first"] for r in ranges),
             date.fromisoformat(max(r["last"] for r in ranges)) + timedelta(days=1),
@@ -357,7 +361,7 @@ def asset_health(settings):
     ready = []
     index = ReadonlyDataIndex(settings)
     feeds = DataFeedQuery(settings, index)
-    versions = feeds.revisions()
+    versions = feeds.revisions(coverage=True)
     issues = _failure_issues(DataOperationsQuery(settings, index).store)
     issues.update(feeds.access_issues(versions))
     current = {}
@@ -365,7 +369,9 @@ def asset_health(settings):
         identity = row["feed_id"]
         current[identity] = row
         try:
-            asset, _ = _version(row, identity, issues, True, None, False, settings)
+            asset, _ = _version(
+                row, identity, issues, True, None, False, settings, coverage=True
+            )
             if asset.status == "research_ready":
                 ready.append(asset.updated_at)
         except (OSError, KeyError, ValueError, TypeError):
@@ -375,7 +381,14 @@ def asset_health(settings):
         version = current.get(feed, {})
         evidence = []
         if code == "FEED_LAGGING" and version:
-            view = manifest_view(settings, feed_manifest(version))
+            from qrs.data.assets.access import access_rule
+
+            view = manifest_view(
+                settings,
+                feed_manifest(
+                    version, coverage=access_rule(settings, feed).symbols is None
+                ),
+            )
             evidence = [
                 f"{symbol} · {fact['actual_date']} / {fact['target_date']}"
                 for symbol, fact in view.get("symbol_freshness", {}).items()

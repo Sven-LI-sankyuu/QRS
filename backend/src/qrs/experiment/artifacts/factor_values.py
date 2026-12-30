@@ -1,13 +1,14 @@
-"""显式发布和读取原始因子值，沿用 Dataset / Revision 身份与审计工件。
+"""显式发布和读取因子值，沿用 Dataset / Revision 身份与审计工件。
 
-发布只接受已完成 Run 的 raw 输出，保存公式、参数、代码和行情来源；
-消费端按冻结引用读取完整原始值，口径冲突、缺失或损坏直接失败。
+发布只接受已完成 Run 的指定阶段输出，保存公式、参数、代码和行情来源；
+消费端按冻结引用读取完整数值，口径冲突、缺失或损坏直接失败。
 """
 
 from __future__ import annotations
 
 import secrets
 import shutil
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -39,7 +40,7 @@ def _factor_source(
         plugin_source_identity,
     )
 
-    if factor_id in FACTORS:
+    if factor_id in FACTORS or factor_id == "combined":
         return None
     group = "qrs.factor_plugins"
     reference = (
@@ -49,7 +50,7 @@ def _factor_source(
     )
     identity = plugin_source_identity(settings, reference, group, factor_id)
     if identity is None:
-        raise ValueError(f"原始因子值缺少冻结源码身份：{factor_id}")
+        raise ValueError(f"因子值缺少冻结源码身份：{factor_id}")
     return identity
 
 
@@ -60,7 +61,52 @@ class FactorValuesRef(StrictModel):
     dataset_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
     revision: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
     output_key: str
-    stage: Literal["raw"] = "raw"
+    stage: Literal["raw", "processed", "combined"] = "raw"
+
+
+def combination_parameters(
+    specification: dict[str, Any], output_key: str, sample: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """截取当前输出依赖的子图，剔除数值读取位置，保留计算语义与处理顺序。"""
+    leaves = {x["factor_key"]: x for x in specification["factors"]}
+    nodes = {x["output_key"]: x for x in specification["combinations"]}
+    inputs: dict[str, dict[str, Any]] = {}
+
+    def visit(key: str) -> None:
+        """同一输入仅保存一次。"""
+        if key in inputs:
+            return
+        item = dict(leaves[key] if key in leaves else nodes[key])
+        item.pop("values_ref", None)
+        inputs[key] = item
+        if key in nodes:
+            for child in item["weights"] if "weights" in item else item["factor_keys"]:
+                visit(child)
+            if "horizon" in item:
+                evaluation = specification["evaluation"]
+                item["fit_sample"] = sample
+                if evaluation["schema_version"] == "3.0":
+                    item["fit_labels"] = [
+                        x
+                        for x in evaluation["labels"]
+                        if x["horizon"] == item["horizon"]
+                    ]
+                else:
+                    item["fit_evaluation"] = evaluation
+
+    visit(output_key)
+    return {"inputs": inputs}
+
+
+def _dependency_sources(
+    settings: Settings, parameters: dict[str, Any], experiment: Path | None
+) -> dict[str, str | None]:
+    """对计算子图中的每个外部插件逐项核对源码、资源和依赖。"""
+    return {
+        key: _factor_source(settings, item["factor_id"], experiment)
+        for key, item in parameters["inputs"].items()
+        if item.get("factor_id")
+    }
 
 
 def publish_factor_values(
@@ -69,26 +115,43 @@ def publish_factor_values(
     run_id: str,
     output_key: str,
     dataset_id: str,
+    stage: str = "raw",
 ) -> dict[str, Any]:
-    """从真实成功工件原子发布一个原始特征 revision，拒绝同名覆盖。"""
+    """从真实成功工件原子发布一个指定阶段的特征 revision，拒绝同名覆盖。"""
+    if stage not in ("raw", "processed", "combined"):
+        raise ValueError(f"未知因子数值阶段 {stage}")
     run_path = registry.get_run_path(run_id)
     record = read_yaml(run_path / "run.yaml")
     if record["status"] != "completed":
-        raise ValueError("只允许发布成功 Run 的原始特征")
+        raise ValueError("只允许发布成功 Run 的数值")
     manifest = read_json(run_path / "manifest.json")
     entry = next(
         item for item in manifest["files"] if item["path"] == "factors.parquet"
     )
     if sha256_file(run_path / "factors.parquet") != entry["sha256"]:
         raise ValueError("源 Run 因子工件完整性损坏")
+    files = {item["path"]: item for item in manifest["files"]}
+    for name in ["factor_metrics.json"] + (
+        ["factor_combination.parquet"] if stage == "combined" else []
+    ):
+        if name not in files or sha256_file(run_path / name) != files[name]["sha256"]:
+            raise ValueError(f"缺少或损坏的源工件 {name}")
     metrics = read_json(run_path / "factor_metrics.json")
     definitions = metrics["definitions"]
     if output_key not in definitions:
-        raise ValueError("只能发布有冻结公式身份的原始因子输出")
+        raise ValueError("只能发布有冻结公式身份的因子输出")
     resolved = record["resolved_config"]
     from qrs.data.assets.reference_access import check_run_access
 
     check_run_access(settings, run_path)
+    spec = resolved.get("research_specification") or {}
+    parents = {}
+    for node in [*spec.get("factors", []), *spec.get("combinations", [])]:
+        if ref := node.get("values_ref"):
+            key = node.get("factor_key") or node["output_key"]
+            if key == output_key and ref["stage"] == stage:
+                raise ValueError("引用值无需重复发布")
+            parents[key] = ref
     factor_source = _factor_source(
         settings,
         definitions[output_key]["definition"]["factor_id"],
@@ -96,15 +159,17 @@ def publish_factor_values(
     )
     values = pd.read_parquet(
         run_path / "factors.parquet",
-        filters=[("output_key", "==", output_key), ("stage", "==", "raw")],
+        filters=[("output_key", "==", output_key), ("stage", "==", stage)],
     )
     if values.empty:
-        raise ValueError("源 Run 没有该 raw 输出；引用值无需重复发布")
+        raise ValueError("源 Run 没有指定阶段输出；引用值无需重复发布")
     revision = (
         f"rev-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(3)}"
     )
-    reference = FactorValuesRef(
-        dataset_id=dataset_id, revision=revision, output_key=output_key
+    reference = FactorValuesRef.model_validate(
+        dict(
+            dataset_id=dataset_id, revision=revision, output_key=output_key, stage=stage
+        )
     )
     root = (
         settings.data_sources_root
@@ -129,7 +194,15 @@ def publish_factor_values(
             "revision": revision,
             "created_at": datetime.now(UTC).isoformat(),
             "data_type": "factor_values",
-            "stage": "raw",
+            "stage": stage,
+            "source_experiment_id": record["experiment_id"],
+            "parents": parents,
+            "evaluation": metrics.get("evaluation"),
+            "dependency_sources": _dependency_sources(
+                settings, definitions[output_key]["parameters"], run_path.parent.parent
+            )
+            if stage == "combined"
+            else {},
             "output_key": output_key,
             "source_run_id": run_id,
             "code_revision": resolved["code_revision"],
@@ -147,6 +220,23 @@ def publish_factor_values(
                 }
             ],
         }
+        if stage == "combined":
+            parts = pd.read_parquet(
+                run_path / "factor_combination.parquet",
+                filters=[("output_key", "==", output_key)],
+            )
+            if parts.empty:
+                raise ValueError(f"{output_key} 缺少贡献")
+            part_path = temporary / "contributions.parquet"
+            parts.to_parquet(part_path, index=False, compression="zstd")
+            published["files"].append(
+                dict(
+                    file=part_path.name,
+                    rows=len(parts),
+                    bytes=part_path.stat().st_size,
+                    sha256=sha256_file(part_path),
+                )
+            )
         write_json(temporary / "manifest.json", published)
         audit_factor_values(temporary)
         temporary.rename(final)
@@ -166,9 +256,10 @@ def validate_factor_values_reference(
     data: DatasetRef,
     code_revision: str,
     *,
-    pit_panel: dict | None = None,
+    processing: dict[str, Any] | None = None,
+    pit_panel: dict[str, Any] | None = None,
     experiment: Path | None = None,
-    auxiliary_inputs: dict | None = None,
+    auxiliary_inputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """核对实际计算版本；历史查询显式绑定消费实验的冻结源码。"""
     directory = resolve_dataset(
@@ -188,11 +279,33 @@ def validate_factor_values_reference(
     ):
         raise ValueError("派生因子值引用身份不一致")
     formula = manifest["formula"]
+    if reference.stage == "combined" and "inputs" in parameters:
+        source = formula["parameters"].get("inputs", {})
+        current = parameters["inputs"]
+        for key in sorted(source.keys() | current.keys()):
+            if source.get(key) != current.get(key):
+                raise ValueError(
+                    f"{reference.output_key} 的输入 {key} 公式或参数不一致"
+                )
     if (
         formula["definition"]["factor_id"] != factor_id
         or formula["parameters"] != parameters
     ):
-        raise ValueError("派生因子值公式或参数不一致")
+        raise ValueError(f"{reference.output_key} 派生因子值公式或参数不一致")
+    if reference.stage == "processed" and formula["processing"] != processing:
+        raise ValueError(f"{reference.output_key} 处理顺序或方向不一致")
+    if reference.stage == "combined":
+        for key, source in _dependency_sources(
+            settings, parameters, experiment
+        ).items():
+            if (
+                key not in manifest["dependency_sources"]
+                or source != manifest["dependency_sources"][key]
+            ):
+                raise ValueError(f"{key} 依赖版本不一致")
+        path = directory / "contributions.parquet"
+        if sha256_file(path) != manifest["files"][1]["sha256"]:
+            raise ValueError(f"{reference.output_key} 贡献工件损坏")
     if manifest["code_revision"] != code_revision:
         raise ValueError("派生因子值代码版本与实验不一致")
     if manifest["schema_version"] != "2.0" or "factor_source_sha256" not in manifest:
@@ -226,11 +339,12 @@ def load_factor_values(
     code_revision: str,
     factor_key: str,
     *,
-    pit_panel: dict | None = None,
+    processing: dict[str, Any] | None = None,
+    pit_panel: dict[str, Any] | None = None,
     instrument_ids: set[str] | None = None,
-    auxiliary_inputs: dict | None = None,
+    auxiliary_inputs: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
-    """读取绑定的 raw 表并映射实验实例身份，保持来源表原样。"""
+    """读取绑定的数值表并映射实验实例身份，保持来源表原样。"""
     from qrs.data.assets.factor_frame import validate_factor_frame
 
     validate_factor_values_reference(
@@ -240,6 +354,7 @@ def load_factor_values(
         parameters,
         data,
         code_revision,
+        processing=processing,
         pit_panel=pit_panel,
         auxiliary_inputs=auxiliary_inputs,
     )
@@ -278,3 +393,19 @@ def load_factor_values(
     values["factor_key"] = factor_key
     values["output_key"] = factor_key
     return values
+
+
+def referenced_inputs(
+    specification: dict[str, Any], sample: dict[str, Any] | None = None
+) -> Iterator[dict[str, Any]]:
+    """登记和复现按同一规则遍历直接及合成引用。"""
+    yield from specification.get("factors", [])
+    for combo in specification.get("combinations", []):
+        if combo.get("values_ref"):
+            yield dict(
+                factor_id=combo.get("factor_id") or "combined",
+                parameters=combination_parameters(
+                    specification, combo["output_key"], sample
+                ),
+                values_ref=combo["values_ref"],
+            )

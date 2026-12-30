@@ -229,7 +229,11 @@ def check_input_access(settings, inputs):
             start=parent.get("start"),
             end_exclusive=parent.get("end_exclusive"),
         )
-    for factor in inputs.get("factors", []):
+    specification = inputs.get("research_specification") or inputs
+    for factor in [
+        *specification.get("factors", []),
+        *specification.get("combinations", []),
+    ]:
         ref = factor.get("values_ref")
         if ref:
             check_dataset_access(

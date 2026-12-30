@@ -5,7 +5,11 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 
-from qrs.brokers.adapters.ibkr.execution_history import coverage, report_spans
+from qrs.brokers.adapters.ibkr.execution_history import (
+    coverage,
+    linked_fills,
+    report_spans,
+)
 from qrs.brokers.adapters.ibkr.market_closure import (
     EASTERN,
     closure_end,
@@ -13,10 +17,11 @@ from qrs.brokers.adapters.ibkr.market_closure import (
     facts,
     verified_spans,
 )
+from qrs.brokers.contracts import BrokerOrderStatus
 from qrs.brokers.orders.identity import OrderBook
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.io import read_json
-from qrs.storage.event_journal import EventJournal
+from qrs.storage.event_journal import EventJournal, StoredTradingEvent
 
 from .broker_observation import account_database
 
@@ -24,6 +29,7 @@ from .broker_observation import account_database
 def _journals(root, deployment, active, start, end):
     """检查全部发布的序号与摘要链接，逐条验证提交及休市事件的原始正文。"""
     tips, requests = {}, {}
+    settled: dict[str, BrokerOrderStatus] = {}
     for path in sorted((root / "journals").iterdir()):
         if not path.is_dir():
             continue
@@ -49,7 +55,8 @@ def _journals(root, deployment, active, start, end):
                 at = datetime.fromisoformat(stamp)
                 during = start <= at < end
                 submission = kind in {"engineering_order_request", "vnpy_submission"}
-                if during or submission:
+                handoff = kind == "settled_release_handoff" and at < start
+                if during or submission or handoff:
                     (event,) = journal.read_batch(seq - 1, parent, limit=1)
                     if event.digest != key or event.recorded_at != at:
                         raise ValueError("读取期间订单日志发生变化")
@@ -69,16 +76,46 @@ def _journals(root, deployment, active, start, end):
                         if client in requests:
                             raise ValueError("提交日志重复")
                         requests[client] = (req, at)
+                    if handoff:
+                        _prior_settlement(settled, event, path.name)
                 count, previous = seq, key
         if not count:
             raise ValueError("发布事件日志为空")
         tips[path.name] = [count, previous]
     if active not in tips:
         raise ValueError("缺少活动发布的订单日志")
-    return tips, requests
+    return tips, requests, settled
 
 
-def _tickets(history, db, requests, start, end):
+def _prior_settlement(
+    settled: dict[str, BrokerOrderStatus], event: StoredTradingEvent, release: str
+) -> None:
+    """已结清的人工原单可由休市前的交接原件证明时点，仍须另核逐笔或撤单。"""
+    proof = event.payload
+    if (
+        proof.get("to_release") != release
+        or proof.get("authorization") != "halted"
+        or proof.get("strategy_state") != "settled"
+        or proof.get("baseline") != "preserved"
+        or datetime.fromisoformat(proof["verified_at"]) > event.recorded_at
+    ):
+        return
+    for raw in proof["terminal_orders"].values():
+        order = BrokerOrderStatus.model_validate(raw)
+        if order.state not in {"filled", "canceled"}:
+            continue
+        client = order.request.client_order_id
+        previous = settled.setdefault(client, order)
+        if (
+            previous.order_id,
+            previous.request,
+            previous.state,
+            previous.filled_quantity,
+        ) != (order.order_id, order.request, order.state, order.filled_quantity):
+            raise ValueError("休市前交接回执的原票条款或终态冲突")
+
+
+def _tickets(history, db, requests, start, end, settled, protection):
     """将没有券商时间的提交反查到原始下单日志，并确认未留在途原票。"""
     book = OrderBook(db)
     if db.execute(
@@ -94,8 +131,26 @@ def _tickets(history, db, requests, start, end):
     for client, raw, response in db.execute(
         "SELECT client_id,request,result FROM broker_submissions ORDER BY rowid"
     ):
-        if not response or client not in requests:
+        if not response:
             raise ValueError("未决提交或订单日志缺失")
+        if client not in requests:
+            prior = settled.get(client)
+            if (
+                not prior
+                or book.actions[client].order_id != prior.order_id
+                or prior.request != book.actions[client].request
+            ):
+                raise ValueError("缺少提交日志或休市前的结清原件")
+            final = history.completed_fill(
+                prior.order_id, prior.request
+            ) or history.completed_cancellation(prior.order_id, prior.request)
+            if (
+                not final
+                or final.state != prior.state
+                or final.filled_quantity != prior.filled_quantity
+            ):
+                raise ValueError("结清原件缺少一致的成交或撤单证据")
+            continue
         req, at = requests.pop(client)
         if req != json.loads(raw) or start <= at < end:
             raise ValueError("原始提交与订单日志不一致")
@@ -108,7 +163,39 @@ def _tickets(history, db, requests, start, end):
         for (key,) in db.execute("SELECT order_id FROM broker_cancellations")
     ):
         raise ValueError("撤单没有对应原票")
-    for receipt in book.current.values():
+    protected = set()
+    for raw in protection.values():
+        actual = BrokerOrderStatus.model_validate(raw)
+        req = actual.request
+        root = book.resolve(actual.order_id, client=req.client_order_id)
+        saved = book.current[root]
+        if (
+            saved.order_id != actual.order_id
+            or saved.state != "open"
+            or saved.filled_quantity
+            or not saved.request.persistent_protection
+            or saved.request.condition is not None
+            or any(
+                getattr(req, k) != getattr(saved.request, k)
+                for k in (
+                    "client_order_id",
+                    "symbol",
+                    "side",
+                    "order_type",
+                    "quantity",
+                    "time_in_force",
+                    "stop_price",
+                    "limit_price",
+                )
+            )
+            or book.cancellation(db, root)[1] is not None
+            or any(book.fills(linked_fills(db), root))
+        ):
+            raise ValueError("跨休市止损未能按原票核实")
+        protected.add(root)
+    for root, receipt in book.current.items():
+        if root in protected:
+            continue
         ticket = receipt.order_id
         if receipt.state in {"open", "partially_filled"} and not (
             history.completed_fill(ticket, receipt.request)
@@ -156,7 +243,7 @@ def certify_closures(settings, instance, history, since, now):
                 datetime.fromisoformat(b) == start for _, b in reports
             ):
                 break
-            end = closure_end(start, limit)
+            end = closure_end(start, limit, reported=True)
             if not end:
                 break
             sender = db.execute(
@@ -164,7 +251,7 @@ def certify_closures(settings, instance, history, since, now):
             ).fetchone()
             if not sender or sender[0] != instance.deployment_id:
                 raise ValueError("无法确认原账户发送者")
-            tips, requests = _journals(
+            tips, requests, settled = _journals(
                 root, instance.deployment_id, sender[1], start, end
             )
             with db:
@@ -190,7 +277,15 @@ def certify_closures(settings, instance, history, since, now):
                     for table in ("broker_submissions", "broker_cancellations")
                 }
                 evidence = facts(db, instance.account_digest, start, end, now, through)
-                _tickets(history, db, requests, start, end)
+                _tickets(
+                    history,
+                    db,
+                    requests,
+                    start,
+                    end,
+                    settled,
+                    evidence["snapshots"].get("protection", {}),
+                )
                 proof = dict(
                     start=start.isoformat(),
                     end=end.isoformat(),

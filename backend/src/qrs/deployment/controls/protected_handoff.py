@@ -57,8 +57,9 @@ def _closed_stop_cancel(state, action, result):
     )
 
 
-def reviewed_checkpoint(source, tip, pending_id, now):
-    """接受正常停机、已核清的单个报价或无决策轮询中断。拒绝遗留可执行动作。"""
+def reviewed_checkpoint(source, tip, pending_id, now, *, inline_review=None):
+    """接受结算后交接、正常停机或已核清的单次中断。拒绝遗留可执行动作。"""
+    settled = inline_review is not None and "closed_session" in inline_review
     pending = set()
     inputs = []
     last = None
@@ -68,20 +69,96 @@ def reviewed_checkpoint(source, tip, pending_id, now):
             pending.add(event.event_id.removeprefix("input:"))
         if event.kind == "deployment_complete":
             pending.remove(event.event_id.removeprefix("complete:"))
-        if event.kind in {
-            "strategy_input",
-            "inherited_strategy_input",
-        } and event.payload["features"]["event_kind"] in {
-            "minute",
-            "preopen",
-            "warmup",
-        }:
+        if (
+            not settled
+            and event.kind
+            in {
+                "strategy_input",
+                "inherited_strategy_input",
+            }
+            and event.payload["features"]["event_kind"]
+            in {
+                "minute",
+                "preopen",
+                "warmup",
+            }
+        ):
             inputs.append(event)
     cp = source.latest_event("vnpy_checkpoint")
     stop = source.latest_event("vnpy_shutdown")
     context = source.latest_payload("strategy_input")
     closed_cancel = False
-    if pending_id is None:
+    inline = inline_review is not None
+    if settled:
+        from .cycle_repair import check_settlement
+
+        required(
+            "cycle_grant" in inline_review
+            and not pending
+            and pending_id is None
+            and last
+            and stop
+            and cp
+            and last.digest == stop.digest
+            and cp.sequence < stop.sequence,
+            "收盘后交接须完成原输入和正常停机",
+        )
+        inputs = [check_settlement(source, inline_review, cp, now)]
+    elif inline and "cycle_grant" in inline_review:
+        from .cycle_repair import check_interruption
+
+        check_interruption(source, pending, pending_id, inline_review, last, cp, stop)
+    elif inline:
+        repair = source.latest_event("manual_exit_reconciliation")
+        interrupted = source.latest_event("observation_started")
+        required(
+            not pending
+            and pending_id is None
+            and cp
+            and stop
+            and repair
+            and last
+            and context
+            and last.kind == "shutdown_repair"
+            and last.payload["state"] == "verified"
+            and last.payload["authorization"] == "halted"
+            and last.payload["release"] == source.config.release_id
+            and interrupted
+            and interrupted.sequence
+            < repair.sequence
+            < cp.sequence
+            < stop.sequence
+            < last.sequence
+            and interrupted.payload["event_id"]
+            == inline_review["interrupted_observation"]
+            and repair.digest == inline_review["reconciliation"]
+            and cp.digest == inline_review["checkpoint"]
+            and cp.payload["input_reference"] is None
+            and context["input_version"] == inline_review["revision"]
+            and cp.payload["tickets"][repair.payload["manual"]["order_id"]]["state"]
+            == "filled"
+            and all(
+                a in cp.payload["fills"] and b in cp.payload["fees"]
+                for a, b in repair.payload["fills_fees"]
+            ),
+            "人工退出、原始观察或停机修复证据不完整",
+        )
+        work = cp.payload["instructions"]
+        for key in work["retired"]:
+            intent = work["intents"][key]
+            ticket = work["done"].get(intent["target_client_order_id"])
+            required(
+                ticket
+                and cp.payload["tickets"][ticket]["state"] == "filled"
+                and (
+                    intent["action"] == "cancel" or intent == repair.payload["retired"]
+                )
+                and not cp.payload["variables"]["pos_data"].get(
+                    intent["symbol"] + ".SMART"
+                ),
+                "过期撤改仍有持仓或原票未终结",
+            )
+    elif pending_id is None:
         required(
             not pending
             and last
@@ -159,8 +236,11 @@ def reviewed_checkpoint(source, tip, pending_id, now):
     required(
         last.digest == tip
         and stop.payload["state"] == "verified"
-        and source.latest_payload("observation_started")["event_id"]
-        == source.latest_payload("observation_complete")["event_id"],
+        and (
+            (inline and "cycle_grant" not in inline_review)
+            or source.latest_payload("observation_started")["event_id"]
+            == source.latest_payload("observation_complete")["event_id"]
+        ),
         "原停机、检查点、未结输入或停机修复原件变化",
     )
     state = cp.payload
@@ -171,16 +251,20 @@ def reviewed_checkpoint(source, tip, pending_id, now):
         state["release"] == source.config.release_id
         and state["runtime_identity"]
         == source.latest_payload("deployment_contract")["runtime_identity"]
-        and state["input_reference"]["version"] == context["input_version"]
+        and (
+            market["input"]["revision"]
+            if inline
+            else state["input_reference"]["version"]
+        )
+        == context["input_version"]
         and set(work["intents"]) == set(work["done"]) | set(work["retired"])
-        and (not work["retired"] or closed_cancel)
+        and (not work["retired"] or closed_cancel or inline)
         and set(work["done"].values()) == set(state["tickets"])
         and all(
             datetime.fromisoformat(v["expires"]) <= now for v in health["conditions"]
         )
-        and datetime.fromisoformat(health["session_open"])
-        <= now
-        < datetime.fromisoformat(health["session_close"])
+        and datetime.fromisoformat(health["session_open"]) <= now
+        and (now >= datetime.fromisoformat(health["session_close"])) == settled
         and not market["bars"]
         and not market["late"]
         and not market["input"]["close_emitted"],
@@ -189,7 +273,21 @@ def reviewed_checkpoint(source, tip, pending_id, now):
     return cp, inputs, market
 
 
-def protected_positions(checkpoint, observation, account, retained):
+def _local_cancellation(status):
+    """只有带原客户号的条件单在发出前失效，才允许没有外部票号。"""
+    return bool(
+        status.state == "canceled"
+        and not status.filled_quantity
+        and status.broker_status == "condition_unavailable"
+        and status.order_id == "retired:" + status.request.client_order_id
+        and status.request.condition
+        and status.request.side == "buy"
+    )
+
+
+def protected_positions(
+    checkpoint, observation, account, retained, *, cycle=False, settled=False
+):
     """本地保护必须逐张与原生工作单同票同引用，原生只读视图不推断本地减仓标志。"""
     positions = {
         k.removesuffix(".SMART"): Decimal(str(v))
@@ -197,11 +295,17 @@ def protected_positions(checkpoint, observation, account, retained):
         if v
     }
     held = {p["symbol"]: Decimal(p["quantity"]) for p in observation["positions"]}
+    if cycle:
+        required(
+            all(positions.get(k) == v for k, v in retained.items()),
+            "原检查点中的底仓数量不符",
+        )
+        positions = {k: v for k, v in positions.items() if k not in retained}
     required(
         observation["account"]["account_id"] == account
         and observation["positions_complete"] is True
         and len(held) == len(observation["positions"])
-        and positions
+        and (positions or (cycle and settled))
         and not positions.keys() & retained.keys()
         and held == (retained | positions)
         and all(v > 0 for v in held.values()),
@@ -211,6 +315,18 @@ def protected_positions(checkpoint, observation, account, retained):
     for raw in checkpoint["tickets"].values():
         status = BrokerOrderStatus.model_validate(raw)
         req = status.request
+        if _local_cancellation(status):
+            continue
+        if (
+            cycle
+            and status.state == "canceled"
+            and status.broker_status in {"Cancelled", "ApiCancelled"}
+            and status.request.condition
+            and status.request.side == "buy"
+            and not status.filled_quantity
+        ):
+            # 原票与逐笔还须在同一写锁中经 check_tickets 和券商复查。
+            continue
         if status.state == "filled":
             required(status.filled_quantity == req.quantity, "原票成交未齐")
             continue
@@ -236,16 +352,28 @@ def protected_positions(checkpoint, observation, account, retained):
     )
     for raw in observation["open_orders"]:
         actual = BrokerOrderStatus.model_validate(raw)
-        saved = stops.pop(actual.request.symbol)
+        saved = stops.pop(actual.request.symbol, None)
+        # 盈透改量保留首单引用。改量请求与首单须由同一张原票串起。
+        required(saved, "券商保护单与原票不一致")
+        request = saved.request
+        root = request.original_client_id or request.client_order_id
         required(
             actual.state == "open"
             and actual.broker_status in {"Submitted", "PreSubmitted"}
             and not actual.filled_quantity
             and actual.order_id == saved.order_id
+            and actual.request.client_order_id == root
+            and (
+                not request.replaces_order_id
+                or request.replaces_order_id == saved.order_id
+                and root != request.client_order_id
+                and checkpoint["instructions"]["done"].get(root) == saved.order_id
+                and checkpoint["instructions"]["done"].get(request.client_order_id)
+                == saved.order_id
+            )
             and all(
                 getattr(actual.request, k) == getattr(saved.request, k)
                 for k in (
-                    "client_order_id",
                     "symbol",
                     "side",
                     "order_type",
@@ -265,7 +393,8 @@ def import_verified_state(source, destination, checkpoint, inputs, receipt):
     import copy
 
     state = copy.deepcopy(checkpoint.payload)
-    if window := receipt.get("window"):
+    inline = receipt.get("inline_review")
+    if (window := receipt.get("window")) and not inline:
         params = state["variables"]["rule_state"]["parameters"]
         required(
             params["entry_window_minutes"] == window["before"], "检查点窗口与原版本不符"
@@ -279,13 +408,27 @@ def import_verified_state(source, destination, checkpoint, inputs, receipt):
         "检查点或交接目标变化",
     )
     required(
-        sum(
-            e.digest == ref["digest"]
-            and e.event_id == ref["event_id"]
-            and e.payload["input_version"] == ref["version"]
-            for e in inputs
+        (
+            inline
+            and not ref
+            and inputs
+            and all(
+                e.payload["input_version"] == receipt["revision"]
+                and e.payload["features"].get("session_inputs")
+                == inputs[0].payload["features"]["session_inputs"]
+                for e in inputs
+            )
         )
-        == 1,
+        or (
+            ref
+            and sum(
+                e.digest == ref["digest"]
+                and e.event_id == ref["event_id"]
+                and e.payload["input_version"] == ref["version"]
+                for e in inputs
+            )
+            == 1
+        ),
         "日包引用与原件不一致",
     )
     required(all(e.sequence < checkpoint.sequence for e in inputs), "输入晚于检查点")
@@ -313,9 +456,11 @@ def import_verified_state(source, destination, checkpoint, inputs, receipt):
         saved = destination.append(
             "inherited_strategy_input", event.payload, event.event_id
         )
-        if event.event_id == ref["event_id"]:
+        if ref and event.event_id == ref["event_id"]:
             ref["digest"] = saved.digest
     state["release"] = receipt["to_release"]
+    if inline:
+        state["runtime_identity"] = receipt["target_identity"]
     return destination.append(
         "vnpy_checkpoint", state, "inherited:" + checkpoint.digest
     )
@@ -332,7 +477,12 @@ def check_tickets(db, state, read_status=None):
     for ticket, raw in state["tickets"].items():
         status = BrokerOrderStatus.model_validate(raw)
         client = book.resolve(ticket, status.request)
-        if read_status:
+        if _local_cancellation(status):
+            required(
+                book.current[client] == status and ticket == status.order_id,
+                "本地条件终态不一致",
+            )
+        elif read_status:
             current = read_status(ticket, status.request)
             required(
                 current.state == status.state
@@ -406,7 +556,7 @@ def verify_stop(db, sequence):
     required(events[-1][1].state == "halted", "账户未停单")
 
 
-def reviewed_parameters(previous, manifest, window, now):
+def reviewed_parameters(previous, manifest, window, now, inline_review=None):
     """按冻结的交易日核对单日入场窗口。预算、风控、输入和其他策略字段必须完全相同。"""
     expected = previous.model_copy(update={"release_id": manifest.release_id})
     if window is not None:
@@ -415,7 +565,9 @@ def reviewed_parameters(previous, manifest, window, now):
         calendar = xcals.get_calendar("XNYS")
         opening = calendar.session_open(window["session"]).to_pydatetime()
         close = calendar.session_close(window["session"]).to_pydatetime()
-        before = previous.strategy_parameters["entry_window_minutes"]
+        before = previous.strategy_parameters.get("entry_window_minutes")
+        if before is None and inline_review:
+            before = inline_review["previous_window_minutes"]
         after = int((close - opening).total_seconds() / 60)
         expires = previous.execution_policy.authorization_expires_at
         required(
@@ -452,6 +604,7 @@ def handoff_protected_paper(
     revision,
     cash,
     window=None,
+    inline_review=None,
     confirm=False,
 ):
     """原写锁内复核同账户持仓、原票、历史与新旧清单。只移交停单中的模拟发送者。"""
@@ -490,14 +643,47 @@ def handoff_protected_paper(
             "持仓交接不允许改变参数、身份或授权",
         )
         files[name] = verify_release(bundle, registered["sha256"])["files"]
-    reviewed_parameters(manifests[previous], manifest, window, session.clock.now())
+    reviewed_parameters(
+        manifests[previous], manifest, window, session.clock.now(), inline_review
+    )
     changes = {
         k
         for k in files[target].keys() | files[previous].keys()
         if files[target].get(k) != files[previous].get(k)
     }
+    cycle = bool(inline_review and "cycle_grant" in inline_review)
+    settled = cycle and "closed_session" in inline_review
+    if cycle:
+        required(
+            not window
+            and manifest.execution_policy.cycle_sessions
+            and all(
+                k
+                in {
+                    "deployment.yaml",
+                    "workspace-inputs/plan",
+                    "backend/src/qrs/cli/deployments.py",
+                }
+                or k.startswith(
+                    ("backend/src/qrs/brokers/", "backend/src/qrs/deployment/")
+                )
+                for k in changes
+            ),
+            "周期接续不允许变更交易规则、插件或时段",
+        )
+    if inline_review is not None:
+        required(
+            (bool(window) or cycle)
+            and inline_review["from_sha"]
+            == read_json(root / "releases" / (previous + ".json"))["sha256"]
+            and inline_review["to_sha"] == target_sha
+            and inline_review["changes"]
+            == {k: [files[previous].get(k), files[target].get(k)] for k in changes},
+            "带仓调整须逐文件核对原始与目标摘要",
+        )
     required(
-        all(
+        inline_review is not None
+        or all(
             k in {"deployment.yaml", "workspace-inputs/plan"}
             or k.startswith(("backend/src/qrs/brokers/", "backend/src/qrs/deployment/"))
             for k in changes
@@ -523,21 +709,41 @@ def handoff_protected_paper(
         db,
     ):
         cp, inputs, market = reviewed_checkpoint(
-            source, tip, pending_id, session.clock.now()
+            source, tip, pending_id, session.clock.now(), inline_review=inline_review
         )
         last = source.latest_event(
             "shutdown_repair"
-            if pending_id and pending_id.startswith("quotes:")
+            if inline_review is not None
+            and not settled
+            or (pending_id and pending_id.startswith("quotes:"))
             else "vnpy_shutdown"
         )
         require_tail(source, last.sequence, tip)
         verify_stop(db, stop_event)
+        if settled:
+            from .cycle_repair import review_closed_cycle
+
+            review_closed_cycle(
+                session.registry,
+                manifest,
+                previous,
+                inline_review,
+                stop_event,
+                session.clock.now(),
+            )
         required(
             retained.keys() <= set(manifest.risk_limits.allocation_excluded_symbols),
             "保留仓位超出发布范围",
         )
         baseline = latest_snapshot(db)
-        protected_positions(cp.payload, baseline, manifest.account_digest, retained)
+        protected_positions(
+            cp.payload,
+            baseline,
+            manifest.account_digest,
+            retained,
+            cycle=cycle,
+            settled=settled,
+        )
         required(baseline["account"]["cash_by_currency"] == cash, "原币余额与观察不符")
         session.require_known_outcomes()
         active = db.execute(
@@ -556,7 +762,12 @@ def handoff_protected_paper(
             first = session.observe(statement_start=start, statement_end=end)
             version = handoff_version(db, start, end)
             protection = protected_positions(
-                cp.payload, first, manifest.account_digest, retained
+                cp.payload,
+                first,
+                manifest.account_digest,
+                retained,
+                cycle=cycle,
+                settled=settled,
             )
             check_tickets(db, cp.payload, session.order_status)
             second = session.observe(
@@ -565,7 +776,12 @@ def handoff_protected_paper(
             for view in (first, second):
                 required(
                     protected_positions(
-                        cp.payload, view, manifest.account_digest, retained
+                        cp.payload,
+                        view,
+                        manifest.account_digest,
+                        retained,
+                        cycle=cycle,
+                        settled=settled,
                     )
                     == protection
                     and view["account"]["cash_by_currency"] == cash,
@@ -591,7 +807,9 @@ def handoff_protected_paper(
                 history_start=start.isoformat(),
                 history_end=end.isoformat(),
                 execution_evidence=version,
-                revision=cp.payload["input_reference"]["version"],
+                revision=market["input"]["revision"]
+                if inline_review
+                else cp.payload["input_reference"]["version"],
                 boundary=market["boundary"],
                 through=market["input"]["through"],
                 protection=protection,
@@ -603,6 +821,16 @@ def handoff_protected_paper(
                 baseline="preserved",
                 target_sha=target_sha,
             )
+            if inline_review:
+                from qrs.deployment.runtime.events_loop import frozen_runtime_identity
+
+                receipt.update(
+                    inline_review=inline_review,
+                    target_identity=frozen_runtime_identity(manifest, files[target]),
+                    minute_state={
+                        k: market["input"][k] for k in ("ledger", "daily_symbols")
+                    },
+                )
 
             journal = EventJournal(
                 identity.model_copy(update={"release_id": target}), path
@@ -623,6 +851,15 @@ def handoff_protected_paper(
                 require_tail(source, last.sequence, tip)
                 require_tail(journal, checkpoint.sequence, checkpoint.digest)
                 required(latest_snapshot(db) == second, "提交期间出现新的观察")
+                if settled:
+                    review_closed_cycle(
+                        session.registry,
+                        manifest,
+                        previous,
+                        inline_review,
+                        stop_event,
+                        session.clock.now(),
+                    )
                 required(
                     session.registry.control(dep) == control
                     and switch.status().state == "halted"
@@ -742,7 +979,13 @@ def resume_protected_paper(settings, deployment_id, guard, operator):
     previous_manifest = load_deployment_manifest(
         root / "release_bundles" / rec["from_release"] / "deployment.yaml"
     )
-    reviewed_parameters(previous_manifest, m, rec.get("window"), session.clock.now())
+    reviewed_parameters(
+        previous_manifest,
+        m,
+        rec.get("window"),
+        session.clock.now(),
+        rec.get("inline_review"),
+    )
     deadline = datetime.fromisoformat(guard["deadline"])
     start = datetime.fromisoformat(rec["history_start"])
     end = datetime.fromisoformat(rec["history_end"])
@@ -801,6 +1044,11 @@ def resume_protected_paper(settings, deployment_id, guard, operator):
             and check(db)["state"] == "active",
             "授权期间部署或账户已变动",
         )
+        if m.execution_policy.cycle_sessions:
+            from .cycle_repair import publish_repair
+
+            publish_repair(registry, m, rec, cp, operator, session.clock.now(), db)
+            check(db)
 
     with (
         writer_lock(session),
@@ -821,7 +1069,14 @@ def resume_protected_paper(settings, deployment_id, guard, operator):
                     statement_start=start, statement_end=session.clock.now()
                 )
                 required(
-                    protected_positions(cp.payload, fresh, m.account_digest, retained)
+                    protected_positions(
+                        cp.payload,
+                        fresh,
+                        m.account_digest,
+                        retained,
+                        cycle=bool(m.execution_policy.cycle_sessions),
+                        settled="closed_session" in rec.get("inline_review", {}),
+                    )
                     == rec["protection"]
                     and fresh["account"]["cash_by_currency"] == rec["cash"],
                     "恢复前原票、保护或现金变化",

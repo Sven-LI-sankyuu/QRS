@@ -453,6 +453,7 @@ def main():
         volatility_window=3,
         include_trend=False,
         rebalance_interval=3,
+        first_offset=2,  # 保持样例在第 6、9、12… 个交易日收盘决策。
         top_fraction=0.34,
         exit_date=sorted(
             frame.timestamp.dt.tz_convert("America/New_York")
@@ -485,6 +486,15 @@ def main():
         )
         for key in ("momentum", "low_volatility")
     }
+    refs["multi_factor_score"] = cli(
+        "data",
+        "publish-factor-values",
+        study_run,
+        "multi_factor_score",
+        "example-combined",
+        "--stage",
+        "combined",
+    )
     runs = []
     registry = Registry(get_settings())
     for mode, references in (("computed", {}), ("published", refs)):
@@ -509,9 +519,13 @@ def main():
             )
         )
     for table in ("optimizer_diagnostics", "trades", "weights", "positions", "equity"):
-        pd.testing.assert_frame_equal(
-            *(pd.read_parquet(Path(r["path"]) / (table + ".parquet")) for r in runs)
-        )
+        frames = [pd.read_parquet(Path(r["path"]) / (table + ".parquet")) for r in runs]
+        if table == "optimizer_diagnostics":
+            for result_frame, mode in zip(
+                frames, ("frozen_raw", "published_combined"), strict=True
+            ):
+                assert set(result_frame.pop("input_mode")) == {mode}
+        pd.testing.assert_frame_equal(*frames, check_exact=True)
     result = dict(
         research=dict(experiment=study, run=study_run),
         refs=refs,

@@ -15,6 +15,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -112,7 +113,6 @@ def _invoke_child(
     still_authorized: Callable[[], bool] | None,
 ) -> subprocess.CompletedProcess[bytes]:
     """隔离图形环境，并在动作发生前经匿名管道执行调用方的即时权限回调。"""
-    installation, _ = _resources(profile)
     parent, child = socket.socketpair()
 
     def authorize() -> None:
@@ -132,7 +132,7 @@ def _invoke_child(
     try:
         return subprocess.run(
             [
-                str(installation.parent.parent / "backend/.venv/bin/python"),
+                sys.executable,
                 "-c",
                 source,
             ],
@@ -484,10 +484,8 @@ def _capture(profile: IbkrConnectionProfile, box: tuple[int, ...]) -> Any:
         "im=ImageGrab.grab(xdisplay=sys.argv[1]); "
         "im.crop(tuple(map(int,sys.argv[2:]))).save(sys.stdout.buffer,format='PNG')"
     )
-    installation, _ = _resources(profile)
-    executable = installation.parent.parent / "backend/.venv/bin/python"
     result = subprocess.run(
-        [str(executable), "-c", source, f":{profile.display}", *map(str, box)],
+        [sys.executable, "-c", source, f":{profile.display}", *map(str, box)],
         capture_output=True,
         env=_ui_environment(profile),
         timeout=5,
@@ -548,6 +546,13 @@ def _start_gateway(
 ) -> GatewayLoginResult:
     """仅在指定端口、显示与监督锁全部空闲时调用已有启动器，不停止任何进程。"""
     installation, runtime = _resources(profile)
+    # 只允许从当前源码安装寻找运维工具。用户工作区及其运行目录只保存数据。
+    root = get_settings().backend_root.parent
+    launcher = root / "scripts/operations/start-ibkr-gateway.sh"
+    if not launcher.is_file() or not (launcher.parent / "ibkr-profile.sh").is_file():
+        return GatewayLoginResult(
+            "manual_required", "none", "gateway_launcher_unavailable"
+        )
     runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (runtime / "gateway.lock").open("a") as lease:
         try:
@@ -580,14 +585,12 @@ def _start_gateway(
             subprocess.Popen(
                 [
                     "bash",
-                    str(
-                        installation.parent.parent
-                        / "scripts/operations/start-ibkr-gateway.sh"
-                    ),
+                    str(launcher),
                     "--profile",
                     profile.profile_id,
                 ],
-                cwd=installation.parent.parent,
+                cwd=root,
+                env={**os.environ, "QRS_RUNTIME_ROOT": str(installation.parent)},
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=output,

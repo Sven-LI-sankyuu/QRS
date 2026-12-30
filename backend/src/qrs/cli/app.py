@@ -615,12 +615,19 @@ def data_fred_state_audit(
 
 
 @data_app.command("publish-factor-values")
-def data_publish_factor_values(run_id: str, output_key: str, dataset_id: str) -> None:
-    """从已完成 Run 发布并审计一个 raw 输出，返回可冻结的精确引用。"""
+def data_publish_factor_values(
+    run_id: str,
+    output_key: str,
+    dataset_id: str,
+    stage: str = typer.Option("raw", help="raw、processed 或 combined"),
+) -> None:
+    """从已完成 Run 发布并审计指定阶段输出，返回可冻结的精确引用。"""
     from qrs.experiment.artifacts.factor_values import publish_factor_values
 
     settings, registry, _ = _services()
-    _print(publish_factor_values(settings, registry, run_id, output_key, dataset_id))
+    _print(
+        publish_factor_values(settings, registry, run_id, output_key, dataset_id, stage)
+    )
 
 
 @data_app.command("update")

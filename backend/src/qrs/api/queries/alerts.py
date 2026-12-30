@@ -27,11 +27,20 @@ def project(settings, alerts):
             identify(item, settings.storage_root)
         item.setdefault("phase", "current")
         result.setdefault(item["occurrence"], item)
+    from collections import Counter
+
+    groups = Counter(
+        row.get("cause_id") for row in result.values() if row["phase"] == "current"
+    )
+    for row in result.values():
+        if row["phase"] != "current" or groups[row.get("cause_id")] < 2:
+            row.pop("cause_id", None)
     ordered = sorted(
         result.values(),
         key=lambda r: (
             ("current", "review", "history").index(r["phase"]),
             r.get("priority", 1),
+            bool(r.get("cause_id")),
             r["severity"] != "error",
         ),
     )
@@ -228,12 +237,19 @@ def service_alerts(settings, rows, deployments):
             ):
                 continue
         result.append(alert)
-    directory = settings.runtime_root / "notification-incidents"
+    directory = settings.storage_root / "notification-incidents"
+    legacy = settings.runtime_root / "notification-incidents"
+    files = {
+        p.name: p
+        for p in legacy.glob("*.json")
+        if not (directory / p.name).with_suffix(".registered").exists()
+    }
+    files.update({p.name: p for p in directory.glob("*.json")})
     active = {a["source"]: a for a in result}
-    for p in directory.glob("*.json"):
+    for p in files.values():
         try:
             value = read_json(p)
-        except (ValueError, OSError):
+        except (ValueError, OSError, TypeError):
             continue
         source = "ops:" + p.stem
         for record in [*value.get("history", []), value]:
@@ -254,6 +270,7 @@ def service_alerts(settings, rows, deployments):
                     detail="服务运行状态待核实" if not ended else "服务运行中断",
                 )
                 result.append(row)
+            row.pop("cause_id", None)
             row.update(
                 episode=record.get("incident_seq"),
                 condition=_condition(record),
@@ -326,7 +343,11 @@ def data_records(store, jobs, sessions, assets):
             )
     path = store.settings.storage_root / "health_probes/data.json"
     if path.exists():
-        probe = read_json(path)
+        try:
+            probe = read_json(path)
+        except (OSError, ValueError, TypeError):
+            # 业务作业和覆盖仍可独立核对，巡检原件错误由通知来源投影报告。
+            probe = {}
         for name, item in probe.get("pipelines", {}).items():
             if name not in active or not item.get("publication"):
                 continue

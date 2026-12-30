@@ -17,12 +17,12 @@ from qrs.factor.definition.base import (
 )
 from qrs.factor.definition.registry import get_factor
 from qrs.factor.definition.specifications import ResearchEvaluationConfig
-from qrs.factor.evaluation.events import declared_event_frame, event_path_rows
-from qrs.factor.evaluation.statistics import FactorEvaluationResult, evaluate_factor
-from qrs.strategy.composition.factors import (
+from qrs.factor.engine.combination import (
     combine_factor_instances,
     combine_factor_instances_rolling,
 )
+from qrs.factor.evaluation.events import declared_event_frame, event_path_rows
+from qrs.factor.evaluation.statistics import FactorEvaluationResult, evaluate_factor
 
 
 @dataclass(frozen=True)
@@ -372,6 +372,13 @@ def run_factor_research(
         available_time=time(16),
         session_times=panel.decisions if panel else None,
     )
+    from qrs.experiment.artifacts.factor_values import (
+        combination_parameters,
+        load_factor_values,
+    )
+    from qrs.io import detect_code_revision
+
+    specification = parsed.model_dump(mode="json")
     raw_values, references = {}, []
     for instance in parsed.factors:
         if instance.factor_id == "sec_asset_growth":
@@ -385,9 +392,6 @@ def run_factor_research(
                 settings, financial.sec_ref, frames, financial.max_age_days
             )
         if instance.values_ref is not None:
-            from qrs.experiment.artifacts.factor_values import load_factor_values
-            from qrs.io import detect_code_revision
-
             if settings is None or data_ref is None:
                 raise ValueError("共享原始值需要完整冻结输入")
             raw_values[instance.factor_key] = load_factor_values(
@@ -400,6 +404,7 @@ def run_factor_research(
                     settings.backend_root, workspace=settings.workspace_root is not None
                 ),
                 instance.factor_key,
+                processing=instance.processing.model_dump(mode="json"),
                 pit_panel=panel.request.model_dump(mode="json") if panel else None,
                 auxiliary_inputs=auxiliary_inputs,
                 instrument_ids={
@@ -454,23 +459,78 @@ def run_factor_research(
         )
     event_observations = [
         raw
-        for instance, raw in zip(parsed.factors, observations, strict=True)
-        if get_factor(instance.factor_id).definition.primary_kind.value == "event"
+        for raw in observations
+        if get_factor(str(raw.factor_id.iloc[0])).definition.primary_kind.value
+        == "event"
     ]
     combinations_to_run = parsed.expanded_combinations()
     combination_values: list[pd.DataFrame] = []
     contribution_frames: list[pd.DataFrame] = []
+    by_key = {str(frame.factor_key.iloc[0]): frame for frame in processed}
     for combination in combinations_to_run:
         component_keys = (
-            set(combination.weights)
+            combination.weights
             if isinstance(combination, StaticCombinationConfig)
-            else set(combination.factor_keys)
+            else combination.factor_keys
         )
-        inputs = [
-            frame
-            for frame in processed
-            if str(frame["factor_key"].iloc[0]) in component_keys
-        ]
+        key = combination.output_key
+        inputs = [by_key[name] for name in component_keys]
+        formula_id = getattr(combination, "factor_id", None)
+        if any(node["output_key"] == key for node in specification["combinations"]):
+            params = combination_parameters(
+                specification,
+                key,
+                sample_evaluation.model_dump(mode="json")
+                if sample_evaluation
+                else None,
+            )
+            definitions[key] = dict(
+                definition=get_factor(formula_id).definition.model_dump(mode="json")
+                if formula_id
+                else {
+                    "factor_id": "combined",
+                    "name": key,
+                    "formula": combination.method,
+                    "primary_kind": "state",
+                },
+                parameters=params,
+                processing={},
+                parameter_schema={},
+            )
+        if ref := getattr(combination, "values_ref", None):
+            from qrs.data.assets.paths import resolve_dataset
+
+            if settings is None or data_ref is None:
+                raise ValueError(f"{key} 合成引用需要完整冻结输入")
+            combined = load_factor_values(
+                settings,
+                ref,
+                formula_id or "combined",
+                definitions[key]["parameters"],
+                data_ref,
+                detect_code_revision(
+                    settings.backend_root, workspace=settings.workspace_root is not None
+                ),
+                key,
+                pit_panel=panel.request.model_dump(mode="json") if panel else None,
+                auxiliary_inputs=auxiliary_inputs,
+                instrument_ids={
+                    instrument_id_for_frame(frame, symbol)
+                    for symbol, frame in frames.items()
+                },
+            )
+            path = resolve_dataset(
+                settings, ref.source_id, ref.dataset_id, ref.revision
+            )
+            contribution_frames.append(
+                pd.read_parquet(path / "contributions.parquet").assign(output_key=key)
+            )
+            by_key[key] = combined
+            combination_values.append(combined)
+            references.append(
+                dict(factor_key=key, reference=ref.model_dump(mode="json"))
+            )
+            continue
         first_valid_times = [
             pd.to_datetime(
                 frame.loc[
@@ -523,6 +583,9 @@ def run_factor_research(
             )
         else:
             raise TypeError(f"未知组合配置类型: {type(combination).__name__}")
+        if formula_id:
+            result.values["factor_id"] = formula_id
+        by_key[key] = result.values
         combination_values.append(result.values)
         contribution_frames.append(result.contributions)
 
@@ -539,7 +602,7 @@ def run_factor_research(
                 research_assumptions=panel.research_assumptions(),
             )
         try:
-            result = evaluate_strategy_outputs(
+            evaluated = evaluate_strategy_outputs(
                 all_values,
                 frames,
                 parsed.evaluation,
@@ -553,8 +616,8 @@ def run_factor_research(
         except ResearchSampleError as error:
             error.artifacts.metadata.update(metadata)
             raise
-        result.metadata.update(metadata)
-        return result
+        evaluated.metadata.update(metadata)
+        return evaluated
     metrics, periods, quantiles = _evaluate_outputs(
         all_outputs, frames, parsed, sample_evaluation
     )
@@ -571,11 +634,7 @@ def run_factor_research(
             else combination.factor_keys
         )
         for component_key in common_component_keys:
-            component_frame = next(
-                frame
-                for frame in processed
-                if str(frame["factor_key"].iloc[0]) == component_key
-            )
+            component_frame = by_key[component_key]
             contribution = contributions.loc[
                 contributions["component_key"].eq(component_key),
                 [
@@ -596,7 +655,11 @@ def run_factor_research(
             common["output_key"] = f"{combination.output_key}__{component_key}__common"
             component_factor_id = str(component_frame["factor_id"].iloc[0])
             common["factor_id"] = component_factor_id
-            if get_factor(component_factor_id).definition.primary_kind.value == "event":
+            if (
+                component_factor_id != "combined"
+                and get_factor(component_factor_id).definition.primary_kind.value
+                == "event"
+            ):
                 trigger_identity = component_frame[
                     ["decision_at", "instrument_id", "event_triggered"]
                 ]
@@ -658,7 +721,9 @@ def run_factor_research(
     if "events" in required_outputs and events.empty:
         raise ValueError("研究声明 events，但没有生成可评价的事件路径")
     return StrategyFactorArtifacts(
-        observations=pd.concat(observations, ignore_index=True),
+        observations=pd.concat(observations, ignore_index=True)
+        if observations
+        else all_values.iloc[:0],
         values=all_values,
         metrics={
             "schema_version": "2.0",
@@ -758,7 +823,9 @@ def evaluate_strategy_outputs(
     artifact = StrategyFactorArtifacts(
         observations=pd.concat(observations, ignore_index=True)
         if observations
-        else values.copy(),
+        else values.copy()
+        if observations is None
+        else values.iloc[:0],
         values=values,
         periods=pd.DataFrame(evaluation.periods),
         quantiles=pd.DataFrame(evaluation.quantiles),

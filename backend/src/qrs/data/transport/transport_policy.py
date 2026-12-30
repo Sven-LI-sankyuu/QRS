@@ -247,11 +247,26 @@ class ProviderSession(requests.Session):
             url = proxy.proxy_url.get_secret_value()
             self.proxies = {"http": url, "https": url}
 
-    def request(self, method, url, *, max_attempts=None, **kwargs):
-        """未显式传参时应用分离的连接与读取超时。"""
+    def request(self, method, url, *, max_attempts=None, before_write=None, **kwargs):
+        """限时写操作可在限流后撤回。写入检查只适用于单次且不重定向的提交。"""
         kwargs.setdefault(
             "timeout", (self.policy.connect_timeout_s, self.policy.read_timeout_s)
         )
+        if before_write is not None:
+            if (
+                method.upper() != "POST"
+                or kwargs.get("allow_redirects", True) is not False
+                or _budget.get() is not None
+                or not callable(before_write)
+            ):
+                raise ValueError("发送前检查要求独立且禁止重定向的单次提交")
+            token = _budget.set(
+                dict(remaining=1, attempts=0, before_write=before_write)
+            )
+            try:
+                return super().request(method, url, **kwargs)
+            finally:
+                _budget.reset(token)
         if max_attempts is None or method.upper() not in {"GET", "HEAD"}:
             return super().request(method, url, **kwargs)
         if max_attempts < 1:
@@ -313,6 +328,8 @@ class ProviderSession(requests.Session):
             check_current_acquisition()
             budget["remaining"] -= 1
             budget["attempts"] += 1
+            if gate := budget.pop("before_write", None):
+                gate()
             attempt = budget["attempts"]
             start = time.monotonic()
             status = None

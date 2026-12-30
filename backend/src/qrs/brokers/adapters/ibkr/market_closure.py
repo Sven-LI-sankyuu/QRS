@@ -26,7 +26,7 @@ def digest(value):
     ).hexdigest()
 
 
-def closure_end(start, boundary):
+def closure_end(start, boundary, *, reported=False):
     """只从当地零时起算完整休市日。遇到任何交易日或尚未结束的休市即停止。"""
     import exchange_calendars as calendars
 
@@ -34,7 +34,7 @@ def closure_end(start, boundary):
     calendar = calendars.get_calendar("XNYS")
     if local.time() != time.min or calendar.is_session(local.date()):
         return None
-    if not calendar.is_session(local.date() - timedelta(days=1)):
+    if not reported and not calendar.is_session(local.date() - timedelta(days=1)):
         return None
     while not calendar.is_session(local.date()):
         local += timedelta(days=1)
@@ -70,12 +70,12 @@ def _snapshot(at, body, account):
         balance.account_id != account
         or balance.observed_at != datetime.fromisoformat(at)
         or value["positions_complete"] is not True
-        or value["open_orders"] != []
+        or not isinstance(value["open_orders"], list)
         or not cash
         or balance.currency not in cash
         or not all(k and v.is_finite() for k, v in cash.items())
     ):
-        raise ValueError("休市快照缺少原币现金、完整持仓或存在挂单")
+        raise ValueError("休市快照缺少原币现金、完整持仓或委托")
     positions = {}
     for row in value["positions"]:
         p = BrokerPosition.model_validate(row)
@@ -86,11 +86,29 @@ def _snapshot(at, body, account):
         ):
             raise ValueError("休市持仓身份不完整")
         positions[p.position_id] = (p.symbol, p.quantity, p.average_price)
-    return balance.account_mode, balance.currency, cash, positions
+    stops = {}
+    for raw in value["open_orders"]:
+        order = BrokerOrderStatus.model_validate(raw)
+        req = order.request
+        quantities = [q for sym, q, _ in positions.values() if sym == req.symbol]
+        if (
+            order.state != "open"
+            or order.broker_status not in {"PreSubmitted", "Submitted"}
+            or order.filled_quantity
+            or req.order_type != "stop"
+            or req.side != "sell"
+            or req.time_in_force != "gtc"
+            or quantities != [req.quantity]
+            or req.symbol in stops
+            or req.condition is not None
+        ):
+            raise ValueError("休市存在普通挂单或保护数量、状态不符")
+        stops[req.symbol] = order
+    return balance.account_mode, balance.currency, cash, positions, stops
 
 
 def _observations(db, start, end, account, now):
-    """取相邻交易日的最近两端及中间全部快照，任一变化均拒绝。"""
+    """取已签收日报末日到下一交易日两端及中间全部快照，任一变化均拒绝。"""
     a, b = start.isoformat(), end.isoformat()
     before = db.execute(
         "SELECT at,body FROM broker_observations WHERE at<? ORDER BY at DESC LIMIT 1",
@@ -109,14 +127,22 @@ def _observations(db, start, end, account, now):
         or last.astimezone(EASTERN).date() != end.astimezone(EASTERN).date()
     ):
         raise ValueError("休市两端快照不属于相邻交易日")
-    baseline = _snapshot(*before, account)
+    baseline = _snapshot(before[0], before[1], account)
     rows = db.execute(
         "SELECT at,body FROM broker_observations WHERE at>=? AND at<=? ORDER BY at",
         (before[0], after[0]),
     ).fetchall()
-    if any(_snapshot(*row, account) != baseline for row in rows):
-        raise ValueError("休市前后持仓或原币现金不一致")
-    return dict(before=before[0], after=after[0], count=len(rows), sha256=digest(rows))
+    if any(_snapshot(at, body, account) != baseline for at, body in rows):
+        raise ValueError("休市前后持仓、保护或原币现金不一致")
+    result = dict(
+        before=before[0], after=after[0], count=len(rows), sha256=digest(rows)
+    )
+    if baseline[-1]:
+        result["protection"] = {
+            symbol: order.model_dump(mode="json")
+            for symbol, order in baseline[-1].items()
+        }
+    return result
 
 
 def _orders(db, start, end, through):
@@ -158,7 +184,11 @@ def _orders(db, start, end, through):
 def facts(db, account, start, end, now, through):
     """签收与后续读取共用相同的财务事实校验。"""
     if closure_end(start, now) != end:
-        raise ValueError("仅完整已结束的纽约证券交易所休市区间可核验")
+        from .execution_history import report_spans
+
+        reported = any(datetime.fromisoformat(b) == start for _, b in report_spans(db))
+        if closure_end(start, now, reported=reported) != end:
+            raise ValueError("仅已签收日报后的完整纽约休市区间可核验")
     return dict(
         halted=_halt(db, start, end),
         snapshots=_observations(db, start, end, account, now),

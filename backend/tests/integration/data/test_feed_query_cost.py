@@ -250,3 +250,100 @@ def test_china_margin_one_symbol_decodes_one_row(tmp_path, monkeypatch):
         end_exclusive="2026-12-23",
     )
     assert calls == [1] and data.financing_balance.tolist() == [42]
+
+
+def test_overview_coverage_integrity_and_scope(tmp_path):
+    """逐字段对照原件与摘要，部分授权、热撤权、摘要损坏和原件变化分别处理。"""
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+
+    from qrs.data.assets.feed_index import index_feed_coverage
+    from qrs.data.assets.index import DataIndex
+    from qrs.data.assets.paths import DatasetIntegrityError
+    from qrs.data.query.data_status import asset_health
+
+    settings = settings_at(tmp_path)
+    publish(settings, rows("A"))
+    publish(settings, rows("B", day="2026-12-02"))
+    registry = DataIndex(settings)
+    baseline = asset_health(settings)
+    assert baseline[0] == 1 and baseline[1]
+    with sqlite3.connect(settings.registry_path) as db:
+        db.execute("UPDATE feed_coverage SET header='broken'")
+    assert asset_health(settings) == baseline
+    with sqlite3.connect(settings.registry_path) as db:
+        assert db.execute("SELECT DISTINCT header FROM feed_coverage").fetchall() == [
+            ("broken",)
+        ]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        result = list(pool.map(index_feed_coverage, [registry, registry]))
+    assert result == [{"indexed_coverage_versions": 1}] * 2
+    assert asset_health(settings) == baseline
+    path = settings.config_root / "data/access.yaml"
+    write_json(path, dict(feeds={FEED: dict(symbols=["A"])}))
+    assert asset_health(settings) == baseline
+    write_json(path, dict(feeds={FEED: dict(symbols=["Z"])}))
+    assert asset_health(settings)[:2] == (0, None)
+    write_json(path, dict(feeds={FEED: dict(read=False)}))
+    assert asset_health(settings)[2][0]["code"] == "FEED_READ_RESTRICTED"
+    path.unlink()
+    row = DataFeedQuery(settings, registry).revisions()[0]
+    manifest = Path(row["path"]) / "manifest.json"
+    manifest.write_bytes(manifest.read_bytes() + b" ")
+    with pytest.raises(DatasetIntegrityError):
+        asset_health(settings)
+
+
+def test_large_coverage_header(tmp_path):
+    """合成 558 万个业务键，对照索引、原件头和普通可变副本。"""
+    import json
+    from time import perf_counter
+
+    from qrs.data.assets.feed_evidence import (
+        coverage_record,
+        evidence_json,
+        feed_header,
+    )
+    from qrs.io import sha256_file
+
+    header = dict(
+        feed_id=FEED,
+        dataset_id=FEED,
+        source_id="data_feed",
+        revision="demo",
+        audit_state="passed",
+        start="2026-01-01",
+        end_exclusive="2026-12-01",
+        created_at="2026-12-01T00:00:00+00:00",
+        eligibility="research",
+        subject_count=558,
+        row_count=5_580_000,
+        symbols=[str(i) for i in range(558)],
+        contract={"feed_id": FEED},
+    )
+    path = tmp_path / "manifest.json"
+    with path.open("w") as stream:
+        stream.write(json.dumps(header)[:-1] + ',"partitions":[')
+        for i in range(558):
+            if i:
+                stream.write(",")
+            json.dump(
+                dict(selected_keys=[f"{i:03d}-{n:06d}" for n in range(10000)]), stream
+            )
+        stream.write("]}")
+    digest = sha256_file(path)
+    index = coverage_record(header, digest)[3]
+    start = perf_counter()
+    indexed = feed_header(path, digest, coverage=True, indexed=index)
+    middle = perf_counter()
+    assert feed_header(path, digest, coverage=True) == indexed
+    original = perf_counter()
+    copy = evidence_json(path, digest)
+    assert coverage_record(copy, digest)[3] == index
+    copy["partitions"][0]["selected_keys"][0] = "changed"
+    assert (
+        evidence_json(path, digest)["partitions"][0]["selected_keys"][0] == "000-000000"
+    )
+    print(
+        "coverage seconds", middle - start, original - middle, perf_counter() - original
+    )

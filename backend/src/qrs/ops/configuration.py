@@ -23,7 +23,7 @@ def load_config(path: Path, *, settings=None) -> tuple[list[ServiceSpec], Path, 
         raise ValueError("进程清单包含未声明字段")
     root = (path.resolve().parent / config["root"]).resolve()
 
-    settings = settings or get_settings()
+    settings = settings or get_settings(read_only=True)
     runtime_root = settings.runtime_root
 
     def expand(value: Any) -> Any:
@@ -85,12 +85,27 @@ def load_config(path: Path, *, settings=None) -> tuple[list[ServiceSpec], Path, 
     verify_maintenance(specs)
     if len({spec.service_id for spec in specs}) != len(specs):
         raise ValueError("可选服务与现有服务标识冲突")
+    ports = set()
+    from urllib.parse import urlsplit
+
     for spec in specs:
-        if not Path(spec.cwd).is_dir():
-            raise ValueError(f"服务工作目录不存在：{spec.service_id}")
-        if spec.env_file and not Path(spec.env_file).is_file():
-            raise ValueError(f"服务环境文件不存在：{spec.service_id}")
+        check = spec.healthcheck
+        if check.type in {"http", "tcp", "bridge_http"}:
+            endpoint = urlsplit(("//" if check.type == "tcp" else "") + check.target)
+            if endpoint.hostname in {"localhost", "127.0.0.1", "::1"}:
+                port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
+                if port in ports:
+                    raise ValueError("本机服务监听端口冲突")
+                ports.add(port)
     return specs, Path(expand(config["database"])), Path(expand(config["runtime"]))
+
+
+def require_paths(spec):
+    """执行前只校验本服务的本地依赖，禁止遗漏环境文件时继承默认环境。"""
+    if not Path(spec.cwd).is_dir():
+        raise ValueError(f"服务工作目录不存在：{spec.service_id}")
+    if spec.env_file and not Path(spec.env_file).is_file():
+        raise ValueError(f"服务环境文件不存在：{spec.service_id}")
 
 
 def verify_maintenance(specs):
@@ -113,3 +128,4 @@ def verify_maintenance(specs):
             if role in owners:
                 raise ValueError(f"{role}职责重复：{owners[role]}、{spec.service_id}")
             owners[role] = spec.service_id
+    return owners

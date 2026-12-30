@@ -39,6 +39,53 @@ def session(monkeypatch):
     return api, market, specs, output
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "fresh",
+        "one_side",
+        "blocked",
+        "expired",
+        "previous",
+        "future",
+        "other",
+        "detached",
+    ],
+)
+def test_wake_protection_only_on_new_quote(monkeypatch, case):
+    """保护提前复核只使用本代回调。旧双边、旧的单侧、其他标的和拒价等原定重查。"""
+    from datetime import timedelta
+
+    from qrs.brokers.adapters.ibkr.adapter import IBKRBrokerAdapter
+
+    api, market, (a, *_), _ = session(monkeypatch)
+    broker = IBKRBrokerAdapter.__new__(IBKRBrokerAdapter)
+    broker.config = api.config
+    broker.market_stream = market
+    market.update_subscriptions([], quotes=[a])
+    req = next(iter(market.requests))
+    since = datetime.now(UTC) - timedelta(seconds=1)
+    api.marketDataType(req, 1)
+    api.tickPrice(req, 1, 98, None)
+    if case == "one_side":
+        api.quotes[req]["prices"]["1"]["received_at"] = since.isoformat()
+    api.tickPrice(req, 2, 100, None)
+    if case == "blocked":
+        market.request_failed(req, "ibkr_10197")
+    now = datetime.now(UTC)
+    if case == "previous":
+        since = now
+    if case == "expired":
+        now += timedelta(seconds=11)
+    if case == "future":
+        now = since
+    if case == "detached":
+        broker.market_stream = None
+        broker.quote_source = lambda _: pytest.fail("禁止另建询价")
+    symbol = "B" if case == "other" else "A"
+    assert broker.protection_quote_ready(symbol, since, now, 10) is (case == "fresh")
+
+
 def test_rotation_preserves_twelve_slices_and_stops_late_quotes(monkeypatch):
     """在第七片之前切换报价，仍发布原成交线十二片，清除旧请求缓存。"""
     api, market, (a, b, c, _), output = session(monkeypatch)
@@ -469,6 +516,63 @@ def test_silent_critical_quote_renewal(monkeypatch, recovered):
     assert market.decision_quotes(["A"], SystemClock(), 10)[1]["A"].bid == 97
 
 
+@pytest.mark.parametrize("case", ["expired", "fresh", "recovered", "blocked", "pace"])
+def test_pending_stop_refreshes_only_the_expired_quote(monkeypatch, case):
+    """成交十秒后保护在等报价。只重开确已过期的一代，遵守配额并保留旧报价隔离。"""
+    import time
+    from datetime import timedelta
+
+    from qrs.data.instruments.clock import SystemClock
+
+    api, market, (a, b, *_), _ = session(monkeypatch)
+    market.update_subscriptions([a, b], quotes=[a, b])
+    original = set(market.requests)
+    old = next(
+        k
+        for k, item in market.requests.items()
+        if market.request_kinds[k] == "quote" and item.symbol == "A"
+    )
+    api.marketDataType(old, 1)
+    api.tickPrice(old, 1, 98, None)
+    api.tickPrice(old, 2, 100, None)
+    if case != "fresh":
+        past = datetime.now(UTC) - timedelta(seconds=11)
+        market._sent[old] = market.health[old].last_valid_at = past
+        api.quotes[old]["prices"]["1"]["received_at"] = past.isoformat()
+    if case == "blocked":
+        market.request_failed(old, "ibkr_10197")
+    if case == "recovered":
+
+        def recover(*args, **kwargs):
+            """等待额度时价格已恢复，应放弃旧的换订计划。"""
+            api.tickPrice(old, 1, 99, None)
+            api.tickPrice(old, 2, 101, None)
+
+        api.reserve_market_subscriptions.side_effect = recover
+    market._last_change = time.monotonic() if case == "pace" else 0
+    market.prioritize_protection_quote("A", 10)
+    market.advance_subscriptions([a, b], quotes=[a, b], priority=["A", "B"])
+    if case != "expired":
+        assert set(market.requests) == original
+        return
+    assert set(market.requests) == original - {old}
+    market._last_change = 0
+    market.advance_subscriptions([a, b], quotes=[a, b], priority=["A", "B"])
+    (new,) = set(market.requests) - original
+    assert market.request_kinds[new] == "quote" and market.requests[new].symbol == "A"
+    api.tickPrice(old, 1, 95, None)
+    assert not market.decision_quotes(["A"], SystemClock(), 10)[1]
+    for _ in range(5):
+        market._last_change = 0
+        market.prioritize_protection_quote("A", 10)
+        market.advance_subscriptions([a, b], quotes=[a, b], priority=["A", "B"])
+    assert new in market.requests
+    api.marketDataType(new, 1)
+    api.tickPrice(new, 1, 96, None)
+    api.tickPrice(new, 2, 99, None)
+    assert market.decision_quotes(["A"], SystemClock(), 10)[1]["A"].bid == 96
+
+
 @pytest.mark.parametrize("code", [354, 10089, 10197])
 def test_permission_and_competing_sessions_do_not_recycle(monkeypatch, code):
     """权限和会话冲突禁止重复申请或用已失效请求上的迟到行情解锁。"""
@@ -624,3 +728,241 @@ def test_cold_minutes_survive_repeated_silent_quotes(monkeypatch):
         market.advance_subscriptions([a, c, d], quotes=[a, b], priority=["A", "B"])
     assert set(market.instruments) == {"A", "C", "D"}
     assert api.client.cancelMktData.called
+
+
+def test_managed_paper_reprobe_keeps_original_ownership(monkeypatch, tmp_path):
+    """受管模拟连接可按新核验回执解开一票，盘中原始五秒线和其余冲突不变。"""
+    from qrs.brokers.adapters.ibkr import ibkr_market_data as feed
+    from qrs.brokers.adapters.ibkr import persistence
+    from qrs.data.instruments.clock import SystemClock
+
+    api, market, (a, b, *_), output = session(monkeypatch)
+    api.config = api.config.model_copy(update={"profile_id": "demo"})
+    monkeypatch.setattr(persistence, "account_directory", lambda _: tmp_path)
+    market.update_subscriptions([a], quotes=[a, b])
+    (bar,) = [
+        k for k, kind in market.request_kinds.items() if kind == "five_second_bar"
+    ]
+    quotes = {v.instrument_id: k for k, v in market.requests.items() if k != bar}
+    for req in quotes.values():
+        api.error(req, 0, 10197, "conflict")
+    proof = tmp_path / "proof"
+    proof.write_text("核实模拟连接、标的与权限")
+    options = dict(
+        connection=market.connection_id,
+        client_id=8,
+        request=quotes["A"],
+        instrument_id="A",
+        checked_at=datetime.now(UTC),
+        evidence=proof,
+        conflict_cleared=True,
+        entitlement_verified=True,
+    )
+    for key in ("conflict_cleared", "entitlement_verified"):
+        with pytest.raises(PermissionError):
+            persistence.review_paper_quote(api.config, **{**options, key: False})
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12)
+    market.advance_subscriptions([a], quotes=[a, b])
+    assert market.cooling_quotes() == {"A", "B"}
+    result = persistence.review_paper_quote(api.config, **options)
+    assert result["state"] == "recorded"
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12 + 2)
+    market.advance_subscriptions([a], quotes=[a, b])
+    assert market.cooling_quotes() == {"B"} and market.requests[bar] == a
+    assert api.client.reqRealTimeBars.call_count == 1
+    assert quotes["A"] not in market.requests and quotes["B"] in market.requests
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12 + 3)
+    market.advance_subscriptions([a], quotes=[a, b])
+    (new,) = set(market.requests) - {bar, quotes["B"]}
+    api.tickPrice(quotes["A"], 1, 98, None)
+    api.marketDataType(new, 1)
+    api.tickPrice(new, 2, 100, None)
+    assert not market.decision_quotes(["A"], SystemClock(), 10)[1]
+    api.tickPrice(new, 1, 99, None)
+    assert market.decision_quotes(["A"], SystemClock(), 10)[1]["A"].bid == 99
+    api.error(new, 0, 10197, "conflict")
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12 + 100)
+    market.advance_subscriptions([a], quotes=[a, b])
+    assert market.cooling_quotes() == {"A", "B"}
+    assert (
+        sum(
+            kind == "market_subscription" and value.get("state") == "session_verified"
+            for kind, value in output.queue
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "old",
+        "future",
+        "before",
+        "client",
+        "profile",
+        "digest",
+        "connection",
+        "symbol",
+        "request",
+        "other",
+        "missing",
+        "corrupt",
+        "changed_error",
+        "bars",
+        "live",
+    ],
+)
+def test_invalid_review_stays_isolated(monkeypatch, tmp_path, failure):
+    """错误复核不得恢复行情、抢占其他订阅或触发写单，复核失效仍可正常消费无关报价。"""
+    from datetime import timedelta
+    from pathlib import Path
+
+    from qrs.brokers.adapters.ibkr import ibkr_market_data as feed
+    from qrs.brokers.adapters.ibkr import persistence
+    from qrs.data.instruments.clock import SystemClock
+
+    api, market, (a, b, *_), output = session(monkeypatch)
+    api.config = api.config.model_copy(update={"profile_id": "local"})
+    monkeypatch.setattr(persistence, "account_directory", lambda _: tmp_path)
+    bars = [a] if failure == "bars" else []
+    quotes = [b] if bars else [a, b]
+    market.update_subscriptions(bars, quotes=quotes)
+    requests = {r.instrument_id: k for k, r in market.requests.items()}
+    bad, good = requests["A"], requests["B"]
+    t = datetime.now(UTC) - timedelta(seconds=1)
+    api.error(bad, 0, 10197, "conflict")
+    params = dict(
+        connection=market.connection_id,
+        client_id=8,
+        request=bad,
+        instrument_id="A",
+        checked_at=datetime.now(UTC),
+        evidence=tmp_path / "data",
+        conflict_cleared=True,
+        entitlement_verified=True,
+    )
+    if failure != "missing":
+        params["evidence"].write_text("已核源")
+    if failure in {"old", "future", "before"}:
+        params["checked_at"] = t + timedelta(
+            seconds={"old": -45, "future": 60, "before": 0}[failure]
+        )
+    if failure == "live":
+        from qrs.brokers.accounts.environment import TradingEnvironment
+
+        api.config = api.config.model_copy(
+            update={"environment": TradingEnvironment.LIVE}
+        )
+    if failure in {"old", "future", "live", "missing"}:
+        with pytest.raises((PermissionError, ValueError)):
+            persistence.review_paper_quote(api.config, **params)
+    else:
+        row = persistence.review_paper_quote(api.config, **params)
+        path = Path(row["receipt"])
+        with pytest.raises(FileExistsError):
+            persistence.review_paper_quote(api.config, **params)
+        if failure == "corrupt":
+            path.write_text("{")
+        if failure == "changed_error":
+            api.error(bad, 0, 354, "entitlement")
+        if failure in {
+            "digest",
+            "client",
+            "profile",
+            "symbol",
+            "connection",
+            "request",
+            "other",
+        }:
+            import json
+
+            data = json.loads(path.read_text())
+            data.update(
+                {
+                    "digest": dict(account_digest="0" * 20),
+                    "client": dict(client_id=9),
+                    "profile": dict(profile_id="foreign"),
+                    "symbol": dict(instrument_id="B"),
+                    "connection": dict(connection="f" * 32),
+                    "request": dict(request=good),
+                    "other": dict(entitlement_verified=False),
+                }[failure]
+            )
+            path.write_text(json.dumps(data))
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12)
+    market.advance_subscriptions(bars, quotes=quotes)
+    assert set(market.requests) == {bad, good}
+    assert not api.client.placeOrder.called and not api.client.cancelMktData.called
+    assert not any(
+        k == "market_subscription" and v.get("state") == "session_verified"
+        for k, v in output.queue
+    )
+    assert market.health[bad].state == "unavailable"
+    api.marketDataType(good, 1)
+    api.tickPrice(good, 1, 97, None)
+    api.tickPrice(good, 2, 99, None)
+    assert set(market.decision_quotes(["A", "B"], SystemClock(), 10)[1]) == {"B"}
+
+
+@pytest.mark.parametrize(
+    "code,lines,freed", [(10197, 3, True), (10197, 4, False), (354, 3, False)]
+)
+def test_blocked_paper_quote_makes_room_for_single_review(
+    monkeypatch, tmp_path, code, lines, freed
+):
+    """模拟账户线路满时，仅释放一个已拒报价占用，保留原冲突。复核后须重新实收。"""
+    from qrs.brokers.adapters.ibkr import ibkr_market_data as feed
+    from qrs.brokers.adapters.ibkr import persistence
+    from qrs.data.instruments.clock import SystemClock
+
+    api, market, (a, b, *_), output = session(monkeypatch)
+    api.config = api.config.model_copy(
+        update={"profile_id": "local", "market_data_line_limit": lines}
+    )
+    monkeypatch.setattr(persistence, "account_directory", lambda _: tmp_path)
+    market.update_subscriptions([a], quotes=[a, b])
+    (bar,) = [
+        k for k, kind in market.request_kinds.items() if kind == "five_second_bar"
+    ]
+    requests = {r.instrument_id: k for k, r in market.requests.items() if k != bar}
+    bad, good = requests["A"], requests["B"]
+    api.error(bad, 0, code, "non-transient")
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12)
+    market.advance_subscriptions([a], quotes=[a, b], priority=["A"])
+    assert market.cooling_quotes() == {"A"}
+    assert market.requests[bar] == a and market.requests[good] == b
+    if not freed:
+        assert set(market.requests) == {bad, bar, good}
+        return
+    assert set(market.requests) == {bar, good}
+    api.reserve_market_subscriptions.assert_called_with(0, total=2)
+    api.client.cancelMktData.assert_called_once_with(bad)
+    api.tickPrice(bad, 1, 90, None)
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12 + 1)
+    market.advance_subscriptions([a], quotes=[a, b], priority=["A"])
+    assert set(market.requests) == {bar, good}
+    assert not market.decision_quotes(["A"], SystemClock(), 10)[1]
+    evidence = tmp_path / "confirmed"
+    evidence.write_text("已核实模拟会话和权限")
+    persistence.review_paper_quote(
+        api.config,
+        connection=market.connection_id,
+        client_id=8,
+        request=bad,
+        instrument_id="A",
+        checked_at=datetime.now(UTC),
+        evidence=evidence,
+        conflict_cleared=True,
+        entitlement_verified=True,
+    )
+    monkeypatch.setattr(feed.time, "monotonic", lambda: 1e12 + 3)
+    market.advance_subscriptions([a], quotes=[a, b], priority=["A"])
+    (fresh,) = set(market.requests) - {bar, good}
+    assert fresh != bad and not market.cooling_quotes()
+    api.marketDataType(fresh, 1)
+    api.tickPrice(fresh, 2, 101, None)
+    assert not market.decision_quotes(["A"], SystemClock(), 10)[1]
+    api.tickPrice(fresh, 1, 100, None)
+    assert market.decision_quotes(["A"], SystemClock(), 10)[1]["A"].bid == 100
+    assert api.client.reqRealTimeBars.call_count == 1

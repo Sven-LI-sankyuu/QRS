@@ -598,6 +598,7 @@ def _published_factor_lines(query, run_id, source, start, end):
             DatasetRef.model_validate(config["data"]),
             config["code_revision"],
             experiment=run.parents[2],
+            processing=factor.get("processing"),
             pit_panel=spec.get("pit_panel"),
             auxiliary_inputs=config.get("auxiliary_fred"),
         )
@@ -625,7 +626,7 @@ def _published_factor_lines(query, run_id, source, start, end):
         points = []
         for item in frame.itertuples():
             if (
-                item.stage != "raw"
+                item.stage != ref.stage
                 or item.output_key != ref.output_key
                 or item.factor_id != factor["factor_id"]
                 or pd.isna(item.available_at)

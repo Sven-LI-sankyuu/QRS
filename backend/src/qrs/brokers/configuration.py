@@ -115,6 +115,7 @@ class BrokerConfiguration(BaseModel):
                     "bridge_url": f"http://127.0.0.1:{headless.bridge_port}",
                     "magic": headless.magic,
                     "login": headless.login,
+                    "expected_server": headless.expected_server,
                 }
                 if any(
                     k in parameters and parameters[k] != v for k, v in expected.items()

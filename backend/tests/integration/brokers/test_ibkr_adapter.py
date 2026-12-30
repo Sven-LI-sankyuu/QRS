@@ -9,6 +9,38 @@ from qrs.brokers.contracts import BrokerOrderRequest
 from qrs.data.instruments.subscription import InstrumentSubscription
 
 
+def test_gateway_without_host_launcher(tmp_path, monkeypatch):
+    """仅安装源码时不能把缺失的运维脚本报告成启动成功，也不运行工作区文件。"""
+    from qrs.brokers.adapters.ibkr import gateway_login
+    from qrs.config import Settings
+
+    root = tmp_path / "workspace"
+    fake = root / "scripts/operations/start-ibkr-gateway.sh"
+    fake.parent.mkdir(parents=True)
+    fake.touch()
+    installation = root / ".runtime/ibkr"
+    monkeypatch.setattr(
+        gateway_login, "_resources", lambda _: (installation, installation)
+    )
+    monkeypatch.setattr(
+        gateway_login,
+        "get_settings",
+        lambda: Settings(tmp_path / "backend", root / "storage"),
+    )
+    spawn = Mock()
+    monkeypatch.setattr(gateway_login.subprocess, "Popen", spawn)
+    result = gateway_login._start_gateway(
+        SimpleNamespace(display=777, host="127.0.0.1", port=0, profile_id="sample")
+    )
+    assert (result.status, result.action, result.reason) == (
+        "manual_required",
+        "none",
+        "gateway_launcher_unavailable",
+    )
+    spawn.assert_not_called()
+    assert not installation.exists()
+
+
 def test_ibkr_order_mapping_uses_existing_executor():
     """原执行器分配券商票号和 orderRef，标准层不另建会话或订单实现。"""
     pytest.importorskip("vnpy_ib")
@@ -63,12 +95,16 @@ def test_ibkr_order_mapping_uses_existing_executor():
 
 
 @pytest.mark.parametrize(
-    ("changes", "recent_fill"),
-    [(0, False), (1, False), (2, False), (2, True), (3, True)],
+    ("changes", "recent_fill", "valuation"),
+    [
+        (n, recent, False)
+        for n, recent in ((0, False), (1, False), (2, False), (2, True), (3, True))
+    ]
+    + [(1, False, True), (1, True, True), (2, True, True), (3, True, True)],
 )
 @pytest.mark.parametrize("poll", [False, True])
-def test_observation_rechecks_changes(changes, poll, recent_fill):
-    """原币查询期间的成交使整批失效，连续变化不能产生观察。"""
+def test_observation_rechecks_changes(changes, poll, recent_fill, valuation):
+    """原币查询期间发生变化或持仓早于估值抵达须丢弃本批，始终不齐时不发布观察。"""
     from datetime import UTC, datetime
     from threading import Condition
 
@@ -112,7 +148,9 @@ def test_observation_rechecks_changes(changes, poll, recent_fill):
             portfolio=[
                 dict(
                     contract=contract,
-                    quantity=2,
+                    quantity=0
+                    if valuation and session.execution_request <= 100 + changes
+                    else 2,
                     unrealized_pnl=10,
                     market_price=25,
                     market_value=50,
@@ -138,7 +176,7 @@ def test_observation_rechecks_changes(changes, poll, recent_fill):
 
     def balances():
         """模拟原币现金返回前收到新的成交。"""
-        if session.observation_generation < changes:
+        if not valuation and session.observation_generation < changes:
             session.observation_generation += 1
         return {"USD": 50}
 

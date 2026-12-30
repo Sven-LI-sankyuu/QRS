@@ -62,6 +62,7 @@ class Handler(socketserver.StreamRequestHandler):
         control = self.server.control
         account = control.account
         acknowledged = False
+        attached = False
 
         def accepted(receipt):
             """先返回本机否决或持久受理，客户端掉线不影响后续处理。"""
@@ -97,6 +98,7 @@ class Handler(socketserver.StreamRequestHandler):
                         raise PermissionError("账户正在停止")
                     link.channel = self.request
                 self.request.settimeout(None)
+                attached = True
                 link.serve(self.request, attached=True)
                 return
             if action == "status":
@@ -123,6 +125,10 @@ class Handler(socketserver.StreamRequestHandler):
                 )
             answer = dict(ok=True, result=value)
         except Exception as error:
+            if attached:
+                # 协议已切换，策略通道自行关闭。清理原票失败要停单并保留复核责任。
+                control.review(failure=error)
+                return
             answer = dict(
                 ok=False,
                 error=type(error).__name__,

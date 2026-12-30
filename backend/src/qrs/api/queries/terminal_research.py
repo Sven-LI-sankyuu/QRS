@@ -81,7 +81,10 @@ def published_factor(query, item, interval, row, start, end):
     if definition != manifest["formula"]:
         raise ValueError
     ref = FactorValuesRef(
-        dataset_id=row["dataset_id"], revision=row["revision"], output_key=output
+        dataset_id=row["dataset_id"],
+        revision=row["revision"],
+        output_key=output,
+        stage=manifest["stage"],
     )
     factor_id = definition["definition"]["factor_id"]
     data = DatasetRef.model_validate(metrics.get("factor_data", config["data"]))
@@ -93,6 +96,7 @@ def published_factor(query, item, interval, row, start, end):
         data,
         config["code_revision"],
         experiment=path.parents[2],
+        processing=definition.get("processing"),
         pit_panel=metrics.get("pit_panel"),
         auxiliary_inputs=config.get("auxiliary_fred"),
     )
@@ -124,7 +128,7 @@ def published_factor(query, item, interval, row, start, end):
     values = []
     for point in frame.sort_values(["available_at", "observed_at"]).itertuples():
         if (
-            point.stage != "raw"
+            point.stage != ref.stage
             or point.output_key != output
             or point.factor_id != factor_id
             or pd.isna(point.observed_at)

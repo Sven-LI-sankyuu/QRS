@@ -11,6 +11,64 @@ from qrs.brokers.adapters.simulated.broker import PaperSimBroker
 from qrs.data.instruments.clock import SimulationClock
 
 
+@pytest.mark.parametrize(
+    ("side", "mark", "amount"), [("buy", 97, 1940), ("sell", 101, -2020)]
+)
+def test_account_mark_is_local(tmp_path, side, mark, amount):
+    """已登记持仓和权益共用清仓侧价格与原时刻。展示不得调用报价源或推动撮合。"""
+    from unittest.mock import Mock
+
+    from qrs.brokers.accounts.valuation import valued_positions
+
+    clock = SimulationClock(AT)
+    asset = spec().model_copy(update={"contract_size": D(10)})
+    broker = PaperSimBroker(
+        tmp_path / "marks.db", {"A": asset}, allow_short=True, clock=clock
+    )
+    broker.connect()
+    broker.process_quote(quote().model_copy(update={"bid": D(97), "ask": D(101)}))
+    assert order(broker, "entry", side, 2).state == "filled"
+    clock.advance(AT + timedelta(minutes=1))
+    broker.quote_source = Mock(side_effect=AssertionError("展示不能主动询价"))
+    snapshot = broker.account_snapshot()
+    (position,) = broker.positions()
+    assert snapshot.equity == snapshot.cash + amount
+    assert position.market_price == mark and position.market_value == amount
+    assert position.valuation_at == AT and position.valuation_currency == "USD"
+    (row,) = valued_positions(broker, snapshot, [position], scoped=False)
+    assert (
+        row["price_at"] == AT.isoformat()
+        and row["valuation_source"] == "broker_account"
+    )
+    assert row["notional_exposure"] == row["market_value"] == amount
+    broker.quote_source.assert_not_called()
+
+
+def test_account_mark_needs_same_symbol(tmp_path):
+    """缺失行情时仍可核对原仓，错标的行情不能作为估值。"""
+    import sqlite3
+    from contextlib import closing
+
+    broker = PaperSimBroker(
+        tmp_path / "unknown.db", {"A": spec()}, clock=SimulationClock(AT)
+    )
+    broker.connect()
+    broker.process_quote(quote())
+    assert order(broker, "entry", "buy", 1).state == "filled"
+    with closing(sqlite3.connect(broker.database)) as db, db:
+        db.execute("DELETE FROM paper_quotes")
+    (position,) = broker.positions()
+    assert position.quantity == 1 and position.average_price == 100
+    assert position.market_value is None and position.valuation_at is None
+    with closing(sqlite3.connect(broker.database)) as db, db:
+        db.execute(
+            "INSERT INTO paper_quotes VALUES ('A', ?, NULL)",
+            (quote("B").model_dump_json(),),
+        )
+    with pytest.raises(ValueError, match="标的"):
+        broker.positions()
+
+
 def test_short_cash_and_corporate_actions(tmp_path):
     """空两股100，回补90，融券费0.18，拆股分红及零价退市现金清算。"""
     clock = SimulationClock(AT)

@@ -59,10 +59,13 @@ class IbkrMarketData:
         self._sent = {}
         self.connection_id = uuid4().hex
         self._quote_seq = {}
+        self._protection_refresh: set[int] = set()
         self._reserved_bar = None
         self._quota_due = {}
         self._pending_retry = {}
         self._conflicts = {}
+        self._next_review = 0.0
+        self._seen_reviews: set[str] = set()
         self._suspended: set[tuple[str, str]] = set()
         self.next_change = None
         self._failed = False
@@ -409,12 +412,33 @@ class IbkrMarketData:
             self.api.client.reqRealTimeBars(request, contract, 5, "TRADES", False, [])
         return request
 
+    def prioritize_protection_quote(self, symbol, max_age):
+        """只标记确有双边且已超龄的本代请求。换订仍由原调度器按额度执行。"""
+        with self._lock:
+            now = datetime.now(UTC)
+            for request, row in self.requests.items():
+                if (
+                    row.symbol != symbol
+                    or self.request_kinds[request] != "quote"
+                    or not self._quote_seq.get(request)
+                ):
+                    continue
+                state = self.health[request]
+                self._publish_health(
+                    request, state.check_age(now, timedelta(seconds=max_age))
+                )
+                if state.state == "stale" and state.reason == "age_limit":
+                    self._protection_refresh.add(request)
+
     def advance_subscriptions(self, instruments, *, quotes, priority=(), version=0):
         """按最新目标推进一个网络动作。先为换入预留配额，下一拍重新核对。"""
         bars, wanted, existing = self._validated(instruments, quotes)
         if self._disconnected or not self.api.client.isConnected():
             raise ConnectionError("IBKR 行情连接已断开")
         now = time.monotonic()
+        if self._conflicts and now >= self._next_review:
+            self._next_review = now + 1
+            self._review_quotes()
         self.next_change = None
         urgent = set(priority)
         if self._reserved_bar not in wanted:
@@ -431,9 +455,13 @@ class IbkrMarketData:
                 and self.health[req].state == "stale"
                 and self.health[req].reason == "age_limit"
                 and self._quote_seq.get(req, 0)
-                and (stamp - self.health[req].since).total_seconds() >= 2
-                and (stamp - self._sent[req]).total_seconds() >= 15
+                and (
+                    req in self._protection_refresh
+                    or (stamp - self.health[req].since).total_seconds() >= 2
+                    and (stamp - self._sent[req]).total_seconds() >= 15
+                )
             }
+            restoring = {k for k in silent if existing[k] in self._protection_refresh}
             retry = {
                 key
                 for key, req in existing.items()
@@ -460,7 +488,27 @@ class IbkrMarketData:
                 k: max(self._retry.get(k, (0, 0))[1], self._quota_due.get(k, 0))
                 for k in pending
             }
-        extra = [k for k in existing if k not in wanted]
+            extra = [k for k in existing if k not in wanted]
+            # 原请求已确定拒绝时不能一直占满所有线路，否则同一网关连逐票复核都无法进行。
+            # 只退一个模拟报价，冲突和退避仍保留。核实后按原流程以新编号订阅。
+            config = getattr(self.api, "config", None)
+            if (
+                not extra
+                and not pending
+                and self._conflicts
+                and config
+                and config.profile_id
+                and config.environment.value == "paper"
+                and len(existing) == config.market_data_line_limit
+            ):
+                for key, (request, _) in self._conflicts.items():
+                    if (
+                        key[1] == "quote"
+                        and existing.get(key) == request
+                        and self.health[request].reason == "ibkr_10197"
+                    ):
+                        extra.append(key)
+                        break
         if not pending and not extra:
             return
         if now < self._last_change + 0.1:
@@ -474,6 +522,8 @@ class IbkrMarketData:
         # 密集的静默刷新不能垄断冷启动。留一次新增机会，撤掉的关键席仍优先补回。
         def priority_key(item):
             """故障恢复和新关键席优先。静默续订与实际缺席交替，先恢复分钟。"""
+            if item in restoring:
+                return (-1, self._sent[existing[item]], 0)
             if item[0] in urgent and item not in silent:
                 return (0, item in retry, item[1] != "quote")
             if item in silent:
@@ -597,6 +647,7 @@ class IbkrMarketData:
         """先撤销本地请求身份，使取消期间的旧回调不再有效。"""
         self._sent.pop(request, None)
         self._quote_seq.pop(request, None)
+        self._protection_refresh.discard(request)
         self.cancelled_requests.append(request)
         if self.request_kinds[request] == "quote":
             self.api.quotes.pop(request, None)
@@ -682,6 +733,58 @@ class IbkrMarketData:
                 raw.pop("data_type", None)
         else:
             self.aggregator.reset(self.requests[request].con_id)
+
+    def _review_quotes(self):
+        """有挂起时才在回调锁外检查操作记录，失败仅保留该报价的限制。"""
+        from .persistence import PaperQuoteReview, account_directory
+
+        config = getattr(self.api, "config", None)
+        if not config or not config.profile_id or config.environment.value != "paper":
+            return
+        folder = account_directory(config) / "quote-reviews" / self.connection_id
+        try:
+            reviews = sorted(folder.iterdir())
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            self._publish_review_error(folder.name, error)
+            return
+        for path in reviews:
+            if path.suffix != ".json" or path.name in self._seen_reviews:
+                continue
+            try:
+                row = PaperQuoteReview.model_validate_json(path.read_bytes())
+                row.verify(
+                    config, self.connection_id, self.api.clientid, datetime.now(UTC)
+                )
+                with self._lock:
+                    match = self._conflicts.get((row.instrument_id, "quote"))
+                    if not match or match[0] != row.request:
+                        raise PermissionError("未找到原报价拒绝")
+                self.confirm_session(
+                    connection=row.connection,
+                    request=row.request,
+                    checked_at=row.checked_at,
+                    conflict_cleared=row.conflict_cleared,
+                    entitlement_verified=row.entitlement_verified,
+                )
+            except (OSError, ValueError) as error:
+                self._publish_review_error(path.name, error)
+            self._seen_reviews.add(path.name)
+
+    def _publish_review_error(self, name, error):
+        """核验失败留下可查证的行情事件，不污染交易故障或暴露记录内容。"""
+        self.output.put_nowait(
+            (
+                "market_subscription",
+                dict(
+                    state="session_review_rejected",
+                    connection=self.connection_id,
+                    receipt=name,
+                    reason=type(error).__name__,
+                ),
+            )
+        )
 
     def confirm_session(
         self, *, connection, request, checked_at, conflict_cleared, entitlement_verified
@@ -917,6 +1020,7 @@ class IbkrMarketData:
             market_at, now, self.age_limits.get(self.request_kinds[request])
         )
         if state.state == "live":
+            self._protection_refresh.discard(request)
             self._retry.pop(
                 (self.requests[request].instrument_id, self.request_kinds[request]),
                 None,

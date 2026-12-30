@@ -21,27 +21,44 @@ python scripts/mt5_tester_config.py --expert ResearchExample.ex5 \
 
 行情同步、测试和报告保存完成后再归档。已停止状态仍需鉴别技术停机、保证金强平与正常结束。技术停机缺原生报告时保留失败证据，直到取得核验事实才导入。真实早停保留实际半开边界和原因。策略提前平掉最后一笔仓位后，观察器继续采样请求期间实际存在的交易日。
 
-## 事前登记演练
+## 事前登记与离线验账
 
-真实账户研究所用的本机策略登记位于存储根目录的 `mt5_strategies.json`。以 `examples/mt5-synthetic/mt5_strategies.json` 为字段示例，将新策略追加到 `strategies` 数组。为规则指定稳定的 `definition.strategy_id`、实际程序名 `program`、允许的市场与周期，并把每个原生输入映射到其平台字段和类型。保留已有策略及其参数。运行 `qrs strategy list` 核对登记，随后创建实验计划。下列复制示例用于新建的隔离存储。
+### 新实验须先登记真实构建
 
-在装有匹配平台包和数值依赖的独立测试存储运行以下命令，脚本为正式包内能力的命令入口。合成模型定义于 `examples/mt5-synthetic/prospective/model.json`；先核对当前登记接口与实际接受的包版本，旧格式不受支持时显式转换，禁止恢复旧命令别名。真实回测在收到正式实验编号后提交；演练用合成原件代替终端作业，其结果不证明真实终端已经验收。
+在目标工作区执行 `qrs strategy register-mt5 登记文件 终端安装目录`，使用单个专家的登记定义与同目录同名源程序。核对受控编译回执、生成的模型摘要和 `qrs strategy list` 中的策略、市场、周期及参数。构建原件与登记身份都要能在同一存储中复核。只复制策略目录或给规则说明文件计算摘要，无法通过事前登记。
+
+以 `examples/mt5-synthetic/prospective/plan.json` 查看计划字段。实际计划须使用本次构建回执中的模型摘要并显式给出全部实际参数。运行 `qrs experiment register-plan 计划文件`，先从策略目录核对待运行实验，再提交测试器。保存原生运行身份和原件，转换后用同一个实验编号执行 `qrs run verify-bundle` 和 `qrs run ingest-bundle`，两次均指定 `--experiment-id`。
+
+### 隔离演练仅用已有合成原件
+
+在技能根目录用已安装的正式包执行。示例验证历史补录、仅成交证据的限制和同一运行补齐日终账。合成样本没有真实编译原件，不用于新实验登记或真实交易。下方子进程只使用新建的临时存储。
 
 ```sh
-mkdir -p ../../../temp/backtest-ingest
-WORK=$(mktemp -d "$PWD/../../../temp/backtest-ingest/prospective.XXXXXX")
-export QRS_STORAGE_ROOT="$WORK/storage"
-mkdir -p "$QRS_STORAGE_ROOT"
-SAMPLE=examples/mt5-synthetic
-cp "$SAMPLE/mt5_strategies.json" "$QRS_STORAGE_ROOT/"
-qrs experiment register-plan "$SAMPLE/prospective/plan.json" > "$WORK/planned.json"
-EXP=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["experiment_id"])' "$WORK/planned.json")
-python scripts/mt5_to_bundle.py --identity "$SAMPLE/prospective/identity.json" --report "$SAMPLE/eur/report.json" --submission "$SAMPLE/eur/submission.json" --deals "$SAMPLE/eur/deals.csv" --account "$SAMPLE/eur/account.csv" --bars "$SAMPLE/eur/bars.csv" --registration "$QRS_STORAGE_ROOT/mt5_strategies.json" --out "$WORK/bundle"
-qrs run verify-bundle "$WORK/bundle" --experiment-id "$EXP"
-qrs run ingest-bundle "$WORK/bundle" --experiment-id "$EXP" > "$WORK/import.json"
+(
+  set -eu
+  unset QRS_PROJECT_ROOT QRS_WORKSPACE
+  mkdir -p ../../../temp/backtest-ingest
+  WORK=$(mktemp -d "$PWD/../../../temp/backtest-ingest/eur.XXXXXX")
+  export QRS_STORAGE_ROOT="$WORK/storage" QRS_RUNTIME_ROOT="$WORK/runtime"
+  mkdir "$QRS_STORAGE_ROOT"
+  SAMPLE=examples/mt5-synthetic
+  cp "$SAMPLE/mt5_strategies.json" "$QRS_STORAGE_ROOT/"
+  set -- --identity "$SAMPLE/eur/identity.json" --report "$SAMPLE/eur/report.json" \
+    --submission "$SAMPLE/eur/submission.json" --deals "$SAMPLE/eur/deals.csv" \
+    --registration "$QRS_STORAGE_ROOT/mt5_strategies.json"
+  python scripts/mt5_to_bundle.py "$@" --out "$WORK/trades"
+  qrs run ingest-bundle "$WORK/trades" --allow-trades-only > "$WORK/import.json"
+  RUN=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "$WORK/import.json")
+  python scripts/mt5_to_bundle.py "$@" --account "$SAMPLE/eur/account.csv" \
+    --bars "$SAMPLE/eur/bars.csv" --replay-report "$SAMPLE/eur/replay-report.json" \
+    --replay-deals "$SAMPLE/eur/replay-deals.csv" --out "$WORK/full"
+  qrs run verify-bundle "$WORK/full"
+  qrs run attach-observations "$RUN" "$WORK/full" > "$WORK/attached.json"
+  echo "$WORK"
+)
 ```
 
-期初资金 10,000 欧元，一笔闭仓，三次日终采样。该外部运行应留在登记回执的同一实验下。研究站指向同一存储时，登记后、执行前可用 `python scripts/verify_strategy_sync.py --site SITE_ORIGIN --pending --receipt "$WORK/planned.json"` 检查待执行状态。入库后使用 `--bundle "$WORK/bundle" --receipt "$WORK/import.json"` 核对已完成的运行。
+核对两份回执的实验与运行编号一致。首次仅有已实现余额，补录后有三次日终采样。期初 10,000 欧元，一笔闭仓，净损益 46.50 欧元，期末余额 10,046.50 欧元。年化依据和起点基准报价缺失时保留警告。
 
 ## 原件角色
 

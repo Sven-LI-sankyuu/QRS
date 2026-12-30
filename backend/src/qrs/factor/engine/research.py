@@ -1,6 +1,11 @@
 """在完整研究网格共用原始计算、批量执行和处理，评价版本不参与选择。"""
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from qrs.experiment.research.factor_parameters import FactorInstanceConfig
 
 import numpy as np
 import pandas as pd
@@ -17,16 +22,18 @@ from qrs.factor.engine.processing import process_factor_values
 
 
 def compute_research_factors(
-    instances,
-    frames,
-    context,
+    instances: list[FactorInstanceConfig],
+    frames: dict[str, pd.DataFrame],
+    context: FactorContext,
     *,
-    data_ref=None,
-    calendar_name="XNYS",
-    membership=None,
-    exposures=None,
-    raw_values=None,
-):
+    data_ref: DatasetRef | None = None,
+    calendar_name: str = "XNYS",
+    membership: pd.DataFrame | None = None,
+    exposures: pd.DataFrame | None = None,
+    raw_values: dict[str, pd.DataFrame] | None = None,
+) -> tuple[
+    list[pd.DataFrame], list[pd.DataFrame], dict[str, Any], list[dict[str, Any]]
+]:
     """返回原始值、处理值与执行事实；外部数值在编排层完成来源校验后注入。"""
     from qrs.factor.engine.execution import evaluate_batch
     from qrs.factor.engine.expression import (
@@ -36,7 +43,8 @@ def compute_research_factors(
     from qrs.factor.library.catalogs import formula, panels_from_frames, result_frame
 
     source_raw = dict(raw_values or {})
-    batches, execution = {}, []
+    batches: dict[tuple[str, int], dict[str, Any]] = {}
+    execution = []
     for item in instances:
         if (
             item.factor_key not in source_raw
@@ -118,7 +126,10 @@ def compute_research_factors(
             if any("decision_at" in frame for frame in frames.values())
             else None
         )
-        if clocks is not None:
+        reused_processed = item.factor_key in source_raw and set(raw.stage) == {
+            "processed"
+        }
+        if clocks is not None and not reused_processed:
             from qrs.factor.definition.base import normalize_bar_keys
 
             clocks["date"] = normalize_bar_keys(clocks.date)
@@ -136,10 +147,15 @@ def compute_research_factors(
             late = raw.available_at.gt(raw.decision_at)
             raw.loc[late, "value"] = np.nan
             raw.loc[late, "status"] = "not_yet_available"
-        transformed = process_factor_values(
-            raw, item.processing, exposures=exposures, universe_mask=membership
+        transformed = (
+            raw
+            if reused_processed
+            else process_factor_values(
+                raw, item.processing, exposures=exposures, universe_mask=membership
+            )
         )
-        observations.append(raw)
+        if not reused_processed:
+            observations.append(raw)
         processed.append(transformed)
         registration = get_factor(item.factor_id)
         definitions[item.factor_key] = {

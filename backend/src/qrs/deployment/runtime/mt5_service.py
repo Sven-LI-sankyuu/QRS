@@ -178,6 +178,8 @@ def run_headless(
                 str(config.magic),
                 "--login",
                 str(config.login),
+                "--server",
+                config.expected_server,
                 "--terminal",
                 winpath(config.terminal_exe),
                 "--environment",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,7 +40,10 @@ def volatility_series(
 ) -> pd.Series:
     """计算简单收益率的滚动样本标准差并年化。"""
     returns = pd.to_numeric(prices, errors="raise").pct_change(fill_method=None)
-    value = returns.rolling(window, min_periods=window).std(ddof=1)
+    # 每窗独立求值，避免滑出窗口的浮点余差改变并列及逐日复算。
+    value = returns.rolling(window, min_periods=window).apply(
+        np.std, raw=True, kwargs={"ddof": 1}
+    )
     return value * math.sqrt(annualization_days)
 
 
