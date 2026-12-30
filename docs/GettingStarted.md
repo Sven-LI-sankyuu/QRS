@@ -90,7 +90,9 @@ export QRS_WORKSPACE="$PWD/workspaces/local"
 
 案例会初始化独立工作区，复制并登记公开策略与因子，使用十个交易日的合成价格完成因子检验、VN.py 回测和本地模拟部署，并核对中途重启及重复输入。它不连接真实券商，不需要供应商密钥。已有同名工作区或案例结果时选择其他空目录，并相应修改 `QRS_WORKSPACE`。
 
-检查 `workspaces/local/storage/classic-channel/result.json` 中的实验、运行和部署身份。核对买入和卖出各 41 股、期末现金与权益均为 836 美元；该固定样本用于验证计算与运行行为。核对实际账本和输出，不能仅凭命令退出码声明完成。
+检查 `workspaces/local/storage/classic-channel/result.json` 中的实验、运行和部署身份。核对买入和卖出各 41 股、期末现金与权益均为 836 美元。回放结束后，`paper.switch` 应为 `halted`，`paper.lifecycle` 应为 `paused`，模拟账户无挂单和持仓。网页应能打开策略和因子实验，概览不应要求这个已暂停的案例持续发布观察。
+
+更新源码会保留旧工作区的原状态。旧案例仍显示启用时，先按[模拟退出核查](../workspaces/examples/quickstart_showcase/README.md#中断和复查)确认是该案例的合成账户，再对该实例停单、暂停并读回状态。整套重跑另选空目录。
 
 只做因子和回测时，另选空目录执行 `.venv/bin/python workspaces/examples/classic_channel/run.py ./workspaces/channel-research --research-only`，再设 `export QRS_WORKSPACE="$(realpath ./workspaces/channel-research)"`。此模式跳过模拟部署、展示发布和通知。中断后先用 `.venv/bin/qrs experiment list` 核对已有登记，再检查对应的运行记录。已有工作区不会被此命令重新初始化。
 

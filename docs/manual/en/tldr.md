@@ -20,6 +20,8 @@ If you already have a concrete trading idea to test (for example, checking a Tra
 
 The web UI defaults to `http://127.0.0.1:16888`. Use local Git for strategy code and non-secret configuration. Keep credentials, raw data and run storage out of version control. Deployment views are read-only. You can change display preferences in your browser.
 
+After the classic channel example, open [Backtests](/experiments?mode=backtest). You should see two fills and a final balance of USD 836. [Factor Experiments](/experiments?mode=research) shows two-day momentum and the first channel breakout. The local simulator blocks further orders and pauses the example when the replay ends.
+
 ## 2. Supported Markets and Setup
 
 | Area | Current Support |

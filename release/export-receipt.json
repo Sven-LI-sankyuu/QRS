@@ -310,7 +310,7 @@
     },
     {
       "path": "backend/pyproject.toml",
-      "sha256": "8a81f4ae4e0d3c78d044596ecccf8572ff6c1894dbe278979042bfb615ebbc77"
+      "sha256": "aa2832b5efd3eee639f79703816f56e8dfcce2526b5bd1bec87fc1c53ee53b76"
     },
     {
       "path": "backend/src/qrs/__init__.py",
@@ -2598,7 +2598,7 @@
     },
     {
       "path": "backend/tests/integration/data/test_cn_listings.py",
-      "sha256": "7dfe83fb312e889803418868cfba548ab6a439e10eb3498ed8b620d5b0a0482b"
+      "sha256": "ed168bf0d4c6924ed4986e532927c717ba52eb35bd3f273263b070c8d5a3fbc0"
     },
     {
       "path": "backend/tests/integration/data/test_cn_on_demand.py",
@@ -3070,7 +3070,7 @@
     },
     {
       "path": "backend/uv.lock",
-      "sha256": "745fa18a7f71e67941d827e04c546c593d519d6262bb583c4323d23eab911912"
+      "sha256": "24de979d125a2766271eaaef71a2a89854474d3ca2257f78b9786e7ac927d3b0"
     },
     {
       "path": "docker-compose.yml",
@@ -3094,7 +3094,7 @@
     },
     {
       "path": "docs/GettingStarted.md",
-      "sha256": "4473826a668286c9aa2408dabbf32f01dc26ce0c894d427400cdf55f8747572c"
+      "sha256": "c74af319760ca8a39eeff5a57391761e6733a1c296b6c7b57c4ec743c99b5d7a"
     },
     {
       "path": "docs/Principle.md",
@@ -3234,7 +3234,7 @@
     },
     {
       "path": "docs/manual/en/tldr.md",
-      "sha256": "10a13d51b4dae8a65eb1bdffdaae2711b8359df68e51040a747986d6b7a11961"
+      "sha256": "a69582644ff06b18e57c7d0c595fe3b9af1d632663286912c2e229b8f8ad9523"
     },
     {
       "path": "docs/manual/extending-qrs.md",
@@ -3290,7 +3290,7 @@
     },
     {
       "path": "docs/manual/ja/tldr.md",
-      "sha256": "12e89c714875d33c5cd6553be1a3774ba07013fd50404cdeb892db438f446f2a"
+      "sha256": "3e33c36716828252fd2f217d9537a04c3b0c27d5cc54770ad77be3aebd1dbcbb"
     },
     {
       "path": "docs/manual/ko/data-and-storage.md",
@@ -3334,7 +3334,7 @@
     },
     {
       "path": "docs/manual/ko/tldr.md",
-      "sha256": "7d84a685e384150b18bb71ba31df0b6934947de74bc377c7b8905e03b5875337"
+      "sha256": "b31cf789087278cbd546b3663690b17f3431f59390bc7e443926e61a61f3380c"
     },
     {
       "path": "docs/manual/manifest.json",
@@ -3354,7 +3354,7 @@
     },
     {
       "path": "docs/manual/tldr.md",
-      "sha256": "ed211512ffb50a20ce8bb8fd8e195e420df107be35b480c56564710a1660944c"
+      "sha256": "e2a6b415d90e8ae9a5137a69908c38de4e4949153eba13e12ea42d4a7c25da51"
     },
     {
       "path": "docs/readme/README.en.md",
@@ -3378,7 +3378,7 @@
     },
     {
       "path": "workspaces/examples/classic_channel/run.py",
-      "sha256": "014542f505acb313ccf360ce89efda9a5a96b6ff18ac193082bf39aad7f7e16d"
+      "sha256": "e03bd9d6d6bacbfed273dd3ddf1ce2fb65458bd8af47a946a08eaacbf6cf1e8f"
     },
     {
       "path": "workspaces/examples/classic_channel/strategy.py",
@@ -3438,7 +3438,7 @@
     },
     {
       "path": "workspaces/examples/quickstart_showcase/README.md",
-      "sha256": "b4b7fe37bb22fa13357607d434559970c0e95e1688d94d115794c9e34cdcd3ad"
+      "sha256": "d13ad35d924e62060b6d2dfca218d06cdfdffd212a7e0e0a67e9530d3eed6abd"
     },
     {
       "path": "workspaces/examples/quickstart_showcase/paper.py",
@@ -3446,7 +3446,7 @@
     },
     {
       "path": "workspaces/examples/quickstart_showcase/run.py",
-      "sha256": "82c50047fc548c5ddbbb97ea5ec720100eb232b4f45d3c80416e34b4b1dff0b2"
+      "sha256": "9c36f2d997d7439a36fcbbafe176eb2ca3542cefef554c293bd0fc2fdaa2a56f"
     },
     {
       "path": "workspaces/examples/quickstart_showcase/trend.py",
@@ -3454,7 +3454,7 @@
     },
     {
       "path": "workspaces/examples/quickstart_showcase/verify.py",
-      "sha256": "4e54fb2f6a5518758afbd79b60d6921a52f3c75b144e5aefc58630a4dd265624"
+      "sha256": "e31ea73db1a9d88c0555cb5eb1cb841173b64536e020163aba5a229972ebc252"
     },
     {
       "path": "workspaces/examples/timed_rotation/data_contract.py",
@@ -4982,19 +4982,19 @@
     },
     {
       "path": "release/sbom.json",
-      "sha256": "5a9d54f1b9087f42dc79a09fbe7b4f79a8622fec009ec686688deb2617dc86a2"
+      "sha256": "1f26d38878924d7b628a2301f3ee67cfda5d3f3090c13164da17589bb8ae4e83"
     },
     {
       "path": "scripts/ci/check-ci.sh",
-      "sha256": "ea906db4b77213c2be399feefaf222912d4ef07cee75cf1719535141ec2a67a7"
+      "sha256": "b592c45ce109fdab05b1989e0521c84fb4b4d2bd231d84ac9a2b038f744b20b6"
     },
     {
       "path": "scripts/ci/core-tests.sh",
-      "sha256": "367e63baafac238671b286a6eddf00516dd4850c229aae5d38b06894c0159ec8"
+      "sha256": "257bf9df8c4e6d60683f6d53510a156a8c08a80b1076121c023a2f6f4ef43606"
     },
     {
       "path": "scripts/ci/inputs.py",
-      "sha256": "5ae44a87fd71f890c4be1f1792faa47864aaf17ff54b17457bf858dc27babc95"
+      "sha256": "ec21da83f4c1da1224e4032b30210616ce2be448706f3fd3437e5c6763b11866"
     },
     {
       "path": "scripts/ci/licenses.py",
@@ -5010,7 +5010,7 @@
     },
     {
       "path": "scripts/ci/test_ci.py",
-      "sha256": "aaa6969456e3f1f9dc148952dbb3fb2240fd2d57bf53927618a090a7dc2df240"
+      "sha256": "9e01a99c35dbf636995daa0c77686cc4130b2ee405a00f3de7ff2d421d8ab7cc"
     },
     {
       "path": "scripts/ci/test_licenses.py",
@@ -5054,7 +5054,7 @@
     },
     {
       "path": "release/tools/audit-public-release.py",
-      "sha256": "19dce773d8852f1253b88af78b7efcde5f5a4189ff901f3fc3a55bcb7411d165"
+      "sha256": "2e4a5b691e40895b8f6c77374be2ee6dba4661e2ca9abeca22de8ead12d89e72"
     },
     {
       "path": "release/tools/build-release-sbom.py",

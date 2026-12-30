@@ -3,6 +3,16 @@
 set -Eeuo pipefail
 python="$1"
 output="$2"
+# 以实际退出码标记失败日志，成功组里的可选依赖跳过仍只计入测试报告。
+run_stage() {
+  local log="$1" status=0
+  shift
+  "$@" > "$log.log" 2>&1 || status=$?
+  if (( status )); then
+    mv "$log.log" "$log.failed.log"
+    return "$status"
+  fi
+}
 group() (
   set -e
   local name="$1" directory="$output/$1"
@@ -14,16 +24,16 @@ group() (
   export XDG_CACHE_HOME="$directory/cache" MPLCONFIGDIR="$directory/mpl"
   export PYTHONDONTWRITEBYTECODE=1
   if [[ "$name" != native ]]; then
-    "$python" -m pytest "$@" -ra --durations=20 --tb=short --maxfail=0 \
+    run_stage "$directory/pytest" "$python" -m pytest "$@" -ra --durations=20 --tb=short --maxfail=0 \
       -o "cache_dir=$directory/cache/pytest" --basetemp="$directory/tests" \
-      --junitxml="$directory/pytest.xml" > "$directory/pytest.log" 2>&1
+      --junitxml="$directory/pytest.xml"
   fi
   if [[ "$name" == serial || "$name" == native ]]; then
     local start=$SECONDS
-    "$python" workspaces/examples/classic_channel/run.py "$directory/native-channel" > "$directory/native.log" 2>&1
+    run_stage "$directory/native" "$python" workspaces/examples/classic_channel/run.py "$directory/native-channel"
     printf 'native\t%s\n' "$((SECONDS-start))" >> "$directory/durations.tsv"
     start=$SECONDS
-    "$python" workspaces/examples/quickstart_showcase/run.py "$directory/showcase" > "$directory/showcase.log" 2>&1
+    run_stage "$directory/showcase" "$python" workspaces/examples/quickstart_showcase/run.py "$directory/showcase"
     printf 'showcase\t%s\n' "$((SECONDS-start))" >> "$directory/durations.tsv"
   fi
 )

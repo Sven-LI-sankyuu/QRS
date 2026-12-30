@@ -2,7 +2,7 @@
   "schema_version": "2.0",
   "format": "QRS dependency and license evidence inventory",
   "locks": {
-    "backend/uv.lock": "745fa18a7f71e67941d827e04c546c593d519d6262bb583c4323d23eab911912",
+    "backend/uv.lock": "24de979d125a2766271eaaef71a2a89854474d3ca2257f78b9786e7ac927d3b0",
     "frontend/pnpm-lock.yaml": "ebddd21f05b2beedd0d688df63a0bf9f8483f8e16a1b465c3c700ab4a3e09d78"
   },
   "packages": [

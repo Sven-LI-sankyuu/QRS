@@ -1,5 +1,6 @@
 """离线比对发行清单和网站资源，提供本地推送与公开审计共用的凭据规则。"""
 
+import hashlib
 import json
 import re
 import subprocess
@@ -159,6 +160,18 @@ def check_public_commands(root: Path, files: set[str]) -> None:
             raise ValueError(f"公开启动器缺少执行权限：{name}")
 
 
+def changed_locks(root: Path, recorded: dict[str, str]) -> list[str]:
+    """锁文件和物料清单需同步，普通输入检查与公开审计共用同一判断。"""
+    expected = {"backend/uv.lock", "frontend/pnpm-lock.yaml"}
+    return sorted(
+        name
+        for name in expected | recorded.keys()
+        if name not in expected
+        or not (root / name).is_file()
+        or hashlib.sha256((root / name).read_bytes()).hexdigest() != recorded.get(name)
+    )
+
+
 def manifest():
     """检查所有发行文件在目标索引中均为普通文件。"""
     entries = subprocess.check_output(["git", "ls-files", "--stage", "-z"], text=True)
@@ -174,6 +187,9 @@ def manifest():
         raise ValueError(f"发行文件重复、缺失或含链接 {set(files) - tracked}")
     check_skill_links(Path.cwd(), set(files))
     check_public_commands(Path.cwd(), set(files))
+    locks = json.loads(Path("release/sbom.json").read_text())["locks"]
+    if changed := changed_locks(Path.cwd(), locks):
+        raise ValueError(f"请核对依赖并同步 release/sbom.json，锁文件不一致 {changed}")
 
 
 def assets():

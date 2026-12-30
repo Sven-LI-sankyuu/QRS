@@ -2829,6 +2829,7 @@ vnpy = [
 dev = [
     { name = "httpx" },
     { name = "mypy" },
+    { name = "openpyxl" },
     { name = "pandas-stubs" },
     { name = "pyportfolioopt" },
     { name = "pytest" },
@@ -2881,6 +2882,7 @@ provides-extras = ["gpu", "vnpy", "ibkr", "ml", "full", "data", "research"]
 dev = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mypy", specifier = ">=1.17,<2" },
+    { name = "openpyxl" },
     { name = "pandas-stubs", specifier = ">=2.2,<3" },
     { name = "pyportfolioopt", specifier = ">=1.5,<2" },
     { name = "pytest", specifier = ">=8.4,<10" },

@@ -44,6 +44,17 @@ class Validation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "未公开的文件"):
             inputs.check_skill_links(root)
 
+    def test_release_locks(self):
+        """开发组变更、记录丢失或新增未核验路径均需在导出前发现。"""
+        locks = json.loads((ROOT / "release/sbom.json").read_text())["locks"]
+        self.assertEqual(inputs.changed_locks(ROOT, locks), [])
+        for name in ("backend/uv.lock", "frontend/pnpm-lock.yaml"):
+            changed = {**locks, name: "stale"}
+            self.assertEqual(inputs.changed_locks(ROOT, changed), [name])
+            changed.pop(name)
+            self.assertEqual(inputs.changed_locks(ROOT, changed), [name])
+        self.assertEqual(inputs.changed_locks(ROOT, {**locks, "extra": ""}), ["extra"])
+
     def test_public_commands(self):
         """主仓存在但白名单漏掉的启动器、共享脚本、案例和运维测试也必须失败。"""
         files = set(
@@ -132,6 +143,35 @@ class Validation(unittest.TestCase):
                 self.assertIn(ROOT / "docs/assets/qrs-banner-light.svg", local)
                 self.assertIn(ROOT / "docs/GettingStarted.md", local)
                 self.assertIn(ROOT / "CONTRIBUTING.md", local)
+
+    def test_suite_marks_only_failed_commands(self):
+        """成功测试中出现的跳过原因不得成为另一个示例的报错。"""
+        parent = ROOT / "temp"
+        parent.mkdir(exist_ok=True)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=parent)))
+        runner = root / "run"
+        runner.write_text(
+            """#!/bin/sh
+case "$1" in
+  -m) echo "SKIPPED No module named 'optional'" ;;
+  *quickstart_showcase*) echo 'ValidationError: private' >&2; exit 7 ;;
+esac
+"""
+        )
+        runner.chmod(0o700)
+        for mode, group, status in (("serial", "serial", 7), ("parallel", "native", 1)):
+            with self.subTest(mode=mode):
+                path = root / mode
+                result = subprocess.run(
+                    ["bash", "scripts/ci/core-tests.sh", runner, path, mode],
+                    cwd=ROOT,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, status)
+                logs = list(path.glob("*/*.failed.log"))
+                self.assertEqual(logs, [path / group / "showcase.failed.log"])
+                self.assertEqual(report.reason(logs[0].read_text()), "ValidationError")
+                self.assertTrue(list(path.glob("*/pytest.log")))
 
     def test_assertion_location(self):
         """保留最内层测试位置，断言数据、路径和调用正文不得进入公开摘要。"""

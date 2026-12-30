@@ -54,11 +54,10 @@ run() {
   wait "$pid" || status=$?
   if (( status )); then
     detail=$(python3 "$root/scripts/ci/report.py" error "$output/$name.log")
-    if [[ "$name" == suite ]]; then
-      for file in "$output"/*/{pytest,native,showcase}.log; do
-        if [[ -s "$file" ]]; then
-          detail+=" $(basename "$file") $(python3 "$root/scripts/ci/report.py" error "$file")"
-        fi
+    if [[ "$name" == suite ]] && compgen -G "$output/*/*.failed.log" >/dev/null; then
+      detail=""
+      for file in "$output"/*/*.failed.log; do
+        detail+=" ${file#"$output"/} $(python3 "$root/scripts/ci/report.py" error "$file")"
       done
     elif [[ "$name" == minimal ]]; then
       local stage

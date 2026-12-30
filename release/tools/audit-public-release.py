@@ -19,7 +19,13 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from ci.inputs import READMES, SECRET_PATTERN, markdown_headings, readme_targets
+from ci.inputs import (
+    READMES,
+    SECRET_PATTERN,
+    changed_locks,
+    markdown_headings,
+    readme_targets,
+)
 from ci.licenses import verify as verify_licenses
 
 PATTERNS = {
@@ -119,9 +125,8 @@ def audit_licenses(root: Path) -> list:
     if issues:
         return issues
     sbom = json.loads((root / "release/sbom.json").read_text())
-    for name, checksum in sbom["locks"].items():
-        if sha256(root / name) != checksum:
-            issues.append({"lock_changed": name})
+    for name in changed_locks(root, sbom["locks"]):
+        issues.append({"lock_changed": name})
     for package in sbom["packages"]:
         if package["status"] == "installed_license_text_missing":
             issues.append(

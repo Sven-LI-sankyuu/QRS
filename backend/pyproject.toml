@@ -72,6 +72,7 @@ research = [
 dev = [
     "httpx>=0.28,<1",
     "mypy>=1.17,<2",
+    "openpyxl",
     "pandas-stubs>=2.2,<3",
     "pyportfolioopt>=1.5,<2",
     "pytest>=8.4,<10",

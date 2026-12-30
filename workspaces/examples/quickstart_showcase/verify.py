@@ -94,7 +94,9 @@ def factors(query, run):
             )
         )
     if {(r["output_key"], r["label_key"]) for r in checks} != {
-        (o, f"forward_{n}") for o in ("momentum", "low_volatility") for n in (1, 5, 20)
+        (o, f"forward_{n}")
+        for o in ("momentum", "low_volatility", "multi_factor_score")
+        for n in (1, 5, 20)
     }:
-        raise ValueError("缺少指定因子或预测期")
+        raise ValueError("单项、合成分数或预测期不完整")
     return checks

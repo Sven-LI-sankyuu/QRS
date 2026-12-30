@@ -141,13 +141,14 @@ def study():
     spec["factors"][0]["factor_id"] = "example_momentum"
     labels = [dict(label_key=f"forward_{n}", horizon=n) for n in (1, 5, 20)]
     spec["evaluation"]["labels"] = labels
-    spec["evaluation"]["analyses"][0].update(
-        label_keys=[x["label_key"] for x in labels],
-        quantiles=5,
-        min_assets=10,
-        commission_bps=5,
-        slippage_bps=5,
-    )
+    for analysis in spec["evaluation"]["analyses"]:
+        analysis.update(
+            label_keys=[x["label_key"] for x in labels],
+            quantiles=5,
+            min_assets=10,
+            commission_bps=5,
+            slippage_bps=5,
+        )
     return dict(
         name="首秀因子 · 动量与低波动对照",
         mode="research",

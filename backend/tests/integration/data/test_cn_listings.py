@@ -6,6 +6,7 @@ import re
 import zipfile
 from datetime import UTC, datetime
 
+import openpyxl
 import pytest
 
 from qrs.config import Settings
@@ -163,7 +164,6 @@ def test_sse_complete_directory_and_limits(tmp_path, monkeypatch, mode):
 
 def workbook(*, bad_dimension=False, missing=False):
     """构造完整名录；坏维度重现官方工作簿只声明A1的情形。"""
-    openpyxl = pytest.importorskip("openpyxl")
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = "A股列表"

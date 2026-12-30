@@ -1,6 +1,7 @@
 """用同一组公开合成收盘价核对因子研究、历史回放和本地模拟账户。"""
 
 import argparse
+import getpass
 import hashlib
 import json
 import os
@@ -206,13 +207,31 @@ def backtest(root, settings, prices, revision):
 
 def simulate(root, settings, prices):
     """冻结本地模拟发布、核对成交与停单锁，并创建独立的只读观察任务。"""
+    from qrs.deployment.controls.kill_switch import deployment_kill_switch
+    from qrs.deployment.definition.deployment_registry import Deployments
     from qrs.deployment.definition.manifest import load_deployment_manifest
+    from qrs.deployment.query.trading_status import TradingStatusQuery
 
     path = root / "deployments/channel_paper/deployment.yaml"
+    config = load_deployment_manifest(path)
+    if (
+        config.environment != "paper"
+        or config.broker.kind != "paper_sim"
+        or config.broker.parameters["database"]
+        != str(root / "storage/classic-channel/paper.db")
+        or settings.storage_root != root / "storage"
+        or settings.workspace_root != root
+    ):
+        raise ValueError("案例只允许使用本工作区的独立合成账户")
     manifest = read_yaml(path)
-    account = manifest["deployment_id"]
+    account = config.deployment_id
+    registry = Deployments(settings)
     cli("deployment", "register-manifest", path, "--name", "经典通道模拟")
-    cli("deployment", "set-state", account, "active", "--reason", "合成账户验收")
+    if (
+        registry.get(account).account_digest != config.account_digest
+        or registry.control(account)["state"] != "paused"
+    ):
+        raise ValueError("新合成账户身份或初始状态不符")
     release = root / "storage/classic-channel/release"
     receipt = json.loads(cli("deployment", "prepare-release", path, release))
     cli("deployment", "account-owner", path, "claim", "--confirm")
@@ -238,18 +257,37 @@ def simulate(root, settings, prices):
         )
     # 在持仓中间以同一冻结发布重新启用，再送一次上一事件以检查去重。
     split = len(feed) // 2
-    for batch in (feed[:split], feed[split - 1 :]):
-        cli(
-            "deployment",
-            "run-release",
-            release,
-            receipt["sha256"],
-            "--confirm",
-            stream="\n".join(batch) + "\n",
+    switch = deployment_kill_switch(settings, account)
+    try:
+        registry.transition(account, "active", "合成账户验收")
+        for batch in (feed[:split], feed[split - 1 :]):
+            cli(
+                "deployment",
+                "run-release",
+                release,
+                receipt["sha256"],
+                "--confirm",
+                stream="\n".join(batch) + "\n",
+            )
+        stopped = json.loads(
+            cli("deployment", "halt", account, "--reason", "模拟账户核对")
         )
-    stopped = json.loads(cli("deployment", "halt", account, "--reason", "模拟账户核对"))
-    resumed = json.loads(cli("deployment", "resume", account, "--confirm"))
-    assert stopped["state"] == "halted" and resumed["state"] == "armed"
+        resumed = json.loads(cli("deployment", "resume", account, "--confirm"))
+        assert stopped["state"] == "halted" and resumed["state"] == "armed"
+    finally:
+        # 有限回放结束后没有持续观察进程，停单和暂停都要落到原账户。
+        try:
+            switch.halt("通道案例结束", operator=getpass.getuser())
+        finally:
+            registry.transition(account, "paused", "通道案例结束")
+    state = TradingStatusQuery(settings).status(account)
+    gate = switch.status().state
+    if (
+        gate != "halted"
+        or state["lifecycle"] != "paused"
+        or state["health"]["active_issues"]
+    ):
+        raise RuntimeError("合成账户结束状态或观察异常，请检查本次回放")
     raw = {
         **manifest,
         "deployment_id": "classic-channel-observation",
@@ -271,7 +309,7 @@ def simulate(root, settings, prices):
     write_yaml(observer, raw)
     cli("deployment", "register-manifest", observer, "--name", "经典通道账户观察")
     cli("deployment", "observe-broker", observer, "--once")
-    broker = load_deployment_manifest(path).create_broker(settings)
+    broker = config.create_broker(settings)
     broker.connect()
     try:
         fills = [
@@ -284,10 +322,13 @@ def simulate(root, settings, prices):
             len(fills) == 2
             and snapshot.cash == 836
             and snapshot.equity == 836
+            and not broker.open_orders()
             and not broker.positions()
         )
         return dict(
             deployment=account,
+            lifecycle=state["lifecycle"],
+            switch=gate,
             observation=raw["deployment_id"],
             release=receipt["sha256"],
             fills=[r.model_dump(mode="json") for r in fills],
