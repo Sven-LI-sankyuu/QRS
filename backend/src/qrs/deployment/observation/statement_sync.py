@@ -99,7 +99,13 @@ def sync_request(
         return None
     waiting = state.get("source_sha256")
     if waiting and waiting in digests and state.get("status") == "waiting_observer":
-        state.update(status="succeeded", last_success_at=now.isoformat(), error=None)
+        state.update(
+            status="succeeded",
+            last_success_at=now.isoformat(),
+            error=None,
+            error_type=None,
+            failure_count=0,
+        )
     if waiting and waiting not in digests and state.get("status") == "waiting_observer":
         if (
             now - datetime.fromisoformat(state["last_attempt_at"])
@@ -107,7 +113,12 @@ def sync_request(
             save_state(
                 settings,
                 instance,
-                dict(state, status="blocked", error="已验账报表尚未被部署观察发布"),
+                dict(
+                    state,
+                    status="blocked",
+                    error="已验账报表尚未被部署观察发布",
+                    error_type="TimeoutError",
+                ),
                 now,
             )
         return None
@@ -133,6 +144,8 @@ def sync_request(
                 target_date=target.isoformat(),
                 next_attempt_at=next_release(now),
                 error=None,
+                error_type=None,
+                failure_count=0,
             ),
             now,
         )
@@ -221,6 +234,9 @@ def sync_once(
         state = dict(
             request["previous"],
             status="running",
+            # 错误描述属于前一次尝试。新尝试仍沿用连续失败次数，核验成功后再清零。
+            error=None,
+            error_type=None,
             last_attempt_at=now.isoformat(),
             target_date=request["end"],
             refresh_requested=request["refresh"],
@@ -271,7 +287,6 @@ def sync_once(
                     state,
                     status=status,
                     source_sha256=receipt["sha256"],
-                    error=None,
                     report_through=through.isoformat() if through else None,
                     last_download_at=datetime.now(UTC).isoformat(),
                     last_success_at=datetime.now(UTC).isoformat()

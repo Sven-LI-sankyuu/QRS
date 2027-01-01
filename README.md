@@ -193,11 +193,15 @@ export QRS_RUNTIME_ROOT="$QRS_WORKSPACE/.runtime"
 | `qrs strategy` / `factor` | `list` / `show` / `validate` / `show-run` | 浏览策略与因子目录、校验纯计算与因果时间 |
 | `qrs experiment` / `run` | `register` / `run` / `verify-bundle` / `ingest-bundle` | 冻结并运行实验、验账导入 MT5 等外部标准回测包 |
 | `qrs deployment` / `broker` | `create` / `prepare-release` / `set-state` / `view` | 管理模拟与实盘部署、冻结发布版本与账户状态 |
-| `qrs storage` / `ops` | `report` / `prune` / `supervise` / `recover` | 存储管理、常驻托管及[换容器只读盘点与恢复](docs/design/RuntimeOps.md#换容器后恢复) |
+| `qrs execution` | `inspect` / `register` / `freeze` / `history` / `status` / `audit` / `replay` | 独立账户执行，适用于本地撮合与单独授权的外部模拟账户。首次接管、原版恢复与换版分别核验 |
+| `qrs storage` / `ops` | `report` / `prune` / `supervise` / `recover` | 存储管理、常驻托管及[服务中断后恢复](docs/design/RuntimeOps.md#服务中断后恢复) |
 | `qrs notifications` | `alerts` / `misses` / `preview-routes` / `preview` / `status` / `sources` / `serve` | 查询告警与漏投、核对收件范围、预览卡片、检查进度、巡检来源与发送 |
 
 进阶公开示例与数据入口：
 - 拉数前先用 `qrs data status --json` 查看本地版本与异常，用 `qrs data status --symbol AAPL --json` 精确反查标的覆盖，结束日不含当天。
+- 独立账户演练使用 Linux 和 `./backend[vnpy]`。在仓库根目录运行 `.venv/bin/python workspaces/examples/protected_equity/run.py temp/protected-equity`，输出路径须尚未创建。示例只接本地模拟，逐次核对历史撮合与实时策略回调，覆盖分笔保护、估值失配、强杀恢复、留仓换策略和人工减仓。查看输出目录的 `verified.json` 和各场次的 `receipts.jsonl`。
+
+- 独立模拟账户用 `qrs execution status` 查当前限制，用 `qrs execution control` 提交停单。一般停单保留已授权的原仓保护，全部禁写连撤单和保护改单也禁止。原部署用 `qrs deployment` 控制。先核实[实际发送者与权限](docs/design/BrokerDeployment.md)，再按[账户恢复依据](docs/design/RuntimeOps.md#工作区与部署身份)核对原单。网页只读。
 - 公开因子输入复用，先运行 `uv pip install --python .venv/bin/python './backend[research]'`，再运行 `.venv/bin/python workspaces/examples/factor_research/run.py --workspace /absolute/empty/workspace`
 - 两只匿名资产定时轮换，安装 `./backend[vnpy]` 后运行 `.venv/bin/python workspaces/examples/timed_rotation/run.py /absolute/empty/rotation`，核对分次成交、保护改单、重启恢复、反向退出和到期未成交。使用本地模拟与合成数据。
 

@@ -70,6 +70,7 @@ VN.py 是 QRS 的主交易框架，交易策略优先复用其原生策略模板
 | `qrs source` / `qrs data` / `qrs universe` | `feeds` / `merge` / `import-feeds` / `audit` / `doctor` / `publish-factor-values` | 管理数据源能力、四步校验合并、自有文件导入、时点标的池与故障诊断 |
 | `qrs strategy` / `qrs factor` | `list` / `show` / `validate` / `show-run` | 浏览已注册策略与因子定义、校验纯计算与因果时间、读取因子统计视图 |
 | `qrs experiment` / `qrs run` | `register` / `register-batch` / `run` / `verify-bundle` / `ingest-bundle` | 冻结实验合同、执行回测（支持 `full` / `compact` 落盘档位）、验账导入外部回测包 |
+| `qrs execution` | `inspect` / `freeze` / `check` / `status` / `audit` / `replay` | 核对独立模拟账户、冻结版本、原单和策略回调 |
 | `qrs deployment` / `qrs broker` | `create` / `prepare-release` / `set-state` / `halt` / `resume` / `view` | 管理模拟与实盘部署、冻结发布版本、查看账户事实与停单锁状态 |
 | `qrs storage` / `qrs registry` | `report` / `prune --tier warm\|cold` / `rehydrate` | 空间报告、热温冷分层清理、按原合同校验恢复与索引重建 |
 | `qrs notifications` | `produce` / `status` / `list` / `preview` / `serve` | 生产通知事件、核对队列与回执、离线预览卡片、运行独立发送进程 |
@@ -79,12 +80,18 @@ VN.py 是 QRS 的主交易框架，交易策略优先复用其原生策略模板
 
 Python 分发包名为 `qrs-sven`（命令与导入名均为 `qrs`），基础包覆盖数据治理、离线因子研究与本地模拟账户。重型依赖通过 optional extras 按需安装：`vnpy`（VN.py 原生回测与部署）、`ibkr`（含 `vnpy` 与 IBKR 网关）、`data`（OpenBB 可选源）、`research`（因子分析工具与 Polars）、`ml`（LightGBM 与 scikit-learn）、`gpu`（PyTorch CUDA）及 `full`（含 data、research、ibkr 和 ml，GPU 需另装）。缺失可选能力时系统直接抛出清晰指引，不静默替换计算后端。
 
+接入盈透时，`ibkr` 与 `full` 都需要按[官方说明](https://www.interactivebrokers.com/docs/tws-api/doc/unique-configurations/updating-the-python-interpreter)在同一环境单独安装 `source/pythonclient` 中的 `ibapi`。冻结前核对实际导入和版本。
+
 ## 五、常驻进程托管与通知解耦
 
 生产及长期模拟环境通过 `qrs ops supervise --config <services.yaml>` 统一托管常驻进程。服务清单以声明式 YAML 描述命令数组、健康探针（`http` / `heartbeat` / `process`）与自动日志轮转，运行态统一写入工作区的 `ops.db`：
 
 - **`infra` 级服务**（Web API、前端、维护调度、独立通知发送进程）：异常退出后按指数退避自动拉起，短时间连续崩溃触发熔断并告警。
-- **`trading_stateful` 级服务**（有状态交易运行器与券商网关）：意外退出后立即进入 `crashed_locked` 锁定状态并确保下单门禁关闭，待人工核对持仓与账本后显式解锁恢复。
+- **`trading_stateful` 级服务**默认在意外退出后进入 `crashed_locked`，由管家调用停单命令。人工核对持仓与账本后显式解锁恢复。
+
+独立模拟账户可为 `trading_stateful` 显式指定 `reconcile_account` 和 `account` 健康检查。管家只准按既有账户、冻结版本和原账本执行 `start … resume`。账户进程独占发送权，先按原引用查清未决委托，再向策略子进程交付反馈。人工停单、暂停、全部禁写和已用额度随账本保留。网页与通知读取已提交的记录。
+
+行情按用途分配。生成完整分钟的连续线保留席位，保护缺口优先使用双边报价。策略用当时已知的输入决策。即使费用次日才到，账户仍在收到逐笔时核对保护，之后按成交身份补记费用。
 
 通知系统在工作区 `configs/notifications/settings.yaml` 中按需启用，采用“领域事件写入 SQLite Outbox（`produce`）→ 独立受管发送器（`serve`）物理投递”的解耦设计，新部署自动纳入默认订阅并支持 `metadata.notifications` 稀疏覆盖，确保外部网络超时完全隔离在交易与维护主进程之外。
 

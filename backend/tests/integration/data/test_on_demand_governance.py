@@ -388,8 +388,12 @@ def test_csi_calendar_known_year_boundary():
         )
         == 7
     )
+    window = calendar_for_range("XSHG", "2026-12-31", "2027-01-04")
+    sessions = window.sessions_in_range("2026-12-31", "2027-01-04")
+    assert sessions.strftime("%Y-%m-%d").tolist() == ["2026-12-31", "2027-01-04"]
+    unknown = window.bound_max() + pd.Timedelta(days=1)
     with pytest.raises(ValueError, match="未覆盖"):
-        calendar_for_range("XSHG", "2027-01-01", "2027-01-02")
+        calendar_for_range("XSHG", unknown, unknown)
 
 
 def test_collector_accepts_qualified_subset_of_mixed_feed(tmp_path):

@@ -163,6 +163,10 @@ else:
                 "classic_channel/deployment.yaml",
                 "classic_channel/run.py",
                 "classic_channel/prices.csv",
+                "protected_equity/strategy.py",
+                "protected_equity/clock.py",
+                "protected_equity/continuity.py",
+                "protected_equity/run.py",
                 "custom_factor_plugin/src/qrs_example_factor/__init__.py",
             ):
                 path = examples / relative

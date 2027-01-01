@@ -128,7 +128,7 @@ def _stage_execution_source(settings, instance, path, digest):
         ).fetchall()
         if len(zones) != 1:
             return
-        signature, parts = inspect_report(
+        _, parts = inspect_report(
             path, digest, instance.account_digest, ZoneInfo(zones[0][0])
         )
         now = datetime.now(UTC)
@@ -137,8 +137,8 @@ def _stage_execution_source(settings, instance, path, digest):
             for start, end, _ in parts:
                 if not db.execute(
                     "SELECT 1 FROM execution_checks WHERE document=? AND lo=? AND "
-                    "stamp=?",
-                    (digest, evidence.instant(start), signature),
+                    "path=?",
+                    (digest, evidence.instant(start), str(path)),
                 ).fetchone():
                     evidence.record(
                         db,
@@ -150,7 +150,6 @@ def _stage_execution_source(settings, instance, path, digest):
                         now,
                         instance.account_digest,
                         path=path,
-                        signature=signature,
                     )
 
 

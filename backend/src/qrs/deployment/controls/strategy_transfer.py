@@ -263,7 +263,7 @@ def finish_registration(
         or not (path / "deployment.before.json").exists()
     ):
         return None
-    with exclusive_lock(registry.root / "registry.lock"):
+    with exclusive_lock(registry.root / "registry.lock"), registry.control_lock(dep):
         instance = registry.get(dep)
         database = account_database(registry.settings, instance)
         ledger = Ledger(registry.settings, database, target)

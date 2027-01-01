@@ -6,6 +6,7 @@ import os
 import signal
 import socket
 import sqlite3
+import struct
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,30 @@ from .store import OpsStore
 def now() -> str:
     """返回带时区的统一运行时间。"""
     return datetime.now(UTC).isoformat()
+
+
+def account_probe(spec: ServiceSpec, pid: int) -> None:
+    """核对控制口的真实进程和已载入发布。健康探针只验证可响应，不授予交易权。"""
+    target = spec.healthcheck.target
+    release = spec.command[6]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as link:
+        link.settimeout(2)
+        link.connect("\0qrs-execution-" + target)
+        owner, uid, _ = struct.unpack(
+            "3i", link.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        )
+        if owner != pid or uid != os.getuid():
+            raise ValueError("账户响应端与受监督进程不同")
+        link.sendall(
+            json.dumps(dict(op="heartbeat", release=release, args={})).encode()
+        )
+        response = json.loads(link.recv(8192))
+    if (
+        not response["ok"]
+        or response["result"]["pid"] != pid
+        or response["result"]["release"] != release
+    ):
+        raise ValueError("账户未按原发布接管")
 
 
 def probe(spec: ServiceSpec) -> None:
@@ -148,7 +173,7 @@ class Supervisor:
             log.write(data)
 
     async def watch(self, spec: ServiceSpec) -> None:
-        """监督一个服务，基础设施按窗口退避，有状态退出立即锁定。"""
+        """按失败预算恢复基础设施或原版账户。其余有状态服务异常时仍立即锁定。"""
         row, policy = self.rows[spec.service_id], spec.restart_policy
         from .configuration import require_paths
 
@@ -226,14 +251,28 @@ class Supervisor:
                         history[:] = [stamp for stamp in history if stamp > cutoff]
                         row.restart_count_window = len(history)
                         try:
-                            await asyncio.to_thread(probe, spec)
-                        except Exception:
+                            if spec.resumes_account:
+                                await asyncio.to_thread(
+                                    account_probe, spec, process.pid
+                                )
+                            else:
+                                await asyncio.to_thread(probe, spec)
+                        except Exception as exc:
                             if (
                                 time.monotonic() - started
                                 >= spec.healthcheck.startup_seconds
                             ):
-                                raise
+                                if not spec.resumes_account:
+                                    raise
+                                # 探针等待不能杀死仍在处理托管委托的唯一发送者。
+                                self.save(
+                                    row,
+                                    "starting",
+                                    f"账户响应待核实 {type(exc).__name__}",
+                                )
                         else:
+                            if spec.resumes_account and row.last_health_ok_at is None:
+                                row.process_instance = None
                             row.last_health_ok_at = now()
                             if recovered:
                                 row.actual_state = "crashed_locked"
@@ -248,6 +287,8 @@ class Supervisor:
                 ) or row.desired_state == "stopped":
                     if spec.tier == "trading_stateful":
                         await self.disarm(spec, environment)
+                    if spec.resumes_account:
+                        row.desired_state = "stopped"
                     row.pid = None
                     self.save(row, "stopped")
                     return
@@ -272,7 +313,7 @@ class Supervisor:
                     f"：{detail}" if detail else ""
                 )
                 error = error[:180]
-            if spec.tier == "trading_stateful":
+            if spec.tier == "trading_stateful" and not spec.resumes_account:
                 try:
                     await self.disarm(spec, environment)
                 except Exception as failure:
@@ -418,7 +459,14 @@ class Supervisor:
                         identity in old and row.desired_state == "stopped"
                     ):
                         continue
-                    if spec.tier == "trading_stateful" and not confirm_disarmed:
+                    if spec.resumes_account and identity in old:
+                        from .query import launch_digest
+
+                        if row.launch_digest != launch_digest(spec):
+                            row.pid = None
+                            self.save(row, "crashed_locked", "恢复清单已变，需显式核对")
+                            continue
+                    elif spec.tier == "trading_stateful" and not confirm_disarmed:
                         row.pid = None
                         self.save(row, "crashed_locked", "等待人工核对后显式恢复")
                         continue

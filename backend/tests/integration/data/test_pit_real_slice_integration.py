@@ -6,8 +6,6 @@
 
 import json
 import os
-import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,31 +16,11 @@ from support.paths import BACKEND_ROOT
 
 from qrs.config import Settings, get_settings
 from qrs.data.assets.feed_read import read_feed_frame
-from qrs.data.assets.index import DataIndex
+from qrs.data.assets.index import ReadonlyDataIndex
 from qrs.data.assets.paths import resolve_dataset
 from qrs.data.research.pit_panel import PITDataPanel, PITPanelRequest
-from qrs.data.universe.pit import build_pit_universe_from_table
+from qrs.data.universe.pit import build_pit_universe_from_table, load_universe
 from qrs.io import read_json, sha256_file
-
-
-class ReadOnlySourceRegistry(DataIndex):
-    """使用正式读取方法，禁止初始化、补索引和恢复运行。"""
-
-    def __init__(self, settings):
-        """仅绑定现有来源根目录。"""
-        self.settings = settings
-
-    @contextmanager
-    def _connect(self):
-        """SQLite 自身拒绝对来源索引写入。"""
-        connection = sqlite3.connect(
-            f"file:{self.settings.registry_path}?mode=ro", uri=True
-        )
-        connection.row_factory = sqlite3.Row
-        try:
-            yield connection
-        finally:
-            connection.close()
 
 
 def _real_sources(registry):
@@ -102,7 +80,7 @@ def _real_sources(registry):
             )
             if len(dates) >= 30:
                 dates = dates[-60:]
-                return price, financial, manifest, financial_manifest, chosen, dates
+                return price, financial, financial_manifest, chosen, dates
     pytest.skip("缺少三只证券、至少三十交易日且审计通过的真实行情与财报共同切片")
 
 
@@ -118,14 +96,12 @@ def test_pit_panel_reads_real_slice_without_fabricating_knowledge(
     )
     if not source_settings.registry_path.is_file():
         pytest.skip("干净环境未提供本机真实数据索引")
-    source = ReadOnlySourceRegistry(source_settings)
+    source = ReadonlyDataIndex(source_settings)
     if not source._rows(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='feed_revisions'"
     ):
         pytest.skip("本机索引尚未登记真实标准源")
-    price, financial, price_manifest, financial_manifest, issuers, dates = (
-        _real_sources(source)
-    )
+    price, financial, financial_manifest, issuers, dates = _real_sources(source)
     seals = {
         str(Path(row["path"]) / "manifest.json"): sha256_file(
             Path(row["path"]) / "manifest.json"
@@ -152,11 +128,9 @@ def test_pit_panel_reads_real_slice_without_fabricating_knowledge(
             for row in issuers
         ]
     )
-    settings = Settings(tmp_path, tmp_path / "storage")
-    settings.data_sources_root.mkdir(parents=True, exist_ok=True)
-    (settings.data_sources_root / "sec").symlink_to(
-        source_settings.data_sources_root / "sec", target_is_directory=True
-    )
+    # 来源索引、版本原件及授权必须来自同一工作区。只把本次生成的成员表隔离到测试目录。
+    settings = source_settings
+    monkeypatch.setattr(Settings, "universes_root", tmp_path / "universes")
     refs = [
         dict(
             feed_id=row["feed_id"],
@@ -184,13 +158,26 @@ def test_pit_panel_reads_real_slice_without_fabricating_knowledge(
         start=start,
         end_exclusive=end,
     )
-    import qrs.data.assets.index as index_module
-
-    monkeypatch.setattr(index_module, "DataIndex", lambda _: source)
     with patch(
         "socket.socket.connect", side_effect=AssertionError("真实切片核验禁止网络")
     ):
-        panel = PITDataPanel(settings, request)
+        universe = load_universe(settings, "real-history-slice", manifest["revision"])
+        # 固定三只股票核对价格。历史成员资格另用采集时刻检验，不把现有名单倒填到过去。
+        panel = PITDataPanel(
+            settings,
+            PITPanelRequest(
+                **request.model_dump(exclude={"universe", "symbols"}), symbols=symbols
+            ),
+        )
+        if pd.Timestamp(captured) > max(panel.decisions.values()):
+            with pytest.raises(ValueError, match="没有决策时可知的有效成员"):
+                PITDataPanel(settings, request)
+            visible = 0
+        else:
+            history = PITDataPanel(settings, request)
+            assert history.lineage()["universe"] == request.universe
+            visible = int(history.universe_mask.to_numpy().sum())
+            assert visible > 0
         raw = read_feed_frame(
             source,
             price["feed_id"],
@@ -205,11 +192,13 @@ def test_pit_panel_reads_real_slice_without_fabricating_knowledge(
             .dt.tz_convert("America/New_York")
             .dt.strftime("%Y-%m-%d")
         )
-        expected = raw.loc[
-            pd.to_datetime(raw.available_at, utc=True).le(
-                local_dates.map(panel.decisions)
-            )
-        ]
+        assert set(raw.symbol) == set(symbols)
+        assert set(local_dates) == set(panel.decisions)
+        assert not raw.assign(date=local_dates).duplicated(["symbol", "date"]).any()
+        assert raw.close.gt(0).all() and raw.close.notna().all()
+        available = pd.to_datetime(raw.available_at, utc=True)
+        assert available.notna().all()
+        expected = raw.loc[available.le(local_dates.map(panel.decisions))]
         assert len(panel.prices) == len(expected)
         if not expected.empty:
             actual = panel.prices.reset_index().sort_values(["symbol", "date"])
@@ -221,10 +210,10 @@ def test_pit_panel_reads_real_slice_without_fabricating_knowledge(
                 check_names=False,
             )
         assert (
-            panel.universe.members.entity_id.tolist()
+            universe.members.entity_id.tolist()
             == members.sort_values("symbol").entity_id.tolist()
         )
-        assert panel.universe.members.delisting_return.isna().all()
+        assert universe.members.delisting_return.isna().all()
         assert panel.delisting_returns.empty
         assert panel.lineage()["price_feed"].endswith(price["revision"])
         assert panel.lineage()["financial_feed"].endswith(financial["revision"])
@@ -244,7 +233,11 @@ def test_pit_panel_reads_real_slice_without_fabricating_knowledge(
         symbols=symbols,
         raw_price_rows=len(raw),
         visible_price_rows=len(panel.prices),
-        members_visible=int(panel.universe_mask.to_numpy().sum()),
+        first_price_available=available.min().isoformat(),
+        last_decision=max(panel.decisions.values()).isoformat(),
+        issuer_mapping_available=captured,
+        checked_universe=request.universe,
+        members_visible=visible,
         financial_identity_boundary=financial_mode,
         delisting_events=0,
         unknown_delisting_return_preserved=True,

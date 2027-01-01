@@ -68,7 +68,7 @@ class YahooHistoryRevision(RuntimeError):
 
 
 class YahooPartialDailyError(RuntimeError):
-    """保存宽窗缺失字段与同日请求原文，调用方决定是否继续等待。"""
+    """保存未齐的日线字段和请求原文，由调用方决定是否继续等待。"""
 
     def __init__(self, message: str, evidence: dict[str, object]) -> None:
         """关联失败请求和原文，不使用相邻值推测目标日收盘。"""
@@ -190,8 +190,105 @@ def _event(
     return value
 
 
+def _futures_target(
+    frame: pd.DataFrame,
+    symbol: str,
+    meta: dict,
+    end_epoch: int | None,
+    timezone: ZoneInfo,
+) -> str | None:
+    """仅当合约、最新成交日和末行同属本次请求的目标日，才允许按暂缺处理。"""
+    if end_epoch is None:
+        return None
+    last = meta.get("regularMarketTime")
+    end = datetime.fromtimestamp(end_epoch, timezone)
+    start = end - timedelta(days=1)
+    target = start.date().isoformat()
+    if (
+        meta.get("symbol") != symbol
+        or meta.get("instrumentType") != "FUTURE"
+        or not meta.get("exchangeTimezoneName")
+        or not isinstance(last, int)
+        or end.time() != datetime.min.time()
+        or not start.timestamp() <= last < end_epoch
+        or frame.empty
+        or frame.date.iloc[-1] != target
+        or not frame.date.iloc[:-1].lt(target).all()
+    ):
+        return None
+    return target
+
+
+def _check_futures_tail(
+    frame: pd.DataFrame,
+    symbol: str,
+    payload: dict,
+    end_epoch: int | None,
+    timezone: ZoneInfo,
+) -> None:
+    """整批拒绝收盘占位或下一会话重复报价，只有目标日暂缺才允许重取。"""
+    meta = payload["chart"]["result"][0].get("meta", {})
+    if not isinstance(meta, dict):
+        raise ValueError(f"{symbol} 期货行情元数据异常")
+    target = _futures_target(frame, symbol, meta, end_epoch, timezone)
+    overlaps = [
+        note
+        for note in frame.attrs.get("normalization_notes", [])
+        if "next_session_timestamp" in note
+    ]
+    if overlaps:
+        validate_frame(frame.copy(), symbol)
+        if (
+            len(overlaps) != 1
+            or overlaps[0]["date"] != target
+            or overlaps[0]["next_session_timestamp"] != meta.get("regularMarketTime")
+        ):
+            raise ValueError(
+                f"FEED_INVALID_PRICE：{symbol} 与下一会话重叠，日期或来源不符"
+            )
+        raise YahooPartialDailyError(
+            f"{symbol} {target} 开高低及成交量与下一会话完全相同，整批拒收",
+            {
+                "symbol": symbol,
+                "date": target,
+                "overlap": overlaps[0],
+                "broad_response": payload,
+            },
+        )
+    if target is None:
+        return
+    row = frame.iloc[-1]
+    zero_fields = ["open", "high", "low", "volume"]
+    if (
+        not row[zero_fields].eq(0).all()
+        or any(
+            isinstance(row[k], (bool, np.bool_))
+            for k in (*zero_fields, "close", "adjclose")
+        )
+        or not isinstance(row.close, (float, int, np.number))
+        or not np.isfinite(row.close)
+        or row.close <= 0
+        or row.close != row.adjclose
+    ):
+        return
+    validate_frame(frame.iloc[:-1].copy(), symbol)
+    raise YahooPartialDailyError(
+        f"{symbol} {target} 仅有收盘价，开高低及成交量均为零，整批拒收",
+        {
+            "symbol": symbol,
+            "date": target,
+            "zero_fields": zero_fields,
+            "broad_response": payload,
+        },
+    )
+
+
 def parse_chart_payload(
-    payload: dict[str, object], requested_symbol: str, *, enforce_ohlc: bool = True
+    payload: dict[str, object],
+    requested_symbol: str,
+    *,
+    enforce_ohlc: bool = True,
+    end_epoch: int | None = None,
 ) -> pd.DataFrame:
     """把 Yahoo Chart JSON 严格转换为一只股票的日线表。"""
     chart = payload.get("chart")
@@ -285,6 +382,10 @@ def parse_chart_payload(
             frame, requested_symbol, str(exchange_timezone)
         )
         frame = frame.drop(columns=["source_timestamp"])
+        if enforce_ohlc:
+            _check_futures_tail(
+                frame, requested_symbol, payload, end_epoch, exchange_timezone
+            )
     normalization_notes = frame.attrs.get("normalization_notes", [])
     market_columns = ["open", "high", "low", "close", "adjclose", "volume"]
     empty_market = frame[market_columns].isna().all(axis=1)
@@ -320,8 +421,10 @@ def validate_frame(
         if enforce_ohlc
         else ["close", "adjclose"]
     ]
-    if (prices <= 0).any().any():
-        raise RuntimeError(f"{symbol} 含非正价格")
+    if not np.isfinite(prices).all().all() or (prices <= 0).any().any():
+        raise RuntimeError(f"FEED_INVALID_PRICE：{symbol} 含非正价格或非有限价格")
+    if enforce_ohlc and not np.isfinite(frame["volume"]).all():
+        raise RuntimeError(f"FEED_INVALID_PRICE：{symbol} 含非有限成交量")
     if enforce_ohlc and (frame["volume"] < 0).any():
         raise RuntimeError(f"{symbol} 含负成交量")
     invalid_ohlc = (frame["high"] < frame[["open", "close", "low"]].max(axis=1)) | (
@@ -390,7 +493,17 @@ def _fetch_frame(
         timeout=timeout,
         enforce_ohlc=enforce_ohlc,
     )
-    frame = parse_chart_payload(payload, symbol, enforce_ohlc=enforce_ohlc)
+    try:
+        frame = parse_chart_payload(
+            payload, symbol, enforce_ohlc=enforce_ohlc, end_epoch=end_epoch
+        )
+    except YahooPartialDailyError as error:
+        error.source_evidence["broad_request"] = broad_params
+        if evidence:
+            # 窄窗已按字段核对并更新内存行，取证仍须指回未修复的宽窗原文。
+            error.source_evidence["broad_response"] = evidence[0]["broad_response"]
+            error.source_evidence["partial_repairs"] = evidence
+        raise
     empty_rows = frame.attrs.get("source_empty_rows", [])
     if not empty_rows:
         frame.attrs["repaired_daily_rows"] = partial_repairs
@@ -557,14 +670,14 @@ def _repair_partial_daily_payload(
         for name in missing:
             values = adjclose if name == "adjclose" else fields[name]
             values[index] = float(row[name])
-        repairs.append(
-            {
-                "date": target.isoformat(),
-                "method": "yahoo_same_day_chart_close",
-                "period1": str(narrow_params["period1"]),
-                "period2": str(narrow_params["period2"]),
-            }
-        )
+        repair = {
+            "date": target.isoformat(),
+            "method": "yahoo_same_day_chart_close",
+            "period1": str(narrow_params["period1"]),
+            "period2": str(narrow_params["period2"]),
+        }
+        repairs.append(repair)
+        record["method"] = repair["method"]
         evidence.append(record)
     return repairs, evidence
 
@@ -1281,6 +1394,18 @@ def normalize_yahoo_futures_daily(
                     "removed_record": {key: str(value) for key, value in row.items()},
                 }
             )
+            # 零点日标可能复制下一会话的价量，单日再查收盘也会读到同一份报价。
+            fields = ["open", "high", "low", "volume"]
+            if (
+                "is_final" not in group
+                and set(fields).issubset(group)
+                and isinstance(row.volume, (int, float, np.number))
+                and row.volume > 0
+                and settled.iloc[0][fields].eq(row[fields]).all()
+                and stamps.loc[index]
+                >= calendar.session_open(calendar.next_session(day))
+            ):
+                notes[-1]["next_session_timestamp"] = int(stamps.loc[index].timestamp())
     result = result.drop(index=drop).reset_index(drop=True)
     result.attrs["normalization_notes"] = notes
     return result

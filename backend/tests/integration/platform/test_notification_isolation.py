@@ -58,6 +58,52 @@ def channel(name):
     )
 
 
+@pytest.mark.parametrize("kind", ["market_watch", "periodic_report"])
+def test_closing_price_precision_is_local_to_market_watch(kind):
+    """同一份高精度数据只在看盘卡片按两位展示，保留空点和原始事件。"""
+    tables = [
+        dict(
+            columns=["品种", "收盘"],
+            rows=[["指数", "7,393.3999 点"], ["铜", "5.3780 美元/磅"], ["缺失", "—"]],
+        )
+    ]
+    charts = [
+        dict(
+            kind="line",
+            title="近期收盘",
+            unit="点",
+            decimals=2,
+            points=[
+                dict(at="2026-12-28T21:00:00Z", value=None),
+                dict(at="2026-12-29T21:00:00Z", value=7393.39990234375),
+            ],
+        )
+    ]
+    row = event("close", kind=kind).model_copy(
+        update={"payload": NotificationPayload(tables=tables, charts=charts)}
+    )
+    original = row.model_dump()
+    body = {
+        item["tag"]: item for item in render_pages(row)[0]["card"]["body"]["elements"]
+    }
+    assert row.model_dump() == original
+    closes = [item["c1"] for item in body["table"]["rows"]]
+    spec = body["chart"]["chart_spec"]
+    values = [point["value"] for point in spec["data"]["values"]]
+    if kind == "market_watch":
+        assert closes == ["7,393.40 点", "5.38 美元/磅", "—"]
+        assert values == [None, 7393.4]
+        assert spec["axes"][1]["label"]["formatter"] == ",.2f"
+        for mode in ("mark", "dimension"):
+            assert (
+                spec["tooltip"][mode]["content"][0]["valueFormatter"] == "{value:,.2f}"
+            )
+    else:
+        assert closes == ["7,393.3999 点", "5.3780 美元/磅", "—"]
+        assert values == [None, 7393.39990234375]
+        assert "tooltip" not in spec and "label" not in spec["axes"][1]
+
+
 def test_blocked_channel(tmp_path):
     """未放行慢目标时快目标已完成两次，慢目标无重复领取。"""
     store = NotificationStore(tmp_path / "box.db")
@@ -517,6 +563,110 @@ def test_daily_statement_deadline(session, hour):
         if dt == session and kind == "close"
     ]
     assert deadline == day + timedelta(days=1, hours=hour, minutes=15)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        "up_to_date",
+        "succeeded",
+        "waiting_observer",
+        "confirmed",
+        "retry_wait",
+        "blocked",
+    ],
+)
+def test_statement_retry_state(tmp_path, monkeypatch, result):
+    """已发布和补取成功清除旧异常。新失败按当前错误类型与连续次数处理。"""
+    from qrs.deployment.observation import statement_sync as sync
+    from qrs.io import read_json
+
+    settings = Settings(tmp_path, tmp_path / "store", runtime_override=tmp_path / "run")
+    instance = SimpleNamespace(
+        deployment_id="observer",
+        environment="paper",
+        account_digest="a" * 20,
+        metadata={"broker_kind": "ibkr", "observation_source": "statement"},
+    )
+    registry = SimpleNamespace(
+        get=lambda _: instance, control=lambda _: {"state": "active"}
+    )
+    monkeypatch.setattr(sync, "Deployments", lambda _: registry)
+    monkeypatch.setattr(
+        sync, "statement_status", lambda **_: {"status": "configured_unverified"}
+    )
+    now = datetime.now(UTC)
+    target = datetime(2026, 12, 30, tzinfo=UTC).date()
+    monkeypatch.setattr(sync, "target_date", lambda _: target)
+    seen = set()
+    if result == "up_to_date":
+        seen.add("new")
+    monkeypatch.setattr(
+        sync,
+        "published_through",
+        lambda *_: (target if seen else target - timedelta(days=1), seen),
+    )
+    path = sync.sync_path(settings, instance)
+    prior = sync.record_failure(
+        settings, instance, {}, TimeoutError("生成超时"), now - timedelta(hours=2)
+    )
+    assert prior["error_type"] == "TimeoutError" and prior["failure_count"] == 1
+    attempts = []
+
+    def fetch(*args, **kwargs):
+        """模拟实际子任务读到的持久状态，拒绝使用外部网络。"""
+        attempts.append(read_json(path))
+        if result == "retry_wait":
+            raise RuntimeError("HTTP连接失败")
+        if result == "blocked":
+            raise ValueError("报表身份冲突")
+        return {"sha256": "new", "xml_path": tmp_path / "sample.xml"}
+
+    def publish(*args):
+        """原件交给观察进程后，确认发布和等待发布分开。"""
+        if result == "succeeded":
+            seen.add("new")
+        return {"status": "published" if seen else "registered"}
+
+    monkeypatch.setattr(sync, "fetch_statement", fetch)
+    monkeypatch.setattr(sync, "publish_statement", publish)
+    row = sync.sync_once(settings, instance.deployment_id)
+    expected = "waiting_observer" if result == "confirmed" else result
+    assert row == read_json(path) and row["status"] == expected
+    assert len(attempts) == int(result != "up_to_date")
+    if result in {"blocked", "retry_wait"}:
+        assert row["failure_count"] == 2 and row["error"]
+        assert row["error_type"] == (
+            "ValueError" if result == "blocked" else "RuntimeError"
+        )
+        assert bool(row["next_attempt_at"]) == (result == "retry_wait")
+    else:
+        assert row.get("error_type") is None and row["error"] is None
+        assert row["failure_count"] == 0
+        assert bool(row.get("last_success_at")) == (result == "succeeded")
+    for current in attempts:
+        assert current["status"] == "running" and current["failure_count"] == 1
+        assert current.get("error_type") is None and current.get("error") is None
+    if expected == "waiting_observer":
+        at = datetime.fromisoformat(row["last_attempt_at"])
+        assert (
+            sync.sync_request(settings, instance, at + timedelta(seconds=300)) is None
+        )
+        assert read_json(path) == row
+        if result == "confirmed":
+            seen.add("new")
+        check = at + timedelta(seconds=301)
+        assert sync.sync_request(settings, instance, check) is None
+        updated = read_json(path)
+        if result == "confirmed":
+            assert updated["status"] == "up_to_date" and not updated.get("error_type")
+            assert updated["last_success_at"] == check.isoformat()
+        else:
+            assert (
+                updated["status"] == "blocked"
+                and updated["error_type"] == "TimeoutError"
+            )
+            assert "未被部署观察发布" in updated["error"]
 
 
 def test_service_edges_survive_poll_gap(tmp_path, monkeypatch):

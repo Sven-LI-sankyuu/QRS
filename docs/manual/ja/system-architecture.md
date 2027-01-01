@@ -68,6 +68,7 @@ VN.py のテンプレート、過去・リアルタイムエンジンを再利�
 | `qrs source` / `qrs data` / `qrs universe` | `feeds` / `merge` / `import-feeds` / `audit` / `doctor` / `publish-factor-values` | 提供能力、四検査、取込、時点銘柄群と診断 |
 | `qrs strategy` / `qrs factor` | `list` / `show` / `validate` / `show-run` | 定義、因果性検査、因子結果の確認 |
 | `qrs experiment` / `qrs run` | `register` / `register-batch` / `run` / `verify-bundle` / `ingest-bundle` | 固定、`full`・`compact` 保存での実行、外部資料照合 |
+| `qrs execution` | `inspect` / `freeze` / `check` / `status` / `audit` / `replay` | 独立した模擬口座、固定版、元注文、戦略への通知を照合 |
 | `qrs deployment` / `qrs broker` | `create` / `prepare-release` / `set-state` / `halt` / `resume` / `view` | 模擬・本番運用、版、口座記録と停止の管理 |
 | `qrs storage` / `qrs registry` | `report` / `prune --tier warm\|cold` / `rehydrate` | 容量報告、再現可能な詳細の整理、復元検証、索引再構築 |
 | `qrs notifications` | `produce` / `status` / `list` / `preview` / `serve` | イベント作成、待ち行列と受領の確認、カード確認と送信 |
@@ -77,12 +78,18 @@ VN.py のテンプレート、過去・リアルタイムエンジンを再利�
 
 `qrs-sven` を導入します。コマンドとインポートは `qrs` です。基本はデータ、オフライン因子、ローカル模擬です。`vnpy` は過去と継続取引、`ibkr` は VN.py と IBKR、`data` は OpenBB、`research` は分析と Polars、`ml` は LightGBM と scikit-learn、`gpu` は PyTorch CUDA です。`full` は data、research、ibkr、ml を含みます。GPU は別途導入します。機能不足はエラーになります。
 
+IBKR に接続する場合、`ibkr` と `full` のどちらでも[公式手順](https://www.interactivebrokers.com/docs/tws-api/doc/unique-configurations/updating-the-python-interpreter)に従い、同じ環境に `source/pythonclient` から `ibapi` を別途インストールします。版を固定する前にインポートとバージョンを確認します。
+
 ## 監視と通知
 
 `qrs ops supervise --config <services.yaml>` を使います。YAML に引数配列、検査（`http`、`heartbeat`、`process`）、ログ循環を宣言し、状態は `ops.db` に置きます。
 
 - `infra` は API、ウェブ、保守、送信です。終了後は間隔を広げ、連続障害時に再起動を遮断します。
-- `trading_stateful` は取引とゲートウェイです。異常終了時は `crashed_locked` となり、保有と台帳を照合して明示的に復旧するまで送信停止です。
+- `trading_stateful` の既定動作では、異常終了時に監視プロセスが停止コマンドを実行し、`crashed_locked` にします。保有と台帳を照合してから明示的に復旧します。
+
+独立した模擬口座では、`trading_stateful` に `reconcile_account` と `account` の死活監視を明示できます。監視プロセスは従来の口座、固定版、台帳で `start … resume` だけを実行します。送信は口座プロセスに限定されます。元の注文参照番号で未確定注文を照合し、戦略プロセスに結果を渡します。取引停止、一時停止、全送信禁止、使用済みの枠は再起動後も有効です。画面と通知は確定済みの記録を読みます。
+
+完全な分足に必要な継続配信の枠を確保し、売り・買い気配は保護不足の銘柄に優先して割り当てます。戦略は判断時に利用できた情報を使います。口座は約定ごとに保護を確認し、翌日に届いた手数料も約定番号で照合します。
 
 必要に応じ `configs/notifications/settings.yaml` を有効にします。`produce` が業務イベントを SQLite 送信箱に書き、別の `serve` が配信します。新規運用には既定値を使い、`metadata.notifications` で個別指定できます。
 

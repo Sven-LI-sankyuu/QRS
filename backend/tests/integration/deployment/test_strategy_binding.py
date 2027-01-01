@@ -128,6 +128,73 @@ def test_binding_recovers_partial_write_and_preserves_facts(
         )
 
 
+def test_statement_receipt_move_preserves_binding(registered_observer, monkeypatch):
+    """只读恢复凭证有迁移证据后能读原观察代。历史原件和其余登记字段必须一致。"""
+    settings, _ = registered_observer
+    registry, previous = Deployments(settings), _instance()
+    current_root = settings.workspace_root.resolve()
+    old_root = current_root.parent / "previous"
+    relative = "deployments/observer/restoration.json"
+    previous.metadata["restoration_receipt"] = str(old_root / relative)
+    directory = registry.directory("observer")
+    path = directory / "deployment.json"
+    write_json(path, previous.model_dump(mode="json"))
+    original = path.read_bytes()
+    public = {
+        "instance": previous.model_dump(mode="json"),
+        "execution_view": {"observation_source": "statement"},
+    }
+    monkeypatch.setattr(
+        "qrs.deployment.query.trading_status.published_status", lambda *_: public
+    )
+    args = ("observer", "example_channel", previous.account_digest, None)
+    event = registry.bind_strategy(*args)
+    bound = registry.get("observer")
+    public["instance"] = bound.model_dump(mode="json")
+    receipt = current_root / relative
+    write_json(receipt, {"orders_enabled": False})
+    moved = bound.model_copy(deep=True)
+    moved.metadata["restoration_receipt"] = str(receipt)
+    write_json(path, moved.model_dump(mode="json"))
+
+    def check():
+        """与历史发布逐项比对。"""
+        validate_bound_observation(
+            registry, registry.get("observer"), public["instance"]
+        )
+
+    with pytest.raises(ValueError):
+        check()
+    proof = {
+        "previous_workspace": str(old_root),
+        "workspace": str(current_root),
+        "before_sha256": hashlib.sha256(original).hexdigest(),
+        "receipt_sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+    }
+    evidence = directory / "restoration-move.json"
+    for key in proof:
+        write_json(evidence, {**proof, key: str(current_root / "wrong")})
+        with pytest.raises(ValueError):
+            check()
+    write_json(evidence, proof)
+    check()
+    validate_bound_observation(registry, moved, previous.model_dump(mode="json"))
+    assert registry.bind_strategy(*args) == event
+    assert (directory / "strategy-binding.before.json").read_bytes() == original
+    for change in (
+        {"currency": "EUR"},
+        {"metadata": {**moved.metadata, "restoration_receipt": str(current_root)}},
+        {"metadata": {**moved.metadata, "extra": True}},
+    ):
+        with pytest.raises(ValueError):
+            validate_bound_observation(
+                registry, moved.model_copy(update=change), public["instance"]
+            )
+    write_json(receipt, {"orders_enabled": True})
+    with pytest.raises(ValueError):
+        check()
+
+
 def test_placeholder_execution_fails_before_broker(registered_observer, tmp_path):
     """冻结发布、注入券商与自动执行均在任何连接及发送前拒绝占位策略。"""
     settings, _ = registered_observer

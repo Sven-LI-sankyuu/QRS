@@ -2,7 +2,7 @@ import { predictionQuery } from '@/lib/factor-report'
 import { queryClient, experimentQuery, selectedVariant, factorScope, factorSummaryQuery } from '@/lib/api'
 import { runtimeConfig } from '@/lib/runtime-config'
 import {
-  dataStatusQuery, deploymentsQuery, deploymentStatusQuery, factorsQuery,
+  dataStatusQuery, deploymentsQuery, deploymentStatusQuery, executionQuery, factorsQuery,
   experimentsQuery, factorQuery, marketSessionsQuery, startOverview, strategiesQuery, strategyQuery,
 } from '@/lib/page-queries'
 import {
@@ -179,7 +179,10 @@ const deploymentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/deployments',
   beforeLoad: ({ search }) => {
-    if (!search.deployment) void queryClient.prefetchQuery(deploymentsQuery(search.env))
+    if (!search.deployment) {
+      void queryClient.prefetchQuery(deploymentsQuery(search.env))
+      if (runtimeConfig().access_mode === 'workspace') void queryClient.prefetchQuery(executionQuery)
+    }
   },
   component: lazyRouteComponent(() => import('@/deployments-page'), 'DeploymentsPage'),
   validateSearch: (search: Record<string, unknown>) =>

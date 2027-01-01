@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
+import re
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -30,6 +32,7 @@ __all__ = [
     "MarketMinute",
     "MarketQuote",
     "alpaca_credentials",
+    "open_stock_stream",
 ]
 
 
@@ -52,45 +55,76 @@ def alpaca_credentials() -> tuple[str, str]:
     return key, secret
 
 
+def open_stock_stream(feed: str, key: str, secret: str, *, direct=False):
+    """共用认证和行情地址。独立账户显式直连，订阅方按已授权的频道自行核对回执。"""
+    if feed not in {"iex", "sip", "overnight"} or not key or not secret:
+        raise ValueError("行情源或订阅凭据不完整")
+    version = "v1beta1" if feed == "overnight" else "v2"
+    stream = connect(
+        f"wss://stream.data.alpaca.markets/{version}/{feed}",
+        open_timeout=10 if direct else 15,
+        **({"proxy": None, "close_timeout": 3} if direct else {}),
+    )
+    try:
+        if json.loads(stream.recv(timeout=15)) != [
+            {"T": "success", "msg": "connected"}
+        ]:
+            raise RuntimeError("Alpaca 连接握手失败")
+        stream.send(json.dumps({"action": "auth", "key": key, "secret": secret}))
+        response = json.loads(stream.recv(timeout=15))
+        if response != [{"T": "success", "msg": "authenticated"}]:
+            raise PermissionError(
+                f"Alpaca 认证失败，错误码 {[row.get('code') for row in response]}"
+            )
+        return stream
+    except BaseException:
+        stream.close()
+        raise
+
+
 class AlpacaMarketData:
     """使用一个 WebSocket 连接管理动态报价、分钟线和修订流。"""
 
     def __init__(
-        self, config: MarketDataConfig, output: queue.Queue[tuple[str, Any]]
+        self,
+        config: MarketDataConfig,
+        output: queue.Queue[tuple[str, Any]],
+        *,
+        direct=False,
+        quotes_only=False,
     ) -> None:
         """建立显式来源和有界事件队列，不发起网络请求。"""
         if config.provider != "alpaca":
             raise ValueError("Alpaca 适配器要求 alpaca 来源")
         self.config = config
         self.output = output
+        self.direct = direct
+        self.channels = (
+            ("quotes",) if quotes_only else ("quotes", "bars", "updatedBars")
+        )
+        self.timestamps = {}
         self.instruments: dict[str, InstrumentSubscription] = {}
         self.socket: Any = None
         self.thread: threading.Thread | None = None
         self.stopped = threading.Event()
         self.subscription: dict[str, Any] = {}
         self.failure: str | None = None
+        self.received_ns: int | None = None
 
     def _emit(self, kind: str, value: Any) -> None:
         """以有界等待传递事件，积压必须表现为故障。"""
         self.output.put((kind, value), timeout=5)
 
-    def start(self, instruments: list[InstrumentSubscription]) -> None:
+    def start(
+        self,
+        instruments: list[InstrumentSubscription],
+        *,
+        keys: tuple[str, str] | None = None,
+    ) -> None:
         """完成连接与认证后启动接收线程，再请求订阅。"""
-        key, secret = alpaca_credentials()
-        self.socket = connect(
-            f"wss://stream.data.alpaca.markets/v2/{self.config.feed}", open_timeout=15
+        self.socket = open_stock_stream(
+            self.config.feed, *(keys or alpaca_credentials()), direct=self.direct
         )
-        if json.loads(self.socket.recv(timeout=15)) != [
-            {"T": "success", "msg": "connected"}
-        ]:
-            raise RuntimeError("Alpaca 连接握手失败")
-        self.socket.send(json.dumps({"action": "auth", "key": key, "secret": secret}))
-        response = json.loads(self.socket.recv(timeout=15))
-        if response != [{"T": "success", "msg": "authenticated"}]:
-            self.socket.close()
-            raise RuntimeError(
-                f"Alpaca 认证失败，响应类型: {[row.get('code') for row in response]}"
-            )
         self.update_subscriptions(instruments)
         self.thread = threading.Thread(
             target=self._receive, name="alpaca-market", daemon=True
@@ -114,9 +148,7 @@ class AlpacaMarketData:
                     json.dumps(
                         {
                             "action": action,
-                            "quotes": sorted(symbols),
-                            "bars": sorted(symbols),
-                            "updatedBars": sorted(symbols),
+                            **{channel: sorted(symbols) for channel in self.channels},
                         }
                     )
                 )
@@ -124,12 +156,11 @@ class AlpacaMarketData:
             self.wait_for_subscription()
 
     def wait_for_subscription(self, timeout: float = 15) -> None:
-        """报价、分钟和修订三个频道全部确认后，运行器才可使用新集合。"""
+        """请求的所有频道确认后，运行器才可使用新集合。"""
         expected = set(self.instruments)
         deadline = time.monotonic() + timeout
         while any(
-            set(self.subscription.get(key, [])) != expected
-            for key in ("quotes", "bars", "updatedBars")
+            set(self.subscription.get(key, [])) != expected for key in self.channels
         ):
             if self.failure is not None:
                 raise RuntimeError(self.failure)
@@ -158,6 +189,59 @@ class AlpacaMarketData:
             revision=raw.get("T") == "u",
         )
 
+    def _quote(self, raw, received):
+        """原始手数只证明该侧有量。纳秒顺序按交易所时刻核对，撤价也保留时序。"""
+        symbol = raw["S"]
+        ident = self.instruments[symbol].instrument_id
+        try:
+            stamp = raw.get("t")
+            match = isinstance(stamp, str) and re.fullmatch(
+                r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)",
+                stamp,
+            )
+            if not match:
+                raise ValueError("timestamp")
+            at = datetime.fromisoformat(stamp)
+            order = (at, (match[1] or "").ljust(9, "0"))
+            if at > received or order < self.timestamps.get(symbol, order):
+                raise ValueError("sequence")
+            self.timestamps[symbol] = order
+            if (
+                any(
+                    type(raw.get(k)) not in {int, float} or not math.isfinite(raw[k])
+                    for k in ("bp", "ap")
+                )
+                or not 0 < raw["bp"] <= raw["ap"]
+                or any(type(raw.get(k)) is not int or raw[k] <= 0 for k in ("bs", "as"))
+            ):
+                raise ValueError("price_or_size")
+            quote = MarketQuote(
+                instrument_id=ident,
+                bid=raw["bp"],
+                ask=raw["ap"],
+                bid_lots=raw["bs"],
+                ask_lots=raw["as"],
+                market_at=at,
+                exchange_stamp=stamp,
+                received_at=received,
+                provider="alpaca",
+                feed=self.config.feed,
+                coverage=self.config.coverage,
+            )
+        except (ValueError, OverflowError) as exc:
+            self._emit(
+                "market_invalid_quote",
+                dict(
+                    symbol=symbol,
+                    instrument_id=ident,
+                    at=received.isoformat(),
+                    reason=str(exc)[:100],
+                    raw={k: str(raw.get(k)) for k in ("t", "bp", "ap", "bs", "as")},
+                ),
+            )
+        else:
+            self._emit("quote", quote)
+
     def _receive(self) -> None:
         """持续接收并显式传播服务错误与连接中断。"""
         try:
@@ -166,34 +250,23 @@ class AlpacaMarketData:
                     message = self.socket.recv(timeout=1)
                 except TimeoutError:
                     continue
+                self.received_ns = time.monotonic_ns()
                 for raw in json.loads(message):
                     kind = raw["T"]
                     received = datetime.now(UTC)
                     if kind == "error":
                         raise RuntimeError(f"Alpaca 行情错误 code={raw.get('code')}")
                     if kind == "subscription":
+                        if self.channels == ("quotes",) and any(
+                            value
+                            for key, value in raw.items()
+                            if key not in {"T", "quotes"}
+                        ):
+                            raise PermissionError("双边专用连接出现其他订阅")
                         self.subscription = raw
                         self._emit("market_subscription", raw)
                     elif kind == "q" and raw["S"] in self.instruments:
-                        if raw["bp"] <= 0 or raw["ap"] <= 0:
-                            self._emit(
-                                "market_invalid_quote",
-                                {"symbol": raw["S"], "at": raw["t"]},
-                            )
-                            continue
-                        quote = MarketQuote(
-                            instrument_id=self.instruments[raw["S"]].instrument_id,
-                            bid=raw["bp"],
-                            ask=raw["ap"],
-                            market_at=datetime.fromisoformat(
-                                raw["t"].replace("Z", "+00:00")
-                            ),
-                            received_at=received,
-                            provider="alpaca",
-                            feed=self.config.feed,
-                            coverage=self.config.coverage,
-                        )
-                        self._emit("quote", quote)
+                        self._quote(raw, received)
                     elif kind in {"b", "u"} and raw["S"] in self.instruments:
                         self._emit("bar", self._bar(raw, received))
         except Exception as exc:

@@ -973,11 +973,12 @@ def login_paper_gateway(
         state = runtime / "supervisor.state"
         try:
             _private_file(state)
-            pid, generation, hostname = state.read_text().split()
-            actual = (
-                Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()[19]
-            )
-            if generation != actual or hostname != socket.gethostname():
+            pid, generation = state.read_text().split()[:2]
+            process = Path("/proc") / str(int(pid))
+            actual = (process / "stat").read_text().rsplit(")", 1)[1].split()[19]
+            if generation != actual or not (process / "fd/9").samefile(
+                runtime / "gateway.lock"
+            ):
                 raise ValueError("监督进程身份已变化")
             token = hashlib.sha256(
                 (incident_id + ":" + observed["state"]).encode()

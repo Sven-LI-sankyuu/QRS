@@ -39,12 +39,25 @@ uv pip install --python .venv/bin/python './backend[vnpy]'
 | `vnpy` | VN.py 原生回测与持续部署所需框架 |
 | `research` | 独立因子研究，包括 Alphalens 统计分析和 Polars 计算 |
 | `vnpy,research` | 双因子示例的原值研究、发布、策略回测与本地模拟 |
-| `ibkr` | VN.py 与 IBKR（盈透证券）网关；官方接口开发包按券商接入文档准备 |
+| `ibkr` | VN.py 与 IBKR（盈透证券）网关。另装[盈透官方客户端](#盈透官方客户端) |
 | `data` | 通过现有 OpenBB 路径接入可选数据源 |
 | `ml` | LightGBM 与 scikit-learn 模型工具 |
 | `gpu` | 基于 PyTorch CUDA 的可选因子计算，要求可用设备与相应运行环境 |
 
 安装分发名为 `qrs-sven`，命令与 Python 导入名为 `qrs`。当前按仓库或本地构建包安装；不假定包已经发布到 PyPI。缺少可选能力时按错误指引补充所选依赖，不自动改用其他引擎或计算后端。
+
+### 盈透官方客户端
+
+盈透交易接口使用官方 `ibapi`。按[盈透的 Python 安装说明](https://www.interactivebrokers.com/docs/tws-api/doc/unique-configurations/updating-the-python-interpreter)获取交易工作站（Trader Workstation，TWS）的接口开发包并解压。把下例最后一个目录换成实际的 `source/pythonclient`，两次安装和后续运行使用同一个解释器。
+
+```bash
+uv pip install --python .venv/bin/python './backend[ibkr]'
+uv pip install --python .venv/bin/python /absolute/path/IBJts/source/pythonclient
+uv pip check --python .venv/bin/python
+.venv/bin/python -c 'from importlib.metadata import version; from qrs.execution import ibkr; print(version("ibapi"), version("protobuf"))'
+```
+
+`full` 也需单独安装官方客户端。最后一行离线检查协议导入和版本。重建环境后，再核对实际加载版本与冻结发布。连接、账户和权限按[交易手册](manual/deployments-and-ops.md)分别核实。
 
 ## 工作区的创建与接续
 

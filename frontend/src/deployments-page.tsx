@@ -4,13 +4,18 @@ import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { DeploymentTable } from '@/components/deployment-table'
+import { ExecutionAccounts } from '@/components/execution-accounts'
 import { LoadingState, MetricStrip, PageHeader, QueryError } from '@/components/domain'
-import { deploymentsQuery } from '@/lib/page-queries'
+import { deploymentsQuery, executionQuery } from '@/lib/page-queries'
+import { runtimeConfig } from '@/lib/runtime-config'
 export function DeploymentsPage() {
   useLocale()
   const search = useSearch({ from: '/deployments' })
   const navigate = useNavigate({ from: '/deployments' })
   const query = useQuery(deploymentsQuery(search.env))
+  const local = runtimeConfig().access_mode === 'workspace'
+  const execution = useQuery({ ...executionQuery, enabled: local })
+  const accounts = local ? execution.data?.accounts.filter((a) => a.environment === search.env) : undefined
   useEffect(() => {
     if (search.deployment)
       void navigate({
@@ -20,6 +25,9 @@ export function DeploymentsPage() {
       })
   }, [search.deployment, navigate])
   const rows = query.data ?? []
+  const empty = query.isSuccess && !rows.length && (!local || (
+    execution.isSuccess && !accounts?.length && !execution.data.unavailable
+  ))
   const summary = [
     { label: msg('deployment.deployments'), value: rows.length },
     {
@@ -38,13 +46,12 @@ export function DeploymentsPage() {
   return (
     <>
       <PageHeader title={search.env === 'live' ? msg('terms.liveTrading') : msg('terms.paperTrading')} />
+      {local && <ExecutionAccounts accounts={accounts} query={execution} />}
       <QueryError error={query.error} />
       {rows.length > 0 && <MetricStrip items={summary} />}
       {query.isPending ? (
         <LoadingState>{msg('deployment.loadingDeployments')}</LoadingState>
-      ) : query.isError && !query.data ? null : (
-        <DeploymentTable deployments={query.data ?? []} />
-      )}
+      ) : rows.length || empty ? <DeploymentTable deployments={rows} /> : null}
     </>
   )
 }

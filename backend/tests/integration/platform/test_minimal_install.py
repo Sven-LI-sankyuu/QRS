@@ -101,7 +101,7 @@ def test_distribution_and_extras_are_declared_once():
     project = tomllib.loads((backend / "pyproject.toml").read_text())["project"]
     assert project["name"] == "qrs-sven"
     assert project["scripts"] == {
-        "qrs": "qrs.cli.app:main",
+        "qrs": "qrs.cli:main",
         "qrs-account": "qrs.brokers.accounts.control:main",
     }
     assert not any(

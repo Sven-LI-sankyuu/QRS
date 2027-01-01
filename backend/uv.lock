@@ -692,19 +692,20 @@ wheels = [
 
 [[package]]
 name = "exchange-calendars"
-version = "4.13.2"
+version = "4.13.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "korean-lunar-calendar" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "pyluach" },
+    { name = "python-dateutil" },
     { name = "toolz" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/47/73/460b0ece4e7444e3098b7738974c822787e134578d069d3a88b4be17d50a/exchange_calendars-4.13.2.tar.gz", hash = "sha256:a9459425dd64142cd54fbc639847403c7e0c33d60fbc326c94fc1d6bd127f002", size = 4137321, upload-time = "2026-03-10T03:24:38.536Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/65/b5/685a60af9f849d3e667254185f680f23aa4286a2146ccbf66ee35cdc4eb7/exchange_calendars-4.13.5.tar.gz", hash = "sha256:d8addc426a2a099c13087ca7436daa6ec77721555d38bd843fc06b4db07c9709", size = 4216393, upload-time = "2026-12-31T12:13:06.572Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/4c/0469b40057bc9f8d9594dcc6024202626b981ae4b52dfcd304552e8e1c3a/exchange_calendars-4.13.2-py3-none-any.whl", hash = "sha256:fc5a2ad0d61b5c3a6539a3061cd4cbb55c59f4a903455cec7926e4b798919996", size = 213306, upload-time = "2026-03-10T03:24:37.055Z" },
+    { url = "https://files.pythonhosted.org/packages/76/f8/9f4fcb7ab243f8b22f55dbc3883d44a792b821daeaae7a42098279ad91ac/exchange_calendars-4.13.5-py3-none-any.whl", hash = "sha256:7b21ab45c4bcca59ba215dda15816afd27a8f55478f9fea5def54109cf045f22", size = 216232, upload-time = "2026-12-31T12:13:05.228Z" },
 ]
 
 [[package]]
@@ -2842,7 +2843,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alphalens-reloaded", marker = "extra == 'research'", specifier = ">=0.4.6,<0.5" },
-    { name = "exchange-calendars", specifier = ">=4.8,<5" },
+    { name = "exchange-calendars", specifier = ">=4.13.5,<5" },
     { name = "fastapi", specifier = ">=0.116,<1" },
     { name = "lightgbm", marker = "extra == 'ml'", specifier = ">=4.6,<5" },
     { name = "lxml", specifier = ">=6,<7" },

@@ -251,7 +251,7 @@ def public_response(request):
     full_workspace = request.app.state.full_workspace
     if not public_query_allowed(request):
         return JSONResponse({"detail": "公开只读入口禁止业务写入"}, status_code=403)
-    if path == "/api/ops/status":
+    if path in {"/api/ops/status", "/api/execution"}:
         return JSONResponse({"detail": "local_only"}, status_code=403)
     if path.startswith("/api/market-watch/") and path.split("/")[3] in LOCAL:
         return JSONResponse({"detail": "local_only"}, status_code=403)

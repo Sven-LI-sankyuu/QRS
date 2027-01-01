@@ -7,8 +7,9 @@
 import hashlib
 import os
 import tempfile
+from pathlib import Path
 
-from qrs.io import read_json, read_yaml, write_yaml
+from qrs.io import read_json, read_yaml, sha256_file, write_yaml
 from qrs.storage.atomic import atomic_json, utc_now
 from qrs.storage.locking import exclusive_lock
 
@@ -33,8 +34,42 @@ def _backup(path, content):
         os.unlink(name)
 
 
+def _verify_receipt_move(registry, bound, instance, before_sha256):
+    """凭独立交接记录核对报表凭证。只允许工作区根路径改变。"""
+    root = registry.settings.workspace_root
+    source = bound.metadata.get("restoration_receipt")
+    directory = registry.directory(bound.deployment_id)
+    if (
+        not root
+        or not source
+        or bound.metadata.get("observation_source") != "statement"
+    ):
+        raise ValueError("报表恢复凭证缺少工作区或原登记")
+    proof = read_json(directory / "restoration-move.json")
+    if not isinstance(proof.get("previous_workspace"), str):
+        raise ValueError("报表恢复凭证缺少原工作区")
+    old = Path(proof["previous_workspace"])
+    root = root.resolve()
+    relative = Path(source).relative_to(old)
+    receipt = root / relative
+    if (
+        not old.is_absolute()
+        or old == root
+        or ".." in relative.parts
+        or receipt.resolve() != receipt
+        or proof.get("workspace") != str(root)
+        or proof.get("before_sha256") != before_sha256
+        or bound.model_copy(
+            update={"metadata": {**bound.metadata, "restoration_receipt": str(receipt)}}
+        )
+        != instance
+        or sha256_file(receipt) != proof.get("receipt_sha256")
+    ):
+        raise ValueError("只读报表恢复凭证的交接与登记不一致")
+
+
 def _binding_original(registry, instance):
-    """校验绑定事件、备份摘要与唯一允许的当前身份变化。"""
+    """按补绑事件复建历史身份，工作区迁移时另核对恢复凭证。"""
     directory = registry.directory(instance.deployment_id)
     event = read_json(directory / "strategy-binding.json")
     original = (directory / "strategy-binding.before.json").read_bytes()
@@ -46,19 +81,21 @@ def _binding_original(registry, instance):
         or event["from_strategy_id"] is not None
         or event["strategy_id"] != instance.strategy_id
         or previous.strategy_id is not None
-        or previous.model_copy(update={"strategy_id": instance.strategy_id}) != instance
     ):
         raise ValueError("策略补绑事件与登记身份不一致")
-    return previous, event
+    bound = previous.model_copy(update={"strategy_id": instance.strategy_id})
+    if bound != instance:
+        _verify_receipt_move(registry, bound, instance, event["before_sha256"])
+    return previous, bound, event
 
 
 def validate_bound_observation(registry, instance, observed):
-    """仅接受有完整绑定证据的原身份，不改写旧观察代。"""
+    """接受有完整证据的补绑前、后历史身份，保留旧观察代原文。"""
     try:
-        original, _ = _binding_original(registry, instance)
+        original, bound, _ = _binding_original(registry, instance)
     except FileNotFoundError as exc:
         raise ValueError("部署登记与已发布观察身份不一致") from exc
-    if Deployment.model_validate(observed) != original:
+    if Deployment.model_validate(observed) not in (original, bound):
         raise ValueError("已发布观察与补绑前登记不一致")
 
 
@@ -67,7 +104,10 @@ def bind_strategy(registry, deployment_id, strategy_id, account_digest, registra
     from qrs.deployment.query.trading_status import published_status
     from qrs.strategy.definition.registry import strategy_descriptor
 
-    with exclusive_lock(registry.root / "registry.lock"):
+    with (
+        exclusive_lock(registry.root / "registry.lock"),
+        registry.control_lock(deployment_id),
+    ):
         directory = registry.directory(deployment_id)
         current_path = directory / "deployment.json"
         raw = current_path.read_bytes()
@@ -85,7 +125,7 @@ def bind_strategy(registry, deployment_id, strategy_id, account_digest, registra
         updated = instance.model_copy(update={"strategy_id": strategy_id})
         event_path = directory / "strategy-binding.json"
         if event_path.exists():
-            previous, event = _binding_original(registry, updated)
+            previous, bound, event = _binding_original(registry, updated)
             if instance not in (previous, updated):
                 raise ValueError("补绑期间登记发生变化")
         else:
@@ -93,6 +133,7 @@ def bind_strategy(registry, deployment_id, strategy_id, account_digest, registra
                 raise ValueError("已有策略身份缺少本次补绑事件")
             _backup(directory / "strategy-binding.before.json", raw)
             previous = instance
+            bound = updated
             event = {
                 "kind": "strategy_bound",
                 "deployment_id": deployment_id,
@@ -103,7 +144,7 @@ def bind_strategy(registry, deployment_id, strategy_id, account_digest, registra
                 "recorded_at": utc_now(),
             }
         validate_instance = Deployment.model_validate(published["instance"])
-        if validate_instance not in (previous, updated):
+        if validate_instance not in (previous, bound, updated):
             raise ValueError("已发布观察与待补绑登记不一致")
         mirror = None
         if registration is not None:

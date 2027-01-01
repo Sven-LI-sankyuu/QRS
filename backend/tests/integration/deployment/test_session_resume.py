@@ -15,6 +15,49 @@ from qrs.deployment.controls.kill_switch import (
 )
 from qrs.deployment.definition.deployment_registry import Deployment, Deployments
 from qrs.storage.atomic import atomic_json
+from qrs.storage.locking import ResourceBusy
+
+
+def test_concurrent_pauses_do_not_share_control(tmp_path, monkeypatch):
+    """第一户暂停写到一半时，另一户可独立暂停，同户不能抢写或沿用旧授权。"""
+    from qrs.deployment.definition import deployment_registry
+
+    settings = Settings(tmp_path, tmp_path / "storage")
+    first, second = Deployments(settings), Deployments(settings)
+    stamp = datetime.now(UTC)
+    for key in ("a", "b"):
+        first.create(
+            Deployment(
+                deployment_id=key,
+                name=key,
+                environment="paper",
+                account_digest=key * 20,
+                started_at=stamp,
+                baseline_at=stamp,
+                currency="USD",
+            )
+        )
+        first.transition(key, "active", "启动")
+
+    def overlap(path, value):
+        """在提交控制修订前插入第二个请求，不靠调度顺序或睡眠制造竞争。"""
+        if path == first.directory("a") / "control.json":
+            with pytest.raises(ResourceBusy):
+                second.transition("a", "ended", "同一部署")
+            second.transition("b", "paused", "另一户行情过期")
+            assert second.control("a")["state"] == "active"
+        atomic_json(path, value)
+
+    monkeypatch.setattr(deployment_registry, "atomic_json", overlap)
+    first.transition("a", "paused", "第一户行情过期")
+    for key in ("a", "b"):
+        control = second.control(key)
+        assert control["state"] == "paused" and control["revision"] == 3
+        with pytest.raises(PermissionError, match="暂停安排已变化"):
+            second.transition(key, "active", "过期接续", paused_revision=1)
+    duplicate = second.get("a").model_copy(update={"deployment_id": "another"})
+    with pytest.raises(ValueError, match="不能重复归属"):
+        second.create(duplicate)
 
 
 @pytest.fixture

@@ -20,7 +20,7 @@ QRS 的研究、数据处理、交易接入和网页能力建立在下列项目�
 
 | 项目与来源 | 核对版本 | 为 QRS 提供的能力 | 许可依据摘要 |
 |---|---|---|---|
-| [exchange_calendars](https://github.com/gerrymanoim/exchange_calendars) | 4.13.2 | 交易日历与市场时段 | Apache-2.0 |
+| [exchange_calendars](https://github.com/gerrymanoim/exchange_calendars) | 4.13.5 | 交易日历与市场时段 | Apache-2.0 |
 | [FastAPI](https://github.com/fastapi/fastapi) | 0.141.1 | 后端 HTTP 接口与接口合同 | MIT |
 | [lxml](https://lxml.de/) | 6.1.3 | 结构化网页与 XML 解析 | 包声明 BSD-3-Clause；附带底层库单独核验 |
 | [Matplotlib](https://matplotlib.org/) | 3.11.2 | 研究图形与报告绘制 | Matplotlib 自有许可，保留完整条款 |

@@ -68,6 +68,7 @@ VN.py 템플릿, 과거 및 실시간 엔진을 재사용합니다. 자금 해�
 | `qrs source` / `qrs data` / `qrs universe` | `feeds` / `merge` / `import-feeds` / `audit` / `doctor` / `publish-factor-values` | 제공 기능, 네 가지 검사, 가져오기, 시점 종목군과 진단 |
 | `qrs strategy` / `qrs factor` | `list` / `show` / `validate` / `show-run` | 정의, 인과성 검사, 팩터 결과 확인 |
 | `qrs experiment` / `qrs run` | `register` / `register-batch` / `run` / `verify-bundle` / `ingest-bundle` | 고정, `full` 또는 `compact` 보관으로 실행, 외부 자료 대조 |
+| `qrs execution` | `inspect` / `freeze` / `check` / `status` / `audit` / `replay` | 독립 모의 계좌, 고정된 배포 버전, 원주문 및 전략 콜백 대조 |
 | `qrs deployment` / `qrs broker` | `create` / `prepare-release` / `set-state` / `halt` / `resume` / `view` | 모의 및 실거래 배포, 버전, 계좌 기록과 중단 관리 |
 | `qrs storage` / `qrs registry` | `report` / `prune --tier warm\|cold` / `rehydrate` | 용량 보고, 재현 가능한 상세 정리, 복원 검증과 색인 재구성 |
 | `qrs notifications` | `produce` / `status` / `list` / `preview` / `serve` | 이벤트 생성, 대기열과 접수 확인, 카드 미리 보기와 전송 |
@@ -77,12 +78,18 @@ VN.py 템플릿, 과거 및 실시간 엔진을 재사용합니다. 자금 해�
 
 `qrs-sven` 을 설치합니다. 명령과 가져오기 이름은 `qrs` 입니다. 기본은 데이터, 오프라인 팩터와 로컬 모의입니다. `vnpy` 는 과거와 지속 거래, `ibkr` 는 VN.py와 IBKR, `data` 는 OpenBB, `research` 는 분석과 Polars, `ml` 은 LightGBM과 scikit-learn, `gpu` 는 PyTorch CUDA입니다. `full` 은 data, research, ibkr, ml을 포함합니다. GPU는 따로 설치합니다. 기능이 부족하면 오류가 납니다.
 
+IBKR에 연결할 때는 `ibkr`와 `full` 모두 [공식 안내](https://www.interactivebrokers.com/docs/tws-api/doc/unique-configurations/updating-the-python-interpreter)에 따라 같은 환경에 `source/pythonclient`의 `ibapi`를 별도로 설치합니다. 릴리스를 고정하기 전에 가져오기와 버전을 확인합니다.
+
 ## 감독과 알림
 
 `qrs ops supervise --config <services.yaml>` 을 씁니다. YAML에 인수 배열, 검사(`http`, `heartbeat`, `process`)와 로그 순환을 선언하고 상태는 `ops.db` 에 둡니다.
 
 - `infra` 는 API, 웹, 유지 관리와 전송입니다. 종료 후 간격을 늘리고 연속 장애 시 재시작을 차단합니다.
-- `trading_stateful` 은 거래와 게이트웨이입니다. 비정상 종료 시 `crashed_locked` 가 되며 보유와 원장을 대조하고 명시적으로 복구할 때까지 전송을 중단합니다.
+- 기본 설정에서는 `trading_stateful` 서비스가 비정상 종료되면 감독 프로세스가 중단 명령을 실행하고 `crashed_locked` 상태로 전환합니다. 보유와 원장을 대조한 뒤 명시적으로 복구합니다.
+
+독립 모의 계좌는 `trading_stateful`에 `reconcile_account`와 `account` 상태 검사를 명시할 수 있습니다. 감독 프로세스는 기존 계좌, 고정 버전, 원장을 사용해 `start … resume`만 실행합니다. 계좌 프로세스만 주문을 전송합니다. 원래 참조 번호로 미확정 주문을 대조한 후 전략 프로세스에 결과를 전달합니다. 거래 중단, 일시 정지, 모든 전송 차단과 사용한 한도는 재시작 후에도 유지됩니다. 화면과 알림은 확정된 기록을 읽습니다.
+
+온전한 분봉을 만드는 연속 시세의 구독 자리를 확보하고 매수·매도 호가는 보호 수량이 부족한 종목에 우선 배정합니다. 전략은 판단 시점에 이용 가능한 정보를 씁니다. 계좌는 체결마다 보호 수량을 확인하며 다음 날 도착한 수수료도 체결 식별자로 대조합니다.
 
 필요하면 `configs/notifications/settings.yaml` 을 켭니다. `produce` 가 업무 이벤트를 SQLite 발신함에 쓰고 별도 `serve` 가 전송합니다. 신규 배포는 기본값을 쓰며 `metadata.notifications` 로 개별 지정합니다.
 

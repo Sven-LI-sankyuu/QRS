@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -23,6 +22,16 @@ ACTIVE_RUN = """state<>'superseded' AND (
     pipeline_id IS NOT NULL OR state<>'failed'
     OR json_extract(metadata_json,'$.archived_at') IS NULL
 )"""
+
+# 调度与人工补发都须有同源、同数据集、精确运行和版本的核销记录。
+RESOLVED_DAY = """
+    f.pipeline_id IS NOT NULL AND f.state='superseded' AND done.state='succeeded'
+    AND done.source_id=f.source_id AND done.dataset_key=f.dataset_key
+    AND (done.pipeline_id=f.pipeline_id OR
+         (done.pipeline_id IS NULL AND done.trigger='manual'))
+    AND done.run_id=json_extract(f.metadata_json,'$.resolved_by')
+    AND done.published_revision=json_extract(f.metadata_json,'$.resolved_revision')
+"""
 
 
 def timestamp() -> str:
@@ -230,7 +239,6 @@ class DataOpsStore:
         process = Path(f"/proc/{os.getpid()}/stat")
         owner = {
             "owner_pid": os.getpid(),
-            "owner_host": socket.gethostname(),
             "owner_start_ticks": process.read_text().split()[21]
             if process.exists()
             else None,
@@ -306,6 +314,31 @@ class DataOpsStore:
                 )
             ]
 
+    def publication(self, pipeline, target):
+        """读取目标日的直接发布或已核验补发。保持实际触发来源和时间。"""
+        from qrs.data.assets.access import install_run_visibility
+
+        with self.connect(readonly=True) as db:
+            visible = install_run_visibility(db, self.settings)
+            row = db.execute(
+                f"""
+                WITH eligible AS (SELECT * FROM data_runs
+                    WHERE dataset_key=:dataset_key AND source_id=:source_id
+                        AND {visible})
+                SELECT finished_at,published_revision,started_at,trigger FROM eligible
+                WHERE pipeline_id=:pipeline_id AND target_date=:target
+                    AND state='succeeded'
+                UNION ALL
+                SELECT done.finished_at,done.published_revision,done.started_at,
+                       done.trigger
+                FROM eligible f JOIN eligible done ON {RESOLVED_DAY}
+                WHERE f.pipeline_id=:pipeline_id AND f.target_date=:target
+                ORDER BY finished_at DESC LIMIT 1
+                """,
+                {**pipeline, "target": target},
+            ).fetchone()
+            return dict(row) if row else None
+
     def resolved_failures(self):
         """从同一可见来源、范围和发布版本重建逐日处理历史。"""
         from qrs.data.assets.access import install_run_visibility
@@ -315,44 +348,36 @@ class DataOpsStore:
             return [
                 dict(row)
                 for row in db.execute(f"""
-                WITH eligible AS (SELECT * FROM data_runs WHERE
-                pipeline_id IS NOT NULL AND {visible})
+                WITH eligible AS (SELECT * FROM data_runs WHERE {visible})
                 SELECT f.pipeline_id,f.source_id,f.dataset_key,
                     f.target_date,f.error_code,
-                    min(f.started_at) first_at,d.finished_at,d.published_revision
-                FROM eligible f JOIN eligible d ON
-                d.run_id=json_extract(f.metadata_json,'$.resolved_by')
-                  AND d.source_id=f.source_id AND
-                  d.pipeline_id=f.pipeline_id AND d.dataset_key=f.dataset_key
-                  AND d.published_revision=
-                      json_extract(f.metadata_json,'$.resolved_revision')
-                WHERE f.state='superseded' AND d.state='succeeded'
+                    min(f.started_at) first_at,done.finished_at,done.published_revision
+                FROM eligible f JOIN eligible done ON {RESOLVED_DAY}
                 GROUP BY f.pipeline_id,f.source_id,f.dataset_key,
-                    f.target_date,f.error_code,d.run_id
-                ORDER BY d.finished_at DESC""")
+                    f.target_date,f.error_code,done.run_id
+                ORDER BY done.finished_at DESC""")
             ]
 
     def resolved_failures_since(self, pipeline, source, dataset, since):
         """只取与尚存故障在时间上重叠的已结案批次，供概览判断影响范围缩小。"""
+        from qrs.data.assets.access import install_run_visibility
+
         with self.connect(readonly=True) as db:
+            visible = install_run_visibility(db, self.settings)
             return [
                 dict(row)
                 for row in db.execute(
-                    """
+                    f"""
+                WITH eligible AS (SELECT * FROM data_runs
+                    WHERE source_id=? AND dataset_key=? AND {visible})
                 SELECT f.target_date, f.error_code, MIN(f.started_at) first_at,
                        done.started_at resolved_at
-                FROM data_runs done JOIN data_runs f
-                  ON json_extract(f.metadata_json,'$.resolved_by')=done.run_id
-                WHERE done.pipeline_id=? AND done.started_at>=?
-                  AND done.state='succeeded'
-                  AND f.pipeline_id=done.pipeline_id AND f.source_id=done.source_id
-                  AND f.dataset_key=done.dataset_key
-                  AND f.source_id=? AND f.dataset_key=?
-                  AND f.state='superseded'
+                FROM eligible f JOIN eligible done ON {RESOLVED_DAY}
+                WHERE f.pipeline_id=? AND done.started_at>=?
                 GROUP BY f.target_date, f.error_code, done.run_id
                 ORDER BY done.started_at
                 """,
-                    (pipeline, since, source, dataset),
+                    (source, dataset, pipeline, since),
                 )
             ]
 

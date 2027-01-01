@@ -16,7 +16,7 @@ from qrs.storage.atomic import atomic_json
 
 from .feed_schedule import schedule_window
 from .market_notification import daily_key, publish_market_event
-from .ops_store import DataOpsStore
+from .ops_store import RESOLVED_DAY, DataOpsStore
 
 
 def _record(settings, key):
@@ -131,13 +131,9 @@ def reconcile_runs(store, config, pipelines, now, since):
         resolved = {
             row["run_id"]: dict(row)
             for row in db.execute(
-                """SELECT f.run_id, done.run_id resolved_by, done.finished_at,
+                f"""SELECT f.run_id, done.run_id resolved_by, done.finished_at,
                 done.published_revision FROM data_runs f JOIN data_runs done
-              ON done.run_id=json_extract(f.metadata_json,'$.resolved_by')
-              AND done.published_revision=json_extract(
-                f.metadata_json,'$.resolved_revision')
-              WHERE f.state='superseded' AND done.state='succeeded'
-                AND done.finished_at>=?""",
+              ON {RESOLVED_DAY} WHERE done.finished_at>=?""",
                 (since.isoformat(),),
             )
         }
@@ -388,14 +384,8 @@ def check_data(settings, now=None):
             )
             item.update(window)
             monitored.append(p)
+            last = store.publication(p, window["target_date"])
             with store.connect(readonly=True) as db:
-                last = db.execute(
-                    """SELECT finished_at,published_revision,started_at FROM data_runs
-                    WHERE pipeline_id=? AND source_id=? AND dataset_key=? AND
-                      state='succeeded'
-                    AND target_date=? ORDER BY finished_at DESC LIMIT 1""",
-                    (name, p["source_id"], p["dataset_key"], window["target_date"]),
-                ).fetchone()
                 recent = db.execute(
                     """SELECT started_at, finished_at FROM data_runs
                     WHERE pipeline_id=? AND source_id=? AND dataset_key=?
@@ -403,7 +393,7 @@ def check_data(settings, now=None):
                     ORDER BY finished_at DESC LIMIT 1""",
                     (name, p["source_id"], p["dataset_key"]),
                 ).fetchone()
-            item["publication"] = dict(last) if last else None
+            item["publication"] = last
             if recent and window["next_run_at"]:
                 elapsed = datetime.fromisoformat(
                     recent["finished_at"]

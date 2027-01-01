@@ -1,4 +1,4 @@
-"""部署交接只核验业务基线和在途责任，账户独占及主机交接归券商层。"""
+"""部署交接只核验业务基线和在途责任，账户独占及账本交接归券商层。"""
 
 from qrs.brokers.accounts.ownership import transfer
 
@@ -30,6 +30,6 @@ def settled(session, db):
         raise ValueError("账户有在途订单或未知提交，须先对账")
 
 
-def change_owner(session, action, ticket, *, recipient=None):
+def change_owner(session, action, ticket):
     """核对整个业务期间再交接发送者。"""
-    return transfer(session, action, ticket, verify=settled, recipient=recipient)
+    return transfer(session, action, ticket, verify=settled)

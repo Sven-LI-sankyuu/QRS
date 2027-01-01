@@ -1,11 +1,13 @@
-"""获取上交所主板A股与科创板现行目录，保留状态原值和实际取得时刻。
+"""获取上交所主板 A 股与科创板现行目录，核对指定日期的成交概况。
 
 官网股票目录不能查询历史版本，证券代码和公司代码也不足以证明永久主体
 身份。结果仅供现行观察和独立代码核对，不能直接生成历史股票池或交易许可。
 """
 
 import json
-from datetime import UTC, datetime
+import re
+from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import pandas as pd
 
@@ -75,6 +77,45 @@ def normalize_listing(payload, stock_type):
     if frame.symbol.duplicated().any():
         raise ValueError("SSE_DUPLICATE_LISTING：目录代码重复")
     return frame
+
+
+def normalize_daily_totals(payload, business_date):
+    """按明细自身的日期取两块板的量额，保留交易所百万股和百万元的分辨率。"""
+    day = date.fromisoformat(business_date).strftime("%Y%m%d")
+    if (
+        payload.get("sqlId") != "COMMON_SSE_SJ_GPSJ_CJGK_MRGK_C"
+        or payload.get("isPagination") != "false"
+        or payload.get("actionErrors")
+        or payload.get("fieldErrors")
+    ):
+        raise ValueError("SSE_TOTAL_REPORT：报告口径错误或响应不完整")
+    boards = {"01": "主板A股", "03": "科创板"}
+    rows = {}
+    for item in payload["result"]:
+        code = item["PRODUCT_CODE"]
+        if code not in boards:
+            continue
+        if code in rows or item["TRADE_DATE"] != day:
+            raise ValueError("SSE_TOTAL_EDITION：重复板块或日期不符")
+        count = item["LIST_NUM"]
+        volume, amount = item["TRADE_VOL"], item["TRADE_AMT"]
+        if not re.fullmatch(r"[1-9][0-9]*", str(count)) or any(
+            not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,2})?", str(v))
+            for v in (amount, volume)
+        ):
+            raise ValueError("SSE_TOTAL_VALUES：挂牌数、成交量额或精度异常")
+        rows[code] = dict(
+            source_business_date=business_date,
+            board=boards[code],
+            listed_count=int(count),
+            turnover_cny=Decimal(str(amount)) * 100_000_000,
+            turnover_step_cny=Decimal(1_000_000),
+            volume=int(Decimal(str(volume)) * 100_000_000),
+            volume_step=1_000_000,
+        )
+    if rows.keys() != boards.keys():
+        raise ValueError("SSE_TOTAL_COVERAGE：主板 A 股或科创板缺失")
+    return pd.DataFrame([rows[code] for code in boards])
 
 
 def collect_listing(settings, session_date, *, refresh_reason=None):

@@ -1,5 +1,7 @@
 """回归亚洲基准暂缺不连坐其他标的，严格保留非法价格与超期故障。"""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -14,7 +16,7 @@ from qrs.data.pipelines import display_feeds as display
 from qrs.data.sources.benchmark import BenchmarkDefinition
 from qrs.data.sources.feed_sources import normalize_source_frame
 from qrs.experiment.definition.index import Registry
-from qrs.io import read_json
+from qrs.io import read_json, sha256_file
 
 
 @pytest.fixture
@@ -120,6 +122,129 @@ def test_partial_publication_has_exact_per_symbol_freshness(display_setup):
         for symbol in ["SPY", "QQQ", "BTC-USD"]
     )
     assert manifest["row_count"] == 7
+
+
+@pytest.mark.parametrize("with_hourly", [False, True])
+def test_display_keeps_separate_daily_and_hourly_originals(
+    display_setup, monkeypatch, with_hourly
+):
+    """单查收盘和混合修复时，每条结论都能找到对应的请求与响应。"""
+    from qrs.data.sources.multi.yahoo import daily
+
+    settings, pipeline, _ = display_setup
+    fetch = display._fetch_yahoo_display_frame
+    start = int(pd.Timestamp("2026-12-07", tz="UTC").timestamp())
+
+    def chart(times, values, closes):
+        """构造缺收盘、整日缺失和单独重取的上游原文。"""
+        quote = {name: values.copy() for name in ("open", "high", "low", "volume")}
+        quote["close"] = closes.copy()
+        result = {
+            "meta": {"symbol": "SPY", "exchangeTimezoneName": "UTC"},
+            "timestamp": times,
+            "indicators": {"quote": [quote], "adjclose": [{"adjclose": closes}]},
+        }
+        return {"chart": {"error": None, "result": [result]}}
+
+    second = None if with_hourly else 4
+    broad = chart([start, start + 86400], [3, second], [None, second])
+    original = json.loads(json.dumps(broad))
+    narrow = chart([start], [3], [3])
+    hourly = chart([start + 86400 + 36000], [4], [4])
+    responses = iter([broad, narrow, hourly] if with_hourly else [broad, narrow])
+    monkeypatch.setattr(daily, "request_json", lambda *a, **k: next(responses))
+
+    def mixed(client, item, first, end, evidence, **kwargs):
+        """SPY 按实际解析链读取，其他品种沿用完整样本。"""
+        if item.benchmark_id != "SPY":
+            return fetch(client, item, first, end, evidence, **kwargs)
+        return daily._fetch_frame(
+            client,
+            item.upstream_symbol,
+            start,
+            start + 172800,
+            max_attempts=1,
+            timeout=1,
+            evidence_directory=evidence,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(display, "_fetch_yahoo_display_frame", mixed)
+    result = display.refresh_display_feed(settings, pipeline, "2026-12-08", "mixed")
+    rows = read_json(Path(result["review_path"]))["repairs"]
+    assert not list(responses)
+    assert [row["date"] for row in rows] == (
+        ["2026-12-07", "2026-12-08"] if with_hourly else ["2026-12-07"]
+    )
+    records = []
+    for row in rows:
+        path = Path(row["evidence_path"])
+        assert row["evidence_sha256"] == sha256_file(path)
+        (record,) = json.loads(path.read_text())
+        assert (record["symbol"], record["date"], record["method"]) == (
+            "SPY",
+            row["date"],
+            row["method"],
+        )
+        records.append(record)
+    assert records[0]["narrow_request"]["period1"] == start
+    assert records[0]["broad_response"] == original
+    assert records[0]["narrow_response"] == narrow
+    if with_hourly:
+        assert records[1]["response"] == hourly
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing",
+        "different_date",
+        "different_symbol",
+        "duplicate",
+        "wrong_method",
+        "no_response",
+        "duplicate_day",
+    ],
+)
+def test_bad_repair_evidence_blocks_publication(display_setup, monkeypatch, fault):
+    """缺失、错配或重复的原件均不能支持这一日发布。"""
+    settings, pipeline, _ = display_setup
+    fetch = display._fetch_yahoo_display_frame
+    parent = latest_feed(Registry(settings), "benchmark.global_core.1d")
+
+    def broken(client, item, *args, **kwargs):
+        """在获取后破坏修复结论与原件的一一对应关系。"""
+        frame = fetch(client, item, *args, **kwargs)
+        row = {"date": "2026-12-08", "method": "yahoo_1h_regular_session_aggregation"}
+        record = {
+            **row,
+            "symbol": item.upstream_symbol,
+            "request": {"interval": "1h"},
+            "response": {"chart": {}},
+        }
+        if fault == "different_date":
+            record["date"] = "2026-12-07"
+        if fault == "different_symbol":
+            record["symbol"] = "ABC"
+        if fault == "wrong_method":
+            record["method"] = "yahoo_1h_full_day_aggregation"
+        if fault == "no_response":
+            record.pop("response")
+        frame.attrs["repaired_daily_rows"] = (
+            [row, row] if fault == "duplicate_day" else [row]
+        )
+        frame.attrs["hourly_repair_evidence"] = (
+            [] if fault == "missing" else [record] * (2 if fault == "duplicate" else 1)
+        )
+        return frame
+
+    monkeypatch.setattr(display, "_fetch_yahoo_display_frame", broken)
+    with pytest.raises(ValueError, match="修复原文"):
+        display.refresh_display_feed(settings, pipeline, "2026-12-08", "broken")
+    assert (
+        latest_feed(Registry(settings), parent["feed_id"])["revision"]
+        == parent["revision"]
+    )
 
 
 def test_lag_clears_after_same_source_catches_up(display_setup, monkeypatch):

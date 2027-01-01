@@ -764,6 +764,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/execution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Execution Accounts
+         * @description 本机读取独立账户最后提交的控制、持仓及保护，不连接交易进程。
+         */
+        get: operations["execution_accounts_api_execution_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/experiments": {
         parameters: {
             query?: never;
@@ -3032,6 +3052,87 @@ export interface components {
             version: string;
         };
         /**
+         * ExecutionAccount
+         * @description 展示最后接收事实及限制。账户记录的交易状态不能证明进程仍然在线。
+         */
+        ExecutionAccount: {
+            /** All Stopped */
+            all_stopped: boolean;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Broker
+             * @enum {string}
+             */
+            broker: "paper_sim" | "ibkr" | "alpaca";
+            /** Cash */
+            cash: string;
+            /**
+             * Environment
+             * @enum {string}
+             */
+            environment: "paper" | "live";
+            /** Equity */
+            equity: string;
+            /** Fee Hold */
+            fee_hold: string;
+            /** Fills */
+            fills: number;
+            /** Holdings */
+            holdings: components["schemas"]["ManagedHolding"][];
+            /** Matched */
+            matched: boolean;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "ACTIVE" | "REDUCE_ONLY" | "HALTED";
+            /** Name */
+            name: string;
+            /** Paused */
+            paused: boolean;
+            /** Pending */
+            pending: number;
+            /** Release */
+            release: string;
+            /** Remaining */
+            remaining: string;
+            /** Reserved */
+            reserved: string;
+            /** Revision */
+            revision: number;
+            /** Sequence */
+            sequence: number;
+            /**
+             * Snapshot At
+             * Format: date-time
+             */
+            snapshot_at: string;
+            /** Spent */
+            spent: string;
+            /** Strategy */
+            strategy: string;
+            /** Unassigned Fees */
+            unassigned_fees: number;
+            /** Unknown */
+            unknown: number;
+            /** Unpriced Fees */
+            unpriced_fees: number;
+        };
+        /**
+         * ExecutionDirectory
+         * @description 不可读数量单列。损坏的单户账本不会伪装成空仓。
+         */
+        ExecutionDirectory: {
+            /** Accounts */
+            accounts: components["schemas"]["ExecutionAccount"][];
+            /** Unavailable */
+            unavailable: number;
+        };
+        /**
          * ExecutionGate
          * @description 执行门禁与健康分别投影。
          */
@@ -3711,6 +3812,30 @@ export interface components {
              * @default true
              */
             watchlist_open: boolean;
+        };
+        /**
+         * ManagedHolding
+         * @description 按归属列出剩余量、已确认的保护及缺口时间。
+         */
+        ManagedHolding: {
+            /** Deadline */
+            deadline: string | null;
+            /** Gap */
+            gap: number;
+            /** Owner */
+            owner: string;
+            /** Protected */
+            protected: number;
+            /** Quantity */
+            quantity: number;
+            /** Revoked */
+            revoked: boolean;
+            /** Since */
+            since: string | null;
+            /** Stop */
+            stop: string | null;
+            /** Symbol */
+            symbol: string;
         };
         /**
          * MarketWatchSnapshot
@@ -6513,6 +6638,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DistributionInfo"];
+                };
+            };
+        };
+    };
+    execution_accounts_api_execution_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionDirectory"];
                 };
             };
         };

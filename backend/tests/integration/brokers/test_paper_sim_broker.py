@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from support.broker_fixtures import registered_manifest, symbol_spec
 from typer.testing import CliRunner
 
-from qrs.brokers.accounts.ownership import recipient_id
 from qrs.brokers.adapters.simulated.broker import PaperSimBroker
 from qrs.brokers.contracts import BrokerOrderRequest, BrokerQuote
 from qrs.deployment.controls.account_owner import change_owner
@@ -175,23 +174,19 @@ def test_zero_account_deployment_session_restart_and_halt(tmp_path):
     assert report["account"]["cash"] == "900"
 
 
-def test_account_handover_only_accepts_named_host(tmp_path, monkeypatch):
-    """同一账本与交接文件在未指定的主机登记处无法取得发送权。"""
+def test_account_handover_requires_original_ticket(tmp_path):
+    """交出真实发送权后，只有对应的交接文件能接续原账本。"""
     settings, manifest = registered_manifest(tmp_path)
     session = BrokerDeploymentSession(settings, manifest)
     session.connect()
     try:
         change_owner(session, "claim", None)
-        with monkeypatch.context() as target:
-            target.setenv("XDG_STATE_HOME", str(tmp_path / "recipient"))
-            destination = recipient_id()
         ticket = tmp_path / "handover"
-        change_owner(session, "release", ticket, recipient=destination)
-        with monkeypatch.context() as other:
-            other.setenv("XDG_STATE_HOME", str(tmp_path / "other-host"))
-            with pytest.raises(PermissionError, match="接收节点"):
-                change_owner(session, "claim", ticket)
-        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "recipient"))
+        change_owner(session, "release", ticket)
+        wrong = tmp_path / "wrong"
+        wrong.write_bytes(b"other account")
+        with pytest.raises(PermissionError, match="交接文件"):
+            change_owner(session, "claim", wrong)
         assert change_owner(session, "claim", ticket)["status"] == "owned"
         session.arm(confirm=True)
     finally:

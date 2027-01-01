@@ -34,6 +34,7 @@ from starlette.requests import Request
 
 from qrs import __version__
 from qrs.api.queries import QueryService
+from qrs.api.queries.execution import ExecutionDirectory, ExecutionQuery
 from qrs.api.queries.overview_models import OverviewAlert, OverviewSummary
 from qrs.config import Settings, get_settings
 from qrs.data.assets.market_watch import MarketWatchSnapshot, WatchMarket
@@ -95,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     query_service: QueryService
     deployment_queries: DeploymentHistoryQuery
     notification_query: NotificationQuery
+    execution = ExecutionQuery()
     startup_lock = Lock()
     version = (
         os.getenv("QRS_BUILD_ID")
@@ -168,7 +170,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             name="resume-rehydrations",
             daemon=True,
         ).start()
-        yield
+        try:
+            yield
+        finally:
+            execution.close()
 
     application = FastAPI(
         lifespan=lifespan,
@@ -211,6 +216,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path.startswith(
             (
                 "/api/terminal/",
+                "/api/execution",
                 "/api/market-watch/",
                 "/api/data-",
                 "/api/datasets",
@@ -376,6 +382,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 active_settings, market, dataset_id=dataset, source_id=source
             ).snapshot(session)
         )
+
+    @application.get("/api/execution", response_model=ExecutionDirectory)
+    def execution_accounts() -> ExecutionDirectory:
+        """本机读取独立账户最后提交的控制、持仓及保护，不连接交易进程。"""
+        return execution.directory(active_settings)
 
     @application.get("/api/deployments", response_model=list[DeploymentDirectoryEntry])
     def deployments(

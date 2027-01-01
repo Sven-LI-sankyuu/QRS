@@ -61,8 +61,11 @@ class MarketQuote(StrictModel):
     """保存双边报价及独立的来源、市场和接收时刻。"""
 
     instrument_id: str
-    bid: float = Field(gt=0)
-    ask: float = Field(gt=0)
+    bid: float = Field(gt=0, allow_inf_nan=False)
+    ask: float = Field(gt=0, allow_inf_nan=False)
+    bid_lots: int | None = Field(default=None, strict=True, gt=0)
+    ask_lots: int | None = Field(default=None, strict=True, gt=0)
+    exchange_stamp: str | None = None
     market_at: datetime
     timestamp_semantics: Literal["exchange", "local_receipt"] = "exchange"
     received_at: datetime
@@ -73,6 +76,8 @@ class MarketQuote(StrictModel):
     @model_validator(mode="after")
     def valid_quote(self) -> MarketQuote:
         """拒绝无时区、倒挂和未来报价。"""
+        if (self.bid_lots is None) != (self.ask_lots is None):
+            raise ValueError("双边报价手数必须同时提供")
         if self.market_at.tzinfo is None or self.received_at.tzinfo is None:
             raise ValueError("报价时间必须带时区")
         if self.bid > self.ask or self.market_at > self.received_at + timedelta(

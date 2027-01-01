@@ -50,6 +50,7 @@ from qrs.data.assets.contracts import (
     DatasetSubsetRequest,
     DatasetUpdateRequest,
 )
+from qrs.execution.cli import app as execution_app
 from qrs.experiment.definition.index import Registry
 from qrs.io import read_json, read_yaml
 
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
     from qrs.api.queries import QueryService
 
 app = typer.Typer(help="QRS 研究与交易控制面", no_args_is_help=True)
+app.add_typer(execution_app, name="execution")
 source_app = typer.Typer(help="数据源能力")
 data_app = typer.Typer(help="版本化 Dataset")
 universe_app = typer.Typer(help="版本化 Universe")

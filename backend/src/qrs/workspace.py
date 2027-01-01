@@ -176,6 +176,10 @@ source = { virtual = "." }
             ),
             "classic_channel/run.py": "examples/classic_channel/run.py",
             "classic_channel/prices.csv": "examples/classic_channel/prices.csv",
+            **{
+                f"protected_equity/{file}": f"examples/protected_equity/{file}"
+                for file in ("strategy.py", "clock.py", "continuity.py", "run.py")
+            },
         }
         for template, relative in copies.items():
             dest = directory / relative
@@ -248,19 +252,23 @@ def register(settings, kind, name):
     if kind not in DOMAINS or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
         raise ValueError("登记类型或身份无效")
     domain, group = DOMAINS[kind]
-    from qrs.brokers.registry import ADAPTERS
-    from qrs.factor.definition.registry import FACTORS
-    from qrs.strategy.definition.registry import STRATEGIES, mt5_registrations
+    if kind == "broker":
+        from qrs.brokers.registry import ADAPTERS
 
-    if (kind == "broker" and name in ADAPTERS) or (
-        kind == "engine" and name in {"vnpy", "qrs_parity", "mt5"}
-    ):
+        if name in ADAPTERS:
+            raise ValueError("扩展身份与内置实现冲突")
+    if kind == "engine" and name in {"vnpy", "qrs_parity", "mt5"}:
         raise ValueError("扩展身份与内置实现冲突")
-    if (kind == "factor" and name in FACTORS) or (
-        kind == "strategy"
-        and (name in STRATEGIES or name in mt5_registrations(settings))
-    ):
-        raise ValueError("登记身份与内置实现冲突")
+    if kind == "factor":
+        from qrs.factor.definition.registry import FACTORS
+
+        if name in FACTORS:
+            raise ValueError("登记身份与内置实现冲突")
+    if kind == "strategy":
+        from qrs.strategy.definition.registry import STRATEGIES, mt5_registrations
+
+        if name in STRATEGIES or name in mt5_registrations(settings):
+            raise ValueError("登记身份与内置实现冲突")
     root = settings.workspace_root
     if root is None:
         raise ValueError("请先选择已初始化的 QRS_WORKSPACE")

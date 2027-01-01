@@ -1,4 +1,4 @@
-"""核对模拟账户停机、原账本和连续观察，为失联主机迁移及带仓换版提供同一证据。"""
+"""核对模拟账户停机、原账本和连续观察，为带仓换版提供证据。"""
 
 import json
 import sqlite3
@@ -12,7 +12,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from qrs.brokers.accounts.evidence import handoff_version
-from qrs.brokers.accounts.ownership import recover_paper_owner
 from qrs.brokers.adapters.ibkr.execution_history import report_coverage
 from qrs.brokers.contracts import BrokerAccountSnapshot
 from qrs.brokers.risk.stop import control_chain
@@ -255,7 +254,10 @@ def reviewed_source(
             and datetime.fromisoformat(coverage["at"]) == end,
             "原发布已结日逐笔历史尚未核清",
         )
-        with exclusive_lock(registry.root / "registry.lock"):
+        with (
+            exclusive_lock(registry.root / "registry.lock"),
+            registry.control_lock(deployment_id),
+        ):
             control = registry.control(deployment_id)
             required(
                 control["state"] == "paused"
@@ -282,16 +284,3 @@ def reviewed_source(
                 )
 
             yield Ledger(settings, database, manifest), state, verify
-
-
-def recover_owner(
-    settings: Settings,
-    deployment_id: str,
-    destroyed_host: str,
-    confirm_review: str | None = None,
-) -> dict[str, Any]:
-    """先预检并展示交接范围。确认原机销毁时在原锁内重新核对，保持暂停和停单。"""
-    with reviewed_source(settings, deployment_id) as (ledger, _, verify):
-        return recover_paper_owner(
-            ledger, destroyed_host, verify=verify, confirm_review=confirm_review
-        )

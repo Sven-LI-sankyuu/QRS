@@ -10,7 +10,6 @@ import fcntl
 import json
 import os
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -191,9 +190,8 @@ def start_run(
     with store.connect() as connection:
         connection.execute(
             "UPDATE data_runs SET metadata_json=json_set(metadata_json, "
-            "'$.worker_pid', ?, "
-            "'$.worker_host', ?) WHERE run_id=?",
-            (process.pid, socket.gethostname(), run_id),
+            "'$.worker_pid', ?) WHERE run_id=?",
+            (process.pid, run_id),
         )
     return run_id, process
 
@@ -300,8 +298,8 @@ def _process_alive(
         return True
 
 
-def _anonymous_run_active(store: DataOpsStore, row, metadata: dict) -> bool:
-    """旧匿名记录通过真实进程或同数据集获取锁核验，避免中断仍在获取的任务。"""
+def _run_active(store: DataOpsStore, row, metadata: dict) -> bool:
+    """任务交接时，子进程或采集锁仍在使用就保留运行状态。"""
     source, dataset = row["dataset_key"].split(":", 1)
     locks = list(
         (
@@ -352,8 +350,6 @@ def recover_abandoned_runs(store: DataOpsStore) -> None:
         ).fetchall()
     for row in rows:
         metadata = json.loads(row["metadata_json"])
-        if metadata.get("worker_host") not in {None, socket.gethostname()}:
-            continue
         pid = metadata.get("worker_pid")
         if pid:
             if _process_alive(pid, token=row["run_id"]):
@@ -363,15 +359,13 @@ def recover_abandoned_runs(store: DataOpsStore) -> None:
                 datetime.now(UTC) - datetime.fromisoformat(row["started_at"])
             ).total_seconds() < 7200:
                 continue
-            if metadata.get("owner_host") not in {None, socket.gethostname()}:
-                continue
             if row["pipeline_id"] is None and metadata.get("owner_pid"):
                 if _process_alive(
                     metadata["owner_pid"], start_ticks=metadata.get("owner_start_ticks")
                 ):
                     continue
-            elif _anonymous_run_active(store, row, metadata):
-                continue
+        if _run_active(store, row, metadata):
+            continue
         finish_crashed_worker(store, row["run_id"], -1)
 
 

@@ -209,11 +209,11 @@ class ExecutionHistory:
                 batch.extend((path, digest, signature, *part) for part in parts)
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                for path, digest, sig, start, end, _ in batch:
+                for path, digest, _, start, end, _ in batch:
                     if not db.execute(
                         "SELECT 1 FROM execution_checks WHERE document=? AND lo=? "
-                        "AND state='verified' AND rule=? AND stamp=?",
-                        (digest, evidence.instant(start), evidence.RULE, sig),
+                        "AND state='verified' AND rule=? AND path=?",
+                        (digest, evidence.instant(start), evidence.RULE, str(path)),
                     ).fetchone():
                         evidence.record(
                             db,
@@ -225,7 +225,6 @@ class ExecutionHistory:
                             now,
                             account,
                             path=path,
-                            signature=sig,
                         )
             try:
                 prepared = []
@@ -253,7 +252,6 @@ class ExecutionHistory:
                             now,
                             account,
                             path=path,
-                            signature=sig,
                         )
             except (ValueError, KeyError, ArithmeticError) as err:
                 with db:
@@ -267,7 +265,6 @@ class ExecutionHistory:
                         now,
                         account,
                         path=path,
-                        signature=sig,
                     )
                 raise
 
@@ -610,7 +607,6 @@ class ExecutionHistory:
                                     now,
                                     ref[8],
                                     path=ref[4],
-                                    signature=ref[5],
                                 )
                 except ValueError as exc:
                     db.execute("ROLLBACK TO live")

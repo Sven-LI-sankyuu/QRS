@@ -9,10 +9,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from hashlib import sha256
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from qrs.io import file_identity, read_yaml
+from qrs.io import file_identity, read_json, read_yaml
 
 _current_acquisition = ContextVar("feed_acquisition", default=())
 _checking_sources = ContextVar("feed_parent_permissions", default=())
@@ -68,12 +69,33 @@ def access_rule(settings, feed_id):
     return _access_rules(path, identity).get(feed_id, FeedAccessRule())
 
 
+def _data_owner(settings):
+    """旧数据的范围按原工作区名生成。改名只做路径映射，访问权限仍取当前配置。"""
+    from .feed_evidence import track_authorization
+
+    owner = (settings.workspace_root or settings.backend_root).resolve()
+    path = settings.storage_root / "data_workspaces.json"
+    identity = track_authorization(path)
+    if identity is None:
+        return owner
+    return _workspace_names(path, identity).get(owner, owner)
+
+
+@lru_cache(maxsize=32)
+def _workspace_names(path, identity):
+    """按现名反查历史数据归属，避免同一名称对应多份不同的历史。"""
+    names = {}
+    for origin, record in read_json(path).items():
+        current = Path(record["destination"])
+        if current in names:
+            raise ValueError("同一工作区名称对应多份数据归属")
+        names[current] = Path(origin)
+    return names
+
+
 def authorization_scope(settings, feed_id):
     """默认按工作区隔离，只有显式共同授权才共用发布和原件。"""
-    return _scope(
-        access_rule(settings, feed_id),
-        (settings.workspace_root or settings.backend_root).resolve(),
-    )
+    return _scope(access_rule(settings, feed_id), _data_owner(settings))
 
 
 def _scope(rule, owner):
@@ -105,6 +127,7 @@ def install_run_visibility(connection, settings, *, feed_id=None):
     # 一个查询的目录归属固定。许可改变时由最外层读取在交付前拒绝整批结果。
     owner = (settings.workspace_root or settings.backend_root).resolve()
     local = settings.storage_root.resolve().is_relative_to(owner)
+    data_owner = _data_owner(settings)
 
     def permitted(raw, source, dataset, pipeline, revision):
         """只使用已冻结的作业范围；证据不足的共享作业不对受限用户展示。"""
@@ -115,7 +138,7 @@ def install_run_visibility(connection, settings, *, feed_id=None):
             return False
         recorded = metadata.get("authorization_scope")
         if recorded is not None:
-            if recorded != _scope(rule, owner):
+            if recorded != _scope(rule, data_owner):
                 return False
         elif not local:
             grant = rule.legacy_grants.get(revision)
@@ -202,10 +225,8 @@ def check_feed_access(
             and manifest.get("parent_revision")
             and operation in {"read", "derive"}
         ):
-            from pathlib import Path
-
             from qrs.data.assets.index import ReadonlyDataIndex
-            from qrs.io import read_json, sha256_file
+            from qrs.io import sha256_file
 
             revision = manifest["revision"]
             if revision in _visited:
@@ -238,10 +259,9 @@ def check_feed_access(
 
 def grant_legacy_reference(settings, reference, evidence, *, derive=False):
     """按已核实范围登记旧版读取和可选派生许可，不修改其他版本。"""
-    from pathlib import Path
 
     from qrs.data.assets.index import DataIndex
-    from qrs.io import read_json, sha256_file, write_yaml
+    from qrs.io import sha256_file, write_yaml
     from qrs.storage.locking import exclusive_lock
 
     if not evidence.strip() or reference.count("@") != 1:

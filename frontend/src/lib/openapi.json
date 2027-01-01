@@ -3126,6 +3126,187 @@
         "title": "DistributionInfo",
         "type": "object"
       },
+      "ExecutionAccount": {
+        "description": "展示最后接收事实及限制。账户记录的交易状态不能证明进程仍然在线。",
+        "properties": {
+          "all_stopped": {
+            "title": "All Stopped",
+            "type": "boolean"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "broker": {
+            "enum": [
+              "paper_sim",
+              "ibkr",
+              "alpaca"
+            ],
+            "title": "Broker",
+            "type": "string"
+          },
+          "cash": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "paper",
+              "live"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "equity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Equity",
+            "type": "string"
+          },
+          "fee_hold": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Fee Hold",
+            "type": "string"
+          },
+          "fills": {
+            "title": "Fills",
+            "type": "integer"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/ManagedHolding"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "ACTIVE",
+              "REDUCE_ONLY",
+              "HALTED"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "release": {
+            "title": "Release",
+            "type": "string"
+          },
+          "remaining": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Remaining",
+            "type": "string"
+          },
+          "reserved": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Reserved",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "snapshot_at": {
+            "format": "date-time",
+            "title": "Snapshot At",
+            "type": "string"
+          },
+          "spent": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spent",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "unassigned_fees": {
+            "title": "Unassigned Fees",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "unpriced_fees": {
+            "title": "Unpriced Fees",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "broker",
+          "environment",
+          "release",
+          "strategy",
+          "revision",
+          "sequence",
+          "as_of",
+          "snapshot_at",
+          "matched",
+          "mode",
+          "paused",
+          "all_stopped",
+          "cash",
+          "equity",
+          "spent",
+          "reserved",
+          "remaining",
+          "fee_hold",
+          "pending",
+          "unknown",
+          "fills",
+          "unpriced_fees",
+          "unassigned_fees",
+          "holdings"
+        ],
+        "title": "ExecutionAccount",
+        "type": "object"
+      },
+      "ExecutionDirectory": {
+        "description": "不可读数量单列。损坏的单户账本不会伪装成空仓。",
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionAccount"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accounts",
+          "unavailable"
+        ],
+        "title": "ExecutionDirectory",
+        "type": "object"
+      },
       "ExecutionGate": {
         "description": "执行门禁与健康分别投影。",
         "properties": {
@@ -5011,6 +5192,84 @@
           "panes"
         ],
         "title": "Layout",
+        "type": "object"
+      },
+      "ManagedHolding": {
+        "description": "按归属列出剩余量、已确认的保护及缺口时间。",
+        "properties": {
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "gap": {
+            "title": "Gap",
+            "type": "integer"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "protected": {
+            "title": "Protected",
+            "type": "integer"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "symbol",
+          "quantity",
+          "stop",
+          "protected",
+          "revoked",
+          "gap",
+          "since",
+          "deadline"
+        ],
+        "title": "ManagedHolding",
         "type": "object"
       },
       "MarketWatchSnapshot": {
@@ -12174,6 +12433,25 @@
           }
         },
         "summary": "Distribution"
+      }
+    },
+    "/api/execution": {
+      "get": {
+        "description": "本机读取独立账户最后提交的控制、持仓及保护，不连接交易进程。",
+        "operationId": "execution_accounts_api_execution_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionDirectory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Execution Accounts"
       }
     },
     "/api/experiments": {

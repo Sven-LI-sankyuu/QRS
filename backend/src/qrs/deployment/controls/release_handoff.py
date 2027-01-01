@@ -4,7 +4,6 @@
 保留资产及数量；在账户发送锁内核对原票和日志后，只变更发布及新日志归属。
 """
 
-import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -19,7 +18,6 @@ from qrs.deployment.controls.account_owner import settled
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.io import read_json
 from qrs.storage.event_journal import EventJournal
-from qrs.storage.locking import exclusive_lock
 
 
 def interrupted_fill_evidence(registry, deployment, target, db, sequence):
@@ -201,7 +199,7 @@ def _interrupted_poll(source, key, release):
 
 
 def handoff_settled_release(
-    session, *, from_release, retained_positions, abort_inputs=(), review_owner=False
+    session, *, from_release, retained_positions, abort_inputs=()
 ):
     """账户保持暂停和停单，只在精确财务与事件证据齐备后交接空策略状态。"""
     if session.armed or session.kill_switch.status().state != "halted":
@@ -218,7 +216,7 @@ def handoff_settled_release(
         raise ValueError("交出和接收发布不能相同")
     root = session.registry.directory(deployment) / "journals"
     with (
-        writer_lock(session, manage=review_owner),
+        writer_lock(session),
         closing(sqlite3.connect(session.database)) as db,
         db,
     ):
@@ -264,8 +262,7 @@ def handoff_settled_release(
         checkpoint = source.latest_payload("vnpy_checkpoint") or {}
         if interrupted:
             if (
-                review_owner
-                or expected
+                expected
                 or len(pending) != 1
                 or pending != abort_inputs
                 or identity.release_id != active[2]
@@ -427,35 +424,6 @@ def handoff_settled_release(
             != expected
         ):
             raise ValueError("交接核对期间账户仓位或开放委托发生变化")
-        if review_owner:
-            if (
-                not cash_proof
-                or pending
-                or not shutdown
-                or not source_tip
-                or not verified
-                or identity.deployment_id != deployment
-                or identity.release_id != from_release
-                or identity.strategy_id != session.manifest.strategy_id
-                or active[2] != from_release
-                or active[3]
-                or session.registry.control(deployment) != control
-            ):
-                raise PermissionError("失联空仓交接缺少完整持久证据")
-            facts = json.dumps([cash_proof, verified], sort_keys=True).encode()
-            return dict(
-                deployment=deployment,
-                release=from_release,
-                target=target,
-                revision=control["revision"],
-                shutdown=source_tip,
-                history_version=prior,
-                flat_cash_evidence=hashlib.sha256(facts).hexdigest(),
-                orders=len(verified),
-                fills=len(matched),
-                cash=cash_proof["closing"],
-                charges=cash_proof["charges"],
-            )
         target_identity = identity.model_copy(update={"release_id": target})
         destination = root / target
         if (destination / "events.sqlite3").exists():
@@ -493,7 +461,7 @@ def handoff_settled_release(
         journal.append("settled_release_handoff", receipt, "settled-handoff:" + target)
         source = EventJournal(identity, original)
         source.append("settled_release_handoff", receipt, "settled-handoff:" + target)
-        with exclusive_lock(session.registry.root / "registry.lock"):
+        with session.registry.control_lock(deployment):
             db.execute("BEGIN IMMEDIATE")
             if (
                 session.registry.control(deployment) != control
@@ -514,67 +482,3 @@ def handoff_settled_release(
         "release": target,
         "receipt": receipt,
     }
-
-
-def recover_settled_owner(
-    session, from_release, destroyed_host, previous_workspace, confirm_review=None
-):
-    """只迁移已停机且整户清空的模拟发送者。逐笔及原票预检后，在旧账本事务内再次绑定。"""
-    from qrs.brokers.accounts.ownership import recover_paper_owner
-    from qrs.brokers.risk.stop import control_chain
-
-    manifest = session.manifest
-    registry = session.registry
-    dep = registry.get(manifest.deployment_id)
-    if (
-        manifest.broker.kind != "alpaca"
-        or not manifest.broker.parameters.get("overnight")
-        or dep.environment != "paper"
-        or dep.metadata.get("broker_kind") != "alpaca"
-        or dep.strategy_id != manifest.strategy_id
-        or dep.account_digest != manifest.account_digest
-        or session.broker.allow_orders
-        or session.armed
-    ):
-        raise PermissionError("仅允许独立只读的夜盘模拟空仓交接")
-    review = handoff_settled_release(
-        session, from_release=from_release, retained_positions={}, review_owner=True
-    )
-    folder = registry.directory(dep.deployment_id) / "journals" / from_release
-    source = EventJournal(
-        JournalIdentity.model_validate(read_json(folder / "run.json")),
-        folder,
-        readonly=True,
-    )
-
-    def verify(db):
-        """两次签收均要求相同停单、流水、期末现金和原策略日志。"""
-        chain = control_chain(db)
-        control = registry.control(dep.deployment_id)
-        if (
-            not chain
-            or chain[-1][1].state != "halted"
-            or control["state"] != "paused"
-            or control["revision"] != review["revision"]
-            or registry.get(dep.deployment_id) != dep
-            or handoff_version(db, dep.baseline_at, session.clock.now())
-            != review["history_version"]
-            or source.latest_event("vnpy_shutdown").digest != review["shutdown"]
-            or session.broker.open_orders()
-            or session.broker.positions()
-            or session.broker.account_snapshot().cash != Decimal(review["cash"])
-        ):
-            raise PermissionError("原机交接期间账户或停机证据变化")
-        return review
-
-    with (
-        exclusive_lock(source.lock_path),
-        exclusive_lock(registry.root / "registry.lock"),
-    ):
-        return recover_paper_owner(
-            session,
-            destroyed_host,
-            verify=verify,
-            confirm_review=confirm_review,
-            previous_workspace=previous_workspace,
-        )

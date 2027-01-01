@@ -6,7 +6,48 @@ ConId 必须由 Gateway 合约查询确认，因此研究阶段只保存待校�
 
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict, Field
+
+
+def quote_symbols(master, aliases):
+    """按证券主档身份和生效区间取报价代码。原代码与报价代码始终分别留在各自来源。"""
+    if not isinstance(aliases, list):
+        raise ValueError("报价代码映射须为列表")
+    symbols = master["symbol"]
+    if not aliases:
+        return symbols
+    dates = master["reference_date"].astype(str)
+    result = symbols.copy()
+    for item in aliases:
+        if set(item) != {
+            "symbol",
+            "composite_figi",
+            "start",
+            "end_exclusive",
+            "quote",
+        } or not all(
+            isinstance(v, str) and v and v == v.strip() for v in item.values()
+        ):
+            raise ValueError("缺少报价映射的身份、代码或日期")
+        start = date.fromisoformat(item["start"]).isoformat()
+        end = date.fromisoformat(item["end_exclusive"]).isoformat()
+        if start >= end:
+            raise ValueError("报价代码映射区间无效")
+        rows = symbols.eq(item["symbol"]) & dates.ge(start) & dates.lt(end)
+        identity = master.loc[rows, "composite_figi"]
+        if (
+            identity.isna().any()
+            or not identity.eq(item["composite_figi"]).all()
+            or item["symbol"] == item["quote"]
+            or not result[rows].eq(symbols[rows]).all()
+        ):
+            raise ValueError("报价代码映射身份不符或重复")
+        result.loc[rows] = item["quote"]
+    if result.groupby(dates).nunique().ne(symbols.groupby(dates).nunique()).any():
+        raise ValueError("同日多个证券共用报价代码")
+    return result
 
 
 class InstrumentMapping(BaseModel):

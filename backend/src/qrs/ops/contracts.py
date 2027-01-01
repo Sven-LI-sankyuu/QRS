@@ -1,6 +1,9 @@
 """定义纯进程编排合同，配置不包含交易策略或券商协议。"""
 
+import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -10,7 +13,9 @@ class HealthCheckSpec(BaseModel):
     """声明 HTTP、单列 SQLite 心跳或进程存活探针。"""
 
     model_config = ConfigDict(extra="forbid")
-    type: Literal["http", "heartbeat", "process", "tcp", "bridge_http"] = "process"
+    type: Literal["http", "heartbeat", "process", "tcp", "bridge_http", "account"] = (
+        "process"
+    )
     target: str = ""
     token_env: str | None = None
     query: str = ""
@@ -27,6 +32,8 @@ class HealthCheckSpec(BaseModel):
             raise ValueError("探针缺少目标")
         if self.type == "heartbeat" and not self.query.strip():
             raise ValueError("心跳探针缺少查询")
+        if self.type == "account" and not re.fullmatch("[0-9a-f]{64}", self.target):
+            raise ValueError("账户探针只接受已登记发送权的身份摘要")
         if self.type == "tcp":
             endpoint = urlsplit("//" + self.target)
             if not endpoint.hostname or not endpoint.port or endpoint.path:
@@ -44,7 +51,9 @@ class RestartPolicy(BaseModel):
     """配置基础设施退避与有状态服务的显式停止钩子。"""
 
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["backoff", "never_auto_restart_armed"] = "backoff"
+    mode: Literal["backoff", "never_auto_restart_armed", "reconcile_account"] = (
+        "backoff"
+    )
     backoff_seconds: list[float] = Field(default_factory=lambda: [3.0, 10.0, 30.0])
     max_restarts_in_window: int = Field(default=5, ge=1)
     window_seconds: float = Field(default=600, gt=0)
@@ -71,9 +80,37 @@ class ServiceSpec(BaseModel):
         default_factory=lambda: {"bytes": 20_000_000, "files": 5}
     )
 
+    @property
+    def resumes_account(self):
+        """只有固定版本的账户核对入口可以异常重连。"""
+        return self.restart_policy.mode == "reconcile_account"
+
+    def require_account_command(self):
+        """只接受当前环境、固定发布和同一账户的重连，不允许接管、换版或解禁。"""
+        cmd = self.command
+        if (
+            self.tier != "trading_stateful"
+            or self.healthcheck.type != "account"
+            or self.restart_policy.disarm_command
+            or self.env_file
+            or self.deployment_id
+            or self.observation_release
+            or len(cmd) != 10
+            or cmd[:5] != [sys.executable, "-I", "-m", "qrs.execution", "start"]
+            or not Path(cmd[5]).is_absolute()
+            or Path(cmd[5]).name != cmd[6]
+            or not re.fullmatch("[a-f0-9]{64}", cmd[6])
+            or cmd[7] != "resume"
+            or not (
+                (cmd[8] == "--sandbox" and Path(cmd[9]).is_absolute())
+                or (cmd[8] == "--external" and re.fullmatch("[a-f0-9]{20}", cmd[9]))
+            )
+        ):
+            raise ValueError("账户监督只能按冻结版本和既有身份重连")
+
     @model_validator(mode="after")
     def safe_policy(self) -> "ServiceSpec":
-        """有状态服务必须声明禁止自动恢复及真实停单钩子。"""
+        """旧服务仍需停单钩子。账户恢复只能走限定的原版核对命令。"""
         if self.observation_release and (
             not self.deployment_id or self.tier != "trading_stateful"
         ):
@@ -81,7 +118,11 @@ class ServiceSpec(BaseModel):
         policy = self.restart_policy
         if (policy.mode == "backoff") != (self.tier == "infra"):
             raise ValueError("保活模式必须与服务级别一致")
-        if self.tier == "trading_stateful" and not policy.disarm_command:
+        if self.resumes_account:
+            self.require_account_command()
+        elif self.healthcheck.type == "account" or "qrs.execution" in self.command:
+            raise ValueError("账户进程必须使用核对恢复策略")
+        elif self.tier == "trading_stateful" and not policy.disarm_command:
             raise ValueError("有状态服务须声明停单命令")
         if not policy.backoff_seconds or min(policy.backoff_seconds) < 0:
             raise ValueError("退避间隔必须非负且不能为空")

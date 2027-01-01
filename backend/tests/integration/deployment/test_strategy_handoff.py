@@ -12,7 +12,7 @@ from qrs.brokers.accounts import ownership
 from qrs.brokers.risk.stop import KillSwitchStore
 from qrs.deployment.controls import strategy_transfer
 from qrs.deployment.controls.strategy_handoff import _convert, _save, digest, successor
-from qrs.deployment.definition.deployment_registry import Deployment
+from qrs.deployment.definition.deployment_registry import Deployment, Deployments
 from qrs.deployment.definition.deployments import JournalIdentity
 from qrs.deployment.definition.manifest import DeploymentManifest
 from qrs.io import read_json
@@ -47,13 +47,11 @@ def swap(tmp_path):
         symbols=["A", "BASE"],
         risk_limits={"max_order_notional": 1000},
     )
-    reg = SimpleNamespace(
-        control=lambda dep: dict(state="paused", revision=8),
-        releases=lambda dep: [dict(release_id="prior", sha256="b" * 64)],
-    )
     root = tmp_path / "deployments" / "example"
     root.mkdir(parents=True)
+    reg = Deployments(SimpleNamespace(storage_root=tmp_path, workspace_root=root))
     atomic_json(root / "deployment.json", old.model_dump(mode="json"))
+    atomic_json(root / "control.json", dict(state="paused", revision=8))
     return reg, old, target, root
 
 
@@ -62,7 +60,16 @@ def swap(tmp_path):
 )
 def test_identity_change_rejected(swap, change):
     """不能将本操作扩展到实盘、不同账户或已绑定其他研究的部署。"""
-    reg, old, target, _ = swap
+    reg, old, target, root = swap
+    atomic_json(
+        root / "releases" / "prior.json",
+        dict(
+            deployment_id="example",
+            release_id="prior",
+            sha256="b" * 64,
+            created_at=old.started_at.isoformat(),
+        ),
+    )
     source = "prior"
     assert successor(reg, old, target, source)["strategy_handoff"]["revision"] == 8
     if change == "live":
@@ -76,7 +83,7 @@ def test_identity_change_rejected(swap, change):
     if change == "account":
         target.account_digest = "f" * 20
     if change == "active":
-        reg.control = lambda dep: dict(state="active", revision=9)
+        reg.transition(old.deployment_id, "active", "抢先恢复")
     if change == "experiment":
         old.source_experiment_id = "old-research"
     with pytest.raises(ValueError):
@@ -213,10 +220,6 @@ def test_transfer_preserves_order_and_consumption(swap, monkeypatch):
             verify(root, target, "e" * 64, link, mismatch)
     # 模拟数据库提交后、替换登记前中断。只允许同一确认继续。
     atomic_json(root / "deployment.json", old.model_dump(mode="json"))
-    reg.root = root.parent
-    reg.settings = SimpleNamespace(workspace_root=root)
-    reg.get = lambda dep: Deployment.model_validate(read_json(root / "deployment.json"))
-    reg.directory = lambda dep: root
     monkeypatch.setattr(strategy_transfer, "account_database", lambda *args: dbfile)
     monkeypatch.setattr(ownership, "host_state_root", lambda: root.parent / "host")
     ledger = strategy_transfer.Ledger(reg.settings, dbfile, target)

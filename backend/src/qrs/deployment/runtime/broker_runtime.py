@@ -133,10 +133,12 @@ class BrokerDeploymentSession(AccountOrderSession):
                 active = db.execute(
                     "SELECT ledger FROM active_sender WHERE id=1"
                 ).fetchone()
-            if active:
-                state = Path(ledger).stat()
-                if not receiving and f"{state.st_dev}:{state.st_ino}" != active[0]:
-                    raise PermissionError("模拟账本与活动账户绑定不符")
+            if (
+                active
+                and not receiving
+                and str(Path(ledger).resolve(strict=True)) != active[0]
+            ):
+                raise PermissionError("模拟账本与活动账户绑定不符")
         self.broker.connect()
         snapshot = self.broker.account_snapshot()
         from qrs.brokers.accounts.ownership import account_digest
@@ -424,8 +426,7 @@ class BrokerDeploymentSession(AccountOrderSession):
                 if ledger:
                     from pathlib import Path
 
-                    stat = Path(ledger).stat()
-                    ledger = f"{stat.st_dev}:{stat.st_ino}"
+                    ledger = str(Path(ledger).resolve(strict=True))
                 if active and (active[0] != dep or active[3] != ledger):
                     raise PermissionError("账户发送者或模拟账本与已绑定状态不符")
                 switching = active is not None and active[1] != release

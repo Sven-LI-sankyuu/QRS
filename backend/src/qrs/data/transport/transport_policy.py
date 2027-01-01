@@ -237,6 +237,8 @@ class ProviderSession(requests.Session):
         """代理仅绑定会话；直连显式关闭 requests 的环境代理继承。"""
         super().__init__()
         self.provider_id, self.settings, self.policy = provider_id, settings, policy
+        self._reserved = {}
+        self.used_reservation = False
         self.trust_env = policy.mode == "env_proxy"
         if policy.mode == "explicit_proxy":
             self.proxies = {"http": policy.proxy_url, "https": policy.proxy_url}
@@ -279,8 +281,8 @@ class ProviderSession(requests.Session):
         finally:
             _budget.reset(token)
 
-    def _take_token(self):
-        """容量为一的共享令牌桶，跨进程禁止突发突破供应商额度。"""
+    def _allocate(self, duration=0.0):
+        """共用一把锁。按本次请求最晚可能开始的时间计算下次许可，提前用完也不抢回间隔。"""
         root = self.settings.runtime_root / "provider-limits"
         with exclusive_lock(root / f"{self.provider_id}-policy.lock", wait=True):
             path = root / f"{self.provider_id}-policy.json"
@@ -288,10 +290,27 @@ class ProviderSession(requests.Session):
             delay = max(0, previous - time.time())
             if delay:
                 time.sleep(delay)
+            start = time.time()
+            end = start + duration
             write_json(
-                path,
-                {"next_token_at": time.time() + 60 / self.policy.rate_limit_per_minute},
+                path, {"next_token_at": end + 60 / self.policy.rate_limit_per_minute}
             )
+        return start, end
+
+    def reserve_next(self, seconds: float):
+        """供独占会话短时预留下一次请求。仅同进程可消费一次，过期仍走原有共享限流。"""
+        if not 0 < seconds <= 2:
+            raise ValueError("请求预留窗口必须在两秒以内")
+        start, end = self._allocate(seconds)
+        self._reserved = {os.getpid(): (start, end)}
+        return start, end
+
+    def _take_token(self):
+        """每个请求只取一次有效许可，重定向、后续请求和重试均须重新获取。"""
+        slot = self._reserved.pop(os.getpid(), None)
+        self.used_reservation = bool(slot and slot[0] <= time.time() < slot[1])
+        if not self.used_reservation:
+            self._allocate()
 
     def send(self, request, **kwargs):
         """域名不符、永久 HTTP 错误与解析错误保持原始失败，暂时网络故障有限重试。"""

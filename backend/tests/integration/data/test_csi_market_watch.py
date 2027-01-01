@@ -16,6 +16,27 @@ from qrs.io import write_yaml
 FEED = "csi.cn_index.1d.price"
 
 
+@pytest.mark.parametrize(
+    ("at", "expected", "following"),
+    [
+        ("2026-12-31T16:00:00Z", "2026-12-31", "2027-01-04"),
+        ("2027-01-04T07:29:59Z", "2026-12-31", "2027-01-04"),
+        ("2027-01-04T07:30:00Z", "2027-01-04", "2027-01-05"),
+    ],
+)
+def test_csi_watch_and_schedule_agree_across_new_year(at, expected, following):
+    """上海跨年后继续显示上场收盘，元旦后首场收盘满三十分钟才切换。"""
+    from datetime import datetime
+
+    from qrs.data.pipelines.feed_schedule import schedule_window
+    from qrs.data.pipelines.market_watch import previous_session
+
+    now = datetime.fromisoformat(at)
+    window = schedule_window("daily_post_close:XSHG:30", "Asia/Shanghai", now)
+    assert window["target_date"] == previous_session(now) == expected
+    assert window["next_run_at"] == f"{following}T07:30:00+00:00"
+
+
 def catalog(settings, symbols):
     """声明真实价格指数和点位口径，不把基金代理改名为指数。"""
     write_yaml(

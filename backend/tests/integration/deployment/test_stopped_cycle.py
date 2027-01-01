@@ -415,7 +415,6 @@ def test_prior_valuation_requires_verified_statements(tmp_path, monkeypatch, cas
             now,
             "other" if case == "foreign" else instance.account_digest,
             path=file,
-            signature=evidence.stamp(file),
         )
     if case == "replaced":
         file.write_bytes(b"changed")

@@ -703,20 +703,12 @@ def register_commands(app: typer.Typer) -> None:
 
         start_release(get_settings(), directory, sha256, once=once)
 
-    @app.command("account-owner-host")
-    def account_owner_host():
-        """显示接收节点标识，供原账户所有者定向交出发送权。"""
-        from qrs.brokers.accounts.ownership import recipient_id
-
-        output({"recipient": recipient_id()})
-
     @app.command("account-owner")
     def account_owner(
         path: Path,
         action: Literal["claim", "release"],
         confirm: bool = False,
         ticket: Path | None = None,
-        recipient: str | None = None,
     ):
         """核对账户并认领发送权；交出时使用仅所有者可读的单次交接文件。"""
         from qrs.deployment.controls.account_owner import change_owner
@@ -730,27 +722,9 @@ def register_commands(app: typer.Typer) -> None:
         )
         try:
             session.connect(receiving=action == "claim" and ticket is not None)
-            output(change_owner(session, action, ticket, recipient=recipient))
+            output(change_owner(session, action, ticket))
         finally:
             session.disconnect()
-
-    @app.command("recover-paper-owner")
-    def recover_paper_owner(
-        deployment_id: str,
-        destroyed_host: str,
-        confirm_review: Annotated[
-            str | None,
-            typer.Option(
-                help="确认旧节点已销毁、旧连接已失效，并提交预检摘要。仍保持停单。"
-            ),
-        ] = None,
-    ) -> None:
-        """核对盈透模拟账户的共享账本与原保护。默认只返回核对结果。"""
-        from qrs.deployment.controls.owner_recovery import recover_owner
-
-        output(
-            recover_owner(get_settings(), deployment_id, destroyed_host, confirm_review)
-        )
 
     @app.command("handoff-protected-paper")
     def handoff_protected(
@@ -814,9 +788,6 @@ def register_commands(app: typer.Typer) -> None:
         retained_positions: Path,
         confirm: bool = False,
         abort_input: Annotated[list[str] | None, typer.Option("--abort-input")] = None,
-        destroyed_host: str | None = None,
-        previous_workspace: Path | None = None,
-        confirm_review: str | None = None,
     ):
         """只读核对原订单及保留资产，显式交接空策略状态，账户继续暂停和停单。"""
         from qrs.deployment.controls.release_handoff import handoff_settled_release
@@ -834,30 +805,6 @@ def register_commands(app: typer.Typer) -> None:
         session = BrokerDeploymentSession(settings, manifest, broker=broker)
         try:
             session.connect()
-            if destroyed_host or previous_workspace or confirm_review:
-                from qrs.deployment.controls.release_handoff import (
-                    recover_settled_owner,
-                )
-
-                if (
-                    not destroyed_host
-                    or not previous_workspace
-                    or abort_input
-                    or read_json(retained_positions) != {}
-                ):
-                    raise ValueError(
-                        "失联交接须明确已销毁节点及原工作区，空仓且无放弃的输入"
-                    )
-                output(
-                    recover_settled_owner(
-                        session,
-                        from_release,
-                        destroyed_host,
-                        previous_workspace,
-                        confirm_review,
-                    )
-                )
-                return
             output(
                 handoff_settled_release(
                     session,

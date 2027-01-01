@@ -1,4 +1,4 @@
-"""在隔离账本核验节点销毁、交接中断、停单和原止损保护。"""
+"""在隔离账本核验原账户独占、停单和原止损保护。"""
 
 import json
 import sqlite3
@@ -20,7 +20,7 @@ from qrs.storage.locking import ResourceBusy
 
 @pytest.fixture
 def account(tmp_path, monkeypatch):
-    """模拟原节点及新节点共享同一存储，保留已确认的一张两股止损单。"""
+    """加载带历史主机信息的原登记，保留已确认的一张两股止损单。"""
     monkeypatch.setattr(ownership, "host_state_root", lambda: tmp_path / "state")
     settings = SimpleNamespace(workspace_root=tmp_path / "workspace")
     manifest = SimpleNamespace(
@@ -105,27 +105,26 @@ def account(tmp_path, monkeypatch):
             db, manifest, state, (123, "readonly", now - timedelta(seconds=50)), now
         )
 
-    def run(digest=None):
-        """预检或确认单一主机的迁移。"""
-        return ownership.recover_paper_owner(
-            session, "gone", verify=verify, confirm_review=digest
-        )
+    def run():
+        """独占核对原账，旧环境信息不参与认领。"""
+        with (
+            ownership.writer_lock(session),
+            closing(sqlite3.connect(session.database)) as db,
+        ):
+            return verify(db)
 
     return session, file, run
 
 
 def test_recovery_keeps_sender_protection_and_halt(account):
-    """预检不改登记，原写者排他，交接后保留所有委托与停单。"""
+    """沿用原登记，原写者排他，保留所有委托与停单。"""
     session, file, run = account
     preview = run()
     assert preview["positions"] == {"AAA": "2"} and preview["retained"] == {"BASE": "5"}
     assert preview["stops"] == {"1:3": ["AAA", "2", "97", "gtc"]}
     assert read_json(file)["generation"] == "old"
     with ownership.writer_lock(session, manage=True), pytest.raises(ResourceBusy):
-        run(preview["sha256"])
-    with pytest.raises(PermissionError):
-        run("incorrect")
-    assert run(preview["sha256"])["status"] == "recovered_halted"
+        run()
     with (
         ownership.writer_lock(session),
         closing(sqlite3.connect(session.database)) as db,
@@ -146,8 +145,6 @@ def test_recovery_keeps_sender_protection_and_halt(account):
         )
         assert db.execute("SELECT count(*) FROM broker_observations").fetchone() == (2,)
     assert KillSwitchStore(session.database).status().state == "halted"
-    with pytest.raises(PermissionError):
-        run(preview["sha256"])
 
 
 @pytest.mark.parametrize(
@@ -165,54 +162,31 @@ def test_recovery_keeps_sender_protection_and_halt(account):
         "UPDATE broker_observations SET body="
         "json_set(body,'$.positions[0].quantity',3)",
         "UPDATE broker_observations SET body="
-        "json_set(body,'$.account.cash_by_currency.USD','0')",
+        "json_set(body,'$.account.cash_by_currency.USD','0') WHERE rowid=2",
         "UPDATE broker_observations SET body=json_set(body,'$.observer_pid',333)",
         "DELETE FROM broker_observations WHERE rowid=1",
-        "UPDATE account_owner SET binding=json_set(binding,'$.location.inode',0)",
+        "UPDATE account_owner SET binding="
+        "json_set(binding,'$.location.database','other')",
     ],
 )
 def test_recovery_rejects_changed_facts(account, sql):
     """交易或注册事实有异，交接必须保留原归属。"""
     session, file, run = account
-    digest = run()["sha256"]
+    run()
     with closing(sqlite3.connect(session.database)) as db, db:
         db.execute(sql)
     with pytest.raises((ValueError, PermissionError)):
-        run(digest)
+        run()
     assert read_json(file)["generation"] == "old"
 
 
-def test_recovery_rejects_live_and_resumed(account):
-    """禁止迁移实盘或已恢复交易的账户。"""
+def test_recovery_requires_halt(account):
+    """带仓交接必须保留停单。"""
     session, file, run = account
-    session.manifest.environment = "live"
-    with pytest.raises(PermissionError):
-        run()
-    session.manifest.environment = "paper"
     KillSwitchStore(session.database).resume(confirm=True, operator="sample")
     with pytest.raises(ValueError, match="停单"):
         run()
     assert read_json(file)["generation"] == "old"
-
-
-def test_recovery_interrupted(account):
-    """文件已写、数据库未提交时，重试须复核同一原件。"""
-    session, file, run = account
-    digest = run()["sha256"]
-    with closing(sqlite3.connect(session.database)) as db, db:
-        db.execute(
-            "CREATE TRIGGER fail BEFORE UPDATE ON account_owner "
-            "BEGIN SELECT RAISE(ABORT,'fault'); END"
-        )
-    with pytest.raises(sqlite3.IntegrityError):
-        run(digest)
-    binding = read_json(file)
-    with pytest.raises(PermissionError), ownership.writer_lock(session):
-        pytest.fail("中断时禁止启用")
-    with closing(sqlite3.connect(session.database)) as db, db:
-        db.execute("DROP TRIGGER fail")
-    assert run(digest)["status"] == "recovered_halted"
-    assert binding == read_json(file)
 
 
 @pytest.mark.parametrize(
@@ -282,45 +256,21 @@ def test_shutdown_checkpoint(change):
             _checkpoint(source)
 
 
-def test_flat_recovery_binds_previous_workspace(account, tmp_path):
-    """空仓迁移只接受已声明的原路径和同一原账本，两次核对都要有现金与停机证据。"""
-    session, original, _ = account
-    old = session.settings.workspace_root
-    old.mkdir()
-    session.manifest.broker.kind = "alpaca"
-    session.settings.workspace_root = tmp_path / "new"
-    atomic_json(ownership.owner_file(session), read_json(original))
-    proof = dict(shutdown="verified")
-
-    def recover(path, digest=None):
-        """使用同一声明的原机和接收方。"""
-        return ownership.recover_paper_owner(
-            session,
-            "gone",
-            verify=lambda db: proof,
-            previous_workspace=path,
-            confirm_review=digest,
-        )
-
-    with pytest.raises(PermissionError):
-        recover(old)
-    proof["flat_cash_evidence"] = "matched"
-    with pytest.raises(PermissionError):
-        recover(tmp_path)
-    record = recover(old)
-    assert record["source_workspace"] == str(old)
-    proof["flat_cash_evidence"] = "different"
-    with pytest.raises(PermissionError):
-        recover(old, record["sha256"])
-    proof["flat_cash_evidence"] = "matched"
-    assert recover(old, record["sha256"])["status"] == "recovered_halted"
-    assert KillSwitchStore(session.database).status().state == "halted"
+def test_sender_requires_registered_database(account):
+    """同一用户不能把已认领的账户指向另一份账本。"""
+    session, file, run = account
+    record = read_json(file)
+    record["location"]["database"] = str(session.database.with_name("other.db"))
+    atomic_json(file, record)
+    with closing(sqlite3.connect(session.database)) as db, db:
+        db.execute("UPDATE account_owner SET binding=?", (json.dumps(record),))
+    with pytest.raises(PermissionError, match="发送权"):
+        run()
 
 
 def test_writer_keeps_no_read_transaction(account, monkeypatch):
     """账户持有人可复用已打开的日志，独立停单必须可写且能完成检查点。"""
-    session, _, recover = account
-    recover(recover()["sha256"])
+    session, _, _ = account
     switch = KillSwitchStore(session.database)
     opened = []
     connect = sqlite3.connect

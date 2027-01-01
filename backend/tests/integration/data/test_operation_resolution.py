@@ -1,26 +1,86 @@
 """核验采集恢复、日线补发和拒收归档对同一账本的影响。"""
 
 import json
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
 from qrs.config import Settings
-from qrs.data.pipelines import feed_maintenance
+from qrs.data.instruments.instruments import quote_symbols
+from qrs.data.pipelines import feed_maintenance, scheduler
 from qrs.data.pipelines.ops_store import DataOpsStore
 from qrs.data.query.data_feeds import DataFeedQuery
 from qrs.data.query.data_operations import DataOperationsQuery
 from qrs.data.query.data_status import _failure_issues
 from qrs.data.sources.provider_contracts import ingestion_request_hash
+from qrs.storage.locking import exclusive_lock
 
 FEED = "alpaca.us_equity.1d.raw"
+
+
+def test_quoted_identity():
+    """临时代码独立取价，不能混入普通股、跨越身份或在同日重复。"""
+    frame = pd.DataFrame(
+        dict(
+            symbol=["ABC", "ABCw", "ABCw"],
+            composite_figi=["A", "B", "C"],
+            reference_date=["2025-01-02", "2025-01-02", "2025-01-03"],
+        )
+    )
+    alias = dict(
+        symbol="ABCw",
+        composite_figi="B",
+        quote="ABC.WI",
+        start="2025-01-02",
+        end_exclusive="2025-01-03",
+    )
+    assert quote_symbols(frame, [alias]).tolist() == ["ABC", "ABC.WI", "ABCw"]
+    assert frame.symbol.tolist() == ["ABC", "ABCw", "ABCw"]
+    for bad in (
+        [alias, alias],
+        [alias | dict(quote="ABC")],
+        [alias | dict(end_exclusive="2025-01-04")],
+        [alias | dict(start="2025-01-03")],
+        [alias | dict(wrong="typo")],
+    ):
+        with pytest.raises(ValueError, match="映射|共用"):
+            quote_symbols(frame, bad)
 
 
 @pytest.fixture
 def store(tmp_path):
     """为每个用例建立独立的本地账本。"""
     return DataOpsStore(Settings(tmp_path, tmp_path / "storage"))
+
+
+def test_recover_interrupted_runs_uses_process_and_lock(store):
+    """旧主机名不影响回收，仍在执行的手工作业和持锁任务继续运行。"""
+    for key, metadata in (
+        ("old-manual-gone", {"owner_pid": 99999999, "owner_host": "old"}),
+        ("old-manual-active", {"owner_host": "old"}),
+        ("old-scheduled", {"worker_pid": 99999999, "worker_host": "old"}),
+    ):
+        scheduled = "worker_pid" in metadata
+        store.record_run_start(
+            key,
+            "feed:" + FEED,
+            pipeline_id=FEED if scheduled else None,
+            source_id="alpaca",
+            trigger="scheduled" if scheduled else "manual",
+            target_date="2026-12-01",
+            started_at=(datetime.now(UTC) - timedelta(hours=3)).isoformat(),
+            metadata=metadata,
+        )
+    with exclusive_lock(store.settings.storage_root / "data_ops" / f"{FEED}.lock"):
+        scheduler.recover_abandoned_runs(store)
+        assert store.run("old-scheduled")["state"] == "running"
+    scheduler.recover_abandoned_runs(store)
+    assert store.run("old-manual-active")["state"] == "running"
+    for key in ("old-manual-gone", "old-scheduled"):
+        assert store.run(key)["state"] == "failed"
+        assert store.run(key)["error_code"] == "INTERNAL_ERROR"
 
 
 def _run(store, key, *, source="alpaca", day=None, metadata=None, error="PARSE_ERROR"):
@@ -81,7 +141,10 @@ def test_rejected_batch_stays_failed_in_history(store):
             store.archive_manual_failure(key, "拒收")
 
 
-def test_verified_manual_merge_only_settles_matching_day(store, monkeypatch, tmp_path):
+@pytest.mark.parametrize("kind", [None, "dataset_revision"])
+def test_verified_manual_merge_only_settles_matching_day(
+    store, monkeypatch, tmp_path, kind
+):
     """缺日、标的范围不同、来源快照不符均不能解除定时失败。"""
     _run(store, "prior", day="2026-12-11")
     _run(store, "pending", day="2026-12-14")
@@ -124,10 +187,16 @@ def test_verified_manual_merge_only_settles_matching_day(store, monkeypatch, tmp
 
     assert check("2026-12-11") == "failed"
     assert check("2026-12-14", {**source, "revision": "other"}) == "failed"
+    assert check("2026-12-14", {**source, "kind": "other"}) == "failed"
+    assert (
+        check("2026-12-14", {**source, "kind": "dataset_revision", "unknown": 1})
+        == "failed"
+    )
     expected.model_dump.return_value = {"query": {"symbols": ["OTHER"]}}
     assert check("2026-12-14") == "failed"
     expected.model_dump.return_value = request
-    assert check("2026-12-14") == "superseded"
+    ref = {**source, "kind": kind} if kind else source
+    assert check("2026-12-14", ref) == "superseded"
     assert [item["target_date"] for item in store.unresolved()] == ["2026-12-11"]
     store.configure(
         dict(
@@ -149,6 +218,17 @@ def test_verified_manual_merge_only_settles_matching_day(store, monkeypatch, tmp
     assert view["last_run"]["error_summary"] is None
     assert view["unresolved"][0]["target_date"] == "2026-12-11"
     assert store.run("pending")["error_summary"] == "试验"
+    assert [r["target_date"] for r in store.resolved_failures()] == ["2026-12-14"]
+    repaired = store.resolved_failures_since(FEED, "alpaca", "feed:" + FEED, "")
+    assert [r["target_date"] for r in repaired] == ["2026-12-14"]
+    p = store.pipelines()[0]
+    assert store.publication(p, "2026-12-11") is None
+    assert store.publication(p, "2026-12-14")["published_revision"] == "rev"
+    assert store.publication(p, "2026-12-14")["trigger"] == "manual"
+    assert store.publication({**p, "source_id": "other"}, "2026-12-14") is None
+    _run(store, "scheduled", day="2026-12-15", error=None)
+    assert store.publication(p, "2026-12-15")["trigger"] == "scheduled"
+    assert store.publication(p, "2026-12-16") is None
 
 
 def test_audited_restriction_does_not_grant_research(store):

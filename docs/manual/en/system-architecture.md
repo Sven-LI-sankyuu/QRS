@@ -68,6 +68,7 @@ The `qrs` entry is `backend/src/qrs/cli/app.py`. Check `qrs <command> --help` fo
 | `qrs source` / `qrs data` / `qrs universe` | `feeds` / `merge` / `import-feeds` / `audit` / `doctor` / `publish-factor-values` | Source capabilities, four checks, imports, point-in-time universes and diagnosis |
 | `qrs strategy` / `qrs factor` | `list` / `show` / `validate` / `show-run` | Read definitions, check causal computations and view factor results |
 | `qrs experiment` / `qrs run` | `register` / `register-batch` / `run` / `verify-bundle` / `ingest-bundle` | Freeze, execute with `full` or `compact` storage and reconcile external bundles |
+| `qrs execution` | `inspect` / `freeze` / `check` / `status` / `audit` / `replay` | Verify a separate paper account, frozen release, original orders and strategy callbacks |
 | `qrs deployment` / `qrs broker` | `create` / `prepare-release` / `set-state` / `halt` / `resume` / `view` | Manage paper and live deployments, releases, account facts and halts |
 | `qrs storage` / `qrs registry` | `report` / `prune --tier warm\|cold` / `rehydrate` | Report storage, prune reproducible details, verify restores and rebuild indexes |
 | `qrs notifications` | `produce` / `status` / `list` / `preview` / `serve` | Produce events, check queues and receipts, preview cards and run the sender |
@@ -77,12 +78,18 @@ The `qrs` entry is `backend/src/qrs/cli/app.py`. Check `qrs <command> --help` fo
 
 Install `qrs-sven`. Both the command and import name are `qrs`. The base covers data, offline factors and local simulation. Choose `vnpy` for historical and continuous trading, `ibkr` for VN.py and IBKR, `data` for OpenBB, `research` for analysis and Polars, `ml` for LightGBM and scikit-learn and `gpu` for PyTorch CUDA. `full` includes data, research, ibkr and ml. Install GPU support separately. Missing capabilities produce an explicit error.
 
+For IBKR, both `ibkr` and `full` require a separate install of `ibapi` from `source/pythonclient` in the same environment. Follow [IBKR's instructions](https://www.interactivebrokers.com/docs/tws-api/doc/unique-configurations/updating-the-python-interpreter) and verify the import and version before freezing a release.
+
 ## Supervision and notifications
 
 Use `qrs ops supervise --config <services.yaml>`. The YAML declares argument arrays, probes (`http`, `heartbeat`, `process`) and log rotation. Runtime state is in `ops.db`.
 
 - `infra` covers API, web, maintenance and delivery. Back off after exits and trip the circuit breaker on repeated crashes.
-- `trading_stateful` includes trading processes and gateways. Unexpected exits enter `crashed_locked`. Keep sending disabled until positions and the ledger are reconciled and recovery is explicitly enabled.
+- By default, the supervisor runs the disarm command and places a `trading_stateful` service in `crashed_locked` after an unexpected exit. Reconcile positions and the ledger before explicitly enabling recovery.
+
+A separate paper account can opt into `reconcile_account` with an `account` health check under `trading_stateful`. The supervisor may run only `start … resume` with the existing account, release and ledger. The account process alone sends orders. It checks pending orders by original reference before delivering feedback to the strategy process. Halts, pauses, the block on all writes and used limits survive restart. The web interface and notifications read committed records.
+
+Continuous subscriptions keep the slots needed for complete minute bars. Gaps in protection take priority for bid and ask quotes. The strategy uses inputs available at decision time. The account checks protection on each fill and matches late fees by execution identity, even on the next day.
 
 Enable `configs/notifications/settings.yaml` as needed. `produce` writes domain events to a SQLite outbox. A separate `serve` worker handles network delivery. Defaults cover new deployments. Override individual settings with `metadata.notifications`.
 

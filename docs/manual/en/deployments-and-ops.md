@@ -20,6 +20,16 @@ Ordinary orders stop at close. Continuous input allows one minute for that dayâ€
 Observe the validated trend strategy on a paper account at half the position limit. Keep submission disabled while I check data and alerts.
 ```
 
+### Separate paper accounts
+
+Use `qrs execution` for local matching and separately authorized broker paper accounts. Check resources with `inspect`, register and freeze the strategy and clock, then use the read-only `check` for an external paper account. One process sends orders per account. `status` shows processes, revision and restrictions. `audit` shows orders, fills and gaps in protection.
+
+Suppose a strategy buys two shares and pauses after one fills. The account protects the filled share under the agreed terms. When the second fill arrives, it checks the original order and increases coverage. Count only protection confirmed active by the broker. Reconnecting preserves the ledger, restrictions and used limits.
+
+`ACTIVE` allows authorized trades. `REDUCE_ONLY` limits ordinary trades to reductions. `HALTED` blocks ordinary strategy trades. All three retain agreed protection and separately authorized manual cancellations and reductions. Specify the holding owner for a reduction. Verify halts, cancellations and liquidation separately. `control --all-stopped` blocks all order writes, including protection and manual changes or cancellations. Reports and reconciliation continue. Lifting a restriction requires new authorization at the current revision.
+
+Before taking over positions, verify ownership, confirmed protection and control of each original order. `check --offline` verifies the frozen files and local configuration. When a trading account already has a ledger, it also loads the strategy from its committed checkpoint and shows the source release, journal position and number of reports consumed and received. Also check the brokerâ€™s open orders, completed orders, fills and current market data. Use `qrs deployment` for accounts still managed by the original runtime. Verify that the previous sender has exited before handover. The web interface is read-only.
+
 ## Read-only deployment details
 
 Open [Paper trading](/deployments?env=paper) or [Live trading](/deployments?env=live). Check identity and risk, then performance and holdings, then details and audit.

@@ -1,4 +1,4 @@
-"""核对深交所目录元数据与完整工作簿，发布现行A股目录观察。
+"""核对深交所现行目录与指定日期的证券分类统计。
 
 工作簿是不可分下载单位。下载前后核对目录日期、总数和首行成员，逐代码
 核对完整表；历史公司身份、历史状态和交易资格均需另行取得证据。
@@ -6,9 +6,11 @@
 
 import io
 import json
+import re
 import warnings
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from html.parser import HTMLParser
 
 import pandas as pd
@@ -65,8 +67,8 @@ def _metadata(raw):
     return result, stamp.date().isoformat()
 
 
-def normalize_listing(raw, metadata):
-    """用现成Excel读取器解码完整表，核对全部代码和元数据首行。"""
+def _workbook(raw, sheet):
+    """用现成 Excel 读取器解码指定表，检查压缩包和解析告警。"""
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         if (
             sum(item.file_size for item in archive.infolist()) > 32 * 1024 * 1024
@@ -77,18 +79,22 @@ def normalize_listing(raw, metadata):
         warnings.simplefilter("always")
         try:
             table = pd.read_excel(
-                io.BytesIO(raw), sheet_name="A股列表", engine="openpyxl", dtype=str
+                io.BytesIO(raw), sheet_name=sheet, engine="openpyxl", dtype=str
             )
         except ImportError as error:
-            raise ValueError(
-                "解析深交所完整目录需要安装data扩展中的openpyxl"
-            ) from error
+            raise ValueError("解析深交所工作簿需要安装data扩展中的openpyxl") from error
     notes = [str(notice.message) for notice in notices]
     if any(
         message != "Workbook contains no default style, apply openpyxl's default"
         for message in notes
     ):
         raise ValueError("SZSE_WORKBOOK_WARNING：工作簿出现未核实的解析警告")
+    return table, notes
+
+
+def normalize_listing(raw, metadata):
+    """核对全部代码和元数据首行。"""
+    table, notes = _workbook(raw, "A股列表")
     required = {"A股代码", "A股简称", "A股上市日期", "公司全称", "板块"}
     if not required <= set(table) or len(table) != metadata["metadata"]["recordcount"]:
         raise ValueError("SZSE_INCOMPLETE_WORKBOOK：完整目录行数或字段不符")
@@ -198,6 +204,75 @@ def collect_listing(settings, session_date, *, refresh_reason=None):
 
     return collect_snapshot(
         settings, FEED_ID, session_date, fetch, refresh_reason=refresh_reason
+    )
+
+
+def _amount(text):
+    """按原表的两位小数读取非负金额，拒绝错位分组和空值。"""
+    if not isinstance(text, str) or not re.fullmatch(
+        r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\.[0-9]{2}", text
+    ):
+        raise ValueError("SZSE_TOTAL_AMOUNT：成交金额格式错误")
+    return Decimal(text.replace(",", ""))
+
+
+def normalize_daily_totals(raw, payload, business_date):
+    """用带日期的市场总貌核对同次下载的工作簿，按元保留两块 A 股的成交额。"""
+    reports = [v for v in payload if v["metadata"]["tabkey"] == "tab1"]
+    if len(reports) != 1 or reports[0].get("error"):
+        raise ValueError("SZSE_TOTAL_REPORT：证券类别统计缺失或不唯一")
+    meta = reports[0]["metadata"]
+    if (
+        meta["catalogid"] != "1803_sczm"
+        or meta["name"] != "证券类别统计"
+        or meta["subname"] != date.fromisoformat(business_date).isoformat()
+        or meta["pagesize"] != -1
+        or meta["cols"]["zqsl"] != "数量<br>(只)"
+        or meta["cols"]["cjje"] != "成交金额<br>(亿元)"
+    ):
+        raise ValueError("SZSE_TOTAL_SCHEMA：报告日期、分页或单位不符")
+    table, _ = _workbook(raw, "证券类别统计")
+    columns = ["证券类别", "数量(只)", "成交金额(元)"]
+    if not set(columns) <= set(table):
+        raise ValueError("SZSE_TOTAL_SCHEMA：工作簿字段或单位不符")
+    groups = ("股票", "主板A股", "主板B股", "创业板A股")
+    page = {}
+    for item in reports[0]["data"]:
+        label = _plain_name(item["lbmc"])
+        if label in groups:
+            if label in page:
+                raise ValueError("SZSE_TOTAL_DUPLICATE：网页重复股票类别")
+            page[label] = (item["zqsl"], _amount(item["cjje"]))
+    values = {}
+    for label, count, amount in table[columns].itertuples(index=False, name=None):
+        label = str(label).strip()
+        if label not in groups:
+            continue
+        yuan = _amount(amount)
+        # 网页以亿元截到两位小数，原表以元保留到分。只用网页识别同一版。
+        if (
+            label in values
+            or not re.fullmatch(r"[0-9]+", str(count))
+            or page.get(label) != (count, yuan // 1_000_000 / 100)
+        ):
+            raise ValueError("SZSE_TOTAL_EDITION：类别重复或网页与工作簿不一致")
+        values[label] = (int(count), yuan)
+    if set(values) != set(groups) or any(
+        values["股票"][i] != sum(values[k][i] for k in groups[1:]) for i in range(2)
+    ):
+        raise ValueError("SZSE_TOTAL_COVERAGE：分类缺失或数量、成交额合计不符")
+    return pd.DataFrame(
+        [
+            (business_date, k, *values[k], Decimal("0.01"))
+            for k in ("主板A股", "创业板A股")
+        ],
+        columns=[
+            "source_business_date",
+            "board",
+            "listed_count",
+            "turnover_cny",
+            "turnover_step_cny",
+        ],
     )
 
 

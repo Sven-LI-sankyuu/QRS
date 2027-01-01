@@ -4,7 +4,7 @@ import { runtimeConfig } from '@/lib/runtime-config'
 import type { MarketColorConvention } from '@/lib/market-colors'
 import { dataPipelinesSchema, dataRunsSchema } from '@/lib/data-operations-schemas'
 import { dataFeedSchema, dataFeedDetailSchema } from '@/lib/data-feed-schemas'
-import { deploymentSummarySchema } from '@/lib/deployment-schemas'
+import { deploymentSummarySchema, executionDirectory } from '@/lib/deployment-schemas'
 import {
   type WatchMarket,
   dataMaintenanceSchema,
@@ -304,6 +304,7 @@ function marketSelection(selection?: MarketSelection) {
   return params.size ? `&${params}` : ''
 }
 export const api = {
+  execution: (signal?: AbortSignal) => request('/api/execution', executionDirectory, signal),
   distribution: (signal?: AbortSignal) =>
     request(
       '/api/distribution',

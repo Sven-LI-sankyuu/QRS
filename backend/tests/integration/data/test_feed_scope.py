@@ -251,3 +251,60 @@ def test_legacy_scope_that_cannot_be_preserved_stops_before_fetch(tmp_path):
     with pytest.raises(PermissionError, match="旧"):
         collect_daily(s, FEED, ["B"], date(2026, 12, 2), date(2026, 12, 3), fetch)
     assert calls == []
+
+
+def test_renamed_workspace_uses_original_data_without_machine_identity(tmp_path):
+    """只用名称找回原数据和作业，沿用当前证券范围。"""
+    from dataclasses import replace
+
+    from qrs.data.assets.access import authorization_scope
+    from qrs.io import write_json
+
+    old, new = tmp_path / "work", tmp_path / "local"
+    s = Settings(tmp_path / "backend", tmp_path / "pool", old)
+    s.ensure_directories()
+    restrict(s, ["A"])
+    first = publish(s, rows("A"))
+    identity = authorization_scope(s, FEED)
+    old.rename(new)
+    moved = replace(s, workspace_root=new)
+    path = s.storage_root / "data_workspaces.json"
+    write_json(path, {str(old): {"destination": str(new)}})
+    before = path.read_bytes()
+    assert authorization_scope(moved, FEED) == identity
+    assert read(moved, first["revision"], ["A"]).close.tolist() == [1]
+    second = publish(moved, rows("A", day="2026-12-02", value=2))
+    assert read(moved, second["revision"], ["A"]).close.tolist() == [1, 2]
+    assert DataOperationsQuery(moved, DataIndex(moved)).runs()["total"] == 2
+    outsider = replace(moved, workspace_root=tmp_path / "other")
+    restrict(outsider, ["A"])
+    assert DataOperationsQuery(outsider, DataIndex(outsider)).runs()["total"] == 0
+    with pytest.raises(PermissionError):
+        read(outsider, first["revision"], ["A"])
+    restrict(moved, ["B"])
+    with pytest.raises(PermissionError):
+        read(moved, second["revision"], ["A"])
+    assert path.read_bytes() == before
+
+
+def test_name_change_during_read_prevents_return(tmp_path, monkeypatch):
+    """取数期间若配置指向另一批数据，禁止把两次读取拼到一起。"""
+    from qrs.data.assets import feed_read
+    from qrs.io import write_json
+
+    s = settings_at(tmp_path)
+    old = publish(s, rows("A"))
+    prior = feed_read.read_partition
+
+    def redirect(*args, **kwargs):
+        """用新的归属映射打断本次读取。"""
+        rows_read = prior(*args, **kwargs)
+        write_json(
+            s.storage_root / "data_workspaces.json",
+            {str(tmp_path / "different"): {"destination": str(s.workspace_root)}},
+        )
+        return rows_read
+
+    monkeypatch.setattr(feed_read, "read_partition", redirect)
+    with pytest.raises(PermissionError, match="读取期间"):
+        read(s, old["revision"], ["A"], end="2026-12-02")

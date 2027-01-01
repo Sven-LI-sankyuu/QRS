@@ -106,6 +106,13 @@ class Deployments:
         """先枚举登记身份，批量只读和巡检可逐项隔离损坏记录。"""
         return [p.parent.name for p in sorted(self.root.glob("*/deployment.json"))]
 
+    def control_lock(self, deployment_id: str):
+        """同一部署的控制写入与交接互斥，跨部署登记查重仍由目录锁负责。"""
+        directory = self.directory(deployment_id)
+        if not (directory / "deployment.json").is_file():
+            raise KeyError("Deployment 不存在")
+        return exclusive_lock(directory / "control.lock")
+
     def create(self, instance: Deployment) -> Deployment:
         """原子创建独立实例，初始暂停，历史关联不授予交易权限。"""
         from qrs.strategy.definition.registry import strategy_descriptor
@@ -213,7 +220,7 @@ class Deployments:
         """记录显式生命周期操作，结束后保留历史且禁止重新启用。"""
         if not reason.strip():
             raise ValueError("生命周期操作需要说明原因")
-        with exclusive_lock(self.root / "registry.lock"):
+        with self.control_lock(deployment_id):
             previous = self.control(deployment_id)
             if paused_revision is not None and (
                 state != "active"

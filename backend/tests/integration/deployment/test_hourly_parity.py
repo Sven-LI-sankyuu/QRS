@@ -836,10 +836,24 @@ def test_shared_stale_quotes(tmp_path, monkeypatch):
         monkeypatch.setattr(b.account.broker.session, "request", response)
         a.start()
         b.start()
+        # 两个进程都预期异常退出，先回收两端，避免清理时的断言覆盖首个失败。
+        exits = {}
         for lane in (a, b):
-            assert lane.worker.wait(timeout=35) != 0
+            exits[lane.dep] = lane.worker.wait(timeout=35)
             lane.worker = None
+        for lane in (a, b):
             output = (lane.root / "worker.log").read_text()
+            assert exits[lane.dep] != 0
             assert "latest_quote" in output and "ValueError" in output, output[-1300:]
+            assert "ResourceBusy" not in output
             assert not lane.venue.sent and not lane.sent
+            # 报价过期只撤销策略权限。账户服务仍响应人工控制，退出时才整户停单。
+            assert not lane.request("status")["halted"]
+            control = Deployments(settings).control(lane.dep)
+            assert control["state"] == "paused" and control["revision"] == 3
+            assert not Deployments(settings).permits_submission(
+                lane.dep, datetime.now(UTC)
+            )
         assert rejected == {"alpaca": "stale_quote", "mt5": "stale_quote"}
+    for lane in (a, b):
+        assert lane.account.kill_switch.status().state == "halted"

@@ -66,6 +66,13 @@ export const dataStatusQuery = () => queryOptions({
   staleTime: 60_000,
 })
 
+export const executionQuery = queryOptions({
+  queryKey: ['execution'],
+  queryFn: ({ signal }) => api.execution(signal),
+  staleTime: 3_000,
+  refetchInterval: 5_000,
+})
+
 export const deploymentsQuery = (env: 'paper' | 'live') => queryOptions({
   queryKey: ['deployments', env],
   queryFn: ({ signal }) => api.deploymentInstances(signal, env),

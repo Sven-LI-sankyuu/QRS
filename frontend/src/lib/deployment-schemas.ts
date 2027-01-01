@@ -7,6 +7,51 @@ import type { components } from '@/lib/api-types.generated'
 export type DeploymentStatus = components['schemas']['DeploymentStatus']
 export type DeploymentSummary = components['schemas']['DeploymentDirectoryEntry']
 
+/** 本机账户只读目录中的金额按原币十进制字符串传输。 */
+const dollars = z.string().regex(/^-?\d+(\.\d+)?$/)
+const count = z.int().nonnegative()
+const instant = z.iso.datetime({ offset: true })
+export const executionDirectory = z.object({
+  unavailable: count,
+  accounts: z.array(z.object({
+    name: z.string().min(1),
+    broker: z.enum(['alpaca', 'ibkr', 'paper_sim']),
+    environment: z.enum(['paper', 'live']),
+    release: z.string().regex(/^[a-f0-9]{64}$/),
+    strategy: z.string().min(1),
+    as_of: instant,
+    snapshot_at: instant,
+    revision: count,
+    sequence: count,
+    mode: z.enum(['ACTIVE', 'REDUCE_ONLY', 'HALTED']),
+    paused: z.boolean(),
+    all_stopped: z.boolean(),
+    matched: z.boolean(),
+    cash: dollars,
+    equity: dollars,
+    spent: dollars,
+    reserved: dollars,
+    remaining: dollars,
+    fee_hold: dollars,
+    pending: count,
+    unknown: count,
+    fills: count,
+    unpriced_fees: count,
+    unassigned_fees: count,
+    holdings: z.array(z.object({
+      owner: z.string(),
+      symbol: z.string(),
+      quantity: count,
+      stop: dollars.nullable(),
+      protected: count,
+      revoked: z.boolean(),
+      gap: count,
+      since: instant.nullable(),
+      deadline: instant.nullable(),
+    })),
+  })),
+}) satisfies z.ZodType<components['schemas']['ExecutionDirectory']>
+
 const readiness = z.object({
   phase: z.enum(['preparing', 'entry', 'outside', 'rest', 'closed', 'unscheduled', 'unknown']),
   checks: z.array(z.object({

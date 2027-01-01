@@ -167,6 +167,7 @@ def _require_isolation(root, settings, manifest, ledger, gateway):
     from qrs.brokers.accounts.ownership import owner_file
     from qrs.config import get_settings
     from qrs.deployment.observation.broker_observation import account_database
+    from qrs.storage.locking import require_isolation
 
     root = root.resolve(strict=True)
     current = get_settings(read_only=True)
@@ -194,11 +195,7 @@ def _require_isolation(root, settings, manifest, ledger, gateway):
             directory / f"market-subscription-quota.{ext}" for ext in ("json", "lock")
         )
         paths.append(directory / f"client-{gateway.client_id}.lock")
-    for path in paths:
-        if not path.resolve().is_relative_to(root) or (
-            path.is_file() and path.stat().st_nlink > 1
-        ):
-            raise ValueError(f"回放写入路径未隔离：{path}")
+    require_isolation(root, paths)
 
 
 def runtime_factory(tmp_path, replay_strategy):

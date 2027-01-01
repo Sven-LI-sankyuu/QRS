@@ -128,12 +128,14 @@ def launch_specs(
     settings: Settings, specs: list[ServiceSpec], service_id: str | None
 ) -> list[ServiceSpec]:
     """控制请求发出前核对当前清单及观察发布，避免先停旧进程才发现部署已退场。"""
-    from qrs.deployment.definition.deployment_registry import Deployments
-    from qrs.deployment.observation.observation_duty import frozen_observer
-
     selected = [s for s in specs if service_id is None or s.service_id == service_id]
     if not selected:
         raise ValueError("当前清单未声明所选服务")
+    if not any(s.observation_release for s in selected):
+        return selected
+    from qrs.deployment.definition.deployment_registry import Deployments
+    from qrs.deployment.observation.observation_duty import frozen_observer
+
     registry = Deployments(settings)
     for spec in selected:
         if not spec.observation_release:

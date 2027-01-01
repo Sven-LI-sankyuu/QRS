@@ -1,17 +1,13 @@
-"""在账户状态库和主机本地同时登记发送权，交接前核对无在途委托。"""
+"""同一账户只设一个发送者。换账本时交接未结责任，重启沿用原登记。"""
 
 import hashlib
 import hmac
 import json
 import os
-import platform
-import re
 import secrets
 import sqlite3
-from collections.abc import Callable
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Any
 
 from qrs.io import read_json, write_private_bytes
 from qrs.storage.atomic import atomic_json
@@ -23,18 +19,6 @@ def host_state_root():
     import pwd
 
     return (Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state").resolve()
-
-
-def recipient_id():
-    """以机器、系统用户和主机登记目录标识接收方，回执仅公开摘要。"""
-    machine = Path("/etc/machine-id")
-    identity = [
-        platform.node(),
-        machine.read_text().strip() if machine.is_file() else "",
-        os.getuid(),
-        str(host_state_root()),
-    ]
-    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 def account_digest(broker, snapshot):
@@ -79,17 +63,13 @@ def owner_file(session):
 
 
 def location(session):
-    """绑定持久账户库和工作区的实际位置，复制和换路径必须交接。"""
-    db = session.database.resolve(strict=True)
-    stat = db.stat()
-    root = session.settings.workspace_root
-    return {
-        "workspace": str((root or db.parent).resolve()),
-        "database": str(db),
-        "host": platform.node(),
-        "device": stat.st_dev,
-        "inode": stat.st_ino,
-    }
+    """登记实际使用的账户账本。"""
+    return {"database": str(session.database.resolve(strict=True))}
+
+
+def _owns(binding, session):
+    """旧登记还有环境信息，仅比较账户账本路径。"""
+    return binding.get("location", {}).get("database") == location(session)["database"]
 
 
 @contextmanager
@@ -124,15 +104,13 @@ def writer_lock(session, *, manage=False):
         with closing(sqlite3.connect(session.database, check_same_thread=False)) as db:
             db.execute("PRAGMA query_only=ON")
             row = db.execute("SELECT binding FROM account_owner WHERE id=1").fetchone()
+            binding = json.loads(row[0]) if row else {}
             if (
-                not row
+                not _owns(binding, session)
                 or not file.exists()
-                or (
-                    read_json(file) != json.loads(row[0])
-                    or json.loads(row[0]).get("location") != location(session)
-                )
+                or read_json(file) != binding
             ):
-                raise PermissionError("此工作区没有账户发送权，请先显式认领或完成交接")
+                raise PermissionError("此账本没有账户发送权，请先显式认领或完成交接")
             yield
 
 
@@ -151,108 +129,16 @@ def ledger_digest(session):
     return digest.hexdigest()
 
 
-def transfer(
-    session, action, ticket: Path | None, *, verify, recipient: str | None = None
-):
-    """第一次认领、原所有者交出、接收同一账本均要求已连接且已对账。"""
+def transfer(session, action, ticket: Path | None, *, verify):
+    """认领和交出均在账户独占锁内完成。"""
     with writer_lock(session, manage=True):
-        return _transfer_locked(
-            session, action, ticket, verify=verify, recipient=recipient
-        )
+        return _transfer_locked(session, action, ticket, verify=verify)
 
 
-def recover_paper_owner(
-    session: Any,
-    destroyed_host: str,
-    *,
-    verify: Callable[[sqlite3.Connection], dict[str, Any]],
-    confirm_review: str | None = None,
-    previous_workspace: Path | None = None,
-) -> dict[str, Any]:
-    """仅在原节点销毁、共享登记和原账本仍在时更换模拟账户的主机绑定。"""
-    manifest = session.manifest
-    if (
-        manifest.environment != "paper"
-        or manifest.broker.kind not in {"ibkr", "alpaca"}
-        or (manifest.broker.kind == "alpaca") != (previous_workspace is not None)
-        or not destroyed_host
-        or destroyed_host == platform.node()
-        or not session.database.is_file()
-    ):
-        raise PermissionError("失联交接仅限原主机已销毁且有相应核对证据的模拟账户")
-    file = owner_file(session)
-    with (
-        writer_lock(session, manage=True),
-        closing(
-            sqlite3.connect(session.database.as_uri() + "?mode=rw", uri=True)
-        ) as db,
-        db,
-    ):
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT binding FROM account_owner WHERE id=1").fetchone()
-        if not row or file.is_symlink() or not file.is_file():
-            raise PermissionError("缺少原账户登记")
-        old, local, here = json.loads(row[0]), read_json(file), location(session)
-        prior = old.get("location", {})
-        if (
-            prior.get("host") != destroyed_host
-            or not old.get("generation")
-            or prior.get("workspace")
-            != (
-                str(previous_workspace.resolve(strict=True))
-                if previous_workspace
-                else here["workspace"]
-            )
-            or any(prior.get(k) != here[k] for k in ("database", "inode"))
-        ):
-            raise PermissionError("旧主机、工作区或共享账本不符，禁止接管副本")
-        previous = hashlib.sha256(json.dumps(old, sort_keys=True).encode()).hexdigest()
-        review = dict(
-            destroyed_host=destroyed_host,
-            previous=previous,
-            recipient=recipient_id(),
-            account_digest=manifest.account_digest,
-            **verify(db),
-        )
-        if previous_workspace:
-            if not review.get("flat_cash_evidence") or not review.get("shutdown"):
-                raise PermissionError("空仓模拟迁移缺少完整停机和整户对账")
-            review.update(
-                source_workspace=prior["workspace"], target_workspace=here["workspace"]
-            )
-        digest = hashlib.sha256(json.dumps(review, sort_keys=True).encode()).hexdigest()
-        if old != local and not (
-            local.get("previous") == previous
-            and local.get("location") == here
-            and local.get("recovery") == review
-            and local.get("generation")
-        ):
-            raise PermissionError("共享登记与账本不一致，无法核实原交接")
-        if confirm_review is None:
-            return dict(status="review", sha256=digest, **review)
-        if confirm_review != digest:
-            raise PermissionError("交接核对内容变化，请重新核实")
-        if old == local:
-            local = dict(
-                location=here,
-                generation=secrets.token_hex(32),
-                previous=previous,
-                recovery=review,
-            )
-            atomic_json(file, local)
-        db.execute(
-            "UPDATE account_owner SET binding=? WHERE id=1", (json.dumps(local),)
-        )
-        return dict(status="recovered_halted", sha256=digest, **review)
-
-
-def _transfer_locked(session, action, ticket, *, verify, recipient=None):
-    """调用者持有主机和账本写锁，认领成功后可以原地继续持锁。"""
-    if recipient is not None and (
-        action != "release" or not re.fullmatch("[a-f0-9]{64}", recipient)
-    ):
-        raise ValueError("接收节点须在交出时指定有效的接收方标识")
-    destination = recipient or recipient_id()
+def _transfer_locked(session, action, ticket, *, verify):
+    """持锁核对账户、原账本和单次交接文件。"""
+    if action not in {"claim", "release"}:
+        raise ValueError("须明确认领或交出账户")
     file = owner_file(session)
     with (
         closing(sqlite3.connect(session.database)) as db,
@@ -272,39 +158,27 @@ def _transfer_locked(session, action, ticket, *, verify, recipient=None):
             else None
         )
         if local != old and local.get("previous") == prior_hash:
-            # 主机凭据已原子发布而 SQLite 事务中断；只有原动作与账本相符才补交。
+            # 账户登记已经写入，SQLite 事务中断。只补交原动作。
             matching = (
                 action == "claim"
-                and local.get("location") == here
-                and (
-                    not old
-                    or (
-                        old.get("handover") == proof
-                        and old.get("recipient") == destination
-                    )
-                )
+                and _owns(local, session)
+                and (not old or (proof and old.get("handover") == proof))
             ) or (
                 action == "release"
-                and old.get("location") == here
+                and _owns(old, session)
                 and proof
                 and local.get("handover") == proof
-                and local.get("recipient") == destination
             )
             if not matching:
                 raise PermissionError("账户交接中断，请用原动作和交接文件恢复")
             binding = local
         elif action == "release":
-            if (
-                proof
-                and old == local
-                and proof == old.get("handover")
-                and old.get("recipient") == destination
-            ):
+            if proof and old == local and proof == old.get("handover"):
                 return {"status": "released"}
-            if not ticket or old != local or old.get("location") != here:
+            if not ticket or old != local or not _owns(old, session):
                 raise PermissionError("须由当前账户所有者交出，并指定交接文件")
             secret = hmac.digest(
-                old["generation"].encode(), (file.stem + destination).encode(), "sha256"
+                old["generation"].encode(), file.stem.encode(), "sha256"
             )
             digest = hashlib.sha256(secret).hexdigest()
             if ticket.exists() and proof != digest:
@@ -313,29 +187,22 @@ def _transfer_locked(session, action, ticket, *, verify, recipient=None):
                 write_private_bytes(ticket, secret)
             binding = {
                 "handover": digest,
-                "recipient": destination,
                 "ledger": ledger_digest(session),
                 "previous": prior_hash,
             }
-        elif old.get("location") == here and old == local:
+        elif _owns(old, session) and old == local:
             return {"status": "owned"}
-        elif ticket:
-            if (
-                not proof
-                or old.get("recipient") != destination
-                or old.get("handover") != proof
-                or old.get("ledger") != ledger_digest(session)
-                or (local and local != old)
-            ):
-                raise PermissionError("账户交接文件、接收节点、账本或本机所有权不一致")
-            binding = {
-                "location": here,
-                "generation": secrets.token_hex(32),
-                "previous": prior_hash,
-            }
-        elif old or local:
-            raise PermissionError("该账户已有归属，须从原工作区交接")
         else:
+            if ticket:
+                if (
+                    not proof
+                    or old.get("handover") != proof
+                    or old.get("ledger") != ledger_digest(session)
+                    or (local and local != old)
+                ):
+                    raise PermissionError("账户交接文件、账本或发送权登记不一致")
+            elif old or local:
+                raise PermissionError("该账户已有归属，须从原账本交接")
             binding = {
                 "location": here,
                 "generation": secrets.token_hex(32),
@@ -346,13 +213,12 @@ def _transfer_locked(session, action, ticket, *, verify, recipient=None):
             and ticket
             and (ledger := session.manifest.broker.parameters.get("database"))
         ):
-            stat = Path(ledger).stat()
             if db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='active_sender'"
             ).fetchone():
                 db.execute(
                     "UPDATE active_sender SET ledger=? WHERE id=1",
-                    (f"{stat.st_dev}:{stat.st_ino}",),
+                    (str(Path(ledger).resolve(strict=True)),),
                 )
         db.execute(
             "INSERT OR REPLACE INTO account_owner VALUES(1,?)", (json.dumps(binding),)

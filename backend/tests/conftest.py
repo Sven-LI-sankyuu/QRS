@@ -80,17 +80,16 @@ def runtime_factory(tmp_path, replay_strategy):
 
 
 @pytest.fixture(autouse=True)
-def isolated_host(tmp_path, monkeypatch):
+def isolated_host(tmp_path, monkeypatch, request):
     """每个场景共享自己的主机账户归属，同一场景内可创建多个工作区。"""
-    import os
-    from pathlib import Path
-
-    from qrs.brokers.accounts import ownership
-
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "host-state"))
-    monkeypatch.setattr(
-        ownership, "host_state_root", lambda: Path(os.environ["XDG_STATE_HOME"])
-    )
+    # 独立执行样本从冻结的隔离配置解析发送锁，旧运行器只服务仍需它的用例。
+    if not request.path.is_relative_to(Path(__file__).parent / "integration/execution"):
+        from qrs.brokers.accounts import ownership
+
+        monkeypatch.setattr(
+            ownership, "host_state_root", lambda: Path(os.environ["XDG_STATE_HOME"])
+        )
     for key in (
         "QRS_WORKSPACE",
         "QRS_PROJECT_ROOT",

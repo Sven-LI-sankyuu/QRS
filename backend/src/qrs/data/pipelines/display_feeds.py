@@ -281,6 +281,47 @@ def _display_parent(registry, feed_id, parent, symbols):
     return frame
 
 
+def _display_repairs(
+    item: BenchmarkDefinition, frame: pd.DataFrame, evidence: Path
+) -> list[dict]:
+    """按原始代码、交易日和修复方式核对原文，分别保留单日查询和小时聚合。"""
+    from qrs.data.sources.multi.yahoo.daily import safe_filename
+
+    rows = [
+        {**row, "symbol": item.benchmark_id}
+        for row in frame.attrs.get("repaired_daily_rows", [])
+    ]
+    pending = {row["date"]: row for row in rows}
+    if len(pending) != len(rows):
+        raise ValueError(f"{item.benchmark_id} 同日重复声明修复原文")
+    for kind, fields in (
+        (
+            "partial",
+            ("broad_request", "broad_response", "narrow_request", "narrow_response"),
+        ),
+        ("hourly", ("request", "response")),
+    ):
+        records = frame.attrs.get(f"{kind}_repair_evidence", [])
+        if not records:
+            continue
+        path = evidence / f"{safe_filename(item.benchmark_id)}.{kind}-repairs.json"
+        write_json(path, records)
+        digest = sha256_file(path)
+        for record in records:
+            row = pending.pop(record.get("date"), None)
+            if (
+                row is None
+                or record.get("symbol") != item.upstream_symbol
+                or record.get("method") != row["method"]
+                or not all(record.get(field) for field in fields)
+            ):
+                raise ValueError(f"{item.benchmark_id} 修复原文重复、不完整或身份不符")
+            row.update(evidence_path=str(path), evidence_sha256=digest)
+    if pending:
+        raise ValueError(f"{item.benchmark_id} 缺少对应的修复原文")
+    return rows
+
+
 def refresh_display_feed(
     settings: Settings, pipeline: dict, target: str, run_id: str
 ) -> dict:
@@ -433,21 +474,7 @@ def refresh_display_feed(
                     frame.attrs["normalization_notes"],
                 )
             deferrals.extend(frame.attrs.get("source_deferrals", []))
-            hourly_evidence = frame.attrs.get("hourly_repair_evidence", [])
-            hourly_reference = {}
-            if hourly_evidence:
-                path = (
-                    evidence / f"{safe_filename(item.benchmark_id)}.hourly-repairs.json"
-                )
-                write_json(path, hourly_evidence)
-                hourly_reference = {
-                    "evidence_path": str(path),
-                    "evidence_sha256": sha256_file(path),
-                }
-            repairs.extend(
-                {"symbol": item.benchmark_id, **row, **hourly_reference}
-                for row in frame.attrs.get("repaired_daily_rows", [])
-            )
+            repairs.extend(_display_repairs(item, frame, evidence))
             frame = frame.loc[
                 frame.date.dt.date.ge(start) & frame.date.dt.date.lt(end)
             ].copy()

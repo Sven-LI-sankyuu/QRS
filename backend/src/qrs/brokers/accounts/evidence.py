@@ -6,7 +6,10 @@ import sqlite3
 from contextlib import closing
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
+
+from qrs.io import file_identity, sha256_file
 
 _capture = ContextVar("execution_budget", default=None)
 RULE = "execution-window-v1"
@@ -16,14 +19,20 @@ class EvidenceChanged(ValueError):
     """原证据不能继续支持本次操作。"""
 
 
+@lru_cache(maxsize=512)
+def _digest(path, identity):
+    """同一进程只对新原件读一遍全文，文件属性只用于缓存失效。"""
+    value = sha256_file(path)
+    if file_identity(path) != identity:
+        raise EvidenceChanged("读取期间原件发生变化")
+    return value
+
+
 def stamp(path):
-    """使用不可变原件的文件身份发现替换，内容摘要只在预检计算。"""
+    """只在本次读取中识别文件替换，持久证据使用原件内容摘要。"""
     if path.is_symlink() or not path.is_file():
         raise EvidenceChanged("原件缺失或为软链接")
-    stat = path.stat()
-    return json.dumps(
-        [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
-    )
+    return file_identity(path)
 
 
 def instant(at):
@@ -59,20 +68,19 @@ def exists(db):
     )
 
 
-def record(
-    db, document, start, end, state, reason, now, account, *, path=None, signature=None
-):
+def record(db, document, start, end, state, reason, now, account, *, path=None):
     """原始内容按摘要寻址。重复检查不改变相同输入的首次记录。"""
     key = (document, instant(start), instant(end))
-    data = (state, reason, RULE, str(path) if path else None, signature, account)
+    data = (state, reason, RULE, str(path) if path else None, account)
     prior = db.execute(
-        "SELECT state,reason,rule,path,stamp,account FROM execution_checks WHERE "
+        "SELECT state,reason,rule,path,account FROM execution_checks WHERE "
         "document=? AND lo=? AND hi=? ORDER BY sequence DESC LIMIT 1",
         key,
     ).fetchone()
     if not prior or tuple(prior) != data:
         db.execute(
-            "INSERT INTO execution_checks VALUES(NULL,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO execution_checks(document,lo,hi,state,reason,checked,"
+            "rule,path,account) VALUES(?,?,?,?,?,?,?,?,?)",
             (*key, state, reason, instant(now), *data[2:]),
         )
 
@@ -94,11 +102,13 @@ def version(db, start, end, *, account=None, window=True):
     if not exists(db) or end <= start:
         return None
     refs = checks(db, start, end)
-    for _, state, reason, rule, path, signature, _, _, owner, _ in refs:
+    for _, state, reason, rule, path, _, _, _, owner, document in refs:
         if state != "verified" or rule != RULE or account and owner != account:
             raise EvidenceChanged("逐笔来源待核或冲突 " + reason)
-        if path and stamp(Path(path)) != signature:
-            raise EvidenceChanged("已签收原件发生变化")
+        if path:
+            source = Path(path)
+            if _digest(source, stamp(source)) != document:
+                raise EvidenceChanged("已签收原件发生变化")
     lo, hi = instant(start), instant(end)
     if window:
         # 两端的已知值都可能在窗口外，仍需检查夹在两者之间的窗口。

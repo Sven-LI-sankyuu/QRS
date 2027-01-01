@@ -1,10 +1,11 @@
-"""用独立合成目录与坏维度工作簿验收交易所现行观察，不依赖真实临时文件。"""
+"""用合成目录、日报和成分原件核对市场范围、日期、精度和版本。"""
 
 import io
 import json
 import re
 import zipfile
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import openpyxl
 import pytest
@@ -211,6 +212,149 @@ def test_szse_workbook_is_complete_and_same_edition(tmp_path, monkeypatch, mode)
         with pytest.raises(ValueError, match="research"):
             frozen_feed_contract(settings, szse.FEED_ID + "@" + result["revision"])
     assert len(client.calls) == 3
+
+
+def test_sse_daily_totals_preserve_the_published_precision():
+    """只核对主板 A 股和科创板，不把 B 股或市场合计重复加入。"""
+    main = dict(
+        PRODUCT_CODE="01",
+        TRADE_DATE="20261222",
+        LIST_NUM="12",
+        TRADE_VOL="1.2",
+        TRADE_AMT="37.21",
+    )
+    star = dict(main, PRODUCT_CODE="03", LIST_NUM="8")
+    report = dict(sqlId="COMMON_SSE_SJ_GPSJ_CJGK_MRGK_C", isPagination="false")
+    day = "2026-12-22"
+    result = sse.normalize_daily_totals(
+        dict(report, result=[star, dict(main, PRODUCT_CODE="02"), main]), day
+    )
+    assert result.board.tolist() == ["主板A股", "科创板"]
+    assert result.listed_count.tolist() == [12, 8]
+    assert result.volume.tolist() == [120_000_000] * 2
+    assert result.turnover_cny.tolist() == [Decimal("3721000000")] * 2
+    assert (
+        result.turnover_step_cny.tolist()
+        == result.volume_step.tolist()
+        == [1_000_000] * 2
+    )
+    for bad in [
+        [main],
+        [main, star, star],
+        [main, dict(star, TRADE_DATE="20261221")],
+        [main, dict(star, TRADE_VOL="-")],
+        [main, dict(star, TRADE_AMT="1.234")],
+    ]:
+        with pytest.raises(ValueError, match="SSE_TOTAL_"):
+            sse.normalize_daily_totals(dict(report, result=bad), day)
+
+
+def test_szse_daily_totals_check_the_edition_components_and_units():
+    """合计含 B 股，返回两块 A 股。分类网页截位，工作簿精确到分。"""
+    day = "2026-12-22"
+    labels = ["股票", "主板A股", "主板B股", "创业板A股"]
+    counts = ["6", "3", "1", "2"]
+    amounts = ["4,000,001.01", "1,980,000.01", "10,000.00", "2,010,001.00"]
+    page = [
+        dict(lbmc="&nbsp;" + name, zqsl=count, cjje=display)
+        for name, count, display in zip(
+            labels, counts, ["0.04", "0.01", "0.00", "0.02"], strict=True
+        )
+    ]
+    meta = dict(
+        tabkey="tab1",
+        catalogid="1803_sczm",
+        name="证券类别统计",
+        pagesize=-1,
+        subname=day,
+        cols={"zqsl": "数量<br>(只)", "cjje": "成交金额<br>(亿元)"},
+    )
+
+    def workbook(rows, unit="元"):
+        """构造含指定精度和证券类别的工作簿。"""
+        book = openpyxl.Workbook()
+        sheet = book.active
+        sheet.title = meta["name"]
+        sheet.append(["证券类别", "数量(只)", f"成交金额({unit})"])
+        for row in rows:
+            sheet.append(row)
+        buf = io.BytesIO()
+        book.save(buf)
+        return buf.getvalue()
+
+    rows = list(zip(labels, counts, amounts, strict=True))
+    raw = workbook(rows)
+    report = [dict(metadata=meta, data=page)]
+    result = szse.normalize_daily_totals(raw, report, day)
+    assert list(result.itertuples(index=False, name=None)) == [
+        (day, "主板A股", 3, Decimal("1980000.01"), Decimal("0.01")),
+        (day, "创业板A股", 2, Decimal("2010001.00"), Decimal("0.01")),
+    ]
+    for data, payload, query in [
+        (raw, report, "2026-12-21"),
+        (raw, report * 2, day),
+        (raw, [dict(metadata=meta, data=page + [page[0]])], day),
+        (
+            raw,
+            [
+                dict(
+                    metadata=meta,
+                    data=[*page[:1], dict(page[1], cjje="0.02"), *page[2:]],
+                )
+            ],
+            day,
+        ),
+        (workbook(rows, "万元"), report, day),
+        (workbook(rows[1:]), report, day),
+        (workbook(rows + [rows[0]]), report, day),
+        (workbook([("股票", "6", "4,000,001.00"), *rows[1:]]), report, day),
+    ]:
+        with pytest.raises(ValueError, match="SZSE_TOTAL_"):
+            szse.normalize_daily_totals(data, payload, query)
+
+
+def test_hs300_preserves_update_date_and_rejects_mixed_constituents():
+    """验证周度名单的查询日、更新日和证券集合，不制造生效时间或权重。"""
+    from zlib import crc32
+
+    from qrs.data.sources.cn.baostock.members import END, normalize_hs300
+
+    def message(rows, requested):
+        """从合成名单生成合法长度和校验和的 62 号响应。"""
+        text = "\x01".join(
+            [
+                "0",
+                "success",
+                "query_hs300_stocks",
+                "anonymous",
+                "1",
+                "2000",
+                json.dumps({"record": rows}, ensure_ascii=False),
+                requested,
+                "updateDate, code, code_name",
+            ]
+        )
+        body = (f"00.9.10\x0162\x01{len(text):010d}" + text).encode()
+        return body + b"\x01" + str(crc32(body)).encode() + END
+
+    requested, updated = "2026-12-11", "2026-12-07"
+    rows = [[updated, f"sh.{600000 + i}", "合成"] for i in range(300)]
+    raw = message(rows, requested)
+    frame = normalize_hs300(raw, requested)
+    assert frame.source_update_date.unique().tolist() == [updated]
+    assert frame.requested_date.unique().tolist() == [requested]
+    assert frame.source_code.tolist() == [row[1] for row in rows]
+    for wrong in [
+        message(rows[:-1], requested),
+        message([*rows[:-1], rows[0]], requested),
+        message([*rows[:-1], [requested, *rows[-1][1:]]], requested),
+        message([["2026-12-14", *row[1:]] for row in rows], requested),
+        message(rows, updated),
+        raw[:-1],
+        raw.replace(b"sh.600000", b"sh.600300"),
+    ]:
+        with pytest.raises(ValueError, match="BAO_"):
+            normalize_hs300(wrong, requested)
 
 
 def test_baostock_requires_the_terminal_page_and_bound_date():

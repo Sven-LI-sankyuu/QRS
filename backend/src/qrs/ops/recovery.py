@@ -279,7 +279,16 @@ def plan(
                     for arg in ("run-release", "run-broker", "--confirm")
                 ) or (spec.deployment_id and not spec.observation_release):
                     raise ValueError("恢复入口禁止启动交易")
-                if spec.tier == "trading_stateful":
+                if spec.resumes_account:
+                    from .configuration import require_paths
+                    from .query import launch_digest
+
+                    if row.get("desired_state") != "running" or row.get(
+                        "launch_digest"
+                    ) != launch_digest(spec):
+                        raise ValueError("账户缺少同一发布的既有运行授权")
+                    require_paths(spec)
+                elif spec.tier == "trading_stateful":
                     if not spec.observation_release and "start-ibkr-gateway.sh" not in {
                         Path(arg).name for arg in spec.command
                     }:

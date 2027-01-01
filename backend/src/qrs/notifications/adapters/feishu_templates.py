@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import datetime
+from decimal import Decimal
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
@@ -54,7 +55,18 @@ def encoded_size(value: dict) -> int:
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode())
 
 
-def chart_spec(chart: dict) -> dict:
+def table_cell(label: str, value: object, *, market_watch: bool) -> str:
+    """仅调整飞书看盘表的收盘报价，保留原单位和非数字占位。"""
+    text = str(value)
+    if market_watch and label == "收盘":
+        price, space, unit = text.partition(" ")
+        if re.fullmatch(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", price):
+            close = Decimal(price.replace(",", ""))
+            text = f"{close:,.2f}{space}{unit}"
+    return visible(text)
+
+
+def chart_spec(chart: dict, *, market_watch: bool = False) -> dict:
     """渠道内转换图表，横轴显示北京时间并保留真实时间间隔及参考线。"""
     if chart["kind"] == "pie":
         return dict(
@@ -82,7 +94,9 @@ def chart_spec(chart: dict) -> dict:
                 )
                 * 1000
             ),
-            value=row["value"],
+            value=round(row["value"], 2)
+            if market_watch and row["value"] is not None
+            else row["value"],
         )
         for row in chart["points"]
     ]
@@ -93,7 +107,7 @@ def chart_spec(chart: dict) -> dict:
     low, high = min(values), max(values)
     pad = max((high - low) * 0.12, 0.01)
     label = f"{chart['title']}（{chart['unit']}，{DISPLAY_TIMEZONE.get()}）"
-    return dict(
+    spec = dict(
         type="line",
         title=dict(text=visible(label)),
         data=dict(values=points),
@@ -126,6 +140,16 @@ def chart_spec(chart: dict) -> dict:
             for index, row in enumerate(levels)
         ],
     )
+    if market_watch:
+        # 图点保留数值类型，刻度和悬停提示另行补齐末尾的零。
+        spec["axes"][1]["label"] = dict(formatter=",.2f")
+        spec["formatter"] = dict(timeMode="utc")
+        tooltip = dict(
+            title=dict(valueFormatter="{time:%m-%d %H:%M}"),
+            content=[dict(key="收盘", valueFormatter="{value:,.2f}")],
+        )
+        spec["tooltip"] = dict(mark=tooltip, dimension=tooltip)
+    return spec
 
 
 def order_content(
@@ -244,9 +268,72 @@ def order_content(
     return action, "green" if filled else "orange", summary, metrics
 
 
+def account_content(event: NotificationEvent) -> tuple[str, str, str, list[dict]]:
+    """独立账户从已提交的逐笔和事故渲染。保留原事件身份及费用精度。"""
+    data = event.payload.metadata
+    source = {"ibkr": "盈透", "alpaca": "Alpaca", "paper_sim": "本地撮合"}[
+        data["broker"]
+    ]
+    env = {"paper": "模拟", "live": "实盘"}[event.environment]
+    name = f"{source}（{env}）"
+    summary = visible(event.payload.summary)
+    subtype = data["subtype"]
+    if event.category == "health_alert":
+        action = "账户风险反复" if subtype == "flapping" else event.title
+        recovered = subtype == "recovery"
+        return (
+            visible(f"[{action}] {name}"),
+            "green" if recovered else "red",
+            summary,
+            [
+                dict(label="首次发现", value=beijing(data["started_at"])),
+                dict(
+                    label="账户值守人复核",
+                    value="最新控制状态" if recovered else "原票、持仓和处置权限",
+                ),
+            ],
+        )
+    if event.category != "order" or subtype not in {"fill", "fee"}:
+        raise ValueError("独立账户通知类型无效")
+    quantity = data["quantity"]
+    price = Decimal(data["price"])
+    fee = Decimal(data["fee"]) if data["fee"] is not None else None
+    if (
+        type(quantity) is not int
+        or not quantity
+        or not price.is_finite()
+        or price <= 0
+        or (fee is not None and not fee.is_finite())
+        or (subtype == "fee" and fee is None)
+    ):
+        raise ValueError("成交量价或费用依据不完整")
+    side = "买入" if quantity > 0 else "卖出"
+    action = "成交确认" if subtype == "fill" else "费用确认"
+    return (
+        visible(f"[{action}] {data['symbol']} · {name}"),
+        "green" if subtype == "fill" else "blue",
+        summary,
+        [
+            dict(label="方向与数量", value=f"{side} {abs(quantity):,} 股"),
+            dict(label="成交价", value=display(price, "USD")),
+            dict(
+                label="逐笔费用",
+                value=display(fee, "USD") if fee is not None else "费用待核",
+            ),
+            dict(label="成交时间", value=beijing(data["execution_at"])),
+        ],
+    )
+
+
 def content(event: NotificationEvent) -> tuple[str, str, str, list[dict]]:
     """按四类事实生成完整标题及核心指标，下单权限始终使用来源事实。"""
     payload, metadata = event.payload, event.payload.metadata
+    # 原部署的报表成交也带账户责任标记，继续按原有委托和币种上下文展示。
+    if (
+        metadata.get("account_responsibility")
+        and {"broker", "release", "sequence"} <= metadata.keys()
+    ):
+        return account_content(event)
     subtype = metadata.get("subtype")
     names = ("deployment_short_name", "deployment_name", "market_name", "display_name")
     name = visible(next((metadata[key] for key in names if metadata.get(key)), "平台"))
@@ -432,6 +519,7 @@ def _render_pages(
             )
         )
     reports = event.category in {"market_watch", "periodic_report"}
+    market_watch = event.category == "market_watch"
     for table in event.payload.tables[:1] if reports else []:
         columns, rows = (table["columns"], table["rows"])
         if any(len(row) != len(columns) for row in rows):
@@ -450,13 +538,18 @@ def _render_pages(
                     for i, label in enumerate(columns)
                 ],
                 rows=[
-                    {f"c{i}": visible(str(value)) for i, value in enumerate(row)}
+                    {
+                        f"c{i}": table_cell(
+                            columns[i], value, market_watch=market_watch
+                        )
+                        for i, value in enumerate(row)
+                    }
                     for row in rows[:5]
                 ],
             )
         )
     elements.extend(
-        dict(tag="chart", chart_spec=chart_spec(chart))
+        dict(tag="chart", chart_spec=chart_spec(chart, market_watch=market_watch))
         for chart in event.payload.charts[:1]
         if reports
     )

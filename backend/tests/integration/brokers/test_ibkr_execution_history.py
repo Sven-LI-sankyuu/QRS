@@ -698,6 +698,31 @@ def test_local_clock_never_guesses(date):
     )
 
 
+def test_report_version_uses_content_after_restart(paired):
+    """原件内容相同就沿用原记录，内容变化后立即阻断该分区。"""
+    from qrs.brokers.accounts import evidence
+
+    history, row, root, tmp = paired
+    gateway(history, row)
+    path = tmp / "original.xml"
+    submit_report(history, root, path)
+    end = DAY + timedelta(minutes=1)
+    with closing(sqlite3.connect(history.database)) as db:
+        with db:
+            db.execute("UPDATE execution_checks SET stamp='[99,123,1,2,3]'")
+        before = evidence.version(db, DAY, end)
+        saved = path.read_bytes()
+        copy = tmp / "copy.xml"
+        copy.write_bytes(saved)
+        copy.replace(path)
+        assert evidence.version(db, DAY, end) == before
+        submit_report(history, root, path)
+        assert evidence.version(db, DAY, end) == before
+        path.write_bytes(saved.replace(b"sample.01", b"sample.02"))
+        with pytest.raises(evidence.EvidenceChanged, match="原件"):
+            evidence.version(db, DAY, end)
+
+
 def test_order_boundary_revalidates_only_consumed_evidence(paired):
     """相关反证在提交边界前阻断，边界后不重发。"""
     from qrs.brokers.accounts import evidence

@@ -44,13 +44,15 @@ def load_config(path: Path, *, settings=None) -> tuple[list[ServiceSpec], Path, 
 
     specs = [ServiceSpec.model_validate(expand(item)) for item in config["services"]]
     from qrs.data.transport.proxy_registry import managed_proxy_services
-    from qrs.deployment.definition.manifest import manifest_services
 
     paths = [
         (path.parent / expand(item)).resolve()
         for item in config.get("deployment_manifests", [])
     ]
-    specs.extend(manifest_services(paths, settings))
+    if paths:
+        from qrs.deployment.definition.manifest import manifest_services
+
+        specs.extend(manifest_services(paths, settings))
     specs.extend(managed_proxy_services(settings))
     from qrs.notifications.settings import load_settings
 
@@ -106,6 +108,21 @@ def require_paths(spec):
         raise ValueError(f"服务工作目录不存在：{spec.service_id}")
     if spec.env_file and not Path(spec.env_file).is_file():
         raise ValueError(f"服务环境文件不存在：{spec.service_id}")
+    if spec.resumes_account:
+        import json
+
+        spec.require_account_command()
+        path = Path(spec.command[5]) / "release.json"
+        if not path.is_file():
+            raise ValueError("缺少原账户发布")
+        targets = json.loads(path.read_bytes())["resources"]
+        owner = Path(targets["registration"])
+        if (
+            owner.stem != spec.healthcheck.target
+            or not owner.is_file()
+            or not Path(targets["ledger"]).is_file()
+        ):
+            raise ValueError("账户探针、登记或原库缺失")
 
 
 def verify_maintenance(specs):

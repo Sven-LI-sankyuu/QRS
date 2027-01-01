@@ -844,7 +844,7 @@ def handoff_protected_paper(
             required(start <= fixed_end <= end, "交接原件的核验区间不符")
             with (
                 exclusive_lock(journal.lock_path),
-                exclusive_lock(session.registry.root / "registry.lock"),
+                session.registry.control_lock(dep),
             ):
                 db.execute("BEGIN IMMEDIATE")
                 verify_stop(db, stop_event)

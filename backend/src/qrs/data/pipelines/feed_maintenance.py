@@ -9,6 +9,7 @@ from qrs.config import Settings
 from qrs.data.assets.feed_index import feed_version
 from qrs.data.assets.feeds import get_feed, register_feed_definitions
 from qrs.data.assets.index import DataIndex
+from qrs.data.instruments.instruments import quote_symbols
 from qrs.data.sources.provider_contracts import IngestRequest, ingestion_request_hash
 from qrs.io import read_json, read_yaml
 
@@ -76,7 +77,8 @@ def scheduled_request(
         )
         for column, accepted in universe.get("filters", {}).items():
             frame = frame.loc[frame[column].isin(accepted)]
-        symbols = sorted(set(frame["symbol"]) | set(query.get("symbols", [])))
+        quoted = quote_symbols(frame, universe.get("aliases", []))
+        symbols = sorted(set(quoted) | set(query.get("symbols", [])))
         if not symbols:
             raise ValueError("标准源动态标的范围为空")
         query["symbols"] = symbols
@@ -126,7 +128,10 @@ def reconcile_daily_merge(registry, receipt, manifest, frame):
     published = read_json(Path(version["path"]) / "manifest.json")
     source = {key: manifest[key] for key in ("source_id", "dataset_id", "revision")}
     if (
-        source not in published["source_refs"]
+        not any(
+            ref in (source, {"kind": "dataset_revision", **source})
+            for ref in published["source_refs"]
+        )
         or published.get("preserve_daily_gaps", False)
         != config.get("preserve_daily_gaps", False)
         or frame.empty
