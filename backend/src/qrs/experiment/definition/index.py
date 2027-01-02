@@ -11,6 +11,7 @@ from qrs.config import Settings
 from qrs.data.assets.index import DataIndex
 from qrs.experiment.artifacts.lifecycle import core_available
 from qrs.experiment.definition.contracts import ExperimentContract, RunRecord, RunStatus
+from qrs.experiment.query.mt5_metrics import mt5_metrics, posthoc_policy
 from qrs.factor.query.index import FactorIndex
 from qrs.io import (
     file_lock,
@@ -30,6 +31,7 @@ class Registry(FactorIndex, DataIndex):
     def __init__(self, settings: Settings) -> None:
         """保存配置并确保数据库 Schema 已建立。"""
         super().__init__(settings)
+        self.mt5_policy, self.mt5_version = posthoc_policy(settings)
         self._initialize()
         if self._rows("SELECT run_id FROM runs WHERE status='running' LIMIT 1"):
             try:
@@ -211,10 +213,12 @@ class Registry(FactorIndex, DataIndex):
         )
         for row in stale:
             self.refresh_experiment_summary(str(row["experiment_id"]))
+        self._refresh_mt5_metrics()
         pending = self._rows(
             "SELECT experiment_id, path, summary_json FROM experiments "
-            "WHERE list_version IS NULL OR list_version != ? OR list_json IS NULL",
-            (EXPERIMENT_LIST_VERSION,),
+            "WHERE list_version IS NULL OR list_version NOT IN (?, ?) "
+            "OR list_json IS NULL",
+            (EXPERIMENT_LIST_VERSION, self.mt5_version),
         )
         for row in pending:
             summary = json.loads(row["summary_json"])
@@ -229,6 +233,73 @@ class Registry(FactorIndex, DataIndex):
                 json.loads(row["summary_json"]),
                 read_yaml(Path(row["path"]) / "experiment.yaml"),
             )
+
+    def _refresh_mt5_metrics(self) -> None:
+        """仅重建旧 MT5 查询字段。计算在写锁外完成，避免逐实验重读策略和成交。"""
+        rows = self._rows(
+            """SELECT experiment_id, summary_json, list_json FROM experiments
+               WHERE list_version IS NOT NULL AND list_version != ?
+               AND json_extract(list_json, '$.selected_engine')='mt5'""",
+            (self.mt5_version,),
+        )
+        if not rows:
+            return
+        runs = {
+            r["run_id"]: r
+            for r in self._rows(
+                """SELECT run_id, experiment_id, path, metrics_json FROM runs
+               WHERE status='completed' AND metrics_json IS NOT NULL
+               AND json_extract(metrics_json, '$.engine_id')='mt5'"""
+            )
+        }
+        updates = []
+        for row in rows:
+            summary, listing = (
+                json.loads(row[k]) for k in ("summary_json", "list_json")
+            )
+            projected = {}
+            for view in (summary, listing):
+                for key in ("representative_variant", "browser_variant"):
+                    variant = view.get(key)
+                    if not variant or not variant.get("metrics"):
+                        continue
+                    rid = variant["result_run_id"]
+                    if rid not in projected:
+                        run = runs[rid]
+                        if run["experiment_id"] != row["experiment_id"]:
+                            raise ValueError("MT5 运行归属与目录不一致")
+                        projected[rid] = mt5_metrics(
+                            json.loads(run["metrics_json"]),
+                            Path(run["path"]),
+                            rid,
+                            self.mt5_policy,
+                        )
+                    variant["metrics"].update(projected[rid])
+            updates.append(
+                (
+                    json.dumps(summary, ensure_ascii=False),
+                    json.dumps(listing, ensure_ascii=False),
+                    row,
+                )
+            )
+        with self._connect() as connection:
+            for summary_json, list_json, old in updates:
+                changed = connection.execute(
+                    "UPDATE experiments SET summary_json=? WHERE experiment_id=? "
+                    "AND summary_json=? AND list_json=?",
+                    (
+                        summary_json,
+                        old["experiment_id"],
+                        old["summary_json"],
+                        old["list_json"],
+                    ),
+                )
+                if changed.rowcount:
+                    connection.execute(
+                        "UPDATE experiments SET list_json=?,list_version=? "
+                        "WHERE experiment_id=?",
+                        (list_json, self.mt5_version, old["experiment_id"]),
+                    )
 
     def _store_list_projection(
         self,
@@ -286,11 +357,15 @@ class Registry(FactorIndex, DataIndex):
                         "total_return",
                         "annual_return",
                         "sharpe_ratio",
+                        "native_sharpe_ratio",
+                        "native_max_ddpercent",
+                        "posthoc",
+                        "total_days",
                         "max_ddpercent",
                         "periods_per_year",
                     )
                 }
-                | {"currency": currency}
+                | {"currency": metrics.get("currency") or currency}
                 if metrics is not None
                 else None
             )
@@ -309,7 +384,9 @@ class Registry(FactorIndex, DataIndex):
                     summary["start"],
                     summary["end_exclusive"],
                     json.dumps(projection, ensure_ascii=False, separators=(",", ":")),
-                    EXPERIMENT_LIST_VERSION,
+                    self.mt5_version
+                    if projection["selected_engine"] == "mt5"
+                    else EXPERIMENT_LIST_VERSION,
                     summary["experiment_id"],
                 ),
             )
@@ -415,6 +492,8 @@ class Registry(FactorIndex, DataIndex):
             "total_return",
             "annual_return",
             "sharpe_ratio",
+            "native_sharpe_ratio",
+            "native_max_ddpercent",
             "max_ddpercent",
             "validationSharpe",
         ):
@@ -427,6 +506,13 @@ class Registry(FactorIndex, DataIndex):
                 f"COALESCE(json_extract(list_json, '$.representative_variant.{key}'), "
                 f"json_extract(list_json, '$.browser_variant.{key}'))"
             )
+            if metric in ("annual_return", "sharpe_ratio"):
+                extra = f"metrics.posthoc.{metric}"
+                ordering[metric] = (
+                    f"COALESCE({ordering[metric]}, "
+                    f"json_extract(list_json, '$.representative_variant.{extra}'), "
+                    f"json_extract(list_json, '$.browser_variant.{extra}'))"
+                )
         if sort_by not in ordering:
             raise ValueError(f"不支持的实验排序字段: {sort_by}")
         order = (
@@ -456,7 +542,10 @@ class Registry(FactorIndex, DataIndex):
             ).fetchall()
         items = []
         for row in rows:
-            if row["list_version"] != EXPERIMENT_LIST_VERSION or not row["list_json"]:
+            if (
+                row["list_version"] not in (EXPERIMENT_LIST_VERSION, self.mt5_version)
+                or not row["list_json"]
+            ):
                 raise RuntimeError(
                     f"Experiment 列表投影缺失或过期: {row['experiment_id']}"
                 )

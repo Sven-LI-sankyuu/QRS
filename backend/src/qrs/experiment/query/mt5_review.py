@@ -1,11 +1,13 @@
 """从同一份已导入的 MT5 证据读取报价、成交和日账。保留服务器钟面。"""
 
-from bisect import bisect_left
 from datetime import datetime, timedelta
 from functools import lru_cache
 from itertools import groupby
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
+from pyarrow import csv as arrow_csv
 
 from qrs.experiment.artifacts.bundle_facts import daily_notionals, turnover_metrics
 from qrs.experiment.backtest.engines.mt5.to_bundle import (
@@ -16,7 +18,6 @@ from qrs.experiment.backtest.engines.mt5.to_bundle import (
     SIDE,
     safe_csv,
     stamp,
-    validate_prices,
 )
 from qrs.io import read_json
 from qrs.strategy.query.review_models import CandleBar, ReviewCandles, ReviewEquity
@@ -60,35 +61,61 @@ def _clock(value):
     return result
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=4)
 def _bars(path, digest, symbol, interval, start, end):
-    """每页先验证当前清单与原件，命中同一摘要后仅复用解码。"""
-    data = safe_csv(path.read_bytes(), BAR_FIELDS)
-    if not data or not {"high", "low"} <= data[0].keys():
-        return ()
-    bars = []
+    """入库已检查原件。按摘要复用列式行情，只有当前页需要构造逐根对象。"""
+    fields = ("open", "high", "low", "close")
+    spec = {k: pa.float64() for k in fields}
+    spec.update(
+        time=pa.timestamp("us"),
+        eligible=pa.string(),
+        symbol=pa.string(),
+        period=pa.string(),
+    )
+    data = arrow_csv.read_csv(
+        path,
+        convert_options=arrow_csv.ConvertOptions(
+            column_types=spec, timestamp_parsers=["%Y.%m.%d %H:%M:%S"]
+        ),
+    )
+    if len(data.column_names) != len(set(data.column_names)) or not BAR_FIELDS.issubset(
+        data.column_names
+    ):
+        raise ValueError("MT5 行情原件字段不完整或重复")
+    if not set(fields).issubset(data.column_names):
+        return pd.DataFrame()
+    table = data.select([k for k in spec if k in data.column_names]).to_pandas()
+    if not table.eligible.isin(["0", "1"]).all():
+        raise ValueError("MT5 行情资格无效")
+    table = table.loc[table.eligible == "1"].set_index("time")
+    if table.empty:
+        return table
+    index = table.index
     step = _duration(interval)
-    for row in data:
-        if row["eligible"] == "0":
-            continue
-        at = stamp(row["time"])
-        if (
-            row["eligible"] != "1"
-            or row.get("symbol", symbol) != symbol
-            or ("period" in row and MT5_FREQUENCIES.get(row["period"]) != interval)
-            or not start <= at < end
-            or (bars and at < bars[-1][1])
-        ):
-            raise ValueError("MT5 行情身份、时段或顺序异常")
-        validate_prices(row)
-        bars.append(
-            (
-                at,
-                min(at + step, end),
-                *(float(row[k]) for k in ("open", "high", "low", "close")),
-            )
+    if (
+        ("symbol" in table and not table.symbol.eq(symbol).all())
+        or (
+            "period" in table
+            and not table.period.map(MT5_FREQUENCIES).eq(interval).all()
         )
-    return tuple(bars)
+        or index.hasnans
+        or index[0] < start
+        or index[-1] >= end
+        or (index[1:] - index[:-1] < step).any()
+    ):
+        raise ValueError("MT5 行情身份、时段或顺序异常")
+    prices = table.loc[:, list(fields)]
+    if (
+        not np.isfinite(prices.to_numpy()).all()
+        or (prices.low <= 0).any()
+        or not prices.open.between(prices.low, prices.high).all()
+        or not prices.close.between(prices.low, prices.high).all()
+    ):
+        raise ValueError("MT5 行情价格或高低价异常")
+    prices.insert(
+        0, "until", (index + step).where(index + step <= end, pd.Timestamp(end))
+    )
+    return prices
 
 
 def market(read, caps, account):
@@ -121,7 +148,7 @@ def market(read, caps, account):
         _clock(caps.start),
         _clock(caps.end),
     )
-    if not bars:
+    if bars.empty:
         caps.reason = "MT5 原件缺少完整开高低收，无法绘制 K 线"
         return caps, None
     caps.intervals = [caps.native_interval]
@@ -155,7 +182,7 @@ def candles(
     if interval != source["native_interval"]:
         merged = []
         for at, group in groupby(
-            bars, lambda b: b[0].replace(minute=b[0].minute // 30 * 30)
+            bars.itertuples(name=None), lambda b: b[0].floor("30min")
         ):
             parts = list(group)
             last = parts[-1][1]
@@ -176,17 +203,18 @@ def candles(
                     parts[-1][5],
                 )
             )
-        bars = merged
+        bars = pd.DataFrame(merged, columns=["time", *bars.columns]).set_index("time")
     left, right = _clock(start or source["start"]), _clock(end or source["end"])
     if left >= right:
         raise ValueError("MT5 行情窗口起点须早于终点")
-    first = bisect_left(bars, left, key=lambda b: b[0])
-    stop = bisect_left(bars, right, key=lambda b: b[0])
+    first, stop = (
+        map(int, bars.index.searchsorted([left, right])) if len(bars) else (0, 0)
+    )
     if direction == "forward":
         stop = min(stop, first + limit)
     else:
         first = max(first, stop - limit)
-    page = bars[first:stop]
+    page = list(bars.iloc[first:stop].itertuples(name=None))
     gaps = [t.isoformat() for t in missing if left <= t < right]
     return ReviewCandles(
         source_id=source["source_id"],
@@ -223,6 +251,15 @@ def fills(read):
     path, table = read(files[role]), read(f"{root}/trades.parquet")
     if not path or not table:
         raise ValueError("MT5 成交原件或标准开平表缺失")
+    digest = next(f["sha256"] for f in meta["raw_files"] if f["role"] == role)
+    return _verified_fills(
+        path, table, meta["symbol"], digest, table.stat().st_mtime_ns
+    )
+
+
+@lru_cache(maxsize=2)
+def _verified_fills(path, table, symbol, digest, modified):
+    """原件摘要复核后复用整单核对结果，单页只投影本窗口的成交。"""
     legs = {}
     for trade in pd.read_parquet(table).itertuples():
         for opening in (True, False):
@@ -244,7 +281,7 @@ def fills(read):
             ticket in seen
             or row["type"] not in SIDE
             or row["entry"] not in ("DEAL_ENTRY_IN", "DEAL_ENTRY_OUT")
-            or row["symbol"] != meta["symbol"]
+            or row["symbol"] != symbol
             or legs.pop((position, opening), None)
             != (row["symbol"], buy, volume, price, at)
         ):
@@ -270,6 +307,7 @@ def fills(read):
         )
     if legs:
         raise ValueError("MT5 原件未覆盖全部开平记录")
+    events.sort(key=lambda e: e["at"])
     return events
 
 

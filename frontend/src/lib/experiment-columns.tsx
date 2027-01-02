@@ -4,7 +4,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import type { ColumnDef } from '@tanstack/react-table'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { BacktestMetric, ResearchStatistics } from '@/components/experiment-metrics'
-import { formatScalar, metricDefinitions } from '@/lib/format'
+import { displayMetrics, formatScalar, metricDefinitions } from '@/lib/format'
 import type { ExperimentSummary } from '@/lib/schemas'
 
 export const backtestMetricColumns: Array<ColumnDef<ExperimentSummary>> = [
@@ -12,12 +12,13 @@ export const backtestMetricColumns: Array<ColumnDef<ExperimentSummary>> = [
   'annual_return',
   'sharpe_ratio',
   'max_ddpercent',
+  'native_sharpe_ratio',
 ].map((key) => {
   const metric = metricDefinitions.find((item) => item.key === key)!
   return {
     id: key,
     accessorFn: (row) =>
-      (row.representative_variant ?? row.browser_variant)?.metrics?.[metric.key] ?? undefined,
+      displayMetrics((row.representative_variant ?? row.browser_variant)?.metrics)?.[metric.key] ?? undefined,
     sortUndefined: 'last',
     header: ({ column }) => (
       <DataTableColumnHeader

@@ -384,6 +384,7 @@ export function MetricTable({
   if (!metrics) return <EmptyState>{msg('common.noPerformanceMetrics')}</EmptyState>
   const definitions = metricDefinitions.filter(({ group, key }) => {
     const value = metrics[key]
+    if (key.startsWith('native_') && value == null) return false
     return (
       (!visibleGroups || visibleGroups.includes(group)) &&
       (!availableOnly || (value != null && Number.isFinite(value)))

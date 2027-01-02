@@ -3939,6 +3939,7 @@ export interface components {
             native_sharpe_ratio?: number | null;
             /** Periods Per Year */
             periods_per_year?: number | null;
+            posthoc?: components["schemas"]["PosthocPerformance"] | null;
             /** Sharpe Ratio */
             sharpe_ratio?: number | null;
             /** Sortino Ratio */
@@ -4396,6 +4397,28 @@ export interface components {
              * @enum {string}
              */
             pane: "price" | "separate";
+        };
+        /**
+         * PosthocPerformance
+         * @description 仅供展示和排序。原实验仍按冻结口径核验。
+         */
+        PosthocPerformance: {
+            /** Annual Return */
+            annual_return?: number | null;
+            /** Annual Risk Free Rate */
+            annual_risk_free_rate: number;
+            /** Calmar Ratio */
+            calmar_ratio?: number | null;
+            /** Periods Per Year */
+            periods_per_year: number;
+            /** Sharpe Ratio */
+            sharpe_ratio?: number | null;
+            /** Sortino Ratio */
+            sortino_ratio?: number | null;
+            /** Undefined */
+            undefined?: {
+                [key: string]: string;
+            };
         };
         /**
          * PreferencesUpdate

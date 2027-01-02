@@ -1,4 +1,13 @@
 {
+  "review.posthoc": "Post hoc",
+  "review.posthocBasis": "Post hoc · {{v0}} periods/year · risk-free rate {{v1}}",
+  "review.shortProjection": "Short sample",
+  "review.insufficientDays": "Only one observation, not annualized",
+  "review.dailySharpe": "QRS end-of-day Sharpe",
+  "review.nativeSharpe": "MT5 native Sharpe",
+  "review.nativeDrawdown": "MT5 maximum relative equity drawdown",
+  "review.undefinedRatio": "Zero volatility or insufficient data",
+  "review.loadedRange": "Candles loaded {{v0}} to {{v1}}",
   "review.chargedFees": "Commissions and fees",
   "review.dailyTwoSided": "Average daily two-sided turnover",
   "review.unavailableMetrics": "Why some metrics are missing",

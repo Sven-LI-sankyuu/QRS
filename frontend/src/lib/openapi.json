@@ -5626,6 +5626,16 @@
             ],
             "title": "Periods Per Year"
           },
+          "posthoc": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PosthocPerformance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sharpe_ratio": {
             "anyOf": [
               {
@@ -7115,6 +7125,77 @@
           }
         },
         "title": "Plot",
+        "type": "object"
+      },
+      "PosthocPerformance": {
+        "additionalProperties": false,
+        "description": "仅供展示和排序。原实验仍按冻结口径核验。",
+        "properties": {
+          "annual_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Return"
+          },
+          "annual_risk_free_rate": {
+            "title": "Annual Risk Free Rate",
+            "type": "number"
+          },
+          "calmar_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calmar Ratio"
+          },
+          "periods_per_year": {
+            "title": "Periods Per Year",
+            "type": "integer"
+          },
+          "sharpe_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe Ratio"
+          },
+          "sortino_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sortino Ratio"
+          },
+          "undefined": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Undefined",
+            "type": "object"
+          }
+        },
+        "required": [
+          "periods_per_year",
+          "annual_risk_free_rate"
+        ],
+        "title": "PosthocPerformance",
         "type": "object"
       },
       "PreferencesUpdate": {

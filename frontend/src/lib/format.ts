@@ -19,6 +19,8 @@ export type MetricKey = keyof Pick<
   | 'benchmark_total_return_percent'
   | 'excess_total_return_percent'
   | 'sharpe_ratio'
+  | 'native_sharpe_ratio'
+  | 'native_max_ddpercent'
   | 'sortino_ratio'
   | 'calmar_ratio'
   | 'max_ddpercent'
@@ -37,6 +39,24 @@ export type MetricKey = keyof Pick<
   | 'completed_trade_count'
   | 'daily_trade_count'
 >
+
+/** 仅展示时展开单独的复算值；导出、合同和原始回执保留原值。 */
+export function displayMetrics(metrics?: MetricSummary | null) {
+  const computed = metrics?.posthoc
+  return metrics && computed && metrics.periods_per_year == null ? { ...metrics, ...computed } : metrics
+}
+
+export function annualBasis(metrics?: MetricSummary | null) {
+  const source = metrics?.posthoc
+  if (!source) return ''
+  const text = msg('review.posthocBasis', {
+    v0: source.periods_per_year,
+    v1: formatPercent(source.annual_risk_free_rate * 100),
+  })
+  if (metrics?.total_days === 1) return text + ' · ' + msg('review.insufficientDays')
+  if (metrics?.total_days && metrics.total_days < 30) return text + ' · ' + msg('review.shortProjection')
+  return text
+}
 
 export const metricDefinitions: Array<{
   key: MetricKey
@@ -106,6 +126,22 @@ export const metricDefinitions: Array<{
       return msg('terms.sharpeRatio2')
     },
     kind: 'number',
+    group: 'performance',
+  },
+  {
+    key: 'native_sharpe_ratio',
+    get label() {
+      return msg('review.nativeSharpe')
+    },
+    kind: 'number',
+    group: 'performance',
+  },
+  {
+    key: 'native_max_ddpercent',
+    get label() {
+      return msg('review.nativeDrawdown')
+    },
+    kind: 'percent',
     group: 'performance',
   },
   {

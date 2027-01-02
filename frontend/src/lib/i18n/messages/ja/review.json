@@ -1,4 +1,13 @@
 {
+  "review.posthoc": "事後再計算",
+  "review.posthocBasis": "事後再計算 · 年間 {{v0}} 期 · 無リスク金利 {{v1}}",
+  "review.shortProjection": "短期標本からの推計",
+  "review.insufficientDays": "1 期のみ、年率換算なし",
+  "review.dailySharpe": "QRS 日末シャープレシオ",
+  "review.nativeSharpe": "MT5 原報告のシャープレシオ",
+  "review.nativeDrawdown": "MT5 有効証拠金の最大相対ドローダウン幅",
+  "review.undefinedRatio": "変動ゼロまたは標本不足",
+  "review.loadedRange": "読込済みの足 {{v0}} ～ {{v1}}",
   "review.chargedFees": "委託手数料・諸費用",
   "review.dailyTwoSided": "日平均売買回転率（往復）",
   "review.unavailableMetrics": "未算出の指標",

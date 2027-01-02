@@ -1,9 +1,12 @@
 """原生测试器补录前后，实验复盘必须读取同一次运行的同源证据。"""
 
+import json
 import shutil
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from qrs.api.queries.service import QueryService
@@ -92,6 +95,10 @@ def test_same_run_after_observations(tmp_path, setup_mt5):
     assert page.bars[0].volume is None
     assert page.activity.points[0].date == "2024-01-02T09:00:00"
     assert page.activity.points[0].buy_count == 1
+    anchored = market_review.run_review_candles(
+        query, rid, interval="1h", end="2024-01-02T09:00:00.001"
+    )
+    assert anchored.bars == page.bars
     day = market_review.run_intraday_equity(query, rid, "day")
     assert day.total_turnover == attached["metrics"]["total_turnover"] == 4062
     assert day.cumulative_turnover_ratio_percent == pytest.approx(
@@ -156,12 +163,15 @@ def test_server_clock_aggregation_and_gap():
         start=at("00:00").isoformat(),
         end=at("20:00").isoformat(),
         observations={at("00:00").date(): at("16:44")},
-        bars=[
-            (at("09:00"), at("09:15"), 4, 6, 3, 5),
-            (at("09:15"), at("09:30"), 5, 7, 2, 6),
-            (at("10:00"), at("10:15"), 6, 7, 4, 5),
-            (at("16:30"), at("16:45"), 5, 6, 4, 5),
-        ],
+        bars=pd.DataFrame(
+            [
+                (at("09:00"), at("09:15"), 4, 6, 3, 5),
+                (at("09:15"), at("09:30"), 5, 7, 2, 6),
+                (at("10:00"), at("10:15"), 6, 7, 4, 5),
+                (at("16:30"), at("16:45"), 5, 6, 4, 5),
+            ],
+            columns=["time", "until", "open", "high", "low", "close"],
+        ).set_index("time"),
     )
     result = mt5_review.candles(source, interval="30m")
     assert [(b.open, b.high, b.low, b.close) for b in result.bars] == [
@@ -172,3 +182,43 @@ def test_server_clock_aggregation_and_gap():
     assert result.gaps == [at("10:00").isoformat()]
     with pytest.raises(ValueError, match="钟面"):
         mt5_review.candles(source, interval="15m", start=at("09:00").isoformat() + "Z")
+
+
+def test_posthoc_projection_only_for_selected_runs(tmp_path, setup_mt5):
+    """旧回执不变，复算可重建、可撤回，原生夏普独立展示。"""
+    settings, registry, _ = setup_mt5
+    result = import_external_bundle(
+        settings, registry, _bundle(tmp_path / "daily", daily=True)
+    )
+    rid, eid = result["run_id"], result["experiment_id"]
+    settings = replace(settings, workspace_root=tmp_path)
+    config = settings.config_root / "experiments" / "mt5-posthoc.json"
+    config.parent.mkdir(parents=True)
+
+    def projection(reg):
+        row = reg.get_experiment(eid)
+        views = [
+            (
+                json.loads(row[k])["representative_variant"]
+                or json.loads(row[k])["browser_variant"]
+            )["metrics"]
+            for k in ("list_json", "summary_json")
+        ]
+        assert views[0].items() <= views[1].items()
+        assert views[0]["annual_return"] is None and views[0]["sharpe_ratio"] is None
+        assert views[0]["native_sharpe_ratio"] == result["metrics"][
+            "native_metrics"
+        ].get("sharpe_ratio")
+        return views[0]["posthoc"]
+
+    assert projection(registry) is None
+    config.write_text(
+        json.dumps(dict(run_ids=[rid], periods_per_year=252, annual_risk_free_rate=0))
+    )
+    updated = Registry(settings)
+    values = projection(updated)
+    assert values["annual_return"] == pytest.approx(100 * ((10046.5 / 10000) ** 84 - 1))
+    updated.refresh_experiment_summary(eid)
+    assert projection(updated) == values
+    config.unlink()
+    assert projection(Registry(settings)) is None

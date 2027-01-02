@@ -429,6 +429,7 @@
 !backend/src/qrs/experiment/query/experiment_query.py
 !backend/src/qrs/experiment/query/market_review.py
 !backend/src/qrs/experiment/query/models.py
+!backend/src/qrs/experiment/query/mt5_metrics.py
 !backend/src/qrs/experiment/query/mt5_review.py
 !backend/src/qrs/experiment/query/research_preview.py
 !backend/src/qrs/experiment/research/factor_parameters.py

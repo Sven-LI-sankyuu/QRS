@@ -34,6 +34,8 @@ import {
   formatNumber,
   humanLabel,
   metricDefinitions,
+  displayMetrics,
+  annualBasis,
 } from '@/lib/format'
 import type { ExperimentSummary, ResultComparison } from '@/lib/schemas'
 import { marketMetricClass } from '@/lib/market-colors'
@@ -255,6 +257,7 @@ function ComparisonHeader({ items }: { items: ColoredComparisonItem[] }) {
               <div className="mt-1 text-xs font-normal text-muted-foreground">
                 {item.strategy_name}
                 {item.selection_status !== 'single' && ` · ${item.variant.variant_key}`}
+                {item.variant.metrics?.posthoc && <div>{annualBasis(item.variant.metrics)}</div>}
               </div>
               <code
                 className="mt-1 block text-[10px] font-normal text-muted-foreground"
@@ -277,7 +280,12 @@ function MetricComparisonTable({
   items: ColoredComparisonItem[]
   group: keyof typeof metricGroupLabels
 }) {
-  const definitions = metricDefinitions.filter((metric) => metric.group === group)
+  const definitions = metricDefinitions.filter(
+    (metric) =>
+      metric.group === group &&
+      (!metric.key.startsWith('native_') ||
+        items.some(({ item }) => item.variant.metrics?.[metric.key] != null)),
+  )
   return (
     <div>
       <h3 className="mb-2 text-sm font-medium">{metricGroupLabels[group]}</h3>
@@ -294,11 +302,11 @@ function MetricComparisonTable({
                 </TableCell>
                 {items.map(({ item }) => (
                   <TableCell
-                    className={`text-right font-mono font-medium tabular-nums ${marketMetricClass(metric.key, item.variant.metrics?.[metric.key])}`}
+                    className={`text-right font-mono font-medium tabular-nums ${marketMetricClass(metric.key, displayMetrics(item.variant.metrics)?.[metric.key])}`}
                     key={item.experiment_id}
                   >
                     {formatMetric(
-                      item.variant.metrics?.[metric.key] as number | null | undefined,
+                      displayMetrics(item.variant.metrics)?.[metric.key],
                       metric.kind,
                       item.variant.metrics?.currency ?? null,
                     )}
@@ -377,7 +385,10 @@ function downloadSummary(items: ComparisonItem[]) {
     end: z.iso.date().parse(curve[curve.length - 1].date),
     basis: z.enum(['daily_equity', 'realized_balance', 'mt5_daily_equity']).parse(curve_basis),
     cumulative_return_percent: z.number().parse(curve[curve.length - 1].cumulative_return_percent),
-    max_drawdown_percent: curve.reduce((low, point) => Math.min(low, z.number().parse(point.drawdown_percent)), 0),
+    max_drawdown_percent: curve.reduce(
+      (low, point) => Math.min(low, z.number().parse(point.drawdown_percent)),
+      0,
+    ),
   }))
   const file = new Blob([JSON.stringify({ common_observations: summary }, null, 2)], {
     type: 'application/json',
@@ -423,12 +434,18 @@ export function ComparisonView({ comparison }: { comparison: ResultComparison })
   }))
   return (
     <div className="space-y-8">
-      {ordered.length > 0 && ordered.every((item) => item.mode === 'backtest' && item.curve_basis &&
-        item.curve.length >= 2 && item.curve.every((point) => z.iso.date().safeParse(point.date).success)) && (
-        <Button variant="outline" size="sm" onClick={() => downloadSummary(ordered)}>
-          {msg('experiment.exportSummary')}
-        </Button>
-      )}
+      {ordered.length > 0 &&
+        ordered.every(
+          (item) =>
+            item.mode === 'backtest' &&
+            item.curve_basis &&
+            item.curve.length >= 2 &&
+            item.curve.every((point) => z.iso.date().safeParse(point.date).success),
+        ) && (
+          <Button variant="outline" size="sm" onClick={() => downloadSummary(ordered)}>
+            {msg('experiment.exportSummary')}
+          </Button>
+        )}
       {backtests.length > 1 && (
         <div className="space-y-3">
           <label className="flex items-center gap-3 text-sm">
@@ -588,7 +605,8 @@ function comparisonVariant(row: ExperimentSummary) {
 }
 
 const identity = z.string().min(1).max(512)
-const selectionSchema = z.array(z.object({ id: identity, variant: identity, run: identity }))
+const selectionSchema = z
+  .array(z.object({ id: identity, variant: identity, run: identity }))
   .max(8)
   .refine((items) => new Set(items.map(({ id }) => id)).size === items.length)
 
@@ -691,12 +709,21 @@ function CategoryExperimentsPage({ mode }: { mode: 'research' | 'backtest' }) {
   const comparison = useQuery({
     queryKey: ['comparison', mode, choices],
     queryFn: async ({ signal }) => {
-      const result = await api.comparison(selected, signal, choices.map((item) => item.variant))
+      const result = await api.comparison(
+        selected,
+        signal,
+        choices.map((item) => item.variant),
+      )
       const matches = result.items.every((item, index) => {
         const choice = choices[index]
-        return choice && item.mode === mode && item.selection_status !== 'manual_required' &&
-          item.experiment_id === choice.id && item.variant.variant_key === choice.variant &&
+        return (
+          choice &&
+          item.mode === mode &&
+          item.selection_status !== 'manual_required' &&
+          item.experiment_id === choice.id &&
+          item.variant.variant_key === choice.variant &&
           item.variant.result_run_id === choice.run
+        )
       })
       if (result.items.length !== choices.length || !matches) throw new Error(msg('experiment.reselect'))
       return result

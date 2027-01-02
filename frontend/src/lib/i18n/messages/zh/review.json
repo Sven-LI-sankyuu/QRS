@@ -1,4 +1,13 @@
 {
+  "review.posthoc": "事后复算",
+  "review.posthocBasis": "事后复算 · 每年 {{v0}} 期 · 无风险利率 {{v1}}",
+  "review.shortProjection": "短样本外推",
+  "review.insufficientDays": "仅 1 期，不年化",
+  "review.dailySharpe": "QRS 日终夏普",
+  "review.nativeSharpe": "MT5 原生夏普",
+  "review.nativeDrawdown": "MT5 最大相对权益回撤幅度",
+  "review.undefinedRatio": "波动为零或样本不足",
+  "review.loadedRange": "K 线已载入 {{v0}} 至 {{v1}}",
   "review.chargedFees": "佣金及手续费",
   "review.dailyTwoSided": "日均双边换手",
   "review.unavailableMetrics": "缺失指标说明",

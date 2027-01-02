@@ -127,9 +127,10 @@ def _planned_receipt(contract: ExperimentContract) -> dict[str, str]:
 class _PublicationRegistryTransaction(Registry):
     """让现有登记及其摘要查询复用一条短期 SQLite 事务连接。"""
 
-    def __init__(self, settings: Settings, connection: sqlite3.Connection) -> None:
+    def __init__(self, registry: Registry, connection: sqlite3.Connection) -> None:
         """绑定当前连接，保留原 Registry 的所有写入及摘要实现。"""
-        self.settings = settings
+        self.settings = registry.settings
+        self.mt5_policy, self.mt5_version = registry.mt5_policy, registry.mt5_version
         self._transaction_connection = connection
 
     @contextmanager
@@ -416,9 +417,13 @@ def _external_annualized(
     daily = verified.daily_equity
     if daily is None:
         return []
+    return daily_performance(daily, metrics, verified.meta.get("performance"))
+
+
+def daily_performance(daily, metrics, source):
+    """按指定口径计算日终绩效。调用方分别持有冻结值和事后试算值。"""
     names = ("annual_return", "sharpe_ratio", "sortino_ratio", "calmar_ratio")
     metrics.update(dict.fromkeys(names))
-    source = verified.meta.get("performance")
     if source is None:
         return [
             {
@@ -709,7 +714,7 @@ def _register_published_run(
     try:
         with registry._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            index = _PublicationRegistryTransaction(registry.settings, connection)
+            index = _PublicationRegistryTransaction(registry, connection)
             experiment_path, run_path = _publication_registry_paths(
                 index, contract, record
             )
@@ -774,7 +779,7 @@ def _external_refresh(
     """把一份完整观察视图和实验摘要在同一事务中更新。"""
     with registry._connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        index = _PublicationRegistryTransaction(registry.settings, connection)
+        index = _PublicationRegistryTransaction(registry, connection)
         index.finish_run(record, run, metrics)
 
 

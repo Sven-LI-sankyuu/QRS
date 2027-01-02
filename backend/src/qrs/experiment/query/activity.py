@@ -22,7 +22,14 @@ from qrs.strategy.query.activity_models import ActivityResponse
 
 def run_activity(query, run_id, **filters):
     """从核验后的运行事实构建窗口汇总及分页明细。"""
-    source = _activity_source(query, run_id, detail=filters.get("detail"))
+    source = _activity_source(
+        query,
+        run_id,
+        detail=filters.get("detail"),
+        start=filters.get("day") or filters.get("start"),
+        end=filters.get("day") or filters.get("end"),
+        fills_only=filters.get("fills_only", False),
+    )
     return activity_response(**source, **filters)
 
 
@@ -66,7 +73,7 @@ def price_activity(query, run_id):
     return read
 
 
-def _activity_source(query, run_id, *, detail):
+def _activity_source(query, run_id, *, detail, start=None, end=None, fills_only=False):
     """逐类核验清单摘要；解释损坏仍保留已核实的成交。"""
     root = query.registry.get_run_path(run_id)
     manifest = read_json(root / "manifest.json")
@@ -295,7 +302,8 @@ def _activity_source(query, run_id, *, detail):
         evidence["orders"] = dict(
             state="unavailable", reason="该来源未验收逐笔委托关联"
         )
-        if (facts.get("engine") or {}).get("engine_id") == "mt5":
+        mt5 = (facts.get("engine") or {}).get("engine_id") == "mt5"
+        if mt5:
             from qrs.experiment.query.market_review import verified_run_file
             from qrs.experiment.query.mt5_review import fills
 
@@ -303,11 +311,24 @@ def _activity_source(query, run_id, *, detail):
             try:
                 events = fills(partial(verified_run_file, query, run_id))
                 if events is not None:
-                    rows.extend(events)
+
+                    def session(event):
+                        return event["session_date"]
+
+                    left = bisect_left(events, start, key=session) if start else 0
+                    right = (
+                        bisect_right(events, end, key=session) if end else len(events)
+                    )
+                    rows.extend(e.copy() for e in events[left:right])
                     evidence["fills"] = dict(state="complete", reason=None)
             except (ValueError, OSError) as error:
                 evidence["fills"] = dict(state="corrupt", reason=str(error))
-        for raw in table("closed-trades.parquet", "closed_trades"):
+        closed = (
+            []
+            if mt5 and fills_only
+            else table("closed-trades.parquet", "closed_trades")
+        )
+        for raw in closed:
             at = pd.Timestamp(raw["exit_at"])
             # 未知服务器时区保留钟面日期，不能转换成精确时刻。
             day = (

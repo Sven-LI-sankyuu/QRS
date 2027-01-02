@@ -79,7 +79,9 @@ python scripts/mt5_tester_config.py --expert ResearchExample.ex5 \
 
 需要在实验页逐笔复盘时，一并保存原生柱的高低价、品种、周期及逐笔成交编号。测试图与信号周期分别核对。服务器时间不附加未知的 UTC 偏移。切换周期后抽检一笔开仓、一次平仓和一个有仓日的日末手数。仅有开收价的样本可核验日账，无法核验 K 线。
 
-需要年化指标时，事前计划和转换身份须冻结相同的 `performance`，包含 `periods_per_year` 与 `annual_risk_free_rate`。旧实验未登记时保留缺项。
+需要年化指标时，事前计划和转换身份须冻结相同的 `performance`，包含 `periods_per_year` 与 `annual_risk_free_rate`。旧实验未登记时保留缺项。MT5 原生夏普单独核对，不能代填 QRS 日终夏普。
+
+对已确认复算假设、日账完整的旧运行，在工作区 `configs/experiments/mt5-posthoc.json` 中列出 `run_ids`（QRS 运行编号数组）、`periods_per_year` 和 `annual_risk_free_rate`。重新加载查询服务后核对列表、详情和原始回执。只展示带“事后复算”标记的派生结果，保留已冻结口径。新运行不自动加入。单个观测不外推，零波动时夏普无定义。
 
 ## 独立转换
 

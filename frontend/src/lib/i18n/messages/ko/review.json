@@ -1,4 +1,13 @@
 {
+  "review.posthoc": "사후 재계산",
+  "review.posthocBasis": "사후 재계산 · 연간 {{v0}}회 · 무위험 이자율 {{v1}}",
+  "review.shortProjection": "단기 표본 추정치",
+  "review.insufficientDays": "관측값 1개로 연율 환산 불가",
+  "review.dailySharpe": "QRS 일 마감 샤프 지수",
+  "review.nativeSharpe": "MT5 원본 샤프 지수",
+  "review.nativeDrawdown": "MT5 최대 상대 평가자산 낙폭",
+  "review.undefinedRatio": "변동성 0 또는 표본 부족",
+  "review.loadedRange": "불러온 봉 {{v0}} ~ {{v1}}",
   "review.chargedFees": "위탁 수수료 및 제비용",
   "review.dailyTwoSided": "일평균 양방향 회전율",
   "review.unavailableMetrics": "미산출 지표 안내",

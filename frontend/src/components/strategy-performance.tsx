@@ -525,6 +525,7 @@ export function StrategyPerformance({
         if (metricGroups && !metricGroups.includes(group)) return false
         if (headlineKeySet.has(key)) return false
         const value = metrics[key]
+        if (key.startsWith('native_') && value == null) return false
         return !availableOnlyMetrics || (value != null && Number.isFinite(value))
       })
       .map((definition): [string, ReactNode] => [

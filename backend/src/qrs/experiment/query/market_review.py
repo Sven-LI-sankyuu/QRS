@@ -21,7 +21,11 @@ from qrs.strategy.query.review_models import ReviewCandles, ReviewCapabilities
 
 def verified_run_file(query, run_id, name):
     """只读取清单登记的同一运行原件，已登记内容缺失或变化须明确失败。"""
-    root = query.registry.get_run_path(run_id)
+    return verified_artifact(query.registry.get_run_path(run_id), run_id, name)
+
+
+def verified_artifact(root, run_id, name):
+    """按清单核验一份工件，索引构建与按页读取使用同一条校验路径。"""
     manifest = read_json(root / "manifest.json")
     if manifest["run_id"] != run_id:
         raise ValueError("复盘运行清单身份不符")
@@ -325,6 +329,7 @@ def run_review_candles(query, run_id, **filters):
         run_id,
         source["instrument_id"],
         capabilities.symbols,
+        fills_only=capabilities.time_basis == "server_clock",
     )
     return result
 

@@ -1,6 +1,14 @@
 import { msg, useLocale } from '@/lib/i18n'
 /** 统一实验列表与关联实验的绩效列、统计预览及浏览条件，复用冻结结果查询。 */
-import { formatMetric, formatNumber, humanLabel, metricDefinitions, type MetricKey } from '@/lib/format'
+import {
+  annualBasis,
+  displayMetrics,
+  formatMetric,
+  formatNumber,
+  humanLabel,
+  metricDefinitions,
+  type MetricKey,
+} from '@/lib/format'
 import { researchMetricSchema, type ExperimentSummary } from '@/lib/schemas'
 import { marketMetricClass } from '@/lib/market-colors'
 
@@ -14,12 +22,26 @@ export function BacktestMetric({
 }) {
   const metric = metricDefinitions.find((item) => item.key === metricKey)!
   const variant = experiment.representative_variant ?? experiment.browser_variant
+  const metrics = displayMetrics(variant?.metrics)
+  const value = metrics?.[metricKey]
+  const basis = metricKey === 'annual_return' ? annualBasis(metrics) : ''
   return (
     <span
-      className={`block text-right font-mono tabular-nums ${marketMetricClass(metricKey, variant?.metrics?.[metricKey])}`}
-      title={metric.label}
+      className={`block text-right font-mono tabular-nums ${marketMetricClass(metricKey, value)}`}
+      title={basis || metric.label}
     >
-      {formatMetric(variant?.metrics?.[metricKey], metric.kind, variant?.metrics?.currency ?? null)}
+      {metricKey === 'native_sharpe_ratio'
+        ? formatNumber(value, 4)
+        : formatMetric(value, metric.kind, metrics?.currency ?? null)}
+      {basis && (
+        <small className="block whitespace-nowrap font-sans text-muted-foreground">
+          {msg('review.posthoc')}
+          {metrics?.total_days && metrics.total_days < 30
+            ? ' · ' +
+              (metrics.total_days === 1 ? msg('review.insufficientDays') : msg('review.shortProjection'))
+            : ''}
+        </small>
+      )}
     </span>
   )
 }

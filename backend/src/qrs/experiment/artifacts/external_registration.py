@@ -342,9 +342,7 @@ def register_external_experiment(
             try:
                 with registry._connect() as connection:
                     connection.execute("BEGIN IMMEDIATE")
-                    index = _PublicationRegistryTransaction(
-                        registry.settings, connection
-                    )
+                    index = _PublicationRegistryTransaction(registry, connection)
                     try:
                         registered = index.get_experiment_path(saved.experiment_id)
                     except KeyError:

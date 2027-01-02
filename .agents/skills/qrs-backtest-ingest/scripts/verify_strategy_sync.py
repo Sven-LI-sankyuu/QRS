@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import statistics
 import sys
 from datetime import datetime, time, timedelta
 from hashlib import sha256
@@ -200,6 +201,34 @@ def mt5_display_gaps(site, eid, rid, points, trades):
     return []
 
 
+def verify_mt5_metrics(meta, view, equity):
+    """原生值直对报告，事后复算只对日终权益，不改原回执。"""
+    native = meta["native_metrics"]
+    for key, field in (
+        ("native_sharpe_ratio", "sharpe_ratio"),
+        ("native_max_ddpercent", "max_drawdown_percent"),
+    ):
+        require(same(view.get(key), native.get(field)), f"MT5 原生指标不一致 {key}")
+    result = view.get("posthoc")
+    if result is None:
+        return
+    require(not meta.get("performance"), "冻结口径不允许被事后复算替代")
+    levels = [float(meta["initial_capital"]), *(row["balance"] for row in equity)]
+    annual = sharpe = None
+    if len(equity) >= 2 and min(levels) > 0:
+        daily = [math.log(b / a) for a, b in zip(levels[:-1], levels[1:], strict=True)]
+        periods = result["periods_per_year"]
+        rate = math.log1p(result["annual_risk_free_rate"]) / periods
+        mean, sigma = statistics.fmean(daily), statistics.stdev(daily)
+        annual = 100 * math.expm1(periods * mean)
+        if sigma > 0:
+            sharpe = math.sqrt(periods) * (mean - rate) / sigma
+    require(
+        same(result["annual_return"], annual) and same(result["sharpe_ratio"], sharpe),
+        "事后复算年化收益或日终夏普与账户权益不符",
+    )
+
+
 def verify(site, meta, receipt, bundle_dir=None):
     """核对目录归属、冻结配置、核心结果与完整日终日期，返回可打开的地址。"""
     if bundle_dir is not None:
@@ -327,6 +356,8 @@ def verify(site, meta, receipt, bundle_dir=None):
         and same(min(row["ddpercent"] for row in equity), metrics["max_ddpercent"]),
         "可浏览的日终权益序列、期末资金或最大回撤与回执不一致",
     )
+    if meta["engine_id"] == "mt5":
+        verify_mt5_metrics(meta, variants[0]["metrics"], equity)
     if bundle_dir is not None:
         from pyarrow import parquet
 

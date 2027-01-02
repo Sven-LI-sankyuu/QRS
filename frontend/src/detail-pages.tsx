@@ -34,7 +34,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api, experimentResults, experimentQuery, selectedVariant, factorScope } from '@/lib/api'
 import type { ActivitySource } from '@/lib/activity'
 import type { MarketReviewSource } from '@/lib/market-review'
-import { formatDate, formatMetric, formatNumber, formatPercent, humanLabel } from '@/lib/format'
+import {
+  displayMetrics,
+  formatDate,
+  formatMetric,
+  formatNumber,
+  formatPercent,
+  humanLabel,
+} from '@/lib/format'
 import type { BenchmarkOverlay, ExecutionSummary, ParameterVariant, ExperimentDetail } from '@/lib/schemas'
 
 const StrategyPerformance = lazy(() =>
@@ -74,6 +81,7 @@ function ResultOverview({
   const [activeBenchmarks, setActiveBenchmarks] = useState<string[]>([])
   const [loadBenchmarks, setLoadBenchmarks] = useState(false)
   const [showGross, setShowGross] = useState(false)
+  const metrics = displayMetrics(variant.metrics)
   const historyVersion = variant.metrics?.periods_per_year ?? 0
   const externalCosts = engine.capabilities.cost_attribution === 'known_only'
   const account = useQuery({
@@ -231,13 +239,13 @@ function ResultOverview({
         },
         {
           key: 'annual_return',
-          label: msg('terms.annualizedReturn'),
-          value: formatMetric(variant.metrics?.annual_return, 'percent', variant.metrics?.currency ?? null),
+          label: msg('terms.annualizedReturn') + (metrics?.posthoc ? ' · ' + msg('review.posthoc') : ''),
+          value: formatPercent(metrics?.annual_return),
           tone:
-            variant.metrics?.annual_return != null
-              ? variant.metrics.annual_return > 0
+            metrics?.annual_return != null
+              ? metrics.annual_return > 0
                 ? 'positive'
-                : variant.metrics.annual_return < 0
+                : metrics.annual_return < 0
                   ? 'negative'
                   : 'neutral'
               : 'neutral',
@@ -293,7 +301,6 @@ function ResultOverview({
       ]
     : undefined
 
-  const metrics = variant.metrics
   const days = metrics?.total_days ?? account.data?.summary.trading_days
   const ending = metrics?.end_balance ?? account.data?.summary.ending_balance
   const shortSample = typeof days === 'number' && days > 0 && days < 30
@@ -361,7 +368,7 @@ function ResultOverview({
             ? SYNC_LEFT_PRICE_SCALE_WIDTH
             : 0
         }
-        metrics={variant.metrics}
+        metrics={metrics}
         headlineMetrics={shortHeadlines ?? externalHeadlines}
         availableOnlyMetrics={externalCosts}
         metricLabelOverrides={{
@@ -370,6 +377,12 @@ function ResultOverview({
             max_ddpercent: msg('experiment.endOfDayMaxDrawdown'),
           }),
           ...(shortSample && { annual_return: msg('experiment.shortAnnual') }),
+          ...(metrics?.posthoc && {
+            annual_return: msg('terms.annualizedReturn') + ' · ' + msg('review.posthoc'),
+            sharpe_ratio: msg('terms.sharpeRatio') + ' · ' + msg('review.posthoc'),
+            sortino_ratio: msg('terms.sortinoRatio') + ' · ' + msg('review.posthoc'),
+            calmar_ratio: msg('terms.calmarRatio') + ' · ' + msg('review.posthoc'),
+          }),
         }}
         extraReturnRows={nativeMetrics.length > 0 ? nativeMetrics : undefined}
         returns={returnSeries}

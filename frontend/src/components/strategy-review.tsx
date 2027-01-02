@@ -30,7 +30,7 @@ import {
   type MarketReviewSource,
   type ReviewCapabilities,
 } from '@/lib/market-review'
-import { formatNumber, formatPercent } from '@/lib/format'
+import { annualBasis, formatNumber, formatPercent } from '@/lib/format'
 import type { MetricSummary } from '@/lib/schemas'
 import type { ChartScaleMode } from '@/components/time-range-bar'
 import type { AllocationPaneConfig, ChartSyncContext } from './strategy-performance'
@@ -41,15 +41,30 @@ import { useReviewLayout } from './review-layout'
 import { ReviewHoldings } from './review-holdings'
 import { LazyAllocationChart as AllocationChart } from './result-section'
 
+/** 只取定位时已经存在的最后一条观测，首条记录之前保持空白。 */
+function asOfPoint<T>(rows: T[], time: string, at: (row: T) => string): T | undefined {
+  const target = toEpochSec(time)
+  let lo = 0,
+    hi = rows.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (toEpochSec(at(rows[mid])) <= target) lo = mid + 1
+    else hi = mid
+  }
+  return rows[lo - 1]
+}
+
 /** 图层只在时间序列或事件内容变化时重连，悬停不会触发画布重绘。 */
-function useChartInputs(timeKey: string, markerKey: string) {
-  const timeline = useMemo(() => {
+function useTimeline(timeKey: string) {
+  return useMemo(() => {
     if (!timeKey) return []
     const dates = new Map(timeKey.split('|').map((date) => [toEpochSec(date), date]))
     return [...dates.entries()].sort(([a], [b]) => a - b).map(([, date]) => date)
   }, [timeKey])
-  const markers = useMemo(() => JSON.parse(markerKey) as AccountFill[], [markerKey])
-  return { timeline, markers }
+}
+
+function useAccountMarkers(key: string) {
+  return useMemo(() => JSON.parse(key) as AccountFill[], [key])
 }
 
 /** 同一复盘最多两批走势并行，保留选择顺序，切换时丢弃已取消的排队请求。 */
@@ -580,7 +595,9 @@ export function StrategyReview({
   } | null>(null)
   const [jumpAt, setJumpAt] = useState<string>()
   const [quoteAt, setQuoteAt] = useState<string>()
-  const windowAt = quoteAt ?? jumpAt
+  const [accountAnchor, setAccountAnchor] = useState<{ scope: string; at: string }>()
+  const anchorAt = accountAnchor?.scope === basisScope ? accountAnchor.at : undefined
+  const windowAt = quoteAt ?? jumpAt ?? anchorAt
   function enter(symbol: string, date?: string) {
     if (closeOnly || !symbols.includes(symbol)) return
     if (compare) saved.current = { range: visibleTimeRange, date: lockedDate, period, highlight }
@@ -631,7 +648,16 @@ export function StrategyReview({
       serverClock ? clockAxis(focusRequest.date) : focusRequest.date,
     )
   })
-  const pageKey = JSON.stringify([basisScope, instrument])
+  const pageKey = JSON.stringify([basisScope, instrument, windowAt])
+  // 只有同频图共享逻辑刻度。分钟行情分页、缩放与跳转只移动自己的视口。
+  const separate = !compare && !daily && equityResolution === 'day' && !capabilities.has_intraday_equity
+  const [viewport, setViewport] = useState<{ key: string; range: ChartTimeRange }>()
+  const viewportKey = JSON.stringify([pageKey, fitTrigger])
+  const marketRange = separate ? (viewport?.key === viewportKey ? viewport.range : null) : visibleTimeRange
+  function setMarketRange(range: ChartTimeRange | null) {
+    if (separate) setViewport(range ? { key: viewportKey, range } : undefined)
+    else onVisibleTimeRangeChange(range)
+  }
   const jumpKey = JSON.stringify([pageKey, windowAt])
   const currentJump = useRef(jumpKey)
   useEffect(() => {
@@ -725,9 +751,14 @@ export function StrategyReview({
     (bar: (typeof bars)[number]) => (daily ? bar.session_date : serverClock ? bar.open_at : bar.close_at),
     [daily, serverClock],
   )
-  const active = hoveredDate
-    ? bars.find((b) => toEpochSec(keyForBar(b)) === toEpochSec(hoveredDate))
-    : bars.at(-1)
+  const candidate = hoveredDate ? asOfPoint(bars, hoveredDate, keyForBar) : bars.at(-1)
+  const active =
+    candidate &&
+    (!hoveredDate ||
+      toEpochSec(keyForBar(candidate)) === toEpochSec(hoveredDate) ||
+      (separate && toEpochSec(hoveredDate) < toEpochSec(candidate.close_at)))
+      ? candidate
+      : undefined
   const waitingForBar =
     !active &&
     hoveredDate &&
@@ -764,17 +795,20 @@ export function StrategyReview({
     (compare ? comparison.lines[0]?.data.at(-1)?.date : active && keyForBar(active)) ??
     (latestPoint && indexDate(latestPoint)) ??
     returns[0]?.data.at(-1)?.date
-  // 盘中 K 线只选中所属交易日。日账卡片始终标明日终及原始观测时刻。
+  // 盘中定位只能回看当时已经形成的日账。反向定位保留实际观察时刻。
   const session = active?.session_date ?? selectedDate?.slice(0, 10)
+  const accountAt = separate && hoveredDate ? asOfPoint(points, hoveredDate, (p) => p.at)?.at : selectedDate
   const matches = (value: string) =>
-    !!selectedDate &&
-    (serverClock ? value.slice(0, 10) === session : toEpochSec(value) === toEpochSec(selectedDate))
-  const latestAccount = (deployment || serverClock) && !hoveredDate
+    !!accountAt &&
+    (serverClock && !separate ? value.slice(0, 10) === session : toEpochSec(value) === toEpochSec(accountAt))
+  const latestAccount = (deployment || serverClock || separate) && !hoveredDate
   const selectedEquity = latestAccount ? latestPoint : points.find((p) => matches(indexDate(p)))
-  const asOf = daily ? (active?.close_at ?? selectedEquity?.at) : selectedDate
+  const asOf = daily ? (active?.close_at ?? selectedEquity?.at) : accountAt
   // 行情可停在上一交易日，市场行的流水须跟随行情，账户行仍展示最新观察。
-  const accountDay = selectedEquity?.session_date ?? selectedDate?.slice(0, 10) ?? null
-  const day = active?.session_date ?? (daily ? selectedDate?.slice(0, 10) : accountDay)
+  const accountDay = selectedEquity?.session_date ?? accountAt?.slice(0, 10) ?? null
+  const day = separate
+    ? accountDay
+    : (active?.session_date ?? (daily ? selectedDate?.slice(0, 10) : accountDay))
   const activity = useMemo(() => {
     const pages = candles.data?.pages ?? []
     const head = pages.find((p) => p.activity)?.activity
@@ -801,20 +835,20 @@ export function StrategyReview({
       .map((m) => ({ ...m, date: anchor.get(m.date) ?? m.date }))
       .sort((a, b) => toEpochSec(a.date) - toEpochSec(b.date))
   }, [msg, bars, keyForBar, activity, showMarkers, showDecisions])
-  const transactions = (activity?.points ?? [])
-    .filter((point) => point.buy_count + point.sell_count > 0)
-    .map((point) => bars.find((bar) => bar.open_at === point.date))
-    .filter((bar): bar is (typeof bars)[number] => Boolean(bar))
-    .sort((a, b) => toEpochSec(a.open_at) - toEpochSec(b.open_at))
-  const prior = active
-    ? transactions.filter((bar) => toEpochSec(bar.open_at) < toEpochSec(active.open_at)).at(-1)
+  const transactions = useMemo(() => {
+    const times = new Set(
+      (activity?.points ?? []).filter((p) => p.buy_count + p.sell_count > 0).map((p) => p.date),
+    )
+    return bars.filter((bar) => times.has(bar.open_at))
+  }, [activity, bars])
+  const cursor = active?.open_at ?? (separate ? hoveredDate : null)
+  const prior = cursor
+    ? transactions.filter((bar) => toEpochSec(bar.open_at) < toEpochSec(cursor)).at(-1)
     : undefined
-  const next = active
-    ? transactions.find((bar) => toEpochSec(bar.open_at) > toEpochSec(active.open_at))
-    : undefined
+  const next = cursor ? transactions.find((bar) => toEpochSec(bar.open_at) > toEpochSec(cursor)) : undefined
   /** 跳到真实成交柱；到达已加载边界时继续按页读取，保持当前放大比例。 */
   async function jumpTrade(direction: 'previous' | 'next') {
-    if (!active || jumping || candles.isFetching) return
+    if (!cursor || jumping) return
     setJumping(true)
     try {
       let target = direction === 'previous' ? prior : next
@@ -836,13 +870,13 @@ export function StrategyReview({
           .sort((a, b) => toEpochSec(a.open_at) - toEpochSec(b.open_at))
         target =
           direction === 'previous'
-            ? candidates.filter((bar) => toEpochSec(bar.open_at) < toEpochSec(active.open_at)).at(-1)
-            : candidates.find((bar) => toEpochSec(bar.open_at) > toEpochSec(active.open_at))
+            ? candidates.filter((bar) => toEpochSec(bar.open_at) < toEpochSec(cursor)).at(-1)
+            : candidates.find((bar) => toEpochSec(bar.open_at) > toEpochSec(cursor))
         hasMore = direction === 'previous' ? result.hasNextPage : result.hasPreviousPage
       }
       if (!target || !mounted.current) return
       lockDate(keyForBar(target))
-      if (visibleTimeRange) {
+      if (marketRange) {
         const at = toEpochSec(keyForBar(target))
         const boundary = (value: Time) =>
           toEpochSec(
@@ -852,10 +886,10 @@ export function StrategyReview({
                 ? new Date(value * 1000).toISOString()
                 : value,
           )
-        const from = boundary(visibleTimeRange.from),
-          to = boundary(visibleTimeRange.to)
+        const from = boundary(marketRange.from),
+          to = boundary(marketRange.to)
         if (at < from || at > to)
-          onVisibleTimeRangeChange({
+          setMarketRange({
             from: (at - (to - from) / 2) as Time,
             to: (at + (to - from) / 2) as Time,
           })
@@ -866,7 +900,7 @@ export function StrategyReview({
   }
   /** 平移仅改变视口；接近已加载两侧时才读取另一页。 */
   function changeRange(range: ChartTimeRange | null) {
-    onVisibleTimeRangeChange(range)
+    setMarketRange(range)
     if (!onDemand || compare || !range || !bars.length || candles.isFetching || candles.isError) return
     const first = toEpochSec(keyForBar(bars[0]))
     const last = toEpochSec(keyForBar(bars.at(-1)!))
@@ -983,9 +1017,19 @@ export function StrategyReview({
           date: r.date,
           value: r.complete ? (r.weights[0]?.quantity ?? (serverClock ? null : 0)) : null,
         }))
+  const candleZone = String(zone)
+  const candleDates = useMemo(
+    () =>
+      [
+        ...bars.map(keyForBar),
+        ...(candles.data?.pages ?? [])
+          .flatMap((p) => p.gaps ?? [])
+          .map((d) => (daily ? reviewTime(d, candleZone).slice(0, 10) : d)),
+      ].join('|'),
+    [bars, keyForBar, candles.data, daily, candleZone],
+  )
   const dates = [
     ...marketTimeline,
-    ...bars.map(keyForBar),
     // 比较请求已返回全部有效报价时刻。逐条到达时只需补上没有收盘价的断点。
     ...comparison.lines.flatMap((line) =>
       line.data.filter((point) => !marketTimeline.length || point.close == null).map((point) => point.date),
@@ -993,11 +1037,10 @@ export function StrategyReview({
     ...curve.flatMap((l) => l.data.map((p) => p.date)),
     ...(drawdownVisible ? risk.flatMap((l) => l.data.map((p) => p.date)) : []),
     ...(single ? quantityLine : positionRows).map((p) => p.date),
-    ...(candles.data?.pages ?? [])
-      .flatMap((p) => p.gaps ?? [])
-      .map((d) => (daily ? reviewTime(d, zone).slice(0, 10) : d)),
   ]
   const timeKey = dates.join('|')
+  const timeline = useTimeline(separate ? timeKey : [timeKey, candleDates].filter(Boolean).join('|'))
+  const candleTimeline = useTimeline(separate ? candleDates : '')
   const activeDays = activitySummary?.days ?? []
 
   const dayAnchors = new Map<string, string>()
@@ -1020,7 +1063,7 @@ export function StrategyReview({
         })
       : [],
   )
-  const { timeline, markers } = useChartInputs(timeKey, markerKey)
+  const markers = useAccountMarkers(markerKey)
   const shared = {
     fillHeight: true,
     timezone: zone,
@@ -1029,11 +1072,23 @@ export function StrategyReview({
     rightPriceScaleWidth: REVIEW_AXIS_WIDTH,
     syncTimeline: timeline,
     visibleTimeRange,
-    onVisibleTimeRangeChange: changeRange,
+    onVisibleTimeRangeChange: separate ? onVisibleTimeRangeChange : changeRange,
     fitTrigger,
-    hoveredDate,
+    hoveredDate: separate && hoveredDate ? (accountAt ?? null) : hoveredDate,
     onHoverDate,
-    onDateSelect,
+    onDateSelect: (date: string) => {
+      onDateSelect(date)
+      // 只在明确选中尚未载入的日期时跳页，普通悬停不触发行情请求。
+      if (!separate || !bars.length || date === lockedDate) return
+      if (
+        toEpochSec(date) < toEpochSec(bars[0].open_at) ||
+        toEpochSec(date) >= toEpochSec(bars.at(-1)!.close_at)
+      ) {
+        setJumpAt(undefined)
+        setQuoteAt(undefined)
+        setAccountAnchor({ scope: basisScope, at: date })
+      }
+    },
     resolution,
     showScaleControl: false,
   }
@@ -1521,11 +1576,15 @@ export function StrategyReview({
   )
   const holding = latestAccount
     ? positionRows.at(-1)
-    : serverClock
-      ? positionRows.find((p) => p.date.slice(0, 10) === session)
-      : selectedDate
-        ? positionByTime.get(toEpochSec(selectedDate))
+    : separate
+      ? accountAt
+        ? positionByTime.get(toEpochSec(accountAt))
         : undefined
+      : serverClock
+        ? positionRows.find((p) => p.date.slice(0, 10) === session)
+        : selectedDate
+          ? positionByTime.get(toEpochSec(selectedDate))
+          : undefined
   const quantityIndex = latestAccount
     ? quantityLine.length - 1
     : quantityLine.findIndex((p) => matches(p.date))
@@ -1556,6 +1615,13 @@ export function StrategyReview({
     accountOnly,
   )
   const rendered = compare ? marketLines.some((l) => l.data.length) : bars.length > 0
+  const loadedRange =
+    separate && bars.length && more
+      ? msg('review.loadedRange', {
+          v0: bars[0].open_at.slice(0, 16).replace('T', ' '),
+          v1: bars.at(-1)!.open_at.slice(0, 16).replace('T', ' '),
+        })
+      : ''
   const busy = compare
     ? pending ||
       basisQuery.isFetching ||
@@ -1635,10 +1701,12 @@ export function StrategyReview({
                   markers={markerPoints}
                   daily={daily}
                   keyForBar={keyForBar}
-                  timeline={timeline}
-                  visibleTimeRange={visibleTimeRange}
+                  timeline={separate ? candleTimeline : timeline}
+                  visibleTimeRange={marketRange}
                   onVisibleTimeRangeChange={changeRange}
-                  hoveredDate={hoveredDate}
+                  hoveredDate={
+                    separate && hoveredDate ? ((active && keyForBar(active)) ?? null) : hoveredDate
+                  }
                   onHoverDate={onHoverDate}
                   onDateSelect={onDateSelect}
                   fitTrigger={fitTrigger}
@@ -1652,6 +1720,11 @@ export function StrategyReview({
                     : msg('review.noCompleteBarsInThisWindow')}
                 </EmptyState>
               )}
+              {loadedRange && (
+                <div className="pointer-events-none absolute top-1 right-24 z-10 rounded-sm bg-background/85 px-1 text-[10px] tabular-nums text-muted-foreground">
+                  {loadedRange}
+                </div>
+              )}
               {rendered && (busy || (!compare && onDemand)) && (
                 <MarketProgress message={message} busy={busy} />
               )}
@@ -1663,7 +1736,7 @@ export function StrategyReview({
                   : (locked ? msg('review.lockCandle') : msg('review.candleSnapshot')) +
                     (!single && capabilities.price_currency ? ' · ' + capabilities.price_currency : '')}
               </span>
-              {stamp(selectedDate)}
+              {stamp(separate && active ? keyForBar(active) : selectedDate)}
               {source && (
                 <ChartChoice onClick={() => openDetails(null)}>{msg('review.activity')}</ChartChoice>
               )}
@@ -1784,7 +1857,7 @@ export function StrategyReview({
               {msg('review.accountAndDrawdown')}
               {suffix}
             </span>
-            {stamp((deployment || !daily) && selectedEquity ? selectedEquity.at : selectedDate)}
+            {stamp((deployment || !daily) && selectedEquity ? selectedEquity.at : accountAt)}
           </>,
           <>
             {equity.error && <QueryError error={equity.error} />}
@@ -1815,6 +1888,20 @@ export function StrategyReview({
               ret != null &&
               displayLine(msg('common.excessVsBenchmark'), formatPercent(ret - benchmark))}
             {displayLine(msg('review.fullPeriodNetPL'), formatNumber(metrics?.total_net_pnl))}
+            {serverClock && metrics && (
+              <>
+                {metrics.posthoc && <div className="text-muted-foreground">{annualBasis(metrics)}</div>}
+                {metrics.periods_per_year != null &&
+                  displayLine(
+                    msg('review.dailySharpe'),
+                    metrics.sharpe_ratio == null && metrics.posthoc
+                      ? msg('review.undefinedRatio')
+                      : formatNumber(metrics.sharpe_ratio, 4),
+                  )}
+                {displayLine(msg('review.nativeSharpe'), formatNumber(metrics.native_sharpe_ratio, 4))}
+                {displayLine(msg('review.nativeDrawdown'), formatPercent(metrics.native_max_ddpercent))}
+              </>
+            )}
             {displayLine(
               msg('review.fullPeriodTradedValue'),
               formatNumber(metrics?.total_turnover ?? equity.data?.total_turnover),

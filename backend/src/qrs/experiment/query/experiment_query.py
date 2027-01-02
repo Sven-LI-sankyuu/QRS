@@ -27,6 +27,7 @@ from qrs.experiment.query.models import (
     MetricSummary,
     ParameterVariantSummary,
 )
+from qrs.experiment.query.mt5_metrics import mt5_metrics
 from qrs.factor.evaluation.metric import ResearchMetric
 from qrs.factor.query.factor_query import FactorQuery, factor_report_scope
 from qrs.io import read_json, read_yaml
@@ -736,6 +737,13 @@ class ExperimentQuery(DiagnosticsQuery, FactorQuery):
             return None
         if metrics.get("mode") == "research":
             return None
+        if metrics.get("engine_id") == "mt5" and run_id:
+            metrics = metrics | mt5_metrics(
+                metrics,
+                self.registry.get_run_path(run_id),
+                run_id,
+                self.registry.mt5_policy,
+            )
         if metrics.get("currency") is None and run_id is not None:
             from qrs.data.research.input import frozen_feed_contract
 

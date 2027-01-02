@@ -9,11 +9,24 @@ from pydantic import Field
 from qrs.contracts import QueryModel
 
 
+class PosthocPerformance(QueryModel):
+    """仅供展示和排序。原实验仍按冻结口径核验。"""
+
+    periods_per_year: int
+    annual_risk_free_rate: float
+    annual_return: float | None = None
+    sharpe_ratio: float | None = None
+    sortino_ratio: float | None = None
+    calmar_ratio: float | None = None
+    undefined: dict[str, str] = Field(default_factory=dict)
+
+
 class MetricSummary(QueryModel):
     """保存列表与比较页面需要的公共绩效指标。"""
 
     currency: str | None = None
     total_days: int | None = None
+    posthoc: PosthocPerformance | None = None
     end_balance: float | None = None
     total_return: float | None = None
     total_net_pnl: float | None = None

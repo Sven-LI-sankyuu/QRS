@@ -99,13 +99,25 @@ def _bar_groups(bars, rows):
 
 
 def candle_activity(
-    read_activity, bars, source_id, revision, instrument=None, symbols=()
+    read_activity,
+    bars,
+    source_id,
+    revision,
+    instrument=None,
+    symbols=(),
+    *,
+    fills_only=False,
 ):
     """只给真实 K 线区间内的已验证事件归组，原始时刻和关联决策保留。"""
     if not bars:
         return None
     rows, evidence = _window_rows(
-        read_activity, bars[0].session_date, bars[-1].session_date, instrument, symbols
+        read_activity,
+        bars[0].session_date,
+        bars[-1].session_date,
+        instrument,
+        symbols,
+        fills_only=fills_only,
     )
     grouped = _bar_groups(bars, rows)
     evidence = {key: value.model_dump() for key, value in evidence.items()}
