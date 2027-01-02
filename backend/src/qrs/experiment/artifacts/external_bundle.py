@@ -96,14 +96,6 @@ def _verify_mt5_source(
 ) -> dict[str, Path]:
     """由登记参数与原件重建标准表，阻止重签摘要后篡改价格、盈亏或原生指标。"""
     meta = verified.meta
-    performance = meta.get("performance")
-    if performance is not None and performance != {
-        "periods_per_year": 240,
-        "annual_risk_free_rate": 0,
-    }:
-        raise ValueError(
-            "MT5 历史日终查询固定每年 240 期和零无风险利率，标准包与此口径不符"
-        )
     raw = _raw(bundle, meta)
     core_roles = {"mt5_report", "mt5_deals", "mt5_submission"}
     observed_roles = {
@@ -146,6 +138,7 @@ def _verify_mt5_source(
             "termination_reason",
             "model_sha256",
             "expected_sessions",
+            "performance",
             "hypothesis",
             "description",
         )
@@ -178,6 +171,7 @@ def _verify_mt5_source(
             "currency",
             "evidence_tier",
             "expected_sessions",
+            "performance",
         ):
             if meta.get(key) != rebuilt.meta.get(key):
                 raise ValueError(f"MT5 原件与标准元数据不符 ({key})")

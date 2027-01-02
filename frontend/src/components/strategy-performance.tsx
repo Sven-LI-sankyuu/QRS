@@ -696,6 +696,7 @@ export function StrategyPerformance({
           key={`${activity.key}:${detailDay}`}
           source={activity}
           initialDay={detailDay}
+          serverClock={reviewQuery.data?.time_basis === 'server_clock'}
           initialInstrument={detailInstrument}
           open={detailsOpen}
           onFocus={(symbol, date) => {

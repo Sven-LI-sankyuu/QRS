@@ -24,8 +24,10 @@ from typing import Any
 
 MT5_FREQUENCIES = {
     "M1": "1m",
+    "M5": "5m",
     "M10": "10m",
     "M15": "15m",
+    "M30": "30m",
     "H1": "1h",
     "H4": "4h",
     "D1": "1d",
@@ -805,6 +807,31 @@ def account_profit(value, row, currency, when):
     return value * (bid if value >= 0 else ask)
 
 
+def validate_prices(row):
+    """允许只记录开收价，完整报价必须可绘制且上下界自洽。"""
+    opening, close = amount(row["open"]), amount(row["close"])
+    if min(opening, close) <= 0:
+        fail("原生区间行情价格无效")
+    if "high" in row or "low" in row:
+        if not {"high", "low"} <= row.keys() or not (
+            0 < amount(row["low"]) <= min(opening, close)
+            and max(opening, close) <= amount(row["high"])
+        ):
+            fail("原生行情高低价缺失或与开收价不符")
+
+
+def notional_size(samples, currency):
+    """仅在合约乘数固定、报价损益直接按账户币种结算时计算双边名义额。"""
+    sizes = {amount(row["contract_size"]) for row in samples}
+    if len(sizes) != 1 or any(
+        row["currency"] != currency or row.get("profit_currency", currency) != currency
+        for row in samples
+    ):
+        return None
+    size = sizes.pop()
+    return size if size > 0 else None
+
+
 def daily_observations(
     samples,
     bars,
@@ -838,8 +865,7 @@ def daily_observations(
             if not in_range:
                 fail("原生已处理行情柱超出实际覆盖时段")
         if in_range:
-            if min(amount(row["open"]), amount(row["close"])) <= 0:
-                fail("原生区间行情价格无效")
+            validate_prices(row)
             prices[moment.date().isoformat()] = (moment, amount(row["close"]))
     sessions = list(prices)
     if eligible != report["generated_bars"]:

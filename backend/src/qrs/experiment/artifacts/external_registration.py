@@ -156,11 +156,6 @@ def _normalized_plan(value: dict[str, Any]) -> dict[str, Any]:
         if plan.get("dataset_id", plan["symbol"]) != plan["symbol"]:
             raise ValueError("MT5 计划的数据集身份采用所测试的券商品种")
         _mt5_cost(plan["cost_model"])
-        if plan.get("performance") not in (
-            None,
-            {"periods_per_year": 240, "annual_risk_free_rate": 0},
-        ):
-            raise ValueError("MT5 的已核验日终采用原查询的 240 期和零无风险利率")
     return plan
 
 

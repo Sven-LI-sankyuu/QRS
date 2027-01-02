@@ -52,6 +52,9 @@ class ReviewCapabilities(BaseModel):
     currency: str | None = None
     price_currency: str | None = None
     account_only: bool = False
+    time_basis: str | None = None
+    has_daily_equity: bool = False
+    has_daily_positions: bool = False
     has_intraday_equity: bool = False
     intraday_equity_reason: str | None = None
     first_observations: dict[str, str | None] = Field(default_factory=dict)
@@ -73,7 +76,7 @@ class CandleBar(BaseModel):
     high: float
     low: float
     close: float
-    volume: float
+    volume: float | None
     session_close: bool = False
     available_at: str | None = None
 
@@ -120,6 +123,9 @@ class ReviewEquity(BaseModel):
     sampled: bool = False
     max_drawdown_pct: float | None = None
     daily_max_drawdown_pct: float | None = None
+    total_turnover: float | None = None
+    cumulative_turnover_ratio_percent: float | None = None
+    average_daily_turnover_ratio_percent: float | None = None
     daily_endpoints_covered: bool = False
     resolution: str = "intraday"
     return_basis: str = "investment_return"

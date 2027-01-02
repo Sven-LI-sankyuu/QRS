@@ -114,3 +114,51 @@ export type IndicatorResult = {
   input_version: string
   lines: IndicatorLine[]
 }
+
+/** 服务器钟面没有 UTC 偏移。只在图表内部借用零偏移坐标，查询与流水保留原始钟面。 */
+export function clockAxis(time: string) {
+  return time.length === 10 || /(?:Z|[+-]\d\d:\d\d)$/.test(time) ? time : time + 'Z'
+}
+
+export function serverClockSeries(source: MarketReviewSource): MarketReviewSource {
+  const wall = (time?: string) => time?.replace(/Z$/, '')
+  return {
+    ...source,
+    async candles(filters, signal) {
+      const page = await source.candles(
+        { ...filters, start: wall(filters.start), end: wall(filters.end) },
+        signal,
+      )
+      return {
+        ...page,
+        window_start: clockAxis(page.window_start),
+        window_end: clockAxis(page.window_end),
+        gaps: page.gaps?.map(clockAxis),
+        bars: page.bars.map((bar) => ({
+          ...bar,
+          open_at: clockAxis(bar.open_at),
+          close_at: clockAxis(bar.close_at),
+        })),
+        activity: page.activity && {
+          ...page.activity,
+          points: page.activity.points?.map((p) => ({ ...p, date: clockAxis(p.date) })),
+        },
+      }
+    },
+    async equity(filters, signal) {
+      const path = await source.equity(
+        { ...filters, start: wall(filters.start), end: wall(filters.end) },
+        signal,
+      )
+      return { ...path, points: path.points?.map((p) => ({ ...p, at: clockAxis(p.at) })) }
+    },
+    async positions(filters, signal) {
+      const result = await source.positions({ ...filters, at: wall(filters.at) }, signal)
+      return {
+        ...result,
+        latest_at: result.latest_at && clockAxis(result.latest_at),
+        rows: result.rows.map((row) => ({ ...row, at: clockAxis(row.at) })),
+      }
+    },
+  }
+}

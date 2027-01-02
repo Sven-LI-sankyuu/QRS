@@ -8,7 +8,7 @@ from datetime import datetime, time, timedelta
 from hashlib import sha256
 from pathlib import Path
 from urllib.error import URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import urlopen
 
 
@@ -141,10 +141,70 @@ def verify_pending(site, receipt):
     }
 
 
+def mt5_display_gaps(site, eid, rid, points, trades):
+    """日账、日末实仓和落在真实报价柱中的开平成交分别核实。"""
+    root = "/api/experiments/" + quote(eid, safe="") + "/"
+    caps = read_endpoint(site, root + "market-review")
+    require(caps["source_id"] == rid, "复盘关联的运行与回执不同")
+    if not caps.get("has_daily_equity") or not caps.get("has_daily_positions"):
+        return [
+            dict(
+                code="mt5_daily_review_missing", reason="账户日账或日末实仓没有接入复盘"
+            )
+        ]
+    path = read_endpoint(site, root + "review-equity?resolution=day")
+    rows = read_endpoint(site, root + "review-positions?mode=auto")["rows"]
+    require(
+        path["source_id"] == rid and len(path["points"]) == len(rows) == len(points),
+        "MT5 复盘日账或持仓缺少日期",
+    )
+    for day, row, basis in zip(path["points"], rows, points, strict=True):
+        require(
+            day["session_date"] == row["date"] == basis["date"]
+            and day["at"] == row["at"] == basis["as_of"]
+            and same(day["equity"], basis["balance"])
+            and same(day["pnl"], basis["net_pnl"])
+            and row["complete"]
+            and day["net_position"] is not None
+            and len(row["weights"]) == 1
+            and same(row["weights"][0]["quantity"], day["net_position"]),
+            "MT5 复盘的权益、损益或实仓与日终账户不一致",
+        )
+    if not caps["available"]:
+        return [dict(code="mt5_quotes_unavailable", reason=caps["reason"])]
+    require(caps["time_basis"] == "server_clock", "MT5 服务器钟面口径不符")
+    args = dict(interval=caps["default_interval"], limit=2000, direction="forward")
+    count = 0
+    while True:
+        page = read_endpoint(site, root + "candles?" + urlencode(args))
+        activity = page.get("activity") or {}
+        require(
+            page["revision"] == rid
+            and page["bars"]
+            and activity.get("evidence", {}).get("fills", {}).get("state")
+            == "complete",
+            "MT5 复盘原生行情或成交覆盖无法核验",
+        )
+        count += sum(p["buy_count"] + p["sell_count"] for p in activity["points"])
+        if not page["has_more_after"]:
+            break
+        require(page["window_end"] > args.get("start", ""), "MT5 行情分页没有推进")
+        args["start"] = page["window_end"]
+    if count != trades * 2:
+        return [
+            dict(
+                code="mt5_fill_coverage_gap",
+                reason=f"报价柱只覆盖 {count}/{trades * 2} 条开平成交",
+            )
+        ]
+    return []
+
+
 def verify(site, meta, receipt, bundle_dir=None):
     """核对目录归属、冻结配置、核心结果与完整日终日期，返回可打开的地址。"""
     if bundle_dir is not None:
         from qrs.experiment.artifacts.validate_bundle import verify_external_bundle
+
         verified = verify_external_bundle(bundle_dir)
         require(
             verified.core_digest == receipt["core_digest"]
@@ -187,49 +247,33 @@ def verify(site, meta, receipt, bundle_dir=None):
     )
     actual = run["resolved_config"]
     display_warnings = []
+    engine = experiment.get("engine") or {}
+    require(
+        actual["data"]["source_id"] == "external"
+        and actual["data"]["engine_id"] == meta["engine_id"]
+        and actual["data"]["revision"] == receipt["core_digest"]
+        and run["metrics"]["native_run_id"] == meta["native_run_id"],
+        "实际外部执行引擎、原生运行或交易证据与标准包不同",
+    )
     if meta["engine_id"] == "mt5":
-        native = actual["mt5"]
+        comparison = engine.get("comparison") or {}
         require(
-            actual["data"]["source_id"] == "mt5"
-            and str(native["native_run_id"]) == str(meta["native_run_id"])
-            and native["tick_model"] == meta["cost_model"]["execution_model"]
-            and native["currency"] == meta["currency"]
-            and same(native["initial_deposit"], float(meta["initial_capital"]))
-            and same(
-                native["commission_per_lot"],
-                float(meta["cost_model"]["commission_per_lot"]),
+            actual["engine"] == engine.get("engine_id") == "mt5"
+            and actual["data"]["symbols"] == [meta["symbol"]]
+            and actual["data"]["frequency"] == meta["timeframe"]
+            and run["metrics"]["native_metrics"] == meta["native_metrics"]
+            and comparison.get("cost_model") == meta["cost_model"]
+            and comparison.get("currency")
+            == run["metrics"]["currency"]
+            == meta["currency"]
+            and same(comparison.get("initial_capital"), float(meta["initial_capital"]))
+            and same(run["metrics"]["capital"], float(meta["initial_capital"]))
+            and (
+                not meta.get("model_sha256")
+                or actual["code_revision"]
+                == "external-model:sha256:" + meta["model_sha256"]
             ),
-            "实际 MT5 运行、报价模式、资金或费用与标准包不同",
-        )
-        displayed = experiment.get("mt5")
-        if displayed is None and experiment["data"]["source_id"] == "external_plan":
-            display_warnings.append(
-                {
-                    "code": "mt5_experiment_details_unavailable",
-                    "reason": "实验详情缺少实际 MT5 配置，页面未显示原生报价模型、盘中风险和日终仓位区。",
-                }
-            )
-        else:
-            require(
-                isinstance(displayed, dict)
-                and all(
-                    key in displayed and same(displayed[key], native[key])
-                    for key in (
-                        "native_run_id",
-                        "tick_model",
-                        "initial_deposit",
-                        "currency",
-                        "commission_per_lot",
-                    )
-                ),
-                "实验详情展示的 MT5 配置与实际运行不同",
-            )
-    else:
-        require(
-            actual["data"]["engine_id"] == meta["engine_id"]
-            and actual["data"]["revision"] == receipt["core_digest"]
-            and run["metrics"]["native_run_id"] == meta["native_run_id"],
-            "实际外部执行引擎、原生运行或交易证据与标准包不同",
+            "MT5 模型、参数、初始资金、原生报告或报价与费用口径不符",
         )
     data = experiment["data"]
     end = datetime.fromisoformat(meta["requested_end"].replace("Z", "+00:00"))
@@ -292,7 +336,7 @@ def verify(site, meta, receipt, bundle_dir=None):
         ).to_pylist()
         require(len(daily) == len(equity), "站点和标准包的权益行数不同")
         peak = float(meta["initial_capital"])
-        for row, source in zip(equity, daily):
+        for row, source in zip(equity, daily, strict=True):
             level = float(source["equity"])
             peak = max(peak, level)
             require(
@@ -312,12 +356,16 @@ def verify(site, meta, receipt, bundle_dir=None):
     points = account["points"]
     capital = float(meta["initial_capital"])
     require(len(points) == len(equity), "页面绘图接口缺少日终时点")
-    for point, day in zip(points, equity):
+    for point, day in zip(points, equity, strict=True):
         require(
             point["date"][:10] == day["date"][:10]
             and abs(point["net_index"] - 100 * day["balance"] / capital) < 1e-9
             and abs(point["net_drawdown_percent"] - day["ddpercent"]) < 1e-9,
             "页面主图数值与日终权益不同",
+        )
+    if meta["engine_id"] == "mt5":
+        display_warnings = mt5_display_gaps(
+            site, eid, rid, points, metrics["completed_trade_count"]
         )
     compare = read_endpoint(
         site, "/api/results/compare?experiment_id=" + quote(eid, safe="")
@@ -325,7 +373,7 @@ def verify(site, meta, receipt, bundle_dir=None):
     base = equity[0]["balance"]
     peak = base
     require(len(compare) == len(equity), "对比接口缺少日终时点")
-    for point, day in zip(compare, equity):
+    for point, day in zip(compare, equity, strict=True):
         peak = max(peak, day["balance"])
         require(
             abs(point["cumulative_return_percent"] - (day["balance"] / base - 1) * 100)

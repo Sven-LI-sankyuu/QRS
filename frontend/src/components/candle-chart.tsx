@@ -26,6 +26,7 @@ export function CandleChart({
   layers,
   markers,
   daily,
+  keyForBar,
   timeline,
   visibleTimeRange,
   onVisibleTimeRangeChange,
@@ -40,6 +41,7 @@ export function CandleChart({
   layers?: PlotLine[]
   markers: ActivityMarker[]
   daily: boolean
+  keyForBar: (bar: CandleBar) => string
   timeline: readonly string[]
   visibleTimeRange: ChartTimeRange | null
   onVisibleTimeRangeChange: (range: ChartTimeRange | null) => void
@@ -64,8 +66,8 @@ export function CandleChart({
   const { resolvedTheme, marketColorConvention } = useAppearance()
   const resolution = daily ? 'day' : 'minute'
   const points = useMemo(
-    () => new Map(bars.map((bar) => [toEpochSec(daily ? bar.session_date : bar.close_at), bar])),
-    [bars, daily],
+    () => new Map(bars.map((bar) => [toEpochSec(keyForBar(bar)), bar])),
+    [bars, keyForBar],
   )
   const connectSync = useChartSync({
     visibleTimeRange,
@@ -104,7 +106,7 @@ export function CandleChart({
     if (!chart || !series || !timelineRef.current || !markersRef.current) return
     styleCandles(chart, series, resolvedTheme, daily, timezone, scaleMode === 'logarithmic')
     const data = bars.map((bar) => ({
-      time: chartTime(daily ? bar.session_date : bar.close_at, resolution) as Time,
+      time: chartTime(keyForBar(bar), resolution) as Time,
       open: bar.open,
       high: bar.high,
       low: bar.low,
@@ -152,7 +154,7 @@ export function CandleChart({
       const bar = points.get(toEpochSec(date))
       return bar
         ? {
-            time: chartTime(daily ? bar.session_date : bar.close_at, resolution) as Time,
+            time: chartTime(keyForBar(bar), resolution) as Time,
             value: bar.close,
             series,
           }
@@ -182,6 +184,7 @@ export function CandleChart({
     bars,
     markers,
     daily,
+    keyForBar,
     timeline,
     resolution,
     points,
@@ -234,7 +237,7 @@ export function CandleChart({
           flush()
           continue
         }
-        segment.push({ time: chartTime(daily ? bar.session_date : bar.close_at, resolution) as Time, value })
+        segment.push({ time: chartTime(keyForBar(bar), resolution) as Time, value })
       }
       flush()
     }
@@ -242,7 +245,7 @@ export function CandleChart({
     return () => {
       if (chartRef.current === chart) drawn.reverse().forEach((s) => chart.removeSeries(s))
     }
-  }, [layerSignature, bars, daily, resolution])
+  }, [layerSignature, bars, daily, resolution, keyForBar])
 
   return (
     <ChartContextMenu chartRef={chartRef} className="min-h-[190px] flex-1 xl:min-h-0">

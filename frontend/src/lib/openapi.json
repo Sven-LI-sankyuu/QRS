@@ -1713,8 +1713,15 @@
             "type": "string"
           },
           "volume": {
-            "title": "Volume",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
           }
         },
         "required": [
@@ -5674,6 +5681,17 @@
             ],
             "title": "Total Days"
           },
+          "total_fees": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Fees"
+          },
           "total_net_pnl": {
             "anyOf": [
               {
@@ -8060,6 +8078,16 @@
             "title": "First Observations",
             "type": "object"
           },
+          "has_daily_equity": {
+            "default": false,
+            "title": "Has Daily Equity",
+            "type": "boolean"
+          },
+          "has_daily_positions": {
+            "default": false,
+            "title": "Has Daily Positions",
+            "type": "boolean"
+          },
           "has_intraday_equity": {
             "default": false,
             "title": "Has Intraday Equity",
@@ -8187,6 +8215,17 @@
             ],
             "title": "Through"
           },
+          "time_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Basis"
+          },
           "timezone": {
             "anyOf": [
               {
@@ -8213,6 +8252,28 @@
           "available": {
             "title": "Available",
             "type": "boolean"
+          },
+          "average_daily_turnover_ratio_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Daily Turnover Ratio Percent"
+          },
+          "cumulative_turnover_ratio_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Turnover Ratio Percent"
           },
           "daily_endpoints_covered": {
             "default": false,
@@ -8286,6 +8347,17 @@
           "source_id": {
             "title": "Source Id",
             "type": "string"
+          },
+          "total_turnover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Turnover"
           }
         },
         "required": [

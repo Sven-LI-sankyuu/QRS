@@ -1,5 +1,7 @@
 """只读投影规范回测包，日终主曲线独立于费用、换手与执行归因。"""
 
+from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,69 @@ def capability_view(root: Path) -> dict[str, bool]:
     }
 
 
+def daily_notionals(meta, trades, account_path=None):
+    """同一币种的开平两侧名义额。MT5 的乘数来自逐日对账原件，独立于策略参数。"""
+    if trades.empty:
+        return {}
+    cost = meta["cost_model"]
+    size = (
+        cost.get("contract_size")
+        if cost.get("notional_currency") == meta["currency"]
+        else None
+    )
+    if meta["engine_id"] == "mt5" and account_path:
+        from qrs.experiment.backtest.engines.mt5.to_bundle import (
+            ACCOUNT_FIELDS,
+            notional_size,
+            safe_csv,
+        )
+
+        samples = safe_csv(account_path.read_bytes(), ACCOUNT_FIELDS)
+        observed = notional_size(samples, meta["currency"])
+        if observed is None:
+            return None
+        if size is not None and Decimal(str(size)) != observed:
+            raise ValueError("MT5 日账与声明合约乘数冲突")
+        size = observed
+    if size is None:
+        return None
+    size = Decimal(str(size))
+    if not size.is_finite() or size <= 0:
+        raise ValueError("账户换手的合约乘数必须为正数")
+    totals = defaultdict(Decimal)
+    for trade in trades.itertuples(index=False):
+        quantity = abs(Decimal(str(trade.quantity)))
+        for session, price in (
+            (trade.entry_session, trade.entry_price),
+            (trade.exit_session, trade.exit_price),
+        ):
+            totals[session] += quantity * abs(Decimal(str(price))) * size
+    return totals
+
+
+def turnover_metrics(notionals, daily, capital):
+    """交易日分母为前一日权益，首日为本金。总额与换手采用同一组逐日事实。"""
+    if notionals is None or daily.empty or not daily["equity"].map(float).gt(0).all():
+        return {}, None
+    if set(notionals) - set(daily["session_date"]):
+        raise ValueError("成交日期超出账户日账")
+    amounts = daily["session_date"].map(lambda day: float(notionals.get(day, 0)))
+    ratios = amounts / daily["equity"].map(float).shift(fill_value=float(capital)) * 100
+    return dict(
+        total_turnover=float(sum(notionals.values())),
+        cumulative_turnover_ratio_percent=float(ratios.sum()),
+        average_daily_turnover_ratio_percent=float(ratios.mean()),
+    ), amounts
+
+
+def account_file(root, meta):
+    """标准包内已经过摘要校验的原生账户原件。"""
+    raw = next(
+        (item for item in meta["raw_files"] if item["role"] == "mt5_account"), None
+    )
+    return root / raw["path"] if raw else None
+
+
 def account_view(root: Path, run_id: str) -> dict[str, Any]:
     """由已核验日终权益生成净收益与回撤，缺项保持空值并给出原因。"""
     meta = read_json(root / "bundle_meta.json")
@@ -58,6 +123,16 @@ def account_view(root: Path, run_id: str) -> dict[str, Any]:
         "transaction_cost",
     ):
         frame[key] = None
+    if meta["engine_id"] == "mt5" and (path := account_file(root, meta)):
+        notionals = daily_notionals(
+            meta, pd.read_parquet(root / "trades.parquet"), path
+        )
+        _, amounts = turnover_metrics(notionals, daily, capital)
+        if amounts is not None:
+            frame["turnover"] = amounts
+            frame["turnover_ratio_percent"] = (
+                amounts / frame["balance"].shift(fill_value=capital) * 100
+            )
     if capabilities["has_daily_cost_breakdown"]:
         frame["total_pnl"] = pd.to_numeric(daily["total_pnl"], errors="raise")
         gross = capital + frame["total_pnl"].cumsum()
@@ -119,13 +194,8 @@ def account_view(root: Path, run_id: str) -> dict[str, Any]:
     if meta["engine_id"] == "mt5":
         from qrs.experiment.backtest.engines.mt5.to_bundle import observed_allocations
 
-        raw = next(
-            (item for item in meta["raw_files"] if item["role"] == "mt5_account"), None
-        )
-        if raw:
-            result.update(
-                observed_allocations((root / raw["path"]).read_bytes(), points)
-            )
+        if path := account_file(root, meta):
+            result.update(observed_allocations(path.read_bytes(), points))
     return result
 
 

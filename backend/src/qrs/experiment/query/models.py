@@ -33,6 +33,7 @@ class MetricSummary(QueryModel):
     average_daily_turnover_ratio_percent: float | None = None
     annualized_turnover_ratio_percent: float | None = None
     total_commission: float | None = None
+    total_fees: float | None = None
     daily_commission: float | None = None
     total_slippage: float | None = None
     daily_slippage: float | None = None

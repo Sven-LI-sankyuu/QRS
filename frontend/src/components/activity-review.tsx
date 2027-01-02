@@ -34,9 +34,10 @@ const kindLabels = {
   },
 }
 
-/** 精确时刻显示统一的北京时间及 UTC 偏移，缺失时只显示交易日。 */
-function formatActivityTime(at: string | null | undefined, day: string) {
+/** 绝对时刻以北京时间显示。服务器钟面保留源值。 */
+function formatActivityTime(at: string | null | undefined, day: string, serverClock = false) {
   if (!at) return msg('review.dateOnly', { v0: day })
+  if (serverClock) return at.replace('T', ' ')
   return `${formatBeijingTime(at)} +08:00`
 }
 
@@ -405,12 +406,14 @@ export function ActivitySnapshot({
 export function ActivityDetails({
   source,
   initialDay,
+  serverClock = false,
   initialInstrument,
   onFocus,
   open,
   onClose,
 }: {
   source: ActivitySource
+  serverClock?: boolean
   initialDay: string | null
   initialInstrument: string
   onFocus?: (symbol: string, date: string) => void
@@ -455,17 +458,17 @@ export function ActivityDetails({
     () => [
       {
         accessorKey: 'at',
-        header: msg('review.eventPostingTimeBeijing'),
+        header: serverClock ? msg('review.eventServerTime') : msg('review.eventPostingTimeBeijing'),
         enableSorting: false,
         cell: ({ row }) => (
           <span className="font-mono text-xs">
-            {formatActivityTime(row.original.at, row.original.session_date)}
+            {formatActivityTime(row.original.at, row.original.session_date, serverClock)}
           </span>
         ),
       },
       {
         id: 'market_at',
-        header: msg('review.quoteAvailableAtBeijing'),
+        header: serverClock ? msg('review.quoteServerTime') : msg('review.quoteAvailableAtBeijing'),
         cell: ({ row }) =>
           row.original.decision?.available_at ? formatBeijingTime(row.original.decision.available_at) : '—',
       },
@@ -547,7 +550,7 @@ export function ActivityDetails({
         ),
       },
     ],
-    [msg, onFocus],
+    [msg, onFocus, serverClock],
   )
   return (
     <Sheet

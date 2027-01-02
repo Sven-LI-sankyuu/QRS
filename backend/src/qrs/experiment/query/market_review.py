@@ -7,6 +7,7 @@ import pyarrow.parquet as pq
 
 from qrs.data.query.candles import allowed_intervals, feed_candles, session_segments
 from qrs.data.research.input import frozen_feed_contract
+from qrs.experiment.query import mt5_review
 from qrs.io import read_json, read_yaml, sha256_file
 from qrs.strategy.query.market_review import (
     candle_activity,
@@ -41,6 +42,17 @@ def verified_run_file(query, run_id, name):
     ):
         raise ValueError(f"复盘工件摘要校验失败: {name}")
     return path
+
+
+def _mt5_account(read, run_id):
+    """只从本运行核验过的账户事实取值。"""
+    path = read("backtest-facts.json")
+    if not path:
+        raise ValueError("MT5 运行缺少冻结事实")
+    facts = read_json(path)
+    if facts["run_id"] != run_id or facts["engine"]["engine_id"] != "mt5":
+        raise ValueError("MT5 运行身份不符")
+    return facts["account"]
 
 
 def _mixed_minute_source(query, run_id, data, capabilities, capital):
@@ -117,7 +129,7 @@ def _intraday_capability(path, identity, calendar, timezone):
     return has_intraday_observations(times, calendar, timezone)
 
 
-def run_review_source(query, run_id, *, check_equity=True):
+def run_review_source(query, run_id, *, check_equity=True, account_only=False):
     """由冻结声明决定单资产身份；纯收盘价或未知来源不生成 OHLC。"""
     capabilities = ReviewCapabilities(
         source_id=run_id, revision=run_id, available=False
@@ -137,10 +149,16 @@ def run_review_source(query, run_id, *, check_equity=True):
         "single" if len(symbols) == 1 else "portfolio" if symbols else "unknown"
     )
     capabilities.instrument_id = symbols[0] if len(symbols) == 1 else None
+    capabilities.native_interval = data.get("frequency")
+    if data.get("source_id") == "external" and data.get("engine_id") == "mt5":
+        read = partial(verified_run_file, query, run_id)
+        account = _mt5_account(read, run_id)
+        if account_only:
+            return capabilities, {"mt5_account": account}
+        return mt5_review.market(read, capabilities, account)
     clock = query._backtest_facts(run_id).get("activity") or {}
     capabilities.calendar = clock.get("calendar")
     capabilities.timezone = clock.get("timezone")
-    capabilities.native_interval = data.get("frequency")
     if capabilities.calendar and capabilities.timezone:
         capabilities.start = pd.Timestamp(
             data["start"], tz=capabilities.timezone
@@ -294,9 +312,12 @@ def run_review_candles(query, run_id, **filters):
     if source is None or "read_closes" in source:
         raise ValueError(capabilities.reason)
     source = select_instrument(source, filters.pop("instrument_id", None))
-    result = ReviewCandles.model_validate(
-        feed_candles(query.settings, source, **filters)
-    )
+    if capabilities.time_basis == "server_clock":
+        result = mt5_review.candles(source, **filters)
+    else:
+        result = ReviewCandles.model_validate(
+            feed_candles(query.settings, source, **filters)
+        )
     result.activity = candle_activity(
         partial(query.run_activity, run_id),
         result.bars,
@@ -310,7 +331,14 @@ def run_review_candles(query, run_id, **filters):
 
 def run_intraday_equity(query, run_id, resolution="intraday", **filters):
     """校验实际观测与日终端点，取样只保留原观测，不创建中间净值。"""
-    capabilities, source = run_review_source(query, run_id, check_equity=False)
+    capabilities, source = run_review_source(
+        query, run_id, check_equity=False, account_only=True
+    )
+    if source and "mt5_account" in source:
+        read = partial(verified_run_file, query, run_id)
+        return mt5_review.equity(
+            read, run_id, source["mt5_account"], resolution, **filters
+        )
     if not capabilities.calendar or not capabilities.timezone:
         raise ValueError("运行缺少账户交易日历或时区")
     if source is None:
@@ -424,7 +452,11 @@ def run_review_positions(query, run_id, **filters):
     """逐日核对全部证券、市值和分母，仅给有时效依据的目标标注当前状态。"""
     from qrs.strategy.query.review_positions import MAX_CELLS, project_positions
 
-    caps, _ = run_review_source(query, run_id, check_equity=False)
+    caps, source = run_review_source(
+        query, run_id, check_equity=False, account_only=True
+    )
+    if source and "mt5_account" in source:
+        return mt5_review.positions(source["mt5_account"], **filters)
     facts = query._backtest_facts(run_id)
     native = verified_run_file(query, run_id, "positions.parquet")
     if not native or not caps.calendar:

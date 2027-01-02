@@ -3,7 +3,7 @@
 import json
 from bisect import bisect_left, bisect_right
 from datetime import date
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import pandas as pd
 
@@ -295,6 +295,18 @@ def _activity_source(query, run_id, *, detail):
         evidence["orders"] = dict(
             state="unavailable", reason="该来源未验收逐笔委托关联"
         )
+        if (facts.get("engine") or {}).get("engine_id") == "mt5":
+            from qrs.experiment.query.market_review import verified_run_file
+            from qrs.experiment.query.mt5_review import fills
+
+            scope = "single"
+            try:
+                events = fills(partial(verified_run_file, query, run_id))
+                if events is not None:
+                    rows.extend(events)
+                    evidence["fills"] = dict(state="complete", reason=None)
+            except (ValueError, OSError) as error:
+                evidence["fills"] = dict(state="corrupt", reason=str(error))
         for raw in table("closed-trades.parquet", "closed_trades"):
             at = pd.Timestamp(raw["exit_at"])
             # 未知服务器时区保留钟面日期，不能转换成精确时刻。

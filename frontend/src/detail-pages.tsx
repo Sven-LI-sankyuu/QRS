@@ -114,6 +114,12 @@ function ResultOverview({
   if (!runId) return <EmptyState>{msg('experiment.noSuccessfulResultsForTheseParameters')}</EmptyState>
   const curves = account.data?.points ?? []
   const realized = account.data?.realized_balance ?? []
+  const mt5Fees =
+    engine.engine_id === 'mt5' &&
+    variant.metrics?.total_commission != null &&
+    variant.metrics.total_fees != null
+      ? variant.metrics.total_commission + variant.metrics.total_fees
+      : null
   const sampledAccount = account.data?.curve_basis === 'daily_equity'
   const realizedOnly = account.data?.curve_basis === 'realized_balance'
   const nativeMetrics: Array<[string, ReactNode]> = engine.extra_metrics
@@ -272,11 +278,14 @@ function ResultOverview({
         },
         {
           key: 'total_transaction_cost',
-          label: sampledAccount
-            ? msg('experiment.knownTransactionCosts')
-            : msg('common.totalTransactionCosts'),
+          label:
+            mt5Fees != null
+              ? msg('review.chargedFees')
+              : sampledAccount
+                ? msg('experiment.knownTransactionCosts')
+                : msg('common.totalTransactionCosts'),
           value: formatMetric(
-            variant.metrics?.total_transaction_cost,
+            mt5Fees ?? variant.metrics?.total_transaction_cost,
             'money',
             variant.metrics?.currency ?? null,
           ),
@@ -328,10 +337,13 @@ function ResultOverview({
           },
           {
             key: 'total_transaction_cost',
-            label: externalCosts
-              ? msg('experiment.knownTransactionCosts')
-              : msg('common.totalTransactionCosts'),
-            value: formatMetric(metrics.total_transaction_cost, 'money', metrics.currency ?? null),
+            label:
+              mt5Fees != null
+                ? msg('review.chargedFees')
+                : externalCosts
+                  ? msg('experiment.knownTransactionCosts')
+                  : msg('common.totalTransactionCosts'),
+            value: formatMetric(mt5Fees ?? metrics.total_transaction_cost, 'money', metrics.currency ?? null),
           },
         ]
       : undefined
@@ -453,6 +465,7 @@ function ResultOverview({
       />
       {account.data && (
         <BacktestDiagnostics
+          serverClock={engine.engine_id === 'mt5'}
           runId={runId}
           experimentId={experimentId}
           variant={variant.variant_key}

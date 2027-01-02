@@ -77,6 +77,10 @@ python scripts/mt5_tester_config.py --expert ResearchExample.ex5 \
 
 自包含合成样例 `examples/mt5-synthetic/hedged/` 演示同时持有两个方向的欧元账户，复用 `eur/identity.json` 和 `eur/bars.csv`。该例可核对三日日末权益 10,009.80、10,006.80、10,002.90 欧元，前两日各有两仓。
 
+需要在实验页逐笔复盘时，一并保存原生柱的高低价、品种、周期及逐笔成交编号。测试图与信号周期分别核对。服务器时间不附加未知的 UTC 偏移。切换周期后抽检一笔开仓、一次平仓和一个有仓日的日末手数。仅有开收价的样本可核验日账，无法核验 K 线。
+
+需要年化指标时，事前计划和转换身份须冻结相同的 `performance`，包含 `periods_per_year` 与 `annual_risk_free_rate`。旧实验未登记时保留缺项。
+
 ## 独立转换
 
 在技能根目录运行下方命令。转换脚本调用 QRS 包内的转换器，需要匹配版本的 `qrs-sven` 和相应数值依赖，版本要求见[工具包依赖声明](../../pyproject.toml)。仅复制技能目录无法提供这些依赖。转换已有原件时无需启动平台服务，也无需安装或连接 MT5 终端。

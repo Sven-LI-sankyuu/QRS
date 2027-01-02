@@ -1,7 +1,7 @@
 import { msg, useLocale, useMessages } from '@/lib/i18n'
 import { numberFormat } from '@/lib/format'
 /** 回测和部署共用市场、账户和实仓。只在首图切换对比或单标的 K 线。 */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { Skeleton } from './ui/skeleton'
 import { MarketProgress } from './market-progress'
@@ -23,7 +23,13 @@ import { activityMarkers, tradeMarkers, type AccountFill, type ActivityResponse 
 import { toEpochSec, type ChartWindow, type TimeResolution, sliceAndRebaseSeries } from '@/lib/chart-window'
 import { compactBands, positionBandRows } from '@/lib/allocation'
 import { REVIEW_AXIS_WIDTH, type ChartTimeRange } from '@/lib/chart-sync'
-import type { CandleRequest, MarketReviewSource, ReviewCapabilities } from '@/lib/market-review'
+import {
+  clockAxis,
+  serverClockSeries,
+  type CandleRequest,
+  type MarketReviewSource,
+  type ReviewCapabilities,
+} from '@/lib/market-review'
 import { formatNumber, formatPercent } from '@/lib/format'
 import type { MetricSummary } from '@/lib/schemas'
 import type { ChartScaleMode } from '@/components/time-range-bar'
@@ -79,6 +85,8 @@ const empty: ReviewCapabilities = {
   source_id: '',
   revision: '',
   scope: 'unknown',
+  has_daily_equity: false,
+  has_daily_positions: false,
   has_intraday_equity: false,
 }
 /** 互斥的首图视图沿用 Tabs 的键盘和选中语义，同时支持横向拖动。 */
@@ -242,8 +250,8 @@ export function StrategyReview({
   detailsOpen,
   sidebarRef,
   toolbarRef,
-  source,
-  capabilities = empty,
+  source: rawSource,
+  capabilities: rawCapabilities = empty,
   returns,
   drawdowns,
   metrics,
@@ -311,9 +319,22 @@ export function StrategyReview({
   returnLabel: string
 }) {
   const msg = useMessages()
+  const serverClock = rawCapabilities.time_basis === 'server_clock'
+  const source = useMemo(
+    () => (serverClock && rawSource ? serverClockSeries(rawSource) : rawSource),
+    [rawSource, serverClock],
+  )
+  const capabilities = serverClock
+    ? {
+        ...rawCapabilities,
+        start: rawCapabilities.start && clockAxis(rawCapabilities.start),
+        end: rawCapabilities.end && clockAxis(rawCapabilities.end),
+      }
+    : rawCapabilities
   const symbols = capabilities.symbols ?? []
   const single = capabilities.scope === 'single'
   const zone = capabilities.timezone ?? 'UTC'
+  const clockLabel = serverClock ? msg('review.serverClock') : zone
   const accountOnly =
     capabilities.account_only || (deployment && !capabilities.available && !!capabilities.reason)
   const intervals = accountOnly
@@ -331,6 +352,7 @@ export function StrategyReview({
   const [focus, setFocus] = useState<string | null>(null)
   const closeOnly =
     capabilities.available &&
+    !serverClock &&
     !capabilities.feed_id &&
     !capabilities.input_versions?.length &&
     capabilities.native_interval === '1d'
@@ -385,7 +407,7 @@ export function StrategyReview({
   const basePositions = useQuery({
     queryKey: ['review-positions', source?.key, positionFilter],
     queryFn: ({ signal }) => source!.positions(positionFilter, signal),
-    enabled: !!source && (deployment || loading || !!capabilities.calendar),
+    enabled: !!source && (deployment || !!capabilities.calendar || !!capabilities.has_daily_positions),
     staleTime: Infinity,
   })
   // 图上已有的色带只需高亮。只有从汇总带中单独抽出证券时才请求新的投影。
@@ -561,8 +583,7 @@ export function StrategyReview({
   const windowAt = quoteAt ?? jumpAt
   function enter(symbol: string, date?: string) {
     if (closeOnly || !symbols.includes(symbol)) return
-    if (compare)
-      saved.current = { range: visibleTimeRange, date: lockedDate, period, highlight }
+    if (compare) saved.current = { range: visibleTimeRange, date: lockedDate, period, highlight }
     if (!single)
       setOpened((prev) => [
         ...new Set([...(prev.length ? prev : selected.filter((s) => !hidden.includes(s))), symbol]),
@@ -605,7 +626,10 @@ export function StrategyReview({
   useEffect(() => {
     if (!focusRequest || handled.current === focusRequest || !symbols.length) return
     handled.current = focusRequest
-    enter(shortSymbol(focusRequest.symbol, symbols), focusRequest.date)
+    enter(
+      shortSymbol(focusRequest.symbol, symbols),
+      serverClock ? clockAxis(focusRequest.date) : focusRequest.date,
+    )
   })
   const pageKey = JSON.stringify([basisScope, instrument])
   const jumpKey = JSON.stringify([pageKey, windowAt])
@@ -696,7 +720,11 @@ export function StrategyReview({
       ].sort((a, b) => toEpochSec(a.open_at) - toEpochSec(b.open_at)),
     [candles.data],
   )
-  const keyForBar = (bar: (typeof bars)[number]) => (daily ? bar.session_date : bar.close_at)
+  // MT5 以服务器开柱钟面标识原生柱，午夜收柱仍属于前一交易日。
+  const keyForBar = useCallback(
+    (bar: (typeof bars)[number]) => (daily ? bar.session_date : serverClock ? bar.open_at : bar.close_at),
+    [daily, serverClock],
+  )
   const active = hoveredDate
     ? bars.find((b) => toEpochSec(keyForBar(b)) === toEpochSec(hoveredDate))
     : bars.at(-1)
@@ -712,7 +740,8 @@ export function StrategyReview({
     queryKey: ['review-equity', source?.key, equityResolution, start, end, equityInterval],
     queryFn: ({ signal }) =>
       source!.equity({ resolution: equityResolution, interval: equityInterval, start, end }, signal),
-    enabled: !!source && !loading && (deployment || !!capabilities.calendar),
+    enabled:
+      !!source && !loading && (deployment || !!capabilities.calendar || !!capabilities.has_daily_equity),
     staleTime: Infinity,
   })
   const intraday = useQuery({
@@ -735,8 +764,12 @@ export function StrategyReview({
     (compare ? comparison.lines[0]?.data.at(-1)?.date : active && keyForBar(active)) ??
     (latestPoint && indexDate(latestPoint)) ??
     returns[0]?.data.at(-1)?.date
-  const matches = (value: string) => !!selectedDate && toEpochSec(value) === toEpochSec(selectedDate)
-  const latestAccount = deployment && !hoveredDate
+  // 盘中 K 线只选中所属交易日。日账卡片始终标明日终及原始观测时刻。
+  const session = active?.session_date ?? selectedDate?.slice(0, 10)
+  const matches = (value: string) =>
+    !!selectedDate &&
+    (serverClock ? value.slice(0, 10) === session : toEpochSec(value) === toEpochSec(selectedDate))
+  const latestAccount = (deployment || serverClock) && !hoveredDate
   const selectedEquity = latestAccount ? latestPoint : points.find((p) => matches(indexDate(p)))
   const asOf = daily ? (active?.close_at ?? selectedEquity?.at) : selectedDate
   // 行情可停在上一交易日，市场行的流水须跟随行情，账户行仍展示最新观察。
@@ -755,7 +788,7 @@ export function StrategyReview({
     }
   }, [candles.data])
   const markerPoints = useMemo(() => {
-    const anchor = new Map(bars.map((b) => [b.open_at, daily ? b.session_date : b.close_at]))
+    const anchor = new Map(bars.map((b) => [b.open_at, keyForBar(b)]))
     const data = bars.map((b) => ({ date: b.open_at, value: b.close }))
     const result = showMarkers
       ? activityMarkers(activity, { name: msg('common.price'), color: '', data }, 'minute')
@@ -767,7 +800,7 @@ export function StrategyReview({
     return result
       .map((m) => ({ ...m, date: anchor.get(m.date) ?? m.date }))
       .sort((a, b) => toEpochSec(a.date) - toEpochSec(b.date))
-  }, [msg, bars, daily, activity, showMarkers, showDecisions])
+  }, [msg, bars, keyForBar, activity, showMarkers, showDecisions])
   const transactions = (activity?.points ?? [])
     .filter((point) => point.buy_count + point.sell_count > 0)
     .map((point) => bars.find((bar) => bar.open_at === point.date))
@@ -944,9 +977,12 @@ export function StrategyReview({
   // 只把实际绘制的仓位序列放入共享时间轴，避免每次移光标都展开整户历史。
   const quantityLine = !single
     ? []
-    : points.some((p) => p.net_position != null)
+    : !serverClock && points.some((p) => p.net_position != null)
       ? points.map((p) => ({ date: indexDate(p), value: p.net_position ?? null }))
-      : positionRows.map((r) => ({ date: r.date, value: r.complete ? (r.weights[0]?.quantity ?? 0) : null }))
+      : positionRows.map((r) => ({
+          date: r.date,
+          value: r.complete ? (r.weights[0]?.quantity ?? (serverClock ? null : 0)) : null,
+        }))
   const dates = [
     ...marketTimeline,
     ...bars.map(keyForBar),
@@ -1056,7 +1092,7 @@ export function StrategyReview({
   const stamp = (at?: string | null) => (
     <span className="font-mono text-[11px] font-medium">
       {reviewTime(at, zone, !daily)}
-      {at && !daily ? ' ' + zone : ''}
+      {at && (!daily || serverClock) ? ' ' + clockLabel : ''}
     </span>
   )
   const priorBar = active ? bars[bars.indexOf(active) - 1] : undefined
@@ -1083,7 +1119,7 @@ export function StrategyReview({
       </Select>
     ) : (
       <div className="flex min-w-0 items-center overflow-x-auto">
-        {[...new Set([...PERIODS, ...intervals])].map((v) => (
+        {[...new Set(serverClock ? intervals : [...PERIODS, ...intervals])].map((v) => (
           <ChartChoice
             key={v}
             selected={v === interval}
@@ -1101,15 +1137,25 @@ export function StrategyReview({
     setPicked(selected.includes(s) ? selected.filter((v) => v !== s) : [...selected, s])
     setHidden(hidden.filter((v) => v !== s))
   }
-  const label =
-    capabilities.price_adjustment === 'total_return'
+  const label = serverClock
+    ? msg('review.nativeQuote', { v0: capabilities.native_interval ?? '' })
+    : capabilities.price_adjustment === 'total_return'
       ? msg('common.totalReturnAdjusted')
       : capabilities.price_adjustment === 'none'
         ? msg('review.rawPrice')
         : capabilities.price_adjustment === 'split'
           ? msg('review.splitAdjusted')
           : capabilities.price_adjustment
-  const layers = useReviewLayers(source, instrument, interval, bars, active, zone, !auto, !dailyReference)
+  const layers = useReviewLayers(
+    serverClock ? undefined : source,
+    instrument,
+    interval,
+    bars,
+    active,
+    zone,
+    !auto,
+    !dailyReference && !serverClock,
+  )
   const marketControls = (
     <>
       {!single && (
@@ -1246,7 +1292,11 @@ export function StrategyReview({
               close={closeCandle}
             />
           )}
-          {layers.control}
+          {serverClock ? (
+            <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
+          ) : (
+            layers.control
+          )}
           {periodPicker}
           <div className="flex shrink-0">
             <ChartChoice
@@ -1270,9 +1320,11 @@ export function StrategyReview({
             <ChartChoice selected={showMarkers} onClick={toggleMarkers}>
               {msg('review.tradeMarkers')}
             </ChartChoice>
-            <ChartChoice selected={showDecisions} onClick={() => setShowDecisions(!showDecisions)}>
-              {msg('review.decisions2')}
-            </ChartChoice>
+            {!serverClock && (
+              <ChartChoice selected={showDecisions} onClick={() => setShowDecisions(!showDecisions)}>
+                {msg('review.decisions2')}
+              </ChartChoice>
+            )}
           </div>
         </>
       )}
@@ -1416,7 +1468,9 @@ export function StrategyReview({
                 <span key={k}>
                   <small className="block text-muted-foreground">{k}</small>
                   {i === 3
-                    ? numberFormat({ notation: 'compact', maximumFractionDigits: 2 }).format(active.volume)
+                    ? active.volume == null
+                      ? '—'
+                      : numberFormat({ notation: 'compact', maximumFractionDigits: 2 }).format(active.volume)
                     : formatNumber([active.open, active.high, active.low][i])}
                 </span>
               ),
@@ -1445,8 +1499,8 @@ export function StrategyReview({
         <details>
           <summary>{msg('review.timingAndMethodology')}</summary>
           {msg('review.toVolume', {
-            v0: active.open_at,
-            v1: active.close_at,
+            v0: serverClock ? active.open_at.slice(0, -1) : active.open_at,
+            v1: serverClock ? active.close_at.slice(0, -1) : active.close_at,
             v2: quantity(active.volume),
             v3: label,
             v4: ' ',
@@ -1467,9 +1521,11 @@ export function StrategyReview({
   )
   const holding = latestAccount
     ? positionRows.at(-1)
-    : selectedDate
-      ? positionByTime.get(toEpochSec(selectedDate))
-      : undefined
+    : serverClock
+      ? positionRows.find((p) => p.date.slice(0, 10) === session)
+      : selectedDate
+        ? positionByTime.get(toEpochSec(selectedDate))
+        : undefined
   const quantityIndex = latestAccount
     ? quantityLine.length - 1
     : quantityLine.findIndex((p) => matches(p.date))
@@ -1478,7 +1534,7 @@ export function StrategyReview({
   const mv = selectedEquity?.market_value ?? holding?.weights[0]?.market_value
   const positionAt =
     daily && !deployment ? holding?.date : (holding?.at ?? (qty != null ? selectedEquity?.at : null))
-  const fallback = !source || (!deployment && !capabilities.calendar)
+  const fallback = !source || (!deployment && !capabilities.calendar && !serverClock)
   const layout = useReviewLayout(
     [
       identity ?? capabilities.source_id,
@@ -1486,7 +1542,7 @@ export function StrategyReview({
       msg('review.through2') +
         reviewTime(capabilities.through ?? points.at(-1)?.at ?? selectedDate, zone) +
         ' ' +
-        zone,
+        clockLabel,
       lockedDate ? msg('review.locked') + reviewTime(lockedDate, zone) : '',
       !dailyReference && capabilities.reason,
       accountError?.message,
@@ -1578,6 +1634,7 @@ export function StrategyReview({
                   bars={bars}
                   markers={markerPoints}
                   daily={daily}
+                  keyForBar={keyForBar}
                   timeline={timeline}
                   visibleTimeRange={visibleTimeRange}
                   onVisibleTimeRangeChange={changeRange}
@@ -1627,7 +1684,10 @@ export function StrategyReview({
             <span>
               {equityOnly ? msg('terms.accountEquity') : msg('review.accountReturn')}
               {equityOnly && suffix}
-              {deployment && !daily && equityResolution === 'day' && ' · ' + msg('review.endOfDay')}
+              {(deployment || serverClock) &&
+                !daily &&
+                equityResolution === 'day' &&
+                ' · ' + msg('review.endOfDay')}
             </span>
             {accountOnly && (
               <>
@@ -1755,10 +1815,32 @@ export function StrategyReview({
               ret != null &&
               displayLine(msg('common.excessVsBenchmark'), formatPercent(ret - benchmark))}
             {displayLine(msg('review.fullPeriodNetPL'), formatNumber(metrics?.total_net_pnl))}
-            {displayLine(msg('review.fullPeriodTradedValue'), formatNumber(metrics?.total_turnover))}
+            {displayLine(
+              msg('review.fullPeriodTradedValue'),
+              formatNumber(metrics?.total_turnover ?? equity.data?.total_turnover),
+            )}
+            {serverClock &&
+              equity.data?.cumulative_turnover_ratio_percent != null &&
+              displayLine(
+                msg('review.combinedTurnover'),
+                formatPercent(equity.data.cumulative_turnover_ratio_percent),
+              )}
+            {serverClock &&
+              equity.data?.average_daily_turnover_ratio_percent != null &&
+              displayLine(
+                msg('review.dailyTwoSided'),
+                formatPercent(equity.data.average_daily_turnover_ratio_percent),
+              )}
             {displayLine(
               msg('review.fullPeriodTransactionCosts'),
               formatNumber(metrics?.total_transaction_cost),
+            )}
+            {serverClock && (metrics?.periods_per_year == null || metrics.total_slippage == null) && (
+              <details className="text-xs text-muted-foreground">
+                <summary>{msg('review.unavailableMetrics')}</summary>
+                {metrics?.periods_per_year == null && <div>{msg('review.noAnnualBasis')}</div>}
+                {metrics?.total_slippage == null && <div>{msg('review.noSlippageBasis')}</div>}
+              </details>
             )}
             {!equityOnly &&
               intradayDrawdown != null &&
@@ -1846,6 +1928,7 @@ export function StrategyReview({
           <>
             <span>
               {msg('review.actualPositions')}
+              {serverClock && ' · ' + msg('review.endOfDay')}
               {suffix}
             </span>
             {stamp(positionAt)}
@@ -1858,7 +1941,7 @@ export function StrategyReview({
                 <>
                   {displayLine(msg('terms.instrument'), instrument ?? capabilities.instrument_id)}
                   {displayLine(
-                    msg('review.actualNetQuantity'),
+                    serverClock ? msg('review.netLots') : msg('review.actualNetQuantity'),
                     <>
                       {prevPosition != null &&
                         qty != null &&
@@ -1867,7 +1950,10 @@ export function StrategyReview({
                       {quantity(qty)}
                     </>,
                   )}
-                  {displayLine(msg('review.holdingsValue'), formatNumber(mv))}
+                  {displayLine(
+                    serverClock ? msg('review.signedNotional') : msg('review.holdingsValue'),
+                    formatNumber(mv),
+                  )}
                   {displayLine(
                     msg('review.positionShare'),
                     formatPercent(

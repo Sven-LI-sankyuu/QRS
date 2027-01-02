@@ -109,6 +109,14 @@ def recorded_metrics(diagnostic, instrument, columns=None):
     return result
 
 
+def _event_key(value):
+    """绝对时刻按时间戳排序，服务器钟面按原始顺序值排序，不使用宿主时区。"""
+    if not value:
+        return float("-inf")
+    at = datetime.fromisoformat(value)
+    return at.timestamp() if at.tzinfo else (at - datetime(1970, 1, 1)).total_seconds()
+
+
 def select_activity(
     rows, *, start=None, end=None, day=None, instrument_id=None, review_symbols=()
 ):
@@ -182,7 +190,7 @@ def select_activity(
     selected.sort(
         key=lambda row: (
             row.session_date,
-            datetime.fromisoformat(row.at).timestamp() if row.at else float("-inf"),
+            _event_key(row.at),
             row.kind,
             row.event_id,
         )

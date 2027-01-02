@@ -29,6 +29,11 @@ from qrs.data.assets.contracts import (
     PlannedExternalDatasetRef,
 )
 from qrs.experiment.artifacts import validate_bundle
+from qrs.experiment.artifacts.bundle_facts import (
+    account_file,
+    daily_notionals,
+    turnover_metrics,
+)
 from qrs.experiment.artifacts.external_registration import (
     PLAN_LOCK,
     assert_external_run_owner,
@@ -306,7 +311,7 @@ def _external_contract(
 
 
 def _external_daily_metrics(
-    verified: Any, initial: Decimal
+    verified: Any, initial: Decimal, account_path: Path | None = None
 ) -> tuple[dict[str, Any], pd.DataFrame | None]:
     """从已对账日终权益计算账户指标，只用确知的货币名义额表达换手。"""
     daily = verified.daily_equity
@@ -345,40 +350,19 @@ def _external_daily_metrics(
                 else None
             ),
         )
-    cost_model = verified.meta["cost_model"]
     if not equity.gt(0).all():
         return metrics, None
     frame = daily.rename(columns={"session_date": "date", "equity": "balance"}).copy()
     frame["ddpercent"] = drawdown
-    frame["turnover"] = None
-    notionals: dict[str, Decimal] = defaultdict(Decimal)
-    if not verified.trades.empty:
-        multiplier = cost_model.get("contract_size")
-        if (
-            multiplier is None
-            or cost_model.get("notional_currency") != verified.meta["currency"]
-        ):
-            return metrics, frame
-        size = _number(multiplier)
-        if size <= 0:
-            raise ValueError("账户换手的合约乘数必须为正数")
-        for trade in verified.trades.itertuples(index=False):
-            quantity = _number(trade.quantity)
-            for session, price in (
-                (trade.entry_session, trade.entry_price),
-                (trade.exit_session, trade.exit_price),
-            ):
-                notionals[session] += quantity * _number(price) * size
-    frame = daily.rename(columns={"session_date": "date", "equity": "balance"}).copy()
-    frame["turnover"] = frame["date"].map(lambda session: float(notionals[session]))
-    frame["ddpercent"] = drawdown
-    ratios = frame["turnover"] / equity.shift(fill_value=capital)
-    metrics["cumulative_turnover_ratio_percent"] = float(ratios.sum() * 100)
-    metrics["average_daily_turnover_ratio_percent"] = float(ratios.mean() * 100)
+    notionals = daily_notionals(verified.meta, verified.trades, account_path)
+    turnover, frame["turnover"] = turnover_metrics(notionals, daily, capital)
+    metrics.update(turnover)
     return metrics, frame
 
 
-def _external_metrics(verified: Any) -> tuple[dict[str, Any], pd.DataFrame | None]:
+def _external_metrics(
+    verified: Any, account_path: Path | None = None
+) -> tuple[dict[str, Any], pd.DataFrame | None]:
     """分开保存已实现损益、已知交易成本与日终账户绩效。"""
     meta = verified.meta
     initial = _number(meta["initial_capital"])
@@ -420,7 +404,7 @@ def _external_metrics(verified: Any) -> tuple[dict[str, Any], pd.DataFrame | Non
         cost = sum(known_costs.values())
         metrics["total_transaction_cost"] = float(cost)
         metrics["transaction_cost_ratio_percent"] = float(cost / initial * 100)
-    observed, equity = _external_daily_metrics(verified, initial)
+    observed, equity = _external_daily_metrics(verified, initial, account_path)
     metrics.update(observed)
     return metrics, equity
 
@@ -539,7 +523,7 @@ def _external_write_view(
     folder: Path, run_id: str, bundle: Path, verified: Any
 ) -> None:
     """生成可完整切换的物理视图和标准工件清单。"""
-    metrics, equity = _external_metrics(verified)
+    metrics, equity = _external_metrics(verified, account_file(bundle, verified.meta))
     receipt = _external_receipt(verified)
     receipt["warnings"] = [
         *receipt["warnings"],

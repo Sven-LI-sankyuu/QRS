@@ -78,6 +78,7 @@ function DiagnosticSection({
 /** 账户部分随首屏数据直接显示；交易、风险和逐笔事实在用户打开后查询。 */
 export function BacktestDiagnostics({
   runId,
+  serverClock = false,
   account,
   currency,
   deploymentId,
@@ -87,6 +88,7 @@ export function BacktestDiagnostics({
   variant,
   selectedSection,
 }: {
+  serverClock?: boolean
   selectedSection?: DiagnosticId
   experimentId?: string
   variant?: string
@@ -629,8 +631,12 @@ export function BacktestDiagnostics({
                     <TableHeader className="sticky top-0 bg-background">
                       <TableRow>
                         <TableHead>{msg('terms.instrument')}</TableHead>
-                        <TableHead>{msg('review.entryBeijing')}</TableHead>
-                        <TableHead>{msg('review.exitBeijing')}</TableHead>
+                        <TableHead>
+                          {serverClock ? msg('review.entryServer') : msg('review.entryBeijing')}
+                        </TableHead>
+                        <TableHead>
+                          {serverClock ? msg('review.exitServer') : msg('review.exitBeijing')}
+                        </TableHead>
                         <TableHead>{msg('common.reason')}</TableHead>
                         {showPrices && (
                           <>
@@ -650,8 +656,12 @@ export function BacktestDiagnostics({
                       {trades.data.items.map((row) => (
                         <TableRow key={row.outcome_id}>
                           <TableCell>{row.vt_symbol}</TableCell>
-                          <TableCell>{formatBeijingTime(row.entry_at)}</TableCell>
-                          <TableCell>{formatBeijingTime(row.exit_at)}</TableCell>
+                          <TableCell>
+                            {serverClock ? row.entry_at.replace('T', ' ') : formatBeijingTime(row.entry_at)}
+                          </TableCell>
+                          <TableCell>
+                            {serverClock ? row.exit_at.replace('T', ' ') : formatBeijingTime(row.exit_at)}
+                          </TableCell>
                           <TableCell>{row.exit_reason}</TableCell>
                           {showPrices && (
                             <>

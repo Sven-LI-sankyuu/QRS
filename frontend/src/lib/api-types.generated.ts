@@ -2554,7 +2554,7 @@ export interface components {
             /** Session Date */
             session_date: string;
             /** Volume */
-            volume: number;
+            volume: number | null;
         };
         /**
          * ComparisonCurvePoint
@@ -3949,6 +3949,8 @@ export interface components {
             total_commission?: number | null;
             /** Total Days */
             total_days?: number | null;
+            /** Total Fees */
+            total_fees?: number | null;
             /** Total Net Pnl */
             total_net_pnl?: number | null;
             /** Total Return */
@@ -4740,6 +4742,16 @@ export interface components {
                 [key: string]: string | null;
             };
             /**
+             * Has Daily Equity
+             * @default false
+             */
+            has_daily_equity: boolean;
+            /**
+             * Has Daily Positions
+             * @default false
+             */
+            has_daily_positions: boolean;
+            /**
              * Has Intraday Equity
              * @default false
              */
@@ -4775,6 +4787,8 @@ export interface components {
             symbols?: string[];
             /** Through */
             through?: string | null;
+            /** Time Basis */
+            time_basis?: string | null;
             /** Timezone */
             timezone?: string | null;
         };
@@ -4785,6 +4799,10 @@ export interface components {
         ReviewEquity: {
             /** Available */
             available: boolean;
+            /** Average Daily Turnover Ratio Percent */
+            average_daily_turnover_ratio_percent?: number | null;
+            /** Cumulative Turnover Ratio Percent */
+            cumulative_turnover_ratio_percent?: number | null;
             /**
              * Daily Endpoints Covered
              * @default false
@@ -4822,6 +4840,8 @@ export interface components {
             sampled: boolean;
             /** Source Id */
             source_id: string;
+            /** Total Turnover */
+            total_turnover?: number | null;
         };
         /**
          * ReviewEquityPoint
